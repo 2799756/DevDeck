@@ -173,7 +173,11 @@ func activateT3(cli, dir string) error {
 	for attempt := 0; attempt < 6; attempt++ {
 		c := exec.CommandContext(ctx, cli, "app")
 		if strings.EqualFold(filepath.Ext(cli), ".cmd") {
-			c = exec.CommandContext(ctx, os.Getenv("ComSpec"))
+			shell, err := resolveComSpec()
+			if err != nil {
+				return err
+			}
+			c = exec.CommandContext(ctx, shell)
 			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe /d /v:off /s /c ""` + cli + `" app"`}
 		} else {
 			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}

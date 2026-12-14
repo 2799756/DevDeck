@@ -1,0 +1,163 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestAgentDelegation 验证双向委派、材料传递与错误短路。
+func TestAgentDelegation(t *testing.T) {
+	for _, lead := range []string{"Codex", "Claude Code"} {
+		helper := "Codex"
+		if lead == helper {
+			helper = "Claude Code"
+		}
+		q := agentRequest{ID: 1, Project: "project", Lead: lead, Helper: helper, Prompt: "检查模块"}
+		dir := t.TempDir()
+		if err := q.validate(dir); err != nil {
+			t.Fatal(err)
+		}
+		var calls []string
+		var last agentEvent
+		runAgentFlow(t.Context(), q, dir, func(_ context.Context, name, cwd, prompt string) (string, error) {
+			if cwd != dir || !strings.Contains(prompt, []string{"检查模块", "任务甲", "依据乙"}[len(calls)]) {
+				t.Fatal(cwd, prompt)
+			}
+			calls = append(calls, name)
+			return []string{"任务甲", "依据乙", "结论丙"}[len(calls)-1], nil
+		}, func(e agentEvent) { last = e })
+		if strings.Join(calls, "/") != lead+"/"+helper+"/"+lead || !last.Done || last.Failed || last.Body != "结论丙" {
+			t.Fatal(calls, last)
+		}
+		count := 0
+		runAgentFlow(t.Context(), q, dir, func(_ context.Context, name, _, _ string) (string, error) {
+			count++
+			if name == helper {
+				return "", errors.New("offline")
+			}
+			return "task", nil
+		}, func(e agentEvent) { last = e })
+		if count != 2 || !last.Failed || !last.Done || last.Agent != helper {
+			t.Fatal(count, last)
+		}
+	}
+}
+
+// TestAgentIsolation 使用临时项目同时运行两个真实子进程，取消其中一个并验证另一个正常返回。
+func TestAgentIsolation(t *testing.T) {
+	node, err := exec.LookPath("node.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runAgentCLI(first, []string{node, "-e", `require('fs').writeFileSync('ready','');setInterval(()=>{},1000)`}, dir, "first")
+		done <- err
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("第一会话提前结束", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	prompt := "中文 & echo test | %PATH%\n第二行"
+	second := make(chan error, 1)
+	go func() {
+		body, err := runAgentCLI(ctx, []string{node, "-e", `require('fs').writeFileSync('second','');process.stdin.pipe(process.stdout);console.error('diagnostic');setTimeout(()=>{},300)`}, dir, prompt)
+		if err == nil && body != prompt {
+			err = errors.New("消息串流或被修改")
+		}
+		second <- err
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "second")); err == nil {
+			break
+		}
+		select {
+		case err := <-second:
+			t.Fatal("第二会话提前结束", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	stop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAgentValidation 防止错误归属、重复启动和任意可执行文件调用。
+func TestAgentValidation(t *testing.T) {
+	dir := t.TempDir()
+	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Prompt: "hello"}
+	if q.validate("") == nil {
+		t.Fatal("未知项目")
+	}
+	sessions := agentSessions{1: &agentJob{project: "p", dir: dir}}
+	if sessions.start(q, dir, nil, nil) == nil {
+		t.Fatal("重复启动")
+	}
+	q.Helper = q.Lead
+	if q.validate(dir) == nil {
+		t.Fatal("重复角色")
+	}
+	q.Lead = "cmd.exe"
+	if q.validate(dir) == nil {
+		t.Fatal("未知程序")
+	}
+}
+
+// TestAgentCLIHelp 在已安装 CLI 时通过实际托管路径验证参数，不发送模型请求。
+func TestAgentCLIHelp(t *testing.T) {
+	for _, name := range []string{"Codex", "Claude Code"} {
+		t.Run(name, func(t *testing.T) {
+			args := agentArgs(name)
+			exe, err := exec.LookPath(args[0])
+			if err != nil {
+				t.Skip(err)
+			}
+			args[0] = exe
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			result, err := runAgentCLI(ctx, append(args, "--help"), t.TempDir(), "")
+			if err != nil || !strings.Contains(result, "Usage:") {
+				t.Fatalf("%s 帮助检查失败：%v", name, err)
+			}
+		})
+	}
+}
+
+// TestLocalCodexHandshake 按需验证本机官方服务握手和模型清单，不发起推理。
+func TestLocalCodexHandshake(t *testing.T) {
+	if os.Getenv("DEVDECK_TEST_CODEX") != "1" {
+		t.Skip("仅在本机集成验证时运行")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	models, err := listCodexModels(ctx, t.TempDir())
+	if err != nil || len(models) == 0 {
+		t.Fatal(err, len(models))
+	}
+	t.Logf("官方服务返回 %d 个模型", len(models))
+}

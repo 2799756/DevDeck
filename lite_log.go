@@ -209,7 +209,7 @@ func paneIndexForFilter(h w.HWND) int {
 func ensureRichEditDLL() bool {
 	if !msfteditOnce {
 		msfteditOnce = true
-		if _, err := windows.LoadLibrary("msftedit.dll"); err == nil {
+		if _, err := windows.LoadLibraryEx("msftedit.dll", 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32); err == nil {
 			msfteditLoaded = true
 		}
 	}
@@ -1312,7 +1312,9 @@ func handleLogNotify(lParam uintptr) uintptr {
 	if lParam == 0 || mode != "log" {
 		return 0
 	}
-	hdr := (*nmHdr)(unsafe.Pointer(lParam))
+	// 先复制通知头，校验来源和类型后再读取完整链接事件。
+	var hdr nmHdr
+	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&hdr)), lParam, unsafe.Sizeof(hdr))
 	if hdr.Code != enLinkCode {
 		return 0
 	}
@@ -1321,7 +1323,8 @@ func handleLogNotify(lParam uintptr) uintptr {
 		return 0
 	}
 	ctrl := logPanes[idx].ctrl
-	link := (*enLink)(unsafe.Pointer(lParam))
+	var link enLink
+	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&link)), lParam, unsafe.Sizeof(link))
 	if link.Msg != w.WM_LBUTTONUP {
 		return 0
 	}

@@ -12,14 +12,9 @@ import (
 )
 
 var (
-	ole32   = windows.NewLazySystemDLL("ole32.dll")
-	shell32 = windows.NewLazySystemDLL("shell32.dll")
+	ole32 = windows.NewLazySystemDLL("ole32.dll")
 
 	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
-	procCoTaskMemFree    = ole32.NewProc("CoTaskMemFree")
-	procDragAcceptFiles  = shell32.NewProc("DragAcceptFiles")
-	procDragQueryFileW   = shell32.NewProc("DragQueryFileW")
-	procDragFinish       = shell32.NewProc("DragFinish")
 )
 
 var (
@@ -105,7 +100,7 @@ func shellItemPath(item *comObject) string {
 	if int32(hr) < 0 || psz == nil {
 		return ""
 	}
-	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(psz)))
+	defer windows.CoTaskMemFree(unsafe.Pointer(psz))
 	return windows.UTF16PtrToString(psz)
 }
 
@@ -191,20 +186,23 @@ func pickFolders(title string, multi bool) []string {
 
 // extractDroppedDirs 从 WM_DROPFILES 中提取拖入的文件夹路径（拖入文件则取其所在目录）。
 func extractDroppedDirs(hDrop uintptr) []string {
-	defer procDragFinish.Call(hDrop)
-	n, _, _ := procDragQueryFileW.Call(hDrop, 0xFFFFFFFF, 0, 0)
+	drop := w.HDROP(hDrop)
+	defer w.DragFinish(drop)
+	n := w.DragQueryFile(drop, 0xFFFFFFFF, nil, 0)
 	if n == 0 {
 		return nil
 	}
 	seen := map[string]bool{}
 	var dirs []string
-	for i := uintptr(0); i < n; i++ {
-		need, _, _ := procDragQueryFileW.Call(hDrop, i, 0, 0)
+	for i := uint(0); i < n; i++ {
+		need := w.DragQueryFile(drop, i, nil, 0)
 		if need == 0 {
 			continue
 		}
 		buf := make([]uint16, need+1)
-		procDragQueryFileW.Call(hDrop, i, uintptr(unsafe.Pointer(&buf[0])), need+1)
+		if w.DragQueryFile(drop, i, &buf[0], need+1) != need {
+			continue
+		}
 		raw := syscall.UTF16ToString(buf)
 		st, err := os.Stat(raw)
 		if err != nil {

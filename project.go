@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 type Task struct {
@@ -153,6 +156,9 @@ func (a *App) change(k string, p *Project) error {
 		return e
 	}
 	a.projects = list
+	if a == deck {
+		updateWorkbenchLocked("", false)
+	}
 	for key := range a.runs {
 		if !seen[key] {
 			delete(a.runs, key)
@@ -166,7 +172,11 @@ func (a *App) OpenDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
 	}
-	c := exec.Command("explorer.exe", filepath.Clean(dir))
+	root, err := windows.GetWindowsDirectory()
+	if err != nil {
+		return fmt.Errorf("获取 Windows 目录失败：%w", err)
+	}
+	c := exec.Command(filepath.Join(root, "explorer.exe"), filepath.Clean(dir))
 	if e := c.Start(); e != nil {
 		return e
 	}
@@ -184,7 +194,12 @@ func (a *App) OpenTerminal(dir string) error {
 	if wt, err := exec.LookPath("wt.exe"); err == nil {
 		c = exec.Command(wt, "-d", clean)
 	} else {
-		c = exec.Command("cmd.exe", "/c", "start", "", "powershell.exe", "-NoExit")
+		system, err := windows.GetSystemDirectory()
+		if err != nil {
+			return fmt.Errorf("获取系统目录失败：%w", err)
+		}
+		c = exec.Command(filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoExit")
+		c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 		c.Dir = clean
 	}
 	if e := c.Start(); e != nil {

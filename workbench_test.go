@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestWorkbenchUpdates 验证项目刷新不会覆盖待处理的打开请求或泄露项目配置。
+func TestWorkbenchUpdates(t *testing.T) {
+	oldDeck, oldUpdates := deck, workspaceUpdates
+	defer func() { deck, workspaceUpdates = oldDeck, oldUpdates }()
+	deck = &App{projects: []Project{{ID: "one", Name: "first", Env: "private", Dir: "private"}}}
+	workspaceUpdates = make(chan workspaceState, 1)
+	deck.mu.Lock()
+	updateWorkbenchLocked("one", true)
+	deck.projects[0].Name = "updated"
+	updateWorkbenchLocked("", false)
+	deck.mu.Unlock()
+
+	state := <-workspaceUpdates
+	if !state.Activate || state.Select != "one" || len(state.Projects) != 1 || state.Projects[0].Name != "updated" {
+		t.Fatalf("unexpected snapshot: %+v", state)
+	}
+	data, err := json.Marshal(state)
+	if err != nil || strings.Contains(string(data), "private") {
+		t.Fatal("invalid project payload", err)
+	}
+	deck.mu.Lock()
+	deck.projects = nil
+	updateWorkbenchLocked("", false)
+	deck.mu.Unlock()
+	if empty := <-workspaceUpdates; empty.Projects == nil || len(empty.Projects) != 0 {
+		t.Fatal("expected empty project array")
+	}
+	closeWorkbench()
+	if workspaceUpdates != nil {
+		t.Fatal("workbench did not detach")
+	}
+}
+
+// TestWorkspaceDelivery 验证管道积压和页面初始化阶段都能保留指定项目。
+func TestWorkspaceDelivery(t *testing.T) {
+	win := &workbenchWindow{packets: make(chan workspacePacket, 1)}
+	win.enqueue(workspacePacket{State: workspaceState{Activate: true, Select: "a"}})
+	win.enqueue(workspacePacket{State: workspaceState{Activate: true, Select: "b"}})
+	messages := []chatMessage{{Body: "原始消息"}}
+	win.enqueue(workspacePacket{Selected: 2, Chats: []chatSession{{Messages: messages}}})
+	messages[0].Body = "后台更新"
+	latest := <-win.packets
+	if latest.Selected != 2 || latest.Chats[0].Messages[0].Body != "原始消息" {
+		t.Fatal("快照未与后台隔离")
+	}
+	next := workspaceState{}
+	next.preserveActivation(latest.State)
+	if !next.Activate || next.Select != "b" {
+		t.Fatalf("打开请求丢失：%+v", next)
+	}
+	win.enqueue(workspacePacket{})
+	if (<-win.packets).State.Activate {
+		t.Fatal("重复激活窗口")
+	}
+}
+
+// TestWorkspaceReconnect 验证关闭窗口后任务仍在，重开时能恢复待确认操作且只响应一次。
+func TestWorkspaceReconnect(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	jobCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	job := &agentJob{project: "p", dir: dir, cancel: stop, decisions: make(chan string, 1)}
+	store := &chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{7: job}, items: []*chatSession{{ID: 7, Project: "p", Dir: dir, Status: "进行中"}}}
+	store.update(agentEvent{ID: 7, Approval: "审批请求"})
+	updates := make(chan workspaceState, 3)
+	windows := make(chan *workbenchWindow, 3)
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) {
+			w := &workbenchWindow{make(chan chatCommand, 3), make(chan workspacePacket, 1), make(chan struct{})}
+			windows <- w
+			return w, nil
+		}, func(context.Context) ([]codexModel, error) { return []codexModel{{Model: "test"}}, nil })
+	}()
+	defer func() {
+		close(updates)
+		select {
+		case <-exited:
+		case <-ctx.Done():
+			t.Error("后台未退出")
+		}
+	}()
+	open := func() *workbenchWindow {
+		updates <- workspaceState{Activate: true, Select: "p", dirs: map[string]string{"p": dir}, Projects: []workspaceProject{{ID: "p"}}}
+		select {
+		case w := <-windows:
+			return w
+		case <-ctx.Done():
+			t.Fatal("窗口未打开")
+			return nil
+		}
+	}
+	read := func(w *workbenchWindow) workspacePacket {
+		for {
+			select {
+			case p := <-w.packets:
+				if p.Selected == 7 && len(p.Chats) == 1 {
+					return p
+				}
+			case <-ctx.Done():
+				t.Fatal("未收到目标会话")
+			}
+		}
+	}
+	first := open()
+	first.commands <- chatCommand{Action: "select", ID: 7}
+	key := read(first).Chats[0].ApprovalID
+	close(first.done)
+	second := open()
+	current := read(second)
+	if jobCtx.Err() != nil || key == "" || current.Chats[0].ApprovalID != key || current.Chats[0].Status != "待确认" {
+		t.Fatal("重新打开后审批或任务丢失")
+	}
+	second.commands <- chatCommand{ID: 7, Action: "decline", ApprovalID: key}
+	select {
+	case d := <-job.decisions:
+		if d != "decline" {
+			t.Fatal(d)
+		}
+	case <-ctx.Done():
+		t.Fatal("审批未送达")
+	}
+	updates <- workspaceState{dirs: map[string]string{"p": dir + "-other"}}
+	select {
+	case <-jobCtx.Done():
+		if ctx.Err() != nil {
+			t.Fatal("更改目录后原任务仍在运行")
+		}
+	case <-ctx.Done():
+		t.Fatal("超时")
+	}
+}

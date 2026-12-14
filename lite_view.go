@@ -450,6 +450,8 @@ func showBuildMenu(proj Project, builds, extra []Task) {
 // showProjectContextMenu 右键项目行弹出 Fluent 风格精简操作菜单：复制路径、新建命令与移除项目。
 func showProjectContextMenu(proj Project) {
 	items := []menuItem{
+		{label: "Agent 工作台", glyph: "\uE8A5", fn: func() { openWorkbench(proj.ID) }},
+		{label: "-"},
 		{
 			label: "复制项目路径",
 			glyph: "\uE8C8",

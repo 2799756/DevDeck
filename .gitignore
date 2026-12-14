@@ -1,5 +1,7 @@
 # 本地工具链与构建产物
 .tools/
+workbench/node_modules/
+workbench/assets/ui.js
 build/
 *.exe
 *.dll

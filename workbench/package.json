@@ -1,0 +1,16 @@
+{
+  "name": "devdeck-workbench",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && node build.cjs",
+    "test": "node --test panel.test.cjs"
+  },
+  "dependencies": {
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@vue/compiler-dom": "3.5.47",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,76 @@
+<aside>
+  <div class="brand"><b>◈</b> DevDeck <small>工作台</small></div>
+  <label>会话
+    <select v-model="filter" @change="reconcile">
+      <option>全部</option><option v-for="s in statuses" :key="s">{{s}}</option>
+    </select>
+  </label>
+  <nav>
+    <section v-for="p in projects" :key="p.ID">
+      <div class="folder"><strong :title="p.Name">{{p.Name}}</strong>
+        <button :aria-label="'新建会话 · '+p.Name" title="新建会话" @click="create(p.ID)">＋</button>
+      </div>
+      <button v-for="s in visible(p.ID)" :key="s.ID" class="row" :class="{chosen: current===s.ID}" @click="select(s)">
+        <span :title="s.Title">{{s.Title}}<small>{{s.Lead}}{{s.Helper?' + '+s.Helper:''}}</small></span>
+        <small :data-status="s.Status">{{saved.some(c=>c.ID===s.ID)?s.Status:'草稿'}}</small>
+      </button>
+    </section>
+  </nav>
+  <footer>历史保存在本机 · 关窗后继续运行</footer>
+</aside>
+<main v-if="active && draft">
+  <header><span>{{project?.Name}}　/　{{active.Title}}</span>
+    <div v-if="active.Status==='已归档'">
+      <button v-if="deleting!==current" @click="deleting=current">删除本地记录</button>
+      <template v-else><button @click="deleting=0">取消</button><button @click="command('delete')">确认删除</button></template>
+      <button @click="command('restore')">恢复会话</button>
+    </div>
+    <button v-else-if="busy(active)" @click="command('stop')">停止</button>
+    <button v-else-if="saved.some(s=>s.ID===current)" @click="command('archive')">归档</button>
+  </header>
+  <div v-if="notice" class="warning">{{notice}}</div>
+  <div ref="history" class="history">
+    <div class="empty" v-if="!active.Messages?.length && !busy(active)"><h2>开始新会话</h2>
+      选择主 Agent，或开启协作让另一位 Agent 参与。<br>首次发送后固定角色，点击项目旁的 ＋ 可并行新建会话。</div>
+    <article v-for="(m,i) in active.Messages" :key="i" :class="{user:m.User}">
+      <b>{{m.Label}}</b><p>{{m.Body}}</p>
+    </article>
+    <article v-if="active.Approval" :key="active.ApprovalID" class="approval">
+      <b>Codex 请求额外权限</b><p>{{active.Approval}}</p>
+      <button @click="command('decline',active.ID,undefined,active.ApprovalID)">拒绝</button>
+      <button class="primary" @click="command('accept',active.ID,undefined,active.ApprovalID)">允许一次</button>
+    </article>
+    <article v-else-if="busy(active)" role="status"><b>●　{{active.Progress || '正在提交'}}　{{active.Actual}}</b><p>{{active.Partial}}</p></article>
+  </div>
+  <div class="composer" v-if="active.Status!=='已归档'">
+    <div class="agents">
+      <select aria-label="主 Agent" v-model="active.Lead" :disabled="!!active.Messages?.length || busy(active)" @change="resetAgent(active)">
+        <option v-for="name in agents" :key="name">{{name}}</option>
+      </select>
+      <label><input type="checkbox" v-model="active.Helper" :true-value="active.Lead==='Codex'?'Claude Code':'Codex'" false-value=""
+        :disabled="!!active.Messages?.length || busy(active)" @change="draft.write=false">协作 · {{active.Lead==='Codex'?'Claude Code':'Codex'}}</label>
+      <template v-if="active.Lead==='Codex'||active.Helper==='Codex'">
+        <select aria-label="Codex 模型" v-model="draft.model" :disabled="busy(active)" @change="draft.effort=''">
+          <option value="">Codex 默认模型</option>
+          <option v-for="m in models" :key="m.Model" :value="m.Model">{{m.Model}}</option>
+          <option v-if="draft.model && !models.some(m=>m.Model===draft.model)" :value="draft.model">{{draft.model}}</option>
+        </select>
+        <select aria-label="推理强度" v-model="draft.effort" :disabled="busy(active)||!draft.model" title="选择模型后可设置推理强度">
+          <option value="">默认推理</option>
+          <option v-for="e in efforts" :key="e.ReasoningEffort">{{e.ReasoningEffort}}</option>
+        </select>
+        <select v-if="!active.Helper" aria-label="权限" v-model="draft.write" :disabled="busy(active)">
+          <option :value="false">只读</option><option :value="true">项目可写 · 越权询问</option>
+        </select>
+      </template>
+    </div>
+    <div class="warning" v-if="modelError && (active.Lead==='Codex'||active.Helper==='Codex')">{{modelError}}<button @click="command('models')">重试</button></div>
+    <textarea ref="editor" v-model="draft.text" maxlength="4000" rows="3" @keydown="keydown"
+      aria-label="消息" placeholder="输入消息，Shift + Enter 换行"></textarea>
+    <div><small>{{active.Helper?'只读 · 分派 → 协作 → 汇总':active.Actual || (draft.write?'项目可写':'只读')}}</small>
+      <button class="primary" :disabled="busy(active)||!draft.text.trim()" @click="send(active)">发送 ↑</button></div>
+  </div>
+</main>
+<main v-else class="empty"><h2>{{projects.length?'暂无匹配会话':'还没有项目'}}</h2>
+  {{projects.length?'选择其他状态，或点击项目旁的 ＋ 新建会话。':'请先在 DevDeck 极简窗口添加项目。'}}
+</main>

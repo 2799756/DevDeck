@@ -30,10 +30,6 @@ var (
 	procTrackPopupMenu    = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu       = user32.NewProc("DestroyMenu")
 	procCreateIconRes     = user32.NewProc("CreateIconFromResourceEx")
-	procOpenClipboard     = user32.NewProc("OpenClipboard")
-	procEmptyClipboard    = user32.NewProc("EmptyClipboard")
-	procSetClipboardData  = user32.NewProc("SetClipboardData")
-	procCloseClipboard    = user32.NewProc("CloseClipboard")
 	procFillRect          = user32.NewProc("FillRect")
 	procClientToScreen    = user32.NewProc("ClientToScreen")
 	procSetCapture        = user32.NewProc("SetCapture")
@@ -47,10 +43,6 @@ var (
 	procSaveDC            = gdi32.NewProc("SaveDC")
 	procRestoreDC         = gdi32.NewProc("RestoreDC")
 	procGetTextExtent     = gdi32.NewProc("GetTextExtentPoint32W")
-	procGlobalAlloc       = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock        = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock      = kernel32.NewProc("GlobalUnlock")
-	procGlobalFree        = kernel32.NewProc("GlobalFree")
 	procRtlMoveMemory     = kernel32.NewProc("RtlMoveMemory")
 )
 
@@ -321,27 +313,24 @@ func copyText(s string) bool {
 	if err != nil {
 		return false
 	}
-	ok, _, _ := procOpenClipboard.Call(uintptr(wnd))
-	if ok == 0 {
-		return false
-	}
-	defer procCloseClipboard.Call()
-	procEmptyClipboard.Call()
-	size := uintptr(len(u16) * 2)
-	mem, _, _ := procGlobalAlloc.Call(0x0002, size)
+	mem := w.GlobalAlloc(w.GMEM_MOVEABLE, uintptr(len(u16)*2))
 	if mem == 0 {
 		return false
 	}
-	ptr, _, _ := procGlobalLock.Call(mem)
-	if ptr == 0 {
-		procGlobalFree.Call(mem)
+	ptr := w.GlobalLock(mem)
+	if ptr == nil {
+		w.GlobalFree(mem)
 		return false
 	}
-	procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u16[0])), size)
-	procGlobalUnlock.Call(mem)
-	res, _, _ := procSetClipboardData.Call(13, mem)
-	if res == 0 {
-		procGlobalFree.Call(mem)
+	copy(unsafe.Slice((*uint16)(ptr), len(u16)), u16)
+	w.GlobalUnlock(mem)
+	if !w.OpenClipboard(wnd) {
+		w.GlobalFree(mem)
+		return false
+	}
+	defer w.CloseClipboard()
+	if !w.EmptyClipboard() || w.SetClipboardData(w.CF_UNICODETEXT, w.HANDLE(mem)) == 0 {
+		w.GlobalFree(mem)
 		return false
 	}
 	return true
@@ -368,6 +357,7 @@ func showTrayMenu(h w.HWND) {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
+	procAppendMenuW.Call(menu, 0, 1004, uintptr(unsafe.Pointer(u("Agent 工作台"))))
 	procAppendMenuW.Call(menu, 0, 1001, uintptr(unsafe.Pointer(u("打开 DevDeck  (Ctrl+Alt+D)"))))
 	themeLabel := "切换深色主题"
 	if darkMode {
@@ -382,6 +372,8 @@ func showTrayMenu(h w.HWND) {
 	cmd, _, _ := procTrackPopupMenu.Call(menu, 0x0100|0x0002, uintptr(pt.X), uintptr(pt.Y), 0, uintptr(h), 0)
 	w.PostMessage(h, 0, 0, 0)
 	switch cmd {
+	case 1004:
+		openWorkbench("")
 	case 1001:
 		show()
 	case 1002:
@@ -397,6 +389,11 @@ func showTrayMenu(h w.HWND) {
 func main() {
 	runtime.LockOSThread()
 	procSetDPIAware.Call()
+	if len(os.Args) == 2 && os.Args[1] == workbenchFlag {
+		warn(runWorkbench())
+		return
+	}
+	defer closeWorkbench()
 	w.OleInitialize()
 	defer w.OleUninitialize()
 	name := u("DevDeck.Native.03")
@@ -496,7 +493,7 @@ func main() {
 	}
 	applyDwmStyle()
 	applyPin()
-	procDragAcceptFiles.Call(uintptr(wnd), 1)
+	w.DragAcceptFiles(wnd, true)
 	search = edit("", false, false)
 	w.SendMessage(search, 0x1501, 0, uintptr(unsafe.Pointer(u("搜索项目、服务、构建或端口…"))))
 	tray = w.NOTIFYICONDATA{HWnd: wnd, UID: 1, UFlags: 7, UCallbackMessage: trayMsg, HIcon: appIcon}
@@ -965,8 +962,13 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		w.SetBkColor(hdc, p.inputBg)
 		return uintptr(inputBrush)
 	case w.WM_GETMINMAXINFO:
-		mi := (*w.MINMAXINFO)(unsafe.Pointer(b))
+		if b == 0 {
+			return 0
+		}
+		// 只写入最小跟踪尺寸，保留系统提供的其他窗口约束。
+		var mi w.MINMAXINFO
 		mi.PtMinTrackSize = w.POINT{X: px(540), Y: px(320)}
+		procRtlMoveMemory.Call(b+unsafe.Offsetof(mi.PtMinTrackSize), uintptr(unsafe.Pointer(&mi.PtMinTrackSize)), unsafe.Sizeof(mi.PtMinTrackSize))
 		return 0
 	case w.WM_PAINT:
 		paint(h)

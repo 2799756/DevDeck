@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
-	netstat "github.com/shirou/gopsutil/v4/net"
-	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/windows"
+	"io"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -15,16 +15,36 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
 )
 
-const maxLogBytes = 256 * 1024
+const (
+	maxLogBytes = 256 * 1024
+	// PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10+) 在创建进程时直接关联 Job Object，避免挂起后再恢复。
+	procThreadAttributeJobList = 0x0002000D
+	tcpTableOwnerPidListener   = 3
+)
 
 var (
-	procMultiByteToWideChar = windows.NewLazySystemDLL("kernel32.dll").NewProc("MultiByteToWideChar")
-	logSeqCounter           atomic.Uint64
+	procGetProcessMemoryInfo = windows.NewLazySystemDLL("kernel32.dll").NewProc("K32GetProcessMemoryInfo")
+	procGetExtendedTCPTable  = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
+	logSeqCounter            atomic.Uint64
 )
+
+type processMemoryCounters struct {
+	CB                         uint32
+	PageFaultCount             uint32
+	PeakWorkingSetSize         uintptr
+	WorkingSetSize             uintptr
+	QuotaPeakPagedPoolUsage    uintptr
+	QuotaPagedPoolUsage        uintptr
+	QuotaPeakNonPagedPoolUsage uintptr
+	QuotaNonPagedPoolUsage     uintptr
+	PagefileUsage              uintptr
+	PeakPagefileUsage          uintptr
+}
 
 type Info struct {
 	Status  string  `json:"status"`
@@ -107,12 +127,12 @@ func decodeLine(line []byte) string {
 	if len(line) == 0 {
 		return ""
 	}
-	n, _, _ := procMultiByteToWideChar.Call(0, 0, uintptr(unsafe.Pointer(&line[0])), uintptr(len(line)), 0, 0)
-	if n > 0 {
+	const ansiCodePage = 0 // CP_ACP 使用当前系统 ANSI 代码页。
+	n, err := windows.MultiByteToWideChar(ansiCodePage, 0, &line[0], int32(len(line)), nil, 0)
+	if err == nil && n > 0 {
 		buf := make([]uint16, n)
-		got, _, _ := procMultiByteToWideChar.Call(0, 0, uintptr(unsafe.Pointer(&line[0])), uintptr(len(line)), uintptr(unsafe.Pointer(&buf[0])), n)
-		if got > 0 {
-			return syscall.UTF16ToString(buf[:got])
+		if got, err := windows.MultiByteToWideChar(ansiCodePage, 0, &line[0], int32(len(line)), &buf[0], n); err == nil && got > 0 {
+			return windows.UTF16ToString(buf[:got])
 		}
 	}
 	return strings.ToValidUTF8(string(line), "")
@@ -275,54 +295,100 @@ func (a *App) Run(pid, k string) error {
 	return a.start(p, t, env)
 }
 
-// start 先绑定进程组再恢复任务执行。
+// encodeEnvBlock 将环境变量列表编码为 Windows Unicode 环境块。
+func encodeEnvBlock(env []string) ([]uint16, error) {
+	if len(env) == 0 {
+		return []uint16{0, 0}, nil
+	}
+	sorted := slices.Clone(env)
+	slices.SortFunc(sorted, func(a, b string) int {
+		ka, _, _ := strings.Cut(a, "=")
+		kb, _, _ := strings.Cut(b, "=")
+		return strings.Compare(strings.ToUpper(ka), strings.ToUpper(kb))
+	})
+	block := make([]uint16, 0, len(sorted)*32)
+	for _, entry := range sorted {
+		if strings.IndexByte(entry, 0) >= 0 {
+			return nil, fmt.Errorf("环境变量包含非法空字符")
+		}
+		block = append(block, utf16.Encode([]rune(entry))...)
+		block = append(block, 0)
+	}
+	block = append(block, 0)
+	return block, nil
+}
+
+// resolveComSpec 始终从 Windows 系统目录定位命令解释器。
+func resolveComSpec() (string, error) {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", fmt.Errorf("读取系统目录失败：%w", err)
+	}
+	return filepath.Join(dir, "cmd.exe"), nil
+}
+
+// start 通过扩展启动属性直接将子进程归入 Job Object 后运行。
 func (a *App) start(p Project, t Task, env []string) (err error) {
-	job, e := windows.CreateJobObject(nil, nil)
+	comspec, e := resolveComSpec()
+	if e != nil {
+		return fmt.Errorf("定位命令解释器失败: %w", e)
+	}
+	stdinFile, e := os.Open(os.DevNull)
 	if e != nil {
 		return e
 	}
+	defer stdinFile.Close()
+	rPipe, wPipe, e := os.Pipe()
+	if e != nil {
+		return e
+	}
+	defer wPipe.Close()
 	defer func() {
 		if err != nil {
-			windows.CloseHandle(job)
+			_ = rPipe.Close()
 		}
 	}()
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, e = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); e != nil {
-		return e
-	}
-	r := &run{Info: Info{Status: "running", Ports: []int{}}, job: job, start: time.Now(), done: make(chan struct{})}
-	c := exec.Command(os.Getenv("ComSpec"))
-	c.Dir = p.Dir
-	c.Env = env
-	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW, CmdLine: `cmd.exe /d /s /c "chcp 65001 >nul 2>nul & ` + t.Command + `"`}
-	c.Stdout = r
-	c.Stderr = r
-	c.WaitDelay = 2 * time.Second
-	if e = c.Start(); e != nil {
-		return e
-	}
-	r.PID = c.Process.Pid
-	h, e := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME, false, uint32(r.PID))
-	if e == nil {
-		defer windows.CloseHandle(h)
-		e = windows.AssignProcessToJobObject(job, h)
-	}
-	if e == nil {
-		fmt.Fprintf(r, "[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, t.Command)
-		code, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess").Call(uintptr(h))
-		if code != 0 {
-			e = fmt.Errorf("启动失败 %x", code)
-		}
-	}
+
+	command := `cmd.exe /d /s /c "chcp 65001 >nul 2>nul & ` + t.Command + `"`
+	job, pi, e := launchManaged(comspec, command, p.Dir, env, stdinFile, wPipe, wPipe)
 	if e != nil {
-		c.Process.Kill()
-		c.Wait()
 		return e
 	}
+	r := &run{Info: Info{Status: "running", PID: int(pi.ProcessId), Ports: []int{}}, job: job, start: time.Now(), done: make(chan struct{})}
+	fmt.Fprintf(r, "[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, t.Command)
 	a.runs[t.ID] = r
+
+	ioDone := make(chan struct{})
 	go func() {
-		e := c.Wait()
+		defer close(ioDone)
+		_, _ = io.Copy(r, rPipe)
+	}()
+
+	go func() {
+		var runErr error
+		if _, werr := windows.WaitForSingleObject(pi.Process, windows.INFINITE); werr != nil {
+			runErr = werr
+		} else {
+			var exitCode uint32
+			if gerr := windows.GetExitCodeProcess(pi.Process, &exitCode); gerr != nil {
+				runErr = gerr
+			} else if exitCode != 0 {
+				runErr = fmt.Errorf("exit status %d", exitCode)
+			}
+		}
+		_ = windows.CloseHandle(pi.Process)
+
+		select {
+		case <-ioDone:
+		case <-time.After(2 * time.Second):
+			_ = windows.TerminateJobObject(job, 1)
+			select {
+			case <-ioDone:
+			case <-time.After(time.Second):
+			}
+		}
+		_ = rPipe.Close()
+
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		windows.CloseHandle(job)
@@ -333,10 +399,10 @@ func (a *App) start(p Project, t Task, env []string) (err error) {
 		r.Ports = []int{}
 		r.Memory = 0
 		r.CPU = 0
-		if e != nil && !r.stop {
+		if runErr != nil && !r.stop {
 			r.Status = "failed"
-			r.Error = e.Error()
-			fmt.Fprintf(r, "\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", e, r.Seconds)
+			r.Error = runErr.Error()
+			fmt.Fprintf(r, "\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds)
 		} else {
 			fmt.Fprintf(r, "\n[DevDeck] 已结束 · 耗时 %ds\n", r.Seconds)
 		}
@@ -397,12 +463,95 @@ func (a *App) Restart(p, k string) error {
 	return a.Run(p, k)
 }
 
+// filetimeSeconds 将 Windows FILETIME 转换为秒。
+func filetimeSeconds(ft windows.Filetime) float64 {
+	return float64(uint64(ft.HighDateTime)<<32|uint64(ft.LowDateTime)) / 1e7
+}
+
+// queryProcessMetrics 读取单个受管进程的工作集内存（MiB）与累计 CPU 秒数。
+func queryProcessMetrics(pid uint32) (rssMB float64, cpuSec float64) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, 0
+	}
+	defer windows.CloseHandle(h)
+
+	var mem processMemoryCounters
+	mem.CB = uint32(unsafe.Sizeof(mem))
+	if ok, _, _ := procGetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), unsafe.Sizeof(mem)); ok != 0 {
+		rssMB = float64(mem.WorkingSetSize) / 1048576
+	}
+
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) == nil {
+		cpuSec = filetimeSeconds(user) + filetimeSeconds(kernel)
+	}
+	return rssMB, cpuSec
+}
+
+// collectListeningPorts 通过系统 IP Helper API 收集受管进程正在监听的本地 TCP 端口。
+func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
+	for _, spec := range []struct {
+		family  uint32
+		rowSize int
+		portOff int
+		pidOff  int
+	}{
+		{windows.AF_INET, 24, 8, 20},
+		{windows.AF_INET6, 56, 20, 52},
+	} {
+		var buf []byte
+		var size uint32
+		for retry := 0; retry < 8; retry++ {
+			var ptr uintptr
+			if len(buf) > 0 {
+				ptr = uintptr(unsafe.Pointer(&buf[0]))
+			}
+			r1, _, _ := procGetExtendedTCPTable.Call(ptr, uintptr(unsafe.Pointer(&size)), 1, uintptr(spec.family), tcpTableOwnerPidListener, 0)
+			if r1 == 0 {
+				break
+			}
+			if syscall.Errno(r1) != windows.ERROR_INSUFFICIENT_BUFFER || retry == 7 {
+				buf = nil
+				break
+			}
+			buf = make([]byte, size+4096)
+			size = uint32(len(buf))
+		}
+		if len(buf) < 4 {
+			continue
+		}
+		count := int(binary.LittleEndian.Uint32(buf[:4]))
+		for i := 0; i < count; i++ {
+			off := 4 + i*spec.rowSize
+			if off+spec.rowSize > len(buf) {
+				break
+			}
+			pid := binary.LittleEndian.Uint32(buf[off+spec.pidOff : off+spec.pidOff+4])
+			k, ok := owners[pid]
+			if !ok {
+				continue
+			}
+			port := int(binary.BigEndian.Uint16(buf[off+spec.portOff : off+spec.portOff+2]))
+			if port <= 0 {
+				continue
+			}
+			info := out[k]
+			if !slices.Contains(info.Ports, port) {
+				info.Ports = append(info.Ports, port)
+				slices.Sort(info.Ports)
+				out[k] = info
+			}
+		}
+	}
+}
+
 // State 汇总受管进程资源与监听端口。
 func (a *App) State() map[string]any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := map[string]Info{}
-	owners := map[int32]string{}
+	owners := map[uint32]string{}
 	now := time.Now()
 	for k, r := range a.runs {
 		i := r.Info
@@ -415,15 +564,11 @@ func (a *App) State() map[string]any {
 			if windows.QueryInformationJobObject(r.job, 3, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids)), nil) == nil {
 				var total float64
 				for _, n := range ids.IDs[:ids.Count] {
-					pid := int32(n)
+					pid := uint32(n)
 					owners[pid] = k
-					pr := &process.Process{Pid: pid}
-					if mem, e := pr.MemoryInfo(); e == nil {
-						i.Memory += float64(mem.RSS) / 1048576
-					}
-					if ts, e := pr.Times(); e == nil {
-						total += ts.User + ts.System
-					}
+					memMB, cpuSec := queryProcessMetrics(pid)
+					i.Memory += memMB
+					total += cpuSec
 				}
 				if !r.last.IsZero() && total >= r.cpu {
 					i.CPU = min(100, (total-r.cpu)*100/now.Sub(r.last).Seconds()/float64(runtime.NumCPU()))
@@ -435,24 +580,93 @@ func (a *App) State() map[string]any {
 		out[k] = i
 	}
 	if len(owners) > 0 {
-		conns, _ := netstat.Connections("tcp")
-		for _, c := range conns {
-			if k, ok := owners[c.Pid]; ok && c.Status == "LISTEN" {
-				i := out[k]
-				port := int(c.Laddr.Port)
-				found := false
-				for _, v := range i.Ports {
-					if v == port {
-						found = true
-					}
-				}
-				if !found {
-					i.Ports = append(i.Ports, port)
-					slices.Sort(i.Ports)
-					out[k] = i
-				}
-			}
-		}
+		collectListeningPorts(owners, out)
 	}
 	return map[string]any{"projects": a.projects, "runs": out}
+}
+
+// launchManaged 在创建进程时绑定独立作业对象，仅继承指定的标准流。
+func launchManaged(exe, command, dir string, env []string, stdinFile, wPipe, stderr *os.File) (job windows.Handle, pi windows.ProcessInformation, err error) {
+	var e error
+	job, e = windows.CreateJobObject(nil, nil)
+	if e != nil {
+		return job, pi, e
+	}
+	defer func() {
+		if err != nil {
+			windows.CloseHandle(job)
+		}
+	}()
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, e = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); e != nil {
+		return job, pi, e
+	}
+
+	appPtr, e := windows.UTF16PtrFromString(exe)
+	if e != nil {
+		return job, pi, e
+	}
+	cmdPtr, e := windows.UTF16PtrFromString(command)
+	if e != nil {
+		return job, pi, e
+	}
+	var dirPtr *uint16
+	if dir != "" {
+		dirPtr, e = windows.UTF16PtrFromString(dir)
+		if e != nil {
+			return job, pi, e
+		}
+	}
+	envBlock, e := encodeEnvBlock(env)
+	if e != nil {
+		return job, pi, e
+	}
+
+	// 与 Go 标准库一致，仅让子进程继承临时副本，原始句柄始终保持原有属性。
+	var inherit [3]windows.Handle
+	current := windows.CurrentProcess()
+	for i, file := range []*os.File{stdinFile, wPipe, stderr} {
+		if e = windows.DuplicateHandle(current, windows.Handle(file.Fd()), current, &inherit[i], 0, true, windows.DUPLICATE_SAME_ACCESS); e != nil {
+			return job, pi, fmt.Errorf("复制标准流 %d 失败：%w", i, e)
+		}
+		defer windows.CloseHandle(inherit[i])
+	}
+
+	al, e := windows.NewProcThreadAttributeList(2)
+	if e != nil {
+		return job, pi, e
+	}
+	defer al.Delete()
+	jobList := []windows.Handle{job}
+	if e = al.Update(procThreadAttributeJobList, unsafe.Pointer(&jobList[0]), unsafe.Sizeof(jobList[0])); e != nil {
+		return job, pi, e
+	}
+	if e = al.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&inherit[0]), unsafe.Sizeof(inherit)); e != nil {
+		return job, pi, e
+	}
+
+	var si windows.StartupInfoEx
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = windows.STARTF_USESTDHANDLES | windows.STARTF_USESHOWWINDOW
+	si.ShowWindow = windows.SW_HIDE
+	si.StdInput = inherit[0]
+	si.StdOutput = inherit[1]
+	si.StdErr = inherit[2]
+	si.ProcThreadAttributeList = al.List()
+
+	flags := uint32(windows.CREATE_NO_WINDOW | windows.CREATE_UNICODE_ENVIRONMENT | windows.EXTENDED_STARTUPINFO_PRESENT)
+	e = windows.CreateProcess(appPtr, cmdPtr, nil, nil, true, flags, &envBlock[0], dirPtr, &si.StartupInfo, &pi)
+	runtime.KeepAlive(stdinFile)
+	runtime.KeepAlive(wPipe)
+	runtime.KeepAlive(stderr)
+	runtime.KeepAlive(jobList)
+	runtime.KeepAlive(inherit)
+	runtime.KeepAlive(envBlock)
+	if e != nil {
+		return job, pi, e
+	}
+	_ = windows.CloseHandle(pi.Thread)
+
+	return job, pi, nil
 }
