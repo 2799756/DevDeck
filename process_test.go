@@ -28,6 +28,9 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer a.Stop(k)
+	if a.Restart("unknown", k) == nil || a.State()["runs"].(map[string]Info)[k].Status != "running" {
+		t.Fatal("invalid restart interrupted running task")
+	}
 	port := 0
 	for i := 0; i < 2; i++ {
 		if i > 0 {

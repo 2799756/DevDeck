@@ -1,14 +1,15 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -20,27 +21,32 @@ type Task struct {
 	Service bool   `json:"service"`
 }
 type Project struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Dir   string `json:"dir"`
-	Env   string `json:"env"`
-	Tasks []Task `json:"tasks"`
+	Runtime   runtimePrefs    `json:"runtime,omitzero"`
+	Opener    string          `json:"opener,omitempty"`
+	Favorites map[string]bool `json:"favorites,omitempty"`
+	Scripts   map[string]Task `json:"scripts,omitempty"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Dir       string          `json:"dir"`
+	Env       string          `json:"env"`
+	Tasks     []Task          `json:"tasks"`
 }
 type App struct {
 	mu       sync.Mutex
-	ctx      context.Context
 	projects []Project
 	runs     map[string]*run
 	file     string
-	compact  bool
 }
 
+// id 生成项目或任务的唯一编号。
 func id() string { b := make([]byte, 12); rand.Read(b); return fmt.Sprintf("%x", b) }
-func (a *App) PickDir() (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择项目目录"})
-}
-func (a *App) Detect(dir string) Project {
-	p := Project{id(), filepath.Base(dir), dir, "", []Task{}}
+
+// Detect 识别项目中的构建和启动命令。
+func (a *App) Detect(dir string) Project { return detectProject(dir, "") }
+
+// detectProject 重新识别时沿用手动选择的包管理器。
+func detectProject(dir, manager string) Project {
+	p := Project{ID: id(), Name: filepath.Base(dir), Dir: dir, Tasks: []Task{}, Runtime: runtimePrefs{Manager: manager}}
 	add := func(n, c string, s bool) { p.Tasks = append(p.Tasks, Task{id(), n, c, s}) }
 	has := func(n string) bool { _, e := os.Stat(filepath.Join(dir, n)); return e == nil }
 	if has("pom.xml") {
@@ -48,7 +54,12 @@ func (a *App) Detect(dir string) Project {
 		if has("mvnw.cmd") {
 			m = "mvnw.cmd"
 		}
-		add("启动后端", m+" spring-boot:run", true)
+		for i, start := range mavenStarts(dir, m) {
+			p.Tasks = append(p.Tasks, start)
+			if i > 0 {
+				p.toggleFavorite(start)
+			}
+		}
 		add("编译", m+" compile", false)
 		add("打包", m+" package", false)
 	}
@@ -60,20 +71,19 @@ func (a *App) Detect(dir string) Project {
 		add("启动", g+" bootRun", true)
 		add("构建", g+" build", false)
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, "package.json"))
-	var pkg struct{ Scripts map[string]string }
-	json.Unmarshal(b, &pkg)
-	for _, k := range []string{"dev", "start", "serve"} {
-		if pkg.Scripts[k] != "" {
-			add("启动前端", "npm run "+k, true)
-			break
-		}
+	if scripts, ok := readScripts(dir, manager); ok {
+		mergeScripts(&p, scripts, nil)
 	}
-	if pkg.Scripts["build"] != "" {
-		add("构建前端", "npm run build", false)
+	if has("go.mod") && len(p.Tasks) == 0 {
+		if has("main.go") {
+			add("启动 Go", "go run .", true)
+		}
+		add("Go 测试", "go test ./...", false)
 	}
 	return p
 }
+
+// SaveProject 验证并保存项目配置。
 func (a *App) SaveProject(p Project) error {
 	if strings.TrimSpace(p.Name) == "" || !filepath.IsAbs(p.Dir) {
 		return fmt.Errorf("请输入名称和绝对路径")
@@ -82,7 +92,7 @@ func (a *App) SaveProject(p Project) error {
 		return fmt.Errorf("项目目录不存在")
 	}
 	for _, l := range strings.Split(p.Env, "\n") {
-		if strings.TrimSpace(l) != "" && strings.Index(l, "=") < 1 {
+		if strings.TrimSpace(l) != "" && (strings.Index(strings.TrimSpace(l), "=") < 1 || strings.ContainsRune(l, 0)) {
 			return fmt.Errorf("变量格式为 KEY=value")
 		}
 	}
@@ -91,19 +101,25 @@ func (a *App) SaveProject(p Project) error {
 	}
 	return a.change(p.ID, &p)
 }
+
+// RemoveProject 移除项目配置并保留源文件。
 func (a *App) RemoveProject(k string) error { return a.change(k, nil) }
+
+// change 校验任务归属、原位更新项目并原子替换配置文件。
 func (a *App) change(k string, p *Project) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	list := []Project{}
+	list := make([]Project, 0, len(a.projects)+1)
 	seen := map[string]bool{}
+	insertAt := -1
 	for _, q := range a.projects {
 		if q.ID == k {
 			for _, t := range q.Tasks {
-				if r := a.runs[t.ID]; r != nil && r.active() {
+				if r := a.runs[t.ID]; r != nil && r.active() && (p == nil || p.Dir != q.Dir || p.Name != q.Name || p.Env != q.Env || p.Runtime != q.Runtime || !slices.Equal(p.Tasks, q.Tasks) || !maps.Equal(p.Scripts, q.Scripts)) {
 					return fmt.Errorf("请先停止该项目的任务")
 				}
 			}
+			insertAt = len(list)
 			continue
 		}
 		list = append(list, q)
@@ -118,7 +134,13 @@ func (a *App) change(k string, p *Project) error {
 			}
 			seen[t.ID] = true
 		}
-		list = append(list, *p)
+		if insertAt >= 0 && insertAt <= len(list) {
+			list = append(list, Project{})
+			copy(list[insertAt+1:], list[insertAt:])
+			list[insertAt] = *p
+		} else {
+			list = append(list, *p)
+		}
 	}
 	b, e := json.MarshalIndent(list, "", "  ")
 	if e != nil {
@@ -138,6 +160,8 @@ func (a *App) change(k string, p *Project) error {
 	}
 	return nil
 }
+
+// OpenDir 使用资源管理器打开项目目录。
 func (a *App) OpenDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
@@ -149,8 +173,53 @@ func (a *App) OpenDir(dir string) error {
 	go c.Wait()
 	return nil
 }
-func (a *App) OpenPort(port int) {
-	if port > 0 && port < 65536 {
-		runtime.BrowserOpenURL(a.ctx, fmt.Sprintf("http://localhost:%d", port))
+
+// OpenTerminal 在项目目录中打开本地终端窗口。
+func (a *App) OpenTerminal(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("路径无效")
 	}
+	clean := filepath.Clean(dir)
+	var c *exec.Cmd
+	if wt, err := exec.LookPath("wt.exe"); err == nil {
+		c = exec.Command(wt, "-d", clean)
+	} else {
+		c = exec.Command("cmd.exe", "/c", "start", "", "powershell.exe", "-NoExit")
+		c.Dir = clean
+	}
+	if e := c.Start(); e != nil {
+		return e
+	}
+	go c.Wait()
+	return nil
+}
+
+// favoriteKey 按脚本名保存偏好，重新识别或切换包管理器时沿用。
+func (p Project) favoriteKey(t Task) (string, string) {
+	for k, s := range p.Scripts {
+		if s.ID == t.ID {
+			return "script:" + k, k
+		}
+	}
+	return "task:" + t.ID, ""
+}
+
+// favorite 默认显示启动、常用构建及手动命令，其他脚本由用户选择。
+func (p Project) favorite(t Task) bool {
+	key, k := p.favoriteKey(t)
+	if v, ok := p.Favorites[key]; ok {
+		return v
+	}
+	return k == "" || t.Service || k == "build" || (k == "build:prod" && p.Scripts["build"].ID == "")
+}
+
+// toggleFavorite 复制偏好后修改草稿，取消设置时不影响已保存项目。
+func (p *Project) toggleFavorite(t Task) {
+	key, _ := p.favoriteKey(t)
+	prefs := maps.Clone(p.Favorites)
+	if prefs == nil {
+		prefs = make(map[string]bool)
+	}
+	prefs[key] = !p.favorite(t)
+	p.Favorites = prefs
 }

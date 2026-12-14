@@ -1,8 +1,25 @@
+# 本地工具链与构建产物
 .tools/
-frontend/node_modules/
-frontend/dist/
 build/
 *.exe
-*.log
-.env
+*.dll
+*.test
+*.out
 
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+
+# 本地配置与敏感环境变量（实际运行时保存在 %APPDATA%\DevDeck\）
+.env
+.env.*
+*.env
+projects.json
+ui.json
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
