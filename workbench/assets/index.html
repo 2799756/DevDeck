@@ -1489,8 +1489,14 @@ svg { display: block; flex: none; }
 .globalSettingsLayout { flex: 1; min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); }
 .settingsSecTitle { margin: 0 0 2px; font-size: 14px; font-weight: 650; color: var(--ink); letter-spacing: -.01em; }
 .settingsSecDesc { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
-.fileIcon { width: 13px; height: 13px; flex: none; color: var(--muted); }
-.fileIcon.dir { color: var(--amber); }
+.fileTreeRow[data-tone="blue"] { --icon-tone: var(--blue); }
+.fileTreeRow[data-tone="green"] { --icon-tone: var(--green); }
+.fileTreeRow[data-tone="red"] { --icon-tone: var(--red); }
+.fileTreeRow[data-tone="amber"] { --icon-tone: var(--amber); }
+.fileTreeRow[data-tone="purple"] { --icon-tone: light-dark(#8052ce, #c4a2ff); }
+.fileTreeRow[data-tone="pink"] { --icon-tone: light-dark(#c13b80, #f890c1); }
+.fileIcon { width: 15px; height: 15px; flex: none; color: var(--icon-tone, var(--muted)); fill: currentColor; fill-opacity: .12; stroke-linejoin: round; }
+.fileIcon.dir { fill-opacity: .55; }
 .agentHubModelBox { max-height: 142px; border: 1px solid var(--line); border-radius: 9px; padding: 4px; background: var(--bg-subtle); }
 .agentHubCardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .quotaMiniTrack { height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }

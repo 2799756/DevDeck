@@ -2,7 +2,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { Status, ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { renderAnsiLogs, highlightCode, stripAnsiText } from './format'
+import { fileIconTone, renderAnsiLogs, highlightCode, stripAnsiText } from './format'
 import { parseEnvRows, serializeEnvRows } from './api'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -1439,12 +1439,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (expandedDirs.value[rel]) return loadFileDir(rel)
   }
   const visibleFileRows = computed(() => {
-    const rows: (ProjectFileEntry & {depth:number})[] = []
+    const rows: (ProjectFileEntry & {depth:number, iconTone:string})[] = []
     const query = fileTreeFilter.value.trim().toLowerCase()
     // 深度优先遍历已展开节点，不触发网络请求。
     function visit(path:string,depth:number) {
       for (const row of dirEntries.value[path] || []) {
-        if (row.Name.toLowerCase().includes(query)) rows.push({...row,depth})
+        if (row.Name.toLowerCase().includes(query)) rows.push({...row,depth,iconTone:fileIconTone(row.Name,row.IsDir)})
         if (row.IsDir && expandedDirs.value[row.Path]) visit(row.Path,depth+1)
       }
     }
