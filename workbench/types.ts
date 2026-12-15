@@ -47,7 +47,7 @@ export type Model = {
   Model: string
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
-export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number }
+export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number }
 export type Message = { At?:number; Millis?:number; Activities?:Activity[]; Context?: boolean; Maintenance?: boolean; Label: string; Body: string; User: boolean }
 export type Stat = {
   Agent: string
@@ -87,7 +87,13 @@ export type Review = ReviewRound & {
   Patch: string
   At: number
 }
+export type Relay={ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
+  RelayID?:string
+  AwaitingInput?:boolean
+  Interaction?: {TurnPermission:boolean; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
+  InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
+  Pinned?: boolean; LastMessageAt?: number
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
   Follows?: FollowItem[] | null
@@ -138,7 +144,19 @@ export type Draft = {
   effort: string
   write: boolean
 }
+export type Profile = {
+  Claude?:boolean
+  Name:string; Home:string; Label:string; Color:string; Role:string; Model:string; Effort:string
+  Disabled:boolean; Limit:number; Timeout:number
+}
+export type Template = Pick<Profile,'Label'|'Color'|'Role'|'Model'|'Effort'|'Limit'|'Timeout'> & {Provider:string}
+type Health = { Login:string; Quota:string; Checking:boolean; Checked:string }
+
 export type Packet = {
+ Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
+ InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
+ Configs?:Profile[]; Allowed?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
+ Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
   DailyBuckets?: DailyBucket[] | null
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
@@ -237,6 +255,9 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
+ Relay?:Partial<Relay>&{Key?:string}
+  Answers?:string[]
+ Config?:Profile
   FollowID?: number
   Action: string
   Desktop?: {

@@ -1,0 +1,36 @@
+<section class="instancePane relayPane" aria-label="API 账号">
+  <div class="tools">
+    <strong>OpenAI 兼容连接</strong>
+    <button v-if="!relay.form" class="primary" :disabled="relay.busy||!!relay.error" @click="relay.edit()">＋ 添加账号</button>
+  </div>
+  <p>仅发送本会话文本和历史，请使用可信服务。</p>
+  <p role="status" v-if="relay.notice||relay.error" class="checkline">{{relay.error||relay.notice}}</p>
+  <form v-if="relay.form" class="agentHubCard" @submit.prevent="relay.submit('saveRelay',relay.form)" autocomplete="off">
+    <div class="fields">
+      <label>账号名称<input required maxlength="64" v-model.trim="relay.form.Name" placeholder="例如 工作账号"></label>
+      <label>请求协议<select :disabled="!!relay.form.ID" v-model="relay.form.Protocol"><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>
+      <label class="wide">接口根地址（通常以 /v1 结尾）<input type="url" :disabled="!!relay.form.ID" required v-model.trim="relay.form.Base" spellcheck="false" placeholder="https://example.com/v1"></label>
+      <label>模型 ID<input required v-model.trim="relay.form.Model" spellcheck="false" placeholder="服务商提供的模型名称"></label>
+      <label>API Key<input type="password" autocomplete="new-password" :required="!relay.form.ID" v-model="relay.key" :placeholder="relay.form.ID?'留空保留原密钥':'粘贴密钥'"></label>
+    </div>
+    <small>密钥由 Windows 当前用户加密保存。切换站点请新建账号。</small>
+    <div class="tools"><button type="button" @click="relay.cancel()">取消</button><button class="primary" :disabled="relay.busy">保存账号</button></div>
+  </form>
+  <div v-else-if="!relay.accounts.length" class="instanceBlank"><strong>连接你的 API 服务</strong><span>可添加同一服务商的多个密钥，也可分别连接不同中转站。</span></div>
+  <template v-else>
+    <article v-for="a in relay.accounts" :key="a.ID" class="accountEntry apiEntry">
+      <div class="tools"><strong>{{a.Name}}</strong><span class="subtlePill">{{a.Protocol==='chat'?'Chat Completions':'Responses'}}</span></div>
+      <div class="relayModel" :title="a.Base">{{a.Model}} · {{a.Base}}</div>
+      <div class="tools" v-if="relay.remove===a.ID">
+        <span>移除后原会话仅可查看，确认删除？</span>
+        <button @click="relay.remove=''">取消</button><button class="danger" :disabled="relay.busy" @click="relay.submit('deleteRelay',a)">确认移除</button>
+      </div>
+      <div class="tools" v-else>
+        <button class="primary" :disabled="!active || active.Detached" @click="relay.choose(a.ID)">使用</button>
+        <button :disabled="relay.busy" @click="relay.submit('probeRelay',a)">检测</button>
+        <button :disabled="relay.busy" @click="relay.edit(a)">编辑</button>
+        <button class="danger" :disabled="relay.busy" @click="relay.remove=a.ID">移除</button>
+      </div>
+    </article>
+  </template>
+</section>

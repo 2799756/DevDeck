@@ -52,6 +52,11 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	RelayID                       string
+	relay                         relayAccount
+	Profile, ClaudeProfile        string
+	codex, claude                 agentProfile
+	timeout                       int
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string
 	parallel                      bool
@@ -69,6 +74,7 @@ type agentRequest struct {
 }
 
 type agentEvent struct {
+	Interaction                            *codexInteraction
 	ActivityItem                           *agentActivity
 	Activity                               string
 	limits                                 []allowance
@@ -112,7 +118,10 @@ func (q agentRequest) validate(dir string) error {
 	if q.ID <= 0 || q.Project == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("项目已移除或目录无效")
 	}
-	if agentArgs(q.Lead) == nil || q.Helper != "" && (agentArgs(q.Helper) == nil || q.Helper == q.Lead) {
+	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || len(q.AttachedFiles) > 0 || q.Thread != "") {
+		return fmt.Errorf("API 连接仅支持独立文本对话")
+	}
+	if (q.Lead != "API" && agentArgs(q.Lead) == nil) || q.Helper != "" && (agentArgs(q.Helper) == nil || q.Helper == q.Lead) {
 		return fmt.Errorf("Agent 选择无效")
 	}
 	if q.Second != "" && (q.Helper == "" || q.Second == q.Helper || q.Second == q.Lead || agentArgs(q.Second) == nil) {
@@ -231,11 +240,12 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
-	parallel     bool
-	stopping     bool
-	project, dir string
-	cancel       context.CancelFunc
-	decisions    chan string
+	profile, claude string
+	parallel        bool
+	stopping        bool
+	project, dir    string
+	cancel          context.CancelFunc
+	decisions       chan string
 }
 type agentSessions map[int]*agentJob
 
@@ -317,4 +327,39 @@ func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call 
 		result.WriteString("\n[" + e.Agent + "]\n" + e.Body)
 	}
 	return result.String(), true
+}
+
+// agentDiagnosis 以固定文案给出排查建议，不向管理页转发原始错误。
+func agentDiagnosis(stage, body string) string {
+	msg := strings.ToLower(body)
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(msg, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case stage == "超时" || has("timeout", "timed out", "deadline exceeded"):
+		return "等待超时。检查网络和待审批操作，必要时调整实例的超时时间。"
+	case has("请安装", "executable file not found"):
+		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
+	case has("401", "unauthorized", "not logged", "authentication", "invalid api key"):
+		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
+	case has("429", "rate limit", "quota", "usage limit"):
+		return "调用频率或额度受限。请检查额度重置时间或降低并发。"
+	case has("沙箱", "权限", "permission denied", "403"):
+		return "授权或沙箱校验失败。请确认项目访问权限与 CLI 策略。"
+	case has("thread/resume", "thread not found", "no rollout found", "原会话", "conversation not found", "session not found"):
+		return "无法恢复原生线程。检查绑定的实例，或在上下文管理中切换到本地历史。"
+	case has("模型", "model", "effort"):
+		return "模型或推理设置不可用。请检查当前账号支持的模型和强度。"
+	case has("目录", "路径"):
+		return "目录不可用。请检查项目和实例目录是否存在并可访问。"
+	case has("断开", "connection", "network", "dns"):
+		return "连接中断。检查 CLI 版本、网络和代理设置后重试。"
+	default:
+		return "调用未完成。请检测实例连接，打开会话查看具体错误。"
+	}
 }

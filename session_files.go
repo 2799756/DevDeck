@@ -107,6 +107,9 @@ func (s *chatSession) recoverInterrupted() {
 		return
 	}
 	s.Status = "失败"
+	s.Interaction = nil
+	s.Progress = "上次运行已中断"
+	s.Diagnosis = "上次运行已中断。先检查已执行的操作，再决定是否回填问题。"
 	s.Baseline = nil
 	s.ClaudeCost = nil
 	s.Approval, s.ApprovalID, s.Partial = "", "", ""
@@ -163,6 +166,7 @@ func (store *chatStore) save() error {
 		}
 		meta := *s
 		meta.Messages = nil
+		meta.Interaction = nil
 		meta.Approval, meta.ApprovalID, meta.Partial = "", "", ""
 		header, err := json.Marshal(meta)
 		if err != nil {

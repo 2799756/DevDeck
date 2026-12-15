@@ -2,7 +2,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { Status, ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { renderAnsiLogs, highlightCode, stripAnsiText } from './format'
+import { fileIconTone, renderAnsiLogs, highlightCode, escapeHtml, stripAnsiText } from './format'
 import { parseEnvRows, serializeEnvRows } from './api'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -95,15 +95,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // ============ 主题管理 ============
-  function applyTheme(dark: boolean) {
-    darkTheme.value = dark
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    }
-    if (shellBridge) frameAction('theme', { dark })
-  }
+  // 右键菜单与全局设置共用主题来源。
   function switchTheme() {
-    desktop('theme')
+    settings.switchTheme()
   }
 
   // ============ 本地服务、双栏 ANSI 日志与内置终端 ============
@@ -499,7 +493,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 按项目和槽位核对快照，只有前台页面安排下一次刷新。
   window.receiveDesktop = (s, fromSSE = false) => {
     if (!fromSSE) requests = Math.max(0, requests - 1)
-    if (typeof s.Dark === 'boolean') applyTheme(s.Dark)
+    // 旧桌面主题字段不能覆盖设置页预览或已保存的偏好。
     if (typeof s.Pinned === 'boolean') pinned.value = s.Pinned
     if (s.Tasks) taskMap.value = s.Tasks
     if (s.Projects) projectMeta.value = s.Projects
@@ -541,6 +535,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 点击项目名时切换项目会话并复用空白草稿，不强行撑开底部日志面板。
   function focusProject(id: string) {
+    if (filter.value === '已归档') {
+      const archived = visible(id)[0]
+      collapsed.value[id] = false
+      if (archived) select(archived)
+      return
+    }
     touchProject(id)
     servicesOpen.value = false
     projectMenuId.value = ''
@@ -694,6 +694,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items, projName ? `${projName} · ${t.Name}` : t.Name)
   }
 
+  const editingSession = ref(0)
+  const sessionName = ref('')
+  // 仅提交当前输入框的有效修改，避免回车和失焦重复发送。
+  function finishRename(s: Session) {
+    if (editingSession.value !== s.ID) return
+    editingSession.value = 0
+    const title = sessionName.value.trim()
+    if (title && title !== s.Title) void command('rename', s.ID, {Prompt: title})
+  }
+
   // 会话右键菜单（侧栏会话项）。
   function openSessionContextMenu(e: MouseEvent, s: Session) {
     const isSaved = providers.value.has(s.ID)
@@ -714,6 +724,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       )
     }
     if (isSaved && !s.Detached && !isBusy && s.Status !== '已归档') {
+      items.push(
+        { label: s.Pinned ? '取消置顶' : '置顶会话', run: () => void command(s.Pinned ? 'unpin' : 'pin', s.ID) },
+        { label: '重命名', run: () => {
+          sessionName.value = s.Title
+          editingSession.value = s.ID
+          nextTick(() => document.querySelector<HTMLInputElement>('.sessionRename')?.select())
+        } },
+      )
       items.push({
         label: '上下文压缩与交接…',
         run: () => {
@@ -898,7 +916,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       )
     }
     items.push(
-      { label: '命令面板', shortcut: 'Ctrl+K', run: () => togglePalette() },
+      { label: '搜索历史对话', shortcut: 'Ctrl+K', run: () => togglePalette() },
       { label: '添加项目文件夹…', run: () => void addProjects() },
       { divider: true },
       { label: servicesOpen.value ? '返回对话工作台' : '打开服务总览', run: () => { servicesOpen.value = !servicesOpen.value } },
@@ -1439,12 +1457,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (expandedDirs.value[rel]) return loadFileDir(rel)
   }
   const visibleFileRows = computed(() => {
-    const rows: (ProjectFileEntry & {depth:number})[] = []
+    const rows: (ProjectFileEntry & {depth:number, iconTone:string})[] = []
     const query = fileTreeFilter.value.trim().toLowerCase()
     // 深度优先遍历已展开节点，不触发网络请求。
     function visit(path:string,depth:number) {
       for (const row of dirEntries.value[path] || []) {
-        if (row.Name.toLowerCase().includes(query)) rows.push({...row,depth})
+        if (row.Name.toLowerCase().includes(query)) rows.push({...row,depth,iconTone:fileIconTone(row.Name,row.IsDir)})
         if (row.IsDir && expandedDirs.value[row.Path]) visit(row.Path,depth+1)
       }
     }
@@ -1457,8 +1475,50 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const lang = data.Path.split('.').pop() || ''
     const lines = data.Content.split(/\r?\n/)
     if (!lines.at(-1)) lines.pop()
-    return lines.map((raw,i) => ({no:i+1,raw,html:highlightCode(raw,lang)}))
+    return lines.map((raw,i) => ({no:i+1,raw,get html(){
+      return raw.length>4096 ? escapeHtml(raw) : highlightCode(raw,lang)
+    }}))
   })
+  // 代码以 48 行为一块，保留完整可选文本，滚动时只高亮靠近视口的块。
+  const blockLines=48,lineHeight=21,blockHeight=blockLines*lineHeight
+  const previewBlocks=computed(()=>{
+    const rows=filePreviewLines.value,blocks=[]
+    for(let i=0;i<rows.length;i+=blockLines){
+      const part=rows.slice(i,i+blockLines)
+      blocks.push({start:i,rows:part,height:part.length*lineHeight})
+    }
+    return blocks
+  })
+  // 只更新首次进入视口的代码节点，跳过正在选择的文本。
+  watch([filePreviewBox,previewBlocks],([box,blocks],_,cleanup)=>{
+    if(!box||!blocks.length)return
+    const nodes=box.querySelectorAll<HTMLElement>('[data-block]')
+    const highlighted=new Set<number>()
+    // 只处理当前页和相邻块，不在每次滚动时更新 Vue 状态。
+    const paint=()=>{
+      const top=box.scrollTop, height=box.clientHeight
+      const first=Math.max(0,Math.floor((top-720)/blockHeight))
+      const last=Math.min(nodes.length-1,Math.floor((top+height+720)/blockHeight))
+      for(let index=first;index<=last;index++){
+        if(highlighted.has(index))continue
+        const block=nodes[index]
+        const sel=window.getSelection?.()
+        if(sel&&!sel.isCollapsed&&sel.containsNode(block,true))continue
+        highlighted.add(index)
+        const rows=blocks[index].rows
+        block.querySelectorAll('code').forEach((el,i)=>{
+          if(rows[i].raw.length<=4096)el.innerHTML=rows[i].html
+        })
+      }
+    }
+    box.addEventListener('scroll',paint,{passive:true})
+    window.addEventListener('resize',paint)
+    nextTick(()=>{if(box===filePreviewBox.value&&blocks===previewBlocks.value)paint()})
+    cleanup(()=>{
+      box.removeEventListener('scroll',paint)
+      window.removeEventListener('resize',paint)
+    })
+  },{flush:'post'})
   // 丢弃已过期的预览结果，待目标行渲染后再滚动。
   async function openFilePreview(path:string,line=0,id=project.value?.ID) {
     if (!id || !path) return
@@ -1478,7 +1538,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (request === previewRequest) filePreviewLoading.value = false
     }
     await nextTick()
-    if (line && request === previewRequest) filePreviewBox.value?.querySelector('.targetLine')?.scrollIntoView({block:'center'})
+    const box=filePreviewBox.value
+    if(box && request===previewRequest){
+      box.scrollLeft=0
+      box.scrollTop=line>0 ? Math.max(0,(Math.min(line,filePreviewLines.value.length)-.5)*lineHeight+8-box.clientHeight/2) : 0
+    }
   }
   // 通过宿主校验项目路径并打开外部编辑器。
   async function openEditorFile(project:string,path:string,line:number) {
@@ -1530,7 +1594,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   function pausePolling() { window.clearTimeout(timer) }
   function refreshDesktop() { if (!requests) desktop() }
   return {
-    framed, maximized, frameAction, frameTarget, startFrameDrag, applyTheme,
+    framed, maximized, frameAction, frameTarget, startFrameDrag,
     switchTheme, taskMap, dock, expanded, dockSize, servicesOpen,
     projectMenuId, headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output,
     logQuery, errorsOnly, logPaused, logBox, logSplit, secondTaskID,
@@ -1542,7 +1606,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     favoriteCommands, favoriteInput, runFavorite, explainShell, openShellMenu,
     slot, shellKey, switchSlot, jumpLog, submitLine, shellKeydown,
     toggleLogSplit, selectSecondTask, timer, desktop, focusProject, closePopovers,
-    showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
+    editingSession, sessionName, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
     openLogContextMenu, openGlobalContextMenu, toggleProjectMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,
@@ -1553,7 +1617,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     dirEntries, expandedDirs, fileTreeFilter, fileTreeLoading, fileTreeError, visibleFileRows,
     loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, onLogClick,
     filePreviewOpen, filePreviewLoading, filePreviewError, filePreviewData, filePreviewTargetLine,
-    filePreviewBox, filePreviewLines, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
+    filePreviewBox, filePreviewLines, previewBlocks, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
     refreshDesktop, projectSort, groupProjects, projectGitStatuses, pollInterval, serviceBadges,
     logLevel, logSinceMinutes, logFoldDup, openDraftInSettings,
     collectedLogs, collectLogSnippet, clearSnippets, explainSnippets, logFixLinks, linkedSession, jumpToFix,

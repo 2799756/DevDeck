@@ -1,5 +1,5 @@
 <!-- ========== 弹窗：只读代码文件预览 ========== -->
-<div class="modalVeil" v-if="filePreviewOpen" @click.self="filePreviewOpen = false" @keydown.esc="filePreviewOpen = false">
+<div class="modalVeil previewVeil" v-if="filePreviewOpen" @click.self="filePreviewOpen = false" @keydown.esc="filePreviewOpen = false">
   <section class="modalCard filePreviewModal" role="dialog" aria-modal="true" aria-label="只读代码文件预览">
     <header class="modalHead">
       <div style="min-width:0">
@@ -9,11 +9,11 @@
         </div>
         <p class="modalSub" v-if="filePreviewData">
           {{ filePreviewData.Lines }} 行 · {{ (filePreviewData.Size / 1024).toFixed(1) }} KiB
-          <span v-if="filePreviewData.Truncated" style="color:var(--amber)">（已按上限安全截断，完整内容请用外部编辑器打开）</span>
+          <span v-if="filePreviewData.Truncated" style="color:var(--amber)">（已按上限安全截断，完整内容请用编辑器打开）</span>
         </p>
       </div>
       <div class="rowGap">
-        <button class="ghostBtn sm" type="button" v-if="filePreviewData && previewProject === project?.ID" @click="attachPreviewFileToDraft()">加入对话附件</button>
+        <button class="ghostBtn sm" type="button" v-if="filePreviewData && previewProject === project?.ID" @click="attachPreviewFileToDraft()">附到对话</button>
         <button class="ghostBtn sm" type="button" v-if="filePreviewData" @click="openPreviewInEditor()">外部编辑器打开</button>
         <button class="iconBtn" type="button" @click="filePreviewOpen = false">✕</button>
       </div>
@@ -23,22 +23,25 @@
       <div class="mutedText" v-if="filePreviewLoading" style="padding:16px">正在读取文件内容…</div>
       <div class="emptyBox" v-else-if="filePreviewError" style="margin:16px;color:var(--red)">{{ filePreviewError }}</div>
       <div class="patchInner" v-else-if="filePreviewLines.length">
+        <div class="previewChunk" v-for="(chunk,index) in previewBlocks" :key="chunk.start" :data-block="index"
+             :style="{height:chunk.height+'px'}" v-memo="[chunk,filePreviewTargetLine,previewProject,project?.ID]">
         <div
           class="codeLine"
-          v-for="line in filePreviewLines"
+          v-for="line in chunk.rows"
           :key="line.no"
           :class="{ targetLine: filePreviewTargetLine === line.no }"
           :data-line="line.no"
         >
           <span class="lineRef" :title="previewProject === project?.ID ? '点击引用此行到对话' : '请先切换到文件所属项目'" @click="quotePreviewLine(line.no, line.raw)">{{ line.no }}</span>
-          <code v-html="line.html"></code>
+          <code>{{line.raw}}</code>
+        </div>
         </div>
       </div>
     </div>
 
     <footer class="modalFoot">
-      <span class="mutedText">只读预览模式 · {{ previewProject === project?.ID ? '点击左侧行号可将代码行引用至当前对话草稿' : '切换到文件所属项目后可引用' }}</span>
-      <button class="primaryBtn sm" type="button" @click="filePreviewOpen = false">关闭</button>
+      <span class="mutedText">只读 · {{ previewProject === project?.ID ? '点击行号引用代码' : '切换到文件所属项目后可引用' }}</span>
+      <span v-if="filePreviewData?.Truncated" class="mutedText">仅显示前 {{ filePreviewLines.length }} 行</span>
     </footer>
   </section>
 </div>

@@ -148,3 +148,68 @@ func TestWorkspaceReconnect(t *testing.T) {
 		t.Fatal("超时")
 	}
 }
+
+// TestInstanceWorkspace 验证受限实例管理命令、默认切换与磁盘恢复，不启动真实 CLI。
+func TestInstanceWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	a, b := agentProfile{Name: "Blue", Home: t.TempDir()}, agentProfile{Name: "Green", Home: t.TempDir()}
+	for file, data := range map[string]agentProfiles{"codex-allowed.json": {a, b}, "codex-profiles.json": {a}, "claude-profiles.json": {}} {
+		if err := writeProfileJSON(filepath.Join(dir, file), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := loadChats(filepath.Join(dir, "agent-sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := &workbenchWindow{make(chan chatCommand, 3), make(chan workspacePacket, 1), make(chan struct{})}
+	updates := make(chan workspaceState, 1)
+	updates <- workspaceState{Activate: true, Projects: []workspaceProject{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) { return win, nil }, nil)
+	}()
+	defer func() {
+		close(updates)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("后台未正常结束")
+		}
+	}()
+	seq := int64(0)
+	change := func(action string, p agentProfile) workspacePacket {
+		seq++
+		win.commands <- chatCommand{Action: action, Config: p, SendID: seq}
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case v := <-win.packets:
+				if v.Changed == seq {
+					return v
+				}
+			case <-timer.C:
+				t.Fatal("配置回执超时")
+			}
+		}
+	}
+	if v := change("addProfile", agentProfile{Name: "Other", Home: t.TempDir()}); v.ChangeError == "" {
+		t.Fatal("名单外实例通过")
+	}
+	if v := change("addProfile", b); v.ChangeError != "" || len(v.Profiles) != 2 {
+		t.Fatal("新增实例失败", v.ChangeError)
+	}
+	if v := change("defaultProfile", b); v.ChangeError != "" || v.Profiles[0] != b.Name {
+		t.Fatal("切换默认失败")
+	}
+	b.Disabled = true
+	if v := change("saveProfile", b); v.ChangeError != "" || len(v.Profiles) != 1 || v.Profiles[0] != a.Name {
+		t.Fatal("禁用实例后仍可调用")
+	}
+	restored := chatStore{file: store.file}
+	if err := restored.loadInstances(); err != nil || len(restored.profiles) != 2 || !restored.profiles[0].Disabled {
+		t.Fatal("恢复失败", err)
+	}
+}

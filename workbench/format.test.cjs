@@ -12,6 +12,17 @@ function loadFormat() {
   return mod.exports
 }
 
+test('文件图标按目录、特殊文件名和扩展名分色', () => {
+  const { fileIconTone } = loadFormat()
+  assert.equal(fileIconTone('src', true), 'blue')
+  assert.equal(fileIconTone('components', true), 'purple')
+  assert.equal(fileIconTone('App.VUE', false), 'green')
+  assert.equal(fileIconTone('main.js', false), 'amber')
+  assert.equal(fileIconTone('vite.config.js', false), 'purple')
+  assert.equal(fileIconTone('package.json', false), 'red')
+  assert.equal(fileIconTone('unknown', false), 'slate')
+})
+
 test('highlightCode 与 renderMarkdown 支持安全语法高亮与长代码块折叠', () => {
   const { renderMarkdown, highlightCode } = loadFormat()
   const goHtml = highlightCode('func main() {\n\t// 注释\n\tmsg := "<script>x</script>"\n\treturn 42\n}', 'go')

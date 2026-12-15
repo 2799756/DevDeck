@@ -362,6 +362,44 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			return nil, fmt.Errorf("端口无效")
 		}
 		return ok, openURL(q.URL)
+	case "/api/dialog/instance":
+		var q struct {
+			Kind, Name string
+			WithRole   bool
+		}
+		if err := decodeBody(r, &q); err != nil {
+			return nil, err
+		}
+		var chosen agentProfile
+		if q.Kind == "export" {
+			d.mu.Lock()
+			for _, p := range d.latest.Configs {
+				if p.Name == q.Name {
+					chosen = p
+					break
+				}
+			}
+			d.mu.Unlock()
+			if chosen.Name == "" {
+				return nil, fmt.Errorf("实例已被移除")
+			}
+		}
+		res := make(chan profilePath, 1)
+		select {
+		case profileDialogs <- profileDialogRequest{q.Kind, res}:
+			w.PostMessage(wnd, profileDialogMsg, 0, 0)
+		default:
+			return nil, fmt.Errorf("选择器繁忙")
+		}
+		select {
+		case reply := <-res:
+			if reply.err != nil {
+				return nil, reply.err
+			}
+			return finishDialog(q.Kind, reply.path, chosen, q.WithRole), nil
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
 	case "/api/dialog/folders":
 		var q struct {
 			Title string

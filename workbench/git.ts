@@ -77,6 +77,38 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     })
   })
 
+  // 有新旧两侧内容时优先并排，单侧文件保留完整阅读宽度。
+  const diffLayout = ref<'split' | 'inline' | 'raw' | null>(null)
+  const firstHunk = computed(() => side.value === 'Patch'
+    ? diffLines.value.findIndex(l => l.text.startsWith('@@ ') && l.kind === 'meta') : -1)
+  const splitDiff = computed(() => firstHunk.value >= 0 && (diffLayout.value === 'split' ||
+    (!diffLayout.value && diffLines.value.some(l => l.left) && diffLines.value.some(l => l.right))))
+
+  // 只配对相邻的删除和新增行，保留原补丁索引供引用和评注使用。
+  const diffRows = computed(() => {
+    const lines = diffLines.value
+    const rows: number[][] = []
+    const start = diffLayout.value === 'raw' ? 0 : Math.max(0, firstHunk.value)
+    for (let i = start; i < lines.length;) {
+      const kind = lines[i].kind
+      if (!splitDiff.value || kind === 'meta') {
+        rows.push([i++])
+      } else if (kind === 'context') {
+        rows.push([i, i])
+        i++
+      } else {
+        const left = i
+        while (lines[i]?.kind === 'del') i++
+        const right = i
+        while (lines[i]?.kind === 'add') i++
+        for (let n = 0; n < Math.max(right - left, i - right); n++) {
+          rows.push([left + n < right ? left + n : -1, right + n < i ? right + n : -1])
+        }
+      }
+    }
+    return rows
+  })
+
   const branchName=ref('')
   const commitSubjects=ref<Record<string,string>>({})
   // 写入需明确确认，绑定当前项目、文件和预览版本，不自动重试。
@@ -480,7 +512,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, selectedFile, fileSummary, diffTotals,
-    diffLines, branchName, commitSubjects, gitAction, openChanges, closeChanges,
+    diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }
 }

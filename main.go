@@ -49,6 +49,7 @@ const (
 	shellUserCloseMsg = 0x8016
 	agentCountMsg     = 0x8015
 	folderMsg         = 0x8013
+	profileDialogMsg  = 0x8017
 	agentAlertMsg     = 0x8014
 	trayCountMsg      = 0x8012
 	wakeMsg           = 0x8005
@@ -420,6 +421,13 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		updateTrayStatus(lastTrayCnt, int(a), int(b))
 	case trayCountMsg:
 		updateTrayTip(int(a))
+	case profileDialogMsg:
+		select {
+		case q := <-profileDialogs:
+			path, err := agentDialog(uintptr(wnd), q.kind)
+			q.done <- profilePath{path, err}
+		default:
+		}
 	case folderMsg:
 		select {
 		case q := <-folders:

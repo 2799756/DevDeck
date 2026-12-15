@@ -4,8 +4,8 @@ import { createServices } from './services'
 import { createUsage } from './usage'
 import { createGit } from './git'
 import { createApi } from './api'
-import { computed, nextTick, ref } from 'vue'
-import type { Status, OpenerInfo, Project, Model, Session, Draft, ChatActions } from './types'
+import { computed, nextTick, ref, watch } from 'vue'
+import type { Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
@@ -92,8 +92,49 @@ function createState() {
 export type PanelState = ReturnType<typeof createState>
 
 // 延迟转发用户操作，避免服务菜单和聊天模块循环初始化。
+// 按原始事件顺序分组，过程说明隔开两批工具，普通文本回复不生成空步骤。
+function workGroups(items?:Activity[]){
+  const groups:{key:string,note?:string,steps:Activity[]}[]=[]
+  for(const a of items||[]){
+    if(a.Kind==='reply'||(a.Kind==='stage'&&a.Title==='模型推理处理'))continue
+    if(a.Kind==='commentary'&&a.Detail){
+      groups.push({key:a.ID,note:a.Detail,steps:[]})
+      continue
+    }
+    let group=groups[groups.length-1]
+    if(!group||group.note){
+      group={key:a.ID,steps:[]}
+      groups.push(group)
+    }
+    group.steps.push(a)
+  }
+  return groups
+}
+
+// 摘要优先展示待处理、失败和正在运行的步骤。
+function workLabel(steps:Activity[]){
+  const live=steps.find(a=>a.Status==='waiting')||steps.slice().reverse().find(a=>a.Status==='running')
+  const failed=steps.filter(a=>a.Status==='failed').length
+  if(live)return live.Title
+  return (steps.length===1?steps[0].Title:'已执行 '+steps.length+' 个步骤')+(failed?' · '+failed+' 项未完成':'')
+}
+
+// 组合工作台状态与操作。
 function setup() {
+  const logOptions=ref(false)
   const state = createState()
+  // 回答只保存在当前请求中，切换问题或会话时清除。
+  const replies=ref<string[]>([])
+  const questions=computed(()=>state.active.value?.Interaction?.Questions||[])
+  const complete=computed(()=>questions.value.length>0 && questions.value.every((_,i)=>replies.value[i]?.trim()))
+  watch(()=>state.active.value?.ApprovalID,()=>{replies.value=[]},{flush:'sync'})
+  // 按请求编号提交，重复或过期的提交由后台拦截。
+  async function answerQuestions(){
+    const s=state.active.value
+    if(!s || !complete.value || !s.ApprovalID)return
+    try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:[...replies.value]})}
+    catch(err){state.notice.value=String(err)}
+  }
   const actions: ChatActions = {
     visible: id => chat.visible(id),
     select: s => chat.select(s),
@@ -110,6 +151,29 @@ function setup() {
   const services = createServices(state, api, git, usage, actions, settings)
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
+  const hubProvider=ref('Codex'), hubSearch=ref('')
+  const hubLocked=computed(()=>!!(chat.instances.form||chat.instances.preview||chat.instances.saving||chat.instances.dialogBusy||chat.controls.relay.form))
+  // 切换提供商时同步实例类型，避免跨提供商沿用表单。
+  function chooseProvider(name:string){
+    if(hubLocked.value)return
+    hubSearch.value=''
+    hubProvider.value=name
+    chat.controls.relay.open=name==='API'
+    chat.instances.claudeTab=name==='Claude Code'
+    chat.instances.open=chat.instances.ready && chat.instances.agents.includes(name)
+    chat.instances.feedback=chat.instances.removing=chat.instances.exporting=''
+  }
+  // 导入模板可能由用户选择另一个提供商。
+  watch(()=>chat.instances.claudeTab,claude=>{
+    if(chat.instances.open)hubProvider.value=claude?'Claude Code':'Codex'
+  })
+  watch(usage.agentHubOpen,open=>{
+    if(!open)hubSearch.value=''
+    else if(!hubLocked.value)chooseProvider(state.active.value?.Lead||'Codex')
+  },{flush:'sync'})
+  // 模型名称和服务端标识均可搜索。
+  const hubModels=computed(()=>usage.agentHubCards.value.find(c=>c.name===hubProvider.value)?.models.filter(m=>
+    (m.id+' '+m.label).toLowerCase().includes(hubSearch.value.trim().toLowerCase()))||[])
   const {
     connectionState, darkTheme, sidebarOpen, pinned, hasFork, openers,
     agentPopover, projects, saved, current, filter, statuses,
@@ -153,7 +217,7 @@ function setup() {
     listBackups, closeBackups, restoreBackup, removeBackup, messageQuery, historyHTML,
     matchingMessages, reuseMessage, select, reconcile, create, resetSession,
     quickPrompt, transfer, destination, changeModel, modelChanged, openContext,
-    transferDraft, compact, closeDraft, retryPrompt, resetAgent, selectLead,
+    transferDraft, localHistory, compact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
     choose, send, keydown, unavailable, palette, search,
@@ -163,7 +227,7 @@ function setup() {
   } = chat
 
   return {
-    ...services, ...settings, ...usage, ...chat.controls, ...git,
+    hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, workGroups, workLabel, replies, questions, complete, answerQuestions, ...services, ...settings, ...usage, instances:chat.instances, ...chat.controls, ...git,
     isBrowser: state.isBrowser,
     // 从审查页进入独立的只读工作树会话。
     createWorktreeSession(wt: Parameters<typeof git.createWorktreeSession>[0]) {
@@ -207,7 +271,7 @@ function setup() {
     queued, picked, batch, relink, deleting, projects,
     saved, current, active, project, filter, statuses,
     draft, models, efforts, agents, changeModel, contextOpen,
-    transfer, destination, modelChanged, openContext, transferDraft, compact,
+    transfer, destination, modelChanged, openContext, transferDraft, localHistory, compact,
     closeDraft, retryPrompt, history, editor, notice, modelError,
     visible, busy, select, create, command, reconcile,
     resetAgent, send, keydown,

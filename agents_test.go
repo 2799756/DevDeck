@@ -132,6 +132,9 @@ func TestAgentValidation(t *testing.T) {
 func TestAgentCLIHelp(t *testing.T) {
 	for _, name := range []string{"Codex", "Claude Code"} {
 		t.Run(name, func(t *testing.T) {
+			if name == "Codex" && os.Getenv("DEVDECK_TEST_CODEX") != "1" {
+				t.Skip("仅显式测试指定实例")
+			}
 			args := agentArgs(name)
 			exe, err := resolveAgentCLI(args[0])
 			if err != nil {

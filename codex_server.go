@@ -81,7 +81,7 @@ func (c *codexRPC) request(id int, method string, params rpcFields, dest any) er
 			continue
 		}
 		if f.Error != nil {
-			return fmt.Errorf("%s：%s", method, f.Error.Message)
+			return fmt.Errorf("%s：%s", method, activityText(f.Error.Message, 1024))
 		}
 		if dest != nil {
 			return json.Unmarshal(f.Result, dest)
@@ -137,6 +137,15 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	}
 	method := "thread/start"
 	params := rpcFields{"cwd": dir, "sandbox": "read-only", "approvalPolicy": "never"}
+	// 只对工作台当前线程声明交互工具，保持用户全局配置不变。
+	features := rpcFields{"default_mode_request_user_input": true}
+	if q.Write {
+		features["request_permissions_tool"] = true
+	}
+	params["config"] = rpcFields{"features": features}
+	if q.codex.Role != "" {
+		params["developerInstructions"] = q.codex.Role
+	}
 	if q.Helper != "" {
 		params["ephemeral"] = true
 	} else {
@@ -218,6 +227,15 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	var outputAt time.Time
 	var answer, partial strings.Builder
 	var last time.Time
+	// 等待用户前刷出最后一批文字，避免问题卡片缺失前文。
+	flushText := func() {
+		if partial.Len() == 0 {
+			return
+		}
+		emit(agentEvent{ID: q.ID, Agent: "Codex", Delta: partial.String()})
+		partial.Reset()
+		last = time.Now()
+	}
 	for {
 		f, err := c.read()
 		if err != nil {
@@ -235,6 +253,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		var p struct {
 			ItemID, ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string
 			TokenUsage                                                       *codexTokens
+			WillRetry                                                        *bool
+			Error                                                            *struct{ Message string }
 			Item                                                             struct {
 				ID, Type, Text, Phase, Status, Command, AggregatedOutput, Tool, Server, Query string
 				ExitCode                                                                      *int
@@ -243,52 +263,42 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			}
 			Turn struct {
 				ID, Status string
+				Items      []struct{ Type, Text, Phase string }
 				Error      *struct{ Message string }
 			}
 		}
 		if err = json.Unmarshal(f.Params, &p); err != nil {
+			if len(f.ID) > 0 {
+				if err := c.reject(f.ID); err != nil {
+					return "", err
+				}
+			}
 			continue
 		}
 		if len(f.ID) > 0 {
-			allowed := q.Write && p.ThreadID == thread && p.TurnID == response.Turn.ID
-			if !allowed || (f.Method != "item/commandExecution/requestApproval" && f.Method != "item/fileChange/requestApproval") {
-				if err = c.reject(f.ID); err != nil {
-					return "", err
-				}
-				continue
+			owner := p.ThreadID == thread && p.TurnID == response.Turn.ID
+			if owner {
+				flushText()
 			}
-			action := "运行命令"
-			if f.Method == "item/fileChange/requestApproval" {
-				action = "修改文件"
-			}
-			detail := strings.Join([]string{action, p.Command, p.Cwd, p.GrantRoot, p.Reason}, "\n")
-			approval := beginActivity("approval:"+string(f.ID), "approval", action)
-			approval.Status = "waiting"
-			approval.Detail = activityText(detail, 2048)
-			emit(agentEvent{ID: q.ID, Agent: "Codex", Approval: detail, ActivityItem: &approval})
-			var decision string
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case decision = <-decisions:
-			}
-			if decision != "accept" {
-				decision = "decline"
-			}
-			if err = c.out.Encode(rpcFields{"id": f.ID, "result": rpcFields{"decision": decision}}); err != nil {
+			detail := strings.Join([]string{p.Command, p.Cwd, p.GrantRoot, p.Reason}, "\n")
+			if err = c.interact(ctx, f, q, owner, detail, decisions, emit); err != nil {
 				return "", err
 			}
-			result := approval.finish(nil)
-			if decision != "accept" {
-				result.Status = "failed"
-			}
-			emit(agentEvent{ID: q.ID, Agent: "Codex", ActivityItem: result})
 			continue
 		}
 		if p.ThreadID != thread || p.TurnID != "" && p.TurnID != response.Turn.ID {
 			continue
 		}
 		switch f.Method {
+		case "error":
+			// 由服务端决定是否重试，客户端绝不重发同一轮的工具操作。
+			if p.TurnID != response.Turn.ID || p.WillRetry == nil || p.Error == nil {
+				continue
+			}
+			if !*p.WillRetry {
+				return "", fmt.Errorf("Codex：%s", agentDiagnosis("", p.Error.Message))
+			}
+			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
 		case "thread/tokenUsage/updated":
 			if p.TurnID == response.Turn.ID && p.TokenUsage != nil {
 				emit(agentEvent{ID: q.ID, Agent: "Codex", Meter: p.TokenUsage})
@@ -299,9 +309,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				return "", fmt.Errorf("回复超出容量限制")
 			}
 			if time.Since(last) >= 80*time.Millisecond {
-				emit(agentEvent{ID: q.ID, Agent: "Codex", Delta: partial.String()})
-				partial.Reset()
-				last = time.Now()
+				flushText()
 			}
 		case "item/commandExecution/outputDelta":
 			a, ok := pendingItems[p.ItemID]
@@ -356,6 +364,12 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 					a = beginActivity(activityID, kind, title)
 				}
 				switch kind {
+				case "reply":
+					// 将过程说明固定在原位置，最终正文仍由轮次结束事件交付。
+					if f.Method == "item/completed" && it.Phase == "commentary" && strings.TrimSpace(it.Text) != "" {
+						partial.Reset()
+						a.Kind, a.Title, a.Detail = "commentary", "进展", activityText(it.Text, 2048)
+					}
 				case "command":
 					if it.Command != "" {
 						a.Title = activityText("执行命令 · "+it.Command, 256)
@@ -418,7 +432,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
 				q.report(p.Item.Changes)
 			}
-			if p.Item.Type == "agentMessage" {
+			if p.Item.Type == "agentMessage" && p.Item.Phase != "commentary" {
 				if p.Item.Phase == "final_answer" {
 					answer.Reset()
 				}
@@ -435,9 +449,24 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				continue
 			}
 			if p.Turn.Error != nil {
-				return "", fmt.Errorf("Codex：%s", p.Turn.Error.Message)
+				return "", fmt.Errorf("Codex：%s", activityText(p.Turn.Error.Message, 1024))
 			}
-			if p.Turn.Status != "completed" || answer.Len() == 0 {
+			// 兼容只在终帧携带最终答案的服务端，不把进度说明当成结果。
+			if p.Turn.Status == "completed" {
+				for i := len(p.Turn.Items) - 1; i >= 0; i-- {
+					item := p.Turn.Items[i]
+					if item.Type != "agentMessage" || item.Phase == "commentary" || strings.TrimSpace(item.Text) == "" {
+						continue
+					}
+					if item.Phase == "final_answer" || answer.Len() == 0 {
+						if len(item.Text) > maxLogBytes {
+							return "", fmt.Errorf("回复超出容量限制")
+						}
+						return item.Text, nil
+					}
+				}
+			}
+			if p.Turn.Status != "completed" || strings.TrimSpace(answer.String()) == "" {
 				return "", fmt.Errorf("Codex 未返回完整回答（%s）", p.Turn.Status)
 			}
 			return answer.String(), nil
