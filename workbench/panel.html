@@ -224,6 +224,7 @@
                   <strong>{{ p.Name }}</strong>
                 </div>
                 <div class="rowGapSm">
+                  <button class="textBtn" :disabled="pendingService" title="按命令列表顺序启动本项目常用服务，启动报错即停止后续操作" @click.stop="desktop('startAll',p.ID)">按序启动</button>
                   <button class="iconBtn xs" title="打开内置终端" @click="inspectProject(p.ID, '', 'console')">
                     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5 6.8 8 3 11.5M8.5 11.5h4.5"/></svg>
                   </button>
@@ -257,7 +258,7 @@
                   <div class="spcTaskInfo">
                     <span class="spcTaskName">{{ t.Name }}</span>
                     <span v-if="t.Info.pid" class="spcMeta">
-                      {{ formatDuration(t.Info.seconds) }} · {{ t.Info.cpu.toFixed(1) }}% · {{ t.Info.memory.toFixed(0) }}M
+                      {{ t.Info.ports?.length?'已监听': '未检测到监听' }} · {{ formatDuration(t.Info.seconds) }} · {{ t.Info.cpu.toFixed(1) }}% · {{ t.Info.memory.toFixed(0) }}M
                     </span>
                     <span v-else-if="t.Info.status === 'failed'" class="spcMeta err">失败</span>
                   </div>
@@ -581,8 +582,9 @@
         <template v-if="consoleOpen && project">
           <div ref="shellBox" class="logCanvas" v-html="renderedShell.html || '<div class=\'logPlaceholder\'>项目终端 · 输入命令按 Enter 执行（支持 ↑ / ↓ 历史记录）</div>'"></div>
           <form class="shellBar" @submit.prevent="submitLine">
+            <button type="button" v-for="n in 3" :key="n" class="textBtn" :class="{on:slot===n-1}" :aria-pressed="slot===n-1" @click="switchSlot(n-1)">{{slot===n-1?'● ':''}}终端{{n}}</button>
             <span class="shellPrompt">›</span>
-            <input class="shellInputField" v-model="shellInput[project.ID]" autocomplete="off" placeholder="在当前项目目录执行命令…" aria-label="终端命令" @keydown="shellKeydown">
+            <input class="shellInputField" v-model="shellInput[shellKey]" autocomplete="off" placeholder="在当前项目目录执行命令…" aria-label="终端命令" @keydown="shellKeydown">
             <button class="subtleBtn xs" :disabled="pendingService">执行</button>
             <button type="button" class="textBtn danger" :disabled="!shellRunning" @click="desktop('endShell', project.ID)">结束</button>
           </form>
@@ -594,6 +596,8 @@
             <div v-if="currentTask" class="logSubBar">
               <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><line x1="10.5" y1="10.5" x2="13.5" y2="13.5"/></svg>
               <input class="logFilterField" v-model="logQuery" placeholder="筛选日志…" aria-label="筛选主栏日志">
+              <button v-if="logQuery" class="textBtn" title="上一匹配行" @click="jumpLog(false,-1)">↑</button>
+              <button v-if="logQuery" class="textBtn" title="下一匹配行" @click="jumpLog(false,1)">↓</button>
               <span v-if="renderedLog1.total" class="logMetaNum">{{ renderedLog1.matched }}/{{ renderedLog1.total }}</span>
               <button class="textBtn" :class="{ danger: errorsOnly }" @click="errorsOnly = !errorsOnly">仅错误<template v-if="renderedLog1.errorCount"> ({{ renderedLog1.errorCount }})</template></button>
               <div class="logSubRight">
@@ -617,6 +621,8 @@
                 <option v-for="item in allTasks" :key="item.task.ID" :value="item.task.ID">{{ item.task.Info.pid ? '● ' : '' }}{{ item.projectName }} / {{ item.task.Name }}</option>
               </select>
               <input class="logFilterField" v-model="logQuery2" placeholder="筛选…" aria-label="筛选第二栏日志">
+              <button v-if="logQuery2" class="textBtn" title="上一匹配行" @click="jumpLog(true,-1)">↑</button>
+              <button v-if="logQuery2" class="textBtn" title="下一匹配行" @click="jumpLog(true,1)">↓</button>
               <button class="textBtn" :class="{ danger: errorsOnly2 }" @click="errorsOnly2 = !errorsOnly2">仅错误<template v-if="renderedLog2.errorCount"> ({{ renderedLog2.errorCount }})</template></button>
               <div class="logSubRight">
                 <button class="textBtn brand" :disabled="!logText2" @click="explainLog(2)">交给 Agent</button>
@@ -721,6 +727,8 @@
             <div v-if="!settingsDraft.tasks.length" class="emptyBox">暂无命令，点击「新增命令」或「重新扫描」。</div>
             <div v-for="(t, idx) in settingsDraft.tasks" :key="t.id || idx" class="taskEditCard">
               <div class="taskEditSummary">
+                <button class="textBtn" :disabled="!idx" title="上移启动顺序" @click="settingsDraft.tasks.splice(idx-1,0,...settingsDraft.tasks.splice(idx,1))">↑</button>
+                <button class="textBtn" :disabled="idx===settingsDraft.tasks.length-1" title="下移启动顺序" @click="settingsDraft.tasks.splice(idx+1,0,...settingsDraft.tasks.splice(idx,1))">↓</button>
                 <button class="starBtn" :class="{ starred: t.favorite }" @click="t.favorite = !t.favorite">{{ t.favorite ? '★' : '☆' }}</button>
                 <div class="flex1 minW0">
                   <div class="rowGapSm">

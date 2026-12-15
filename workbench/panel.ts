@@ -36,6 +36,7 @@ type DesktopSnapshot = {
   Pinned?: boolean
   Dark?: boolean
   Console?: string
+  Slot?: number
   Output?: string
   ShellRunning?: boolean
   Tasks: Record<string, ServiceTask[]>
@@ -239,6 +240,7 @@ type WorkbenchCmd = {
     LogSeq2?: number
     Line?: string
     Console?: string
+    Slot?: number
     Text?: string
     Opener?: string
   }
@@ -489,8 +491,33 @@ function setup() {
   const shellHistory: Record<string, string[]> = {}
   const shellHistPos: Record<string, number> = {}
 
+  const slot=ref(0)
+  const shellKey=computed(()=>slot.value ? JSON.stringify([project.value?.ID,slot.value]) : project.value?.ID||'')
+  // 切换只读取目标终端的快照，输入和历史独立保留。
+  function switchSlot(index:number){
+    if(!Number.isInteger(index)||index<0||index>2)return
+    slot.value=index
+    shellText.value=''
+    shellRunning.value=false
+    desktop()
+  }
+  // 在屏幕上可见的日志行中循环定位，暂停自动跟随。
+  function jumpLog(second:boolean,step:number){
+    const box=second?logBox2.value:logBox.value
+    if(!box)return
+    const nodes=Array.from(box.querySelectorAll('.logLine'))
+    if(!nodes.length)return
+    const old=box.querySelector('[data-current]')
+    const i=old?nodes.indexOf(old):step>0?-1:0
+    old?.removeAttribute('data-current')
+    const line=nodes[(i+step+nodes.length)%nodes.length] as HTMLElement
+    line.dataset.current='1'
+    if(second)logPaused2.value=true
+    else logPaused.value=true
+    line.scrollIntoView({block:'center'})
+  }
   function submitLine() {
-    const id = project.value?.ID
+    const id = shellKey.value
     if (!id || !consoleOpen.value || pendingService.value) return
     const line = shellInput.value[id] || ''
     if (line.trim()) {
@@ -499,12 +526,12 @@ function setup() {
       if (hist.length > 50) hist.shift()
       shellHistPos[id] = hist.length
     }
-    desktop('input', id, '', line)
+    desktop('input', project.value!.ID, '', line)
     shellInput.value[id] = ''
   }
 
   function shellKeydown(e: KeyboardEvent) {
-    const id = project.value?.ID
+    const id = shellKey.value
     if (!id) return
     const hist = shellHistory[id]
     if (!hist?.length) return
@@ -590,7 +617,7 @@ function setup() {
           Watch2,
           LogSeq: logSeq,
           LogSeq2: logSeq2,
-          Console,
+          Console, Slot:slot.value,
           Line,
           Text: extra?.Text,
           Opener: extra?.Opener,
@@ -609,7 +636,7 @@ function setup() {
     if (typeof s.Pinned === 'boolean') pinned.value = s.Pinned
     if (s.Tasks) taskMap.value = s.Tasks
     if (s.Error) serviceError.value = s.Error
-    if (consoleOpen.value && s.Console === project.value?.ID) {
+    if (consoleOpen.value && s.Console === project.value?.ID && (s.Slot??0)===slot.value) {
       shellRunning.value = !!s.ShellRunning
       const box = shellBox.value
       const tail = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40
@@ -2913,6 +2940,7 @@ function setup() {
     closePopovers,
     toggleProjectMenu,
     consoleOpen,
+    slot,switchSlot,shellKey,jumpLog,
     shellInput,
     shellText,
     shellRunning,

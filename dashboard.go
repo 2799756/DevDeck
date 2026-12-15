@@ -28,6 +28,7 @@ type dashboard struct {
 	window             *workbenchWindow
 	ops                sync.Mutex
 	shells             terminalSet
+	extraShells        [2]terminalSet
 	mu                 sync.Mutex
 	latest             workspacePacket
 	clients            map[chan []byte]bool
@@ -80,6 +81,9 @@ func startDashboard() (func(), error) {
 		closeWorkbench()
 		stopAllManagedJobs()
 		d.shells.closeAll()
+		for _, group := range d.extraShells {
+			group.closeAll()
+		}
 		<-win.done
 		<-loopDone
 	}, nil
@@ -330,12 +334,23 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	if err := decodeBody(r, &q); err != nil {
 		return nil, err
 	}
+	if q.Slot > 2 {
+		return nil, fmt.Errorf("未知终端编号")
+	}
+	group := d.shells
+	if q.Slot > 0 {
+		index := q.Slot - 1
+		if d.extraShells[index] == nil {
+			d.extraShells[index] = terminalSet{}
+		}
+		group = d.extraShells[index]
+	}
 	var err error
 	switch q.Op {
 	case "redact":
 		return object{"text": redactExcerpt(q.Text)}, nil
 	case "input", "endShell":
-		err = d.shells.command(d.app, q)
+		err = group.command(d.app, q)
 	default:
 		err = d.app.desktopAction(q)
 	}
@@ -343,7 +358,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s := d.app.snapshot(q)
-	d.shells.snapshot(d.app, q.Console, s)
+	s.Slot = q.Slot
+	group.snapshot(d.app, q.Console, s)
 	if q.Op == "theme" {
 		d.refresh(true)
 	}
@@ -359,6 +375,9 @@ func (d *dashboard) refresh(workspace bool) {
 	}
 	s := d.app.snapshot(desktopRequest{})
 	d.shells.snapshot(d.app, "", s)
+	for _, group := range d.extraShells {
+		group.snapshot(d.app, "", s)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.broadcastLocked("desktop", s)

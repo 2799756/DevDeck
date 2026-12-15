@@ -9,6 +9,7 @@ import (
 var desktopDark atomic.Bool
 
 type desktopRequest struct {
+	Slot                                                          uint8
 	Op, Project, Task, Watch, Line, Console, Watch2, Text, Opener string
 	LogSeq, LogSeq2                                               uint64
 	ForceLog                                                      bool
@@ -20,6 +21,7 @@ type desktopTask struct {
 	HasLog, HasError  bool
 }
 type desktopSnapshot struct {
+	Slot            uint8
 	Dark            bool
 	Console, Output string
 	ShellRunning    bool
@@ -44,6 +46,9 @@ func (a *App) desktopAction(q desktopRequest) error {
 	if q.Op == "startAll" || q.Op == "stopAll" {
 		var errs []string
 		for _, p := range items {
+			if q.Project != "" && q.Project != p.ID {
+				continue
+			}
 			for _, t := range p.Tasks {
 				a.mu.Lock()
 				active := a.runs[t.ID] != nil && a.runs[t.ID].active()
@@ -57,6 +62,9 @@ func (a *App) desktopAction(q desktopRequest) error {
 				}
 				if err != nil {
 					errs = append(errs, p.Name+" / "+t.Name+" · "+err.Error())
+					if q.Project != "" && q.Op == "startAll" {
+						break
+					}
 				}
 			}
 		}

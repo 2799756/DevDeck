@@ -641,3 +641,17 @@ test('搜索保留分支位置，编辑与引用不会发送或覆盖草稿',()=
  assert.equal(vm.draft.write,false)
  assert.ok(!actions.some(a=>a.Action==='send'))
 })
+
+test('同项目多终端隔离命令与迟到的快照',()=>{
+ const {vm,actions,window}=panel()
+ vm.inspectProject('p','','console')
+ vm.shellInput.p='保留'
+ vm.switchSlot(1)
+ vm.shellInput[vm.shellKey]='echo test'
+ vm.submitLine()
+ assert.equal(actions.at(-1).Desktop.Slot,1)
+ window.receiveDesktop({Console:'p',Slot:0,Output:'旧内容'})
+ assert.equal(vm.shellText,'')
+ vm.switchSlot(0)
+ assert.equal(vm.shellInput[vm.shellKey],'保留')
+})
