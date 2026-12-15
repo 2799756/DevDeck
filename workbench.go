@@ -322,6 +322,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				mentionSeq++
 				seq := mentionSeq
+				needle := strings.ToLower(cmd.Request.Prompt)
 				go func() {
 					ctx, cancel := context.WithTimeout(loopCtx, 4*time.Second)
 					defer cancel()
@@ -329,7 +330,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					var paths []string
 					if e == nil {
 						for name := range strings.SplitSeq(string(raw), "\x00") {
-							if len(name) <= 240 && reviewable(name) {
+							if len(name) <= 240 && reviewable(name) && strings.Contains(strings.ToLower(name), needle) {
 								paths = append(paths, name)
 							}
 							if len(paths) >= 1500 {
