@@ -19,6 +19,13 @@ build/
 *.env
 projects.json
 ui.json
+agent-sessions.json
+agent-sessions.json.d/
+model-stars.json
+credentials.json
+auth.json
+*.key
+*.pem
 
 # 编辑器与系统文件
 .vscode/
