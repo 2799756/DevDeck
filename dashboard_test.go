@@ -258,3 +258,38 @@ func TestDashboardLifecycle(t *testing.T) {
 	}
 	ln.Close()
 }
+
+// TestEncryptedDrafts 验证用户加密、项目隔离、过期删除和损坏保护。
+func TestEncryptedDrafts(t *testing.T) {
+	d := testDashboard(t)
+	d.app.projects = []Project{{ID: "p", Dir: "original"}, {ID: "q", Dir: "other"}}
+	path := filepath.Join(filepath.Dir(d.app.file), "drafts.dpapi")
+	api := func(op, p, body string, status int) string {
+		return string(callDashboard(t, d, "/api/drafts", object{"Op": op, "Project": p, "ID": 1, "Text": body}, status))
+	}
+	api("save", "p", "private-note", 200)
+	raw, e := os.ReadFile(path)
+	if e != nil || len(raw) == 0 || bytes.Contains(raw, []byte("private-note")) {
+		t.Fatal("草稿没有加密")
+	}
+	if !strings.Contains(api("list", "p", "", 200), "private-note") || strings.Contains(api("list", "q", "", 200), "private-note") {
+		t.Fatal("项目隔离异常")
+	}
+	d.app.projects[0].Dir = "moved"
+	if strings.Contains(api("list", "p", "", 200), "private-note") {
+		t.Fatal("目录变更后草稿串用")
+	}
+	d.app.projects[0].Dir = "original"
+	api("remove", "p", "old", 400)
+	api("remove", "p", "private-note", 200)
+	if _, e = os.Stat(path); !os.IsNotExist(e) {
+		t.Fatal("空草稿文件未清理")
+	}
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	api("save", "p", "new", 400)
+	if after, _ := os.ReadFile(path); string(after) != "broken" {
+		t.Fatal("损坏原件被覆盖")
+	}
+}

@@ -345,6 +345,7 @@
               <span v-if="active.HasReview" class="softCount">{{ active.ReviewCount || 0 }}</span>
             </button>
 
+            <button v-if="project && !active.Detached" class="textBtn" title="查看当前项目加密保存的输入文字" @click="listBackups">草稿箱</button>
             <button v-if="busy(active)" class="dangerBtn sm" @click="command('stop')">停止</button>
 
             <div class="popAnchor" @click.stop>
@@ -502,7 +503,7 @@
                 rows="3"
                 aria-label="消息输入框"
                 placeholder="输入指令或问题…  @ 引用文件 · / 快捷命令 · 粘贴图片"
-                @input="suggest"
+                @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                 @paste="pasteImage"
                 @dragover.prevent
                 @drop.prevent="attach(($event.dataTransfer as DataTransfer).files[0])"
@@ -739,7 +740,7 @@
                   rows="2"
                   aria-label="消息输入框"
                   placeholder="继续对话…  @ 引用文件 · / 快捷命令 · Enter 发送"
-                  @input="suggest"
+                  @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                   @paste="pasteImage"
                   @dragover.prevent
                   @drop.prevent="attach(($event.dataTransfer as DataTransfer).files[0])"
@@ -901,6 +902,22 @@
   </div>
 
   <!-- ============ Modal 1：项目设置 ============ -->
+  <div v-if="backupProject && project?.ID===backupProject" class="modalVeil" @click.self="closeBackups" @keydown.esc="closeBackups">
+    <section class="modalCard ctxModal" role="dialog" aria-modal="true" aria-label="加密草稿箱">
+      <header class="modalHead"><div><h3>{{project.Name}} · 草稿箱</h3>
+        <p class="modalSub">输入停顿后由 Windows 当前用户加密保存，全部项目共 50 条。仅保存文字，恢复后默认只读。</p></div>
+        <button class="textBtn" @click="closeBackups">关闭</button></header>
+      <div class="draftList">
+        <p v-if="!backups.length" class="modalSub">当前项目暂无已保存的草稿。</p>
+        <section v-for="b in backups" :key="b.ID">
+          <small>{{new Date(b.Updated).toLocaleString()}}</small>
+          <pre>{{b.Text}}</pre>
+          <button class="textBtn" @click="restoreBackup(b)">恢复到输入框</button>
+          <button class="textBtn" @click="removeBackup(b)">删除备份</button>
+        </section>
+      </div>
+    </section>
+  </div>
   <div v-if="settingsOpen && settingsDraft" class="modalVeil" @click.self="closeProjectSettings">
     <section class="modalCard settingsModal" role="dialog" aria-modal="true" aria-label="项目设置">
       <header class="modalHead">

@@ -22,6 +22,7 @@ import (
 
 type object = map[string]any
 type dashboard struct {
+	draftMu            sync.Mutex
 	port, sessionToken string
 	app                *App
 	window             *workbenchWindow
@@ -260,6 +261,15 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("请求方法无效")
 	}
 	switch r.URL.Path {
+	case "/api/drafts":
+		var q struct {
+			Op, Project, Text string
+			ID                int
+		}
+		if err := decodeBody(r, &q); err != nil {
+			return nil, err
+		}
+		return d.draftAPI(q.Op, q.Project, q.ID, q.Text)
 	case "/api/command":
 		var q chatCommand
 		if err := decodeBody(r, &q); err != nil {

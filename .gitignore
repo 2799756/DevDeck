@@ -32,3 +32,6 @@ auth.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地加密草稿
+drafts.dpapi

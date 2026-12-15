@@ -1827,7 +1827,79 @@ function setup() {
     })
   }
 
+  type Backup = { ID:number; Text:string; Updated:number }
+  const backups = ref<Backup[]>([])
+  const backupProject = ref('')
+  const dirty = new Map<number,{Project:string;Text:string;timer:number}>()
+  let writes = Promise.resolve()
+  // 写入按顺序提交，避免较早的请求覆盖后来的编辑。
+  function writeBackup(Project:string,ID:number,Text:string,Op='save') {
+    if (!isBrowser || mockHost) return
+    writes=writes.then(async()=>{await apiRequest('/api/drafts','POST',{Op,Project,ID,Text})})
+      .catch(()=>{showToast('草稿更新失败，请检查项目、草稿容量或 Windows 账户')})
+  }
+  function flushBackup(id:number) {
+    const item=dirty.get(id)
+    if(!item)return
+    window.clearTimeout(item.timer)
+    dirty.delete(id)
+    writeBackup(item.Project,id,item.Text)
+  }
+  // 只备份用户实际编辑的文字，不自动记录日志导入、图片或交接预览。
+  function scheduleBackup() {
+    const s=active.value
+    if(!s||s.Detached||!isBrowser||mockHost)return
+    const id=s.ID, old=dirty.get(id)
+    if(old)window.clearTimeout(old.timer)
+    dirty.set(id,{Project:s.Project,Text:draft.value.text,timer:window.setTimeout(()=>flushBackup(id),550)})
+  }
+  // 仅在用户打开面板时读取当前项目，切换后忽略旧响应。
+  async function listBackups() {
+    const Project=project.value?.ID
+    if(!Project)return
+    closePopovers()
+    for(const id of dirty.keys())flushBackup(id)
+    await writes
+    try{
+      const rows=await apiRequest<Backup[]>('/api/drafts','POST',{Op:'list',Project})
+      if(project.value?.ID!==Project)return
+      backups.value=rows
+      backupProject.value=Project
+    }catch{showToast('无法读取加密草稿，原文件已保留')}
+  }
+  function closeBackups(){
+    backups.value=[]
+    backupProject.value=''
+  }
+  // 原会话已失效时新建空白草稿，不恢复写权限、Fast、附件或待发任务。
+  function restoreBackup(row:Backup) {
+    const p=backupProject.value
+    if(!p||project.value?.ID!==p)return
+    const target=sessions.value.find(s=>s.ID===row.ID&&s.Project===p&&!s.Detached&&s.Status!=='已归档')
+    if(target&&(busy(target)||drafts.value[target.ID]?.image||drafts.value[target.ID]?.text)){
+      showToast('原会话正在运行或已有草稿，请先处理当前内容')
+      return
+    }
+    closeBackups()
+    if(target){filter.value='全部';query.value='';select(target)}
+    else create(p)
+    Object.assign(draft.value,{text:row.Text,write:false,fast:false,plan:false,image:''})
+    if(!target)showToast('已在新会话中恢复文字，原备份仍保留')
+    nextTick(()=>editor.value?.focus())
+  }
+  async function removeBackup(row:Backup) {
+    const p=backupProject.value
+    if(!p||p!==project.value?.ID||!window.confirm('删除这份加密备份？当前编辑框不会清空。'))return
+    try{
+      await apiRequest('/api/drafts','POST',{Op:'remove',Project:p,ID:row.ID,Text:row.Text})
+      if(backupProject.value===p)backups.value=backups.value.filter(b=>b.ID!==row.ID)
+    }catch{showToast('删除失败，请重新打开草稿列表')}
+  }
+  if(isBrowser&&!mockHost)window.addEventListener('pagehide',()=>{for(const id of dirty.keys())flushBackup(id)})
+
   function select(s: Session) {
+    flushBackup(current.value)
+    closeBackups()
     servicesOpen.value = false
     expanded.value = false
     closePopovers()
@@ -2020,6 +2092,8 @@ function setup() {
       deleting.value = s.ID
       return
     }
+    flushBackup(s.ID)
+    writeBackup(s.Project,s.ID,'')
     empty.value = empty.value.filter(item => item.ID !== s.ID)
     delete drafts.value[s.ID]
     deleting.value = 0
@@ -2101,13 +2175,18 @@ function setup() {
       transfer.value = ''
       contextOpen.value = false
     }
+    if(backupProject.value && project.value?.ID!==backupProject.value)closeBackups()
     const valid = new Set([...Chats, ...empty.value.filter(s => ids.has(s.Project))].map(s => s.ID))
     for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) delete drafts.value[Number(key)]
     empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
     for (const [id, request] of pending.value) {
       if (!ProcessedSend || ProcessedSend < request.seq) continue
       const sent = Chats.find(c => c.ID === id && c.SendID === request.seq)
-      if (sent && sent.Status !== '失败' && drafts.value[id]?.text === request.text) drafts.value[id].text = ''
+      if (sent && sent.Status !== '失败' && !request.follow && request.text && drafts.value[id]?.text === request.text) {
+        flushBackup(id)
+        writeBackup(sent.Project,id,request.text,'remove')
+        drafts.value[id].text = ''
+      }
       if (request.follow && !sent && drafts.value[id] && !drafts.value[id].text) drafts.value[id].text = request.follow
       if (sent && !request.follow && drafts.value[id]) {
         drafts.value[id].plan = false
@@ -2329,7 +2408,7 @@ function setup() {
 
   function send(s: Session) {
     const d = draft.value
-    if (s.ID !== current.value || contextOpen.value || d.loading) return
+    if (backupProject.value || s.ID !== current.value || contextOpen.value || d.loading) return
     if (d.text.trimStart().startsWith('/') && !d.text.startsWith('//')) {
       choose(d.text.trim())
       return
@@ -2472,6 +2551,7 @@ function setup() {
   }
 
   function paletteKey(e: KeyboardEvent) {
+    if(backupProject.value){if(e.key==='Escape')closeBackups();return}
     if (e.isComposing || e.repeat) return
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
@@ -2760,6 +2840,7 @@ function setup() {
   }
 
   return {
+    scheduleBackup,flushBackup,listBackups,backups,backupProject,closeBackups,restoreBackup,removeBackup,
     framed, maximized, frameAction, frameTarget, startFrameDrag, connectionState,
     darkTheme,
     sidebarOpen,

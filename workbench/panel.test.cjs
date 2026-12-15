@@ -601,3 +601,29 @@ test('模型名称格式化、思考强度文案与三方矢量图标展示专�
   vm.selectLead(vm.active, 'Claude Code')
   assert.equal(vm.active.Lead, 'Claude Code')
 })
+
+test('恢复草稿只恢复文字，不继承权限、Fast 或计划，也不调用模型',()=>{
+ const {vm,actions}=panel()
+ const id=vm.current
+ Object.assign(vm.draft,{write:true,plan:true,fast:true})
+ vm.backupProject='p'
+ vm.restoreBackup({ID:id,Text:'备份正文'})
+ assert.equal(vm.draft.text,'备份正文')
+ assert.equal(vm.draft.write,false)
+ assert.equal(vm.draft.fast,false)
+ assert.equal(vm.draft.plan,false)
+ assert.equal(actions.filter(a=>a.Action==='send').length,0)
+})
+
+test('恢复草稿拒绝跨项目和覆盖未发送正文',()=>{
+ const {vm}=panel()
+ vm.draft.text='已有内容'
+ vm.backupProject='p'
+ vm.restoreBackup({ID:vm.current,Text:'覆盖'})
+ assert.equal(vm.draft.text,'已有内容')
+ vm.backupProject='q'
+ const id=vm.current
+ vm.restoreBackup({ID:999,Text:'跨项目'})
+ assert.equal(vm.current,id)
+ assert.equal(vm.draft.text,'已有内容')
+})
