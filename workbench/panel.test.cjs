@@ -627,3 +627,17 @@ test('恢复草稿拒绝跨项目和覆盖未发送正文',()=>{
  assert.equal(vm.current,id)
  assert.equal(vm.draft.text,'已有内容')
 })
+
+test('搜索保留分支位置，编辑与引用不会发送或覆盖草稿',()=>{
+ const {vm,actions,push}=panel()
+ push([{...vm.active,Messages:[{Body:'one'},{Body:'Two'}]}])
+ vm.messageQuery='TWO'
+ assert.equal(vm.matchingMessages[0].i,1)
+ vm.draft.write=true
+ vm.reuseMessage('编辑')
+ vm.reuseMessage('替换')
+ vm.reuseMessage('回复\n第二行',true)
+ assert.equal(vm.draft.text,'编辑\n> 回复\n> 第二行\n')
+ assert.equal(vm.draft.write,false)
+ assert.ok(!actions.some(a=>a.Action==='send'))
+})

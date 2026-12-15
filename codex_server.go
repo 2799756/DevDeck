@@ -286,6 +286,14 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				partial.Reset()
 				last = time.Now()
 			}
+		case "item/started":
+			// 只展示当前轮的活动类别，不记录工具参数和命令内容。
+			if p.TurnID == response.Turn.ID {
+				label := map[string]string{"commandExecution": "执行命令", "fileChange": "处理文件变更", "mcpToolCall": "调用工具", "webSearch": "搜索资料", "reasoning": "思考中", "agentMessage": "生成回复"}[p.Item.Type]
+				if label != "" {
+					emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: label})
+				}
+			}
 		case "item/completed":
 			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
 				q.report(p.Item.Changes)

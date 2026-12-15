@@ -1898,7 +1898,25 @@ function setup() {
   }
   if(isBrowser&&!mockHost)window.addEventListener('pagehide',()=>{for(const id of dirty.keys())flushBackup(id)})
 
+  const messageQuery=ref('')
+  // 搜索保留分支所需的原始下标。
+  const matchingMessages=computed(()=>{
+    const needle=messageQuery.value.trim().toLowerCase()
+    return (active.value?.Messages||[]).map((m,i)=>({m,i})).filter(({m})=>!needle||m.Body.toLowerCase().includes(needle))
+  })
+  // 回填草稿，不继承写权限或快速模式。
+  function reuseMessage(body:string,quote=false){
+    const d=draft.value,s=active.value
+    if(!s||s.Detached||s.Status==='已归档'||busy(s)||!d||d.loading||d.image||(!quote&&d.text))return
+    const next=quote?(d.text?d.text+'\n':'')+body.replace(/^/gm,'> ')+'\n':body
+    if(next.length>4000){notice.value='内容超过 4000 字符，请选择部分文字';return}
+    Object.assign(d,{text:next,write:false,fast:false,plan:false})
+    nextTick(()=>editor.value?.focus())
+  }
+
   function select(s: Session) {
+    if(current.value!==s.ID)messageQuery.value=""
+
     flushBackup(current.value)
     closeBackups()
     servicesOpen.value = false
@@ -2848,6 +2866,7 @@ function setup() {
   }
 
   return {
+    messageQuery, matchingMessages, reuseMessage,
     scheduleBackup,flushBackup,listBackups,backups,backupProject,closeBackups,restoreBackup,removeBackup,
     framed, maximized, frameAction, frameTarget, startFrameDrag, connectionState,
     darkTheme,

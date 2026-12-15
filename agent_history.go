@@ -138,6 +138,10 @@ func (store *chatStore) update(e agentEvent) {
 	if s == nil {
 		return
 	}
+	if e.Activity != "" {
+		s.Progress = e.Agent + " · " + e.Activity
+		return
+	}
 	if e.Delta == "" {
 		s.saved = false
 	}

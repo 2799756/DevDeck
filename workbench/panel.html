@@ -457,14 +457,18 @@
                 </div>
               </details>
 
-              <!-- 消息列表 -->
-              <article v-for="(m, i) in active.Messages" :key="i" class="msgItem" :class="m.User ? 'isUser' : 'isAgent'" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
+              <div class="rowGap" v-if="active.Messages?.length">
+                <input type="search" class="logFilterField" v-model="messageQuery" placeholder="查找本会话消息" aria-label="查找本会话消息">
+                <span v-if="messageQuery">{{ matchingMessages.length }} 条匹配</span>
+              </div>
+              <article v-for="{m, i} in matchingMessages" :key="i" class="msgItem" :class="m.User ? 'isUser' : 'isAgent'" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
                 <template v-if="m.User">
                   <div class="userBubble">
                     <div class="userText">{{ m.Body }}</div>
                   </div>
                   <div class="msgHoverBar right">
                     <span>{{ m.Label }}</span>
+                    <button v-if="!active.Detached && active.Status!=='已归档'" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.text" class="textBtn" title="放回草稿，检查后手动发送" @click="reuseMessage(m.Body,false)">编辑重发</button>
                     <button class="textBtn" @click="copyPlainText(m.Body, '已复制')">复制</button>
                     <button v-if="m.Context && !active.Detached && !busy(active)" class="textBtn" @click="forkAt(i)">从此处分支</button>
                   </div>
@@ -474,7 +478,8 @@
                     <span class="agentIcon lg" :data-agent="m.Label.split(' · ')[0]" v-html="agentIconSvg(m.Label.split(' · ')[0])"></span>
                     <span class="agentName">{{ m.Label || active.Lead }}</span>
                     <div class="msgHoverBar">
-                      <button class="textBtn" @click="copyPlainText(m.Body, '已复制回复')">复制</button>
+                      <button v-if="!active.Detached && active.Status!=='已归档'" :disabled="busy(active)||!!draft.image||draft.loading" class="textBtn" title="放回草稿，检查后手动发送" @click="reuseMessage(m.Body,true)">引用</button>
+                    <button class="textBtn" @click="copyPlainText(m.Body, '已复制回复')">复制</button>
                       <button v-if="m.Context && !active.Detached && !busy(active)" class="textBtn" @click="forkAt(i)">从此处分支</button>
                     </div>
                   </div>
