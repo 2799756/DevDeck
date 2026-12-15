@@ -1040,6 +1040,24 @@ async function renderPanel(vm){
   return require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
 }
 
+test('设置按关键词定位分类，切换时保留草稿并标记改动', async () => {
+  const {vm} = panel()
+  vm.openGlobalSettings()
+  assert.match(await renderPanel(vm), /窗口与托盘/)
+  vm.globalDraft.general.closeBehavior = 'exit'
+  vm.settingsQuery = 'shell 字号'
+  assert.equal(vm.globalTab, 'terminal')
+  assert.equal(vm.settingsCategories.length, 1)
+  vm.settingsQuery = '不存在的分类'
+  assert.match(await renderPanel(vm), /没有匹配的设置分类/)
+  vm.settingsQuery = ''
+  assert.equal(vm.settingsCategories.length, 12)
+  assert.ok(vm.changedTabs.has('general'))
+  assert.equal(vm.globalDraft.general.closeBehavior, 'exit')
+  vm.globalDraft.general.closeBehavior = 'tray'
+  assert.equal(vm.settingsDirty, false)
+})
+
 test('管理中心与设置模板可在真实 Vue 渲染器中展开',async()=>{
   const {vm}=panel()
   vm.openAgentHub()

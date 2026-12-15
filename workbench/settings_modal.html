@@ -2,20 +2,22 @@
 <div class="modalVeil" v-if="globalSettingsOpen" @click.self="closeGlobalSettings()">
   <section class="modalCard globalSettingsModal" role="dialog" aria-modal="true" aria-label="全局设置中心">
     <header class="modalHead">
-      <div>
-        <h3>全局设置中心</h3>
-      </div>
+      <h3>全局设置</h3>
       <div class="rowGap">
-        <span class="mutedText" v-if="settingsDirty" style="font-size:11.5px;color:var(--amber)">有未保存改动</span>
+        <label class="settingsSearch">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" v-model="settingsQuery" placeholder="查找设置分类…" aria-label="查找设置分类">
+        </label>
         <button class="iconBtn" type="button" aria-label="关闭设置" @click="closeGlobalSettings()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
     </header>
 
     <div class="globalSettingsLayout">
-      <nav class="settingsNav">
+      <nav class="settingsNav" aria-label="设置分类">
+        <template v-for="(cat, index) in settingsCategories" :key="cat.key">
+        <span class="settingsSection" v-if="!index || settingsCategories[index-1].group !== cat.group">{{ cat.group }}</span>
         <button
-          v-for="cat in settingsCategories"
-          :key="cat.key"
+          :aria-current="globalTab === cat.key ? 'page' : undefined"
           class="settingsTabBtn"
           :class="{ active: globalTab === cat.key }"
           type="button"
@@ -34,49 +36,59 @@
           <svg v-if="cat.key==='privacy'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>
           <svg v-if="cat.key==='advanced'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6"/></svg>
           {{ cat.label }}
+          <span v-if="changedTabs.has(cat.key)" class="settingsChanged" role="img" aria-label="未保存"></span>
         </button>
+        </template>
       </nav>
 
-      <div class="settingsBody">
+      <div v-if="!settingsCategories.length" class="settingsEmpty" role="status">
+        没有匹配的设置分类
+        <button class="ghostBtn sm" @click="settingsQuery = ''">清除搜索</button>
+      </div>
+      <div v-else class="settingsBody" :key="globalTab">
         <!-- 1. 通用 -->
         <div class="formStack" v-if="globalTab === 'general'">
-          <div><h4 class="settingsSecTitle">通用与系统集成</h4><p class="settingsSecDesc">控制 Windows 开机自启、托盘驻留及窗口关闭方式</p></div>
-          <div class="settingGroupCard">
+          <h4 class="settingsSecTitle">通用</h4>
+          <section class="settingGroupCard generalGroup">
+            <h5>启动</h5>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>开机自启动</strong>
-                <small>登录 Windows 后自动在后台启动 DevDeck（写入当前用户启动项）</small>
+                <strong>开机自启</strong>
+                <small>{{ autostartSupported ? '登录 Windows 后在后台启动 DevDeck。' : '当前环境不支持设置开机自启。' }}</small>
               </div>
-              <label class="toggleSwitch"><input type="checkbox" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
+              <label class="toggleSwitch"><input type="checkbox" aria-label="开机自启" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>托盘常驻</strong>
-                <small>在系统托盘保留图标与运行/待审批状态提示</small>
+                <strong>启动时显示</strong>
+                <small>选择打开工作台时最先看到的页面。</small>
               </div>
-              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.general.trayResident"><span class="toggleTrack"></span></label>
+              <select class="selectCtrl" aria-label="启动时显示" v-model="globalDraft.general.startView">
+                <option value="chat">Agent 对话工作台</option>
+                <option value="services">本地服务总览</option>
+              </select>
             </div>
+          </section>
+          <section class="settingGroupCard generalGroup">
+            <h5>窗口与托盘</h5>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>关闭窗口行为</strong>
-                <small>选择点击窗口关闭按钮时隐藏到托盘还是直接退出应用</small>
+                <strong>关闭窗口时</strong>
+                <small>{{ globalDraft.general.closeBehavior === 'tray' ? '保留后台任务，点击托盘图标可重新打开窗口。' : '退出 DevDeck 并停止由它管理的本地服务。' }}</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.general.closeBehavior">
+              <select class="selectCtrl" aria-label="关闭窗口时" v-model="globalDraft.general.closeBehavior">
                 <option value="tray">最小化到托盘</option>
                 <option value="exit">直接退出 DevDeck</option>
               </select>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>默认启动视图</strong>
-                <small>打开工作台时优先显示的页面</small>
+                <strong>系统托盘图标</strong>
+                <small>DevDeck 运行时始终显示图标，提示任务和审批状态。</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.general.startView">
-                <option value="chat">Agent 对话工作台</option>
-                <option value="services">本地服务总览</option>
-              </select>
+              <button class="ghostBtn sm" @click="settingsQuery = ''; globalTab = 'notifications'">管理托盘通知 →</button>
             </div>
-          </div>
+          </section>
         </div>
 
         <!-- 2. 外观 -->
@@ -509,10 +521,11 @@
     </div>
 
     <footer class="modalFoot">
-      <button class="ghostBtn sm" type="button" @click="resetGlobalSettingsToDefault()">恢复默认设置</button>
+      <button class="ghostBtn sm" type="button" :disabled="globalSaving" @click="resetGlobalSettingsToDefault()">全部恢复默认</button>
       <div class="rowGap">
+        <span class="settingsPending" role="status" v-if="settingsDirty">{{ changedTabs.size }} 个分类有改动</span>
         <button class="ghostBtn sm" type="button" @click="closeGlobalSettings()">取消</button>
-        <button class="primaryBtn sm" type="button" :disabled="globalSaving" @click="saveGlobalSettings()">
+        <button class="primaryBtn sm" type="button" :disabled="globalSaving || !settingsDirty" @click="saveGlobalSettings()">
           {{ globalSaving ? '保存中…' : '保存设置' }}
         </button>
       </div>

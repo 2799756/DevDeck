@@ -1993,8 +1993,34 @@ button:focus-visible,summary:focus-visible {outline:2px solid var(--brand);outli
 .settingsTabBtn {display:flex;align-items:center;gap:9px;min-height:35px;font-size:13px;white-space:nowrap}
 .settingsNav {overflow:auto}
 .settingsTabBtn svg {width:16px;height:16px;flex:none}
-.globalSettingsModal .modalHead {padding-block:15px}
+.globalSettingsModal .modalHead {align-items:center;padding-block:12px}
 .globalSettingsModal .modalHead h3 {font-size:16px}
+.settingsSearch {display:flex;align-items:center;gap:7px;width:min(244px,42vw);padding:6px 10px;background:var(--bg-subtle);border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+.settingsSearch:focus-within {border-color:var(--brand);background:var(--surface)}
+.settingsSearch input {min-width:0;flex:1;background:transparent;border:0;outline:none;font-size:12px;color:var(--ink)}
+.globalSettingsLayout .settingsNav {gap:2px;padding:10px}
+.settingsSection {padding:9px 10px 4px;font-size:11px;color:var(--muted);font-weight:600}
+.globalSettingsLayout .settingsTabBtn {min-height:32px;padding:5px 10px;flex:none}
+.settingsChanged {margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--brand)}
+.settingsPending {font-size:12px;color:var(--brand);margin-right:6px}
+.settingsEmpty {display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted)}
+.globalSettingsLayout .settingsBody {min-width:0;background:var(--bg-subtle)}
+.globalSettingsLayout .settingGroupCard {border-radius:10px;box-shadow:none}
+.globalSettingsLayout .settingsSecDesc {margin-bottom:2px}
+.globalSettingsLayout .generalGroup {padding:0 18px;gap:0}
+.generalGroup h5 {margin:0;padding:13px 0 0;color:var(--brand);font-size:12px;font-weight:600}
+.generalGroup .settingRow {padding:15px 0}
+.generalGroup .selectCtrl {width:178px;max-width:100%;flex:none}
+.generalGroup .ghostBtn {flex:none}
+.globalSettingsModal .toggleSwitch input:checked + .toggleTrack {background:var(--accent)}
+.globalSettingsModal .toggleSwitch input:disabled + .toggleTrack {opacity:.5;cursor:not-allowed}
+@media(max-width:920px){.settingsSection{display:none}.globalSettingsLayout .settingsNav{padding:6px 10px}}
+@media(max-width:600px){
+  .globalSettingsLayout .settingRow:has(>.selectCtrl,>.ghostBtn,>.segTabs) {flex-direction:column;align-items:flex-start;gap:8px}
+  .generalGroup .selectCtrl {width:100%}
+  .settingsPending {display:none}
+  .globalSettingsModal .modalFoot {padding:10px;flex-wrap:wrap}
+}
 @media(max-width:920px){.settingsTabBtn svg{display:none}.settingsTabBtn{flex-shrink:0}.globalSettingsLayout{grid-template-rows:auto minmax(0,1fr)}}
 @media(max-height:700px){.settingsBody .settingGroupCard{padding:10px 15px;gap:7px}.settingsBody .settingRow+.settingRow{padding-top:7px}}
 .settingLabel small,.settingsSecDesc,.modalSub {font-size:12px;line-height:1.65}

@@ -24,8 +24,21 @@ export function defaultGlobalSettings(): GlobalSettings {
 }
 
 const defaults = defaultGlobalSettings()
-const labels = ['通用','外观','工作台','Agent 与提示词','上下文','用量','Git','终端','通知','快捷键','隐私','高级']
-const settingsCategories = Object.keys(defaults).map((key,i)=>({key,label:labels[i]}))
+// 仅索引设置名称与常用别名，避免读取用户的命令、路径和提示词内容。
+const settingsCategories = [
+  ['general','通用','应用','Windows 开机自启动 登录 后台 默认启动视图 托盘常驻 关闭窗口 退出 服务'],
+  ['appearance','外观','应用','主题模式 深色 浅色 跟随系统 字号 字体 排版 密度 等宽'],
+  ['workbench','工作台','应用','记忆布局 左侧边栏 宽度 文件树 终端 日志 抽屉 高度 窗口'],
+  ['notifications','通知','应用','托盘 审批 完成 失败 超时 服务退出 提示音 声音 提醒'],
+  ['shortcuts','快捷键','应用','键盘 组合键 绑定 搜索历史对话 任务中心 新建会话 项目文件'],
+  ['agent','Agent 与提示词','开发','模型 Codex 写入 只读 并行任务 并发 快捷提示词 模板'],
+  ['context','上下文','开发','阈值 占用 压缩 提醒 项目规则文件'],
+  ['usage','用量','开发','Token 统计周期 额度 费用 预警 每日 每月 美元'],
+  ['git','Git','开发','分支 前缀 提交信息 模板 Worktree 目录'],
+  ['terminal','终端','开发','Shell 字号 历史 命令 收藏 持久化'],
+  ['privacy','隐私','系统','历史保留 会话数量 加密 凭据 清理 临时数据'],
+  ['advanced','高级','系统','性能 采样间隔 轮询 诊断报告 日志级别 导出 脱敏'],
+] as const
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
   key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建会话','项目文件'][i], desc:'默认 '+value,
 }))
@@ -47,7 +60,24 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const offline = state.mockHost || !state.isBrowser
   const globalSettings = ref(defaultGlobalSettings()), globalDraft = ref(defaultGlobalSettings())
   const globalSettingsOpen = ref(false), globalTab = ref('general'), globalSaving = ref(false)
-  const settingsDirty = computed(()=>JSON.stringify(globalDraft.value)!==JSON.stringify(globalSettings.value))
+  const settingsQuery = ref('')
+  // 按分类标出尚未保存的修改，恢复原值时自动清除。
+  const changedTabs = computed(() => new Set<string>(settingsCategories
+    .filter(([key]) => JSON.stringify(globalDraft.value[key]) !== JSON.stringify(globalSettings.value[key]))
+    .map(([key]) => key)))
+  const settingsDirty = computed(() => changedTabs.value.size > 0)
+  const matchingTabs = computed(() => {
+    const terms = settingsQuery.value.trim().toLowerCase().split(/\s+/)
+    return settingsCategories.filter(row => {
+      const text = row.join(' ').toLowerCase()
+      return terms.every(term => text.includes(term))
+    }).map(([key,label,group]) => ({key,label,group}))
+  })
+  // 搜索自动定位到首个匹配分类，切换页面时结束快捷键录制。
+  watch(matchingTabs, tabs => {
+    if (tabs.length && !tabs.some(tab => tab.key === globalTab.value)) globalTab.value = tabs[0].key
+  }, {flush:'sync'})
+  watch(globalTab, () => { capturingShortcut.value = '' })
   const capturingShortcut = ref(''), diagExportBusy = ref(false), autostartSupported = ref(false)
   const shells = ref<ShellOption[]>([]), fileDrawerOpen = ref(false)
   let services: ReturnType<typeof createServices>
@@ -154,6 +184,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 打开独立的全局设置草稿。
   function openGlobalSettings(tab='general') {
+    settingsQuery.value=''
     globalDraft.value=clone(globalSettings.value)
     globalTab.value=tab
     globalSettingsOpen.value=true
@@ -241,7 +272,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories,
+  return { resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,
