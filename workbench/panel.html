@@ -267,6 +267,7 @@
                   </div>
                   <div class="rowGapSm">
                     <button v-for="port in (t.Info.ports || [])" :key="port" class="portTag" @click="openLocalPort(port)">:{{ port }} ↗</button>
+                    <button v-if="t.Info.pid" class="textBtn" :disabled="pendingService" title="仅检测首个监听端口的本机 TCP 连通性" @click="desktop('health',p.ID,t.ID)">检查</button>
                     <button v-if="t.Info.pid" class="textBtn" :disabled="pendingService" @click="desktop('restart', p.ID, t.ID)">重启</button>
                     <button class="textBtn" @click="inspectProject(p.ID, t.ID)">日志</button>
                   </div>
@@ -487,7 +488,7 @@
                       <button v-if="m.Context && !active.Detached && !busy(active)" class="textBtn" @click="forkAt(i)">从此处分支</button>
                     </div>
                   </div>
-                  <div class="mdBody" v-html="renderMarkdown(m.Body)"></div>
+                  <div class="mdBody" v-html="historyHTML(m)"></div>
                 </template>
               </article>
 
@@ -680,7 +681,7 @@
         <p class="modalSub">服务 · 运行与异常</p>
         <template v-for="item in allTasks" :key="item.task.ID">
           <button class="menuItem" v-if="item.task.Info.pid || item.task.HasError || item.task.Info.status==='failed'" @click="center=false;inspectProject(item.projectID,item.task.ID)">
-            <span>{{item.task.Name}}</span><small>{{item.task.Info.pid?'运行中':'异常'}} · 查看日志</small>
+            <span>{{item.projectName}} · {{item.task.Name}}</span><small>{{item.task.Info.pid?'运行中':'异常'}} · 查看日志</small>
           </button>
         </template>
       </div>
@@ -900,7 +901,7 @@
   <!-- ============ Modal 3：用量中心 ============ -->
   <section v-if="dashboard" role="dialog" aria-modal="true" aria-label="用量中心" class="fullOverlay" @keydown.esc="showUsage(false)">
     <header class="overlayHead">
-      <div class="rowGap"><h3>用量中心</h3><span class="modalSub">官方账户额度与本机多 Agent 调用统计</span></div>
+      <div class="rowGap"><h3>用量中心</h3><span class="modalSub">官方账户额度与本机调用明细 · 每个会话保留最近 256 次</span></div>
       <div class="rowGapSm">
         <button class="subtleBtn" :disabled="checking" @click="command('refreshUsage')">{{ checking ? '读取中…' : '↻ 刷新额度' }}</button>
         <button class="primaryBtn sm" @click="showUsage(false)">返回</button>

@@ -33,6 +33,7 @@ type ServiceTask = {
   Info: ServiceInfo
 }
 type DesktopSnapshot = {
+  Health?: string
   Pinned?: boolean
   Dark?: boolean
   Console?: string
@@ -106,6 +107,7 @@ type Session = {
   Second: string
   ClaudeModel: string
   AgyModel: string
+  Today?: {Start:number; Calls:number; Known:number; Tokens:number; HasUSD:boolean; USD:number}
   Stats?: Stat[]
   Detached?: boolean
   ID: number
@@ -519,7 +521,7 @@ function setup() {
   }
   function submitLine() {
     const id = shellKey.value
-    if (!id || !consoleOpen.value || pendingService.value) return
+    if (!project.value || !id || !consoleOpen.value || pendingService.value) return
     const line = shellInput.value[id] || ''
     if (line.trim()) {
       const hist = (shellHistory[id] ??= [])
@@ -628,6 +630,10 @@ function setup() {
         requests = Math.max(0, requests - 1)
         pendingService.value = false
         serviceError.value = String(e?.message || e)
+        if(isBrowser&&!requests&&!document.hidden&&connectionState.value!=='unauthorized'){
+          window.clearTimeout(timer)
+          timer=window.setTimeout(()=>desktop(),4500)
+        }
       })
   }
 
@@ -637,6 +643,7 @@ function setup() {
     if (typeof s.Pinned === 'boolean') pinned.value = s.Pinned
     if (s.Tasks) taskMap.value = s.Tasks
     if (s.Error) serviceError.value = s.Error
+    if(s.Health)showToast(s.Health)
     if (consoleOpen.value && s.Console === project.value?.ID && (s.Slot??0)===slot.value) {
       shellRunning.value = !!s.ShellRunning
       const box = shellBox.value
@@ -1462,7 +1469,7 @@ function setup() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, { seq: number; text: string; follow?: string }>())
+  const pending = ref(new Map<number, { seq: number; text: string; follow?: Follow }>())
   const deleting = ref(0)
   const limit = ref(3)
   const targetProject = ref('')
@@ -1651,15 +1658,25 @@ function setup() {
     const start = new Date()
     start.setHours(0, 0, 0, 0)
     const cutoff = start.getTime()
+    let knownCalls=0
     let calls = 0
     let tokens = 0
     let usd = 0
     let hasUsd = false
     for (const s of saved.value) {
+      if(s.Today){
+        if(s.Today.Start===cutoff){
+          calls+=s.Today.Calls
+          knownCalls+=s.Today.Known
+          tokens+=s.Today.Tokens
+          if(s.Today.HasUSD){hasUsd=true;usd+=s.Today.USD}
+        }
+        continue
+      }
       for (const st of s.Stats || []) {
         if (st.At >= cutoff) {
           calls++
-          if (st.Tokens?.totalTokens) tokens += st.Tokens.totalTokens
+          if(st.Tokens){knownCalls++;tokens+=st.Tokens.totalTokens}
           if (st.USD != null) {
             usd += st.USD
             hasUsd = true
@@ -1680,7 +1697,7 @@ function setup() {
     const label = parts.length ? parts.join(' · ') : '今日 0'
     const tip = [
       `今日调用 ${calls} 次`,
-      `Token ${tokens.toLocaleString()}`,
+      knownCalls ? 'Token '+tokens.toLocaleString()+'（已上报 '+knownCalls+'/'+calls+'）':'Token 暂无上报',
       hasUsd ? `估算费用 $${usd.toFixed(4)}` : '',
       ctx > 0 ? `当前上下文 ${ctx}%` : '',
       minQuota !== null ? `最低额度余量 ${minQuota}%` : '',
@@ -1855,8 +1872,8 @@ function setup() {
       await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID })
     } catch (err) {
       if (SendID && pending.value.get(ID)?.seq === SendID) {
-        const text = pending.value.get(ID)?.follow
-        if (text && drafts.value[ID] && !drafts.value[ID].text) drafts.value[ID].text = text
+        const failed=pending.value.get(ID)?.follow
+        if(failed)follow.value[ID]={...failed,paused:true}
         pending.value.delete(ID)
       }
       notice.value = String((err as Error)?.message || err)
@@ -1948,6 +1965,15 @@ function setup() {
 
   const messageQuery=ref('')
   // 搜索保留分支所需的原始下标。
+  // 流式增量只重绘当前回复，历史正文按消息对象缓存。
+  const renderedHistory=new WeakMap<object,{body:string;html:string}>()
+  function historyHTML(m:{Body:string}){
+    const saved=renderedHistory.get(m)
+    if(saved?.body===m.Body)return saved.html
+    const html=renderMarkdown(m.Body)
+    renderedHistory.set(m,{body:m.Body,html})
+    return html
+  }
   const matchingMessages=computed(()=>{
     const needle=messageQuery.value.trim().toLowerCase()
     return (active.value?.Messages||[]).map((m,i)=>({m,i})).filter(({m})=>!needle||m.Body.toLowerCase().includes(needle))
@@ -1976,7 +2002,10 @@ function setup() {
     transfer.value = ''
     deleting.value = 0
     targetProject.value = ''
-    if (current.value !== s.ID && follow.value[current.value]) follow.value[current.value].paused = true
+    if(current.value!==s.ID){
+      const item=follow.value[current.value]||pending.value.get(current.value)?.follow
+      if(item)item.paused=true
+    }
     if (active.value?.Project !== s.Project) {
       shellText.value = ''
       shellRunning.value = false
@@ -2252,7 +2281,10 @@ function setup() {
     }
     if(backupProject.value && project.value?.ID!==backupProject.value)closeBackups()
     const valid = new Set([...Chats, ...empty.value.filter(s => ids.has(s.Project))].map(s => s.ID))
-    for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) delete drafts.value[Number(key)]
+    for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) {
+      delete drafts.value[Number(key)]
+      recovered.delete(Number(key))
+    }
     empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
     for (const [id, request] of pending.value) {
       if (!ProcessedSend || ProcessedSend < request.seq) continue
@@ -2262,7 +2294,16 @@ function setup() {
         writeBackup(sent.Project,id,request.text,'remove')
         drafts.value[id].text = ''
       }
-      if (request.follow && !sent && drafts.value[id] && !drafts.value[id].text) drafts.value[id].text = request.follow
+      if(request.follow){
+        const item=request.follow
+        if(!sent || sent.Status==='失败'){
+          follow.value[id]={...item,paused:true}
+        }else{
+          writeBackup(item.project,item.backup,item.text,'remove')
+          const [next,...rest]=item.rest
+          if(next)follow.value[id]={...next,after:request.seq,rest,paused:item.paused||current.value!==id}
+        }
+      }
       if (sent && !request.follow && drafts.value[id]) {
         drafts.value[id].plan = false
         drafts.value[id].fast = false
@@ -2490,6 +2531,7 @@ function setup() {
 
   function send(s: Session) {
     const d = draft.value
+    if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
     if (backupProject.value || s.ID !== current.value || contextOpen.value || d.loading) return
     if (d.text.trimStart().startsWith('/') && !d.text.startsWith('//')) {
       choose(d.text.trim())
@@ -2675,7 +2717,7 @@ function setup() {
   }
 
   // ============ 成功后追加、Diff 行引用、分支与计划清单 ============
-  type Follow = { paused?: boolean; after: number; project: string; text: string; request: object }
+  type Follow = { backup:number; rest:Follow[]; paused?: boolean; after: number; project: string; text: string; request: object }
   const follow = ref<Record<number, Follow>>({})
 
   function enqueueFollow(s: Session) {
@@ -2686,8 +2728,8 @@ function setup() {
       s.Detached ||
       pending.value.has(s.ID) ||
       !busy(s) ||
-      follow.value[s.ID] ||
-      !d.text.trim() ||
+      follow.value[s.ID]?.paused || (follow.value[s.ID]?.rest.length??0)>=2 ||
+      d.text.length>4000 || !d.text.trim() ||
       d.text.trimStart().startsWith('/') ||
       d.image ||
       d.loading ||
@@ -2697,7 +2739,8 @@ function setup() {
     ) {
       return
     }
-    follow.value[s.ID] = {
+    const item:Follow={
+      backup:++serial,rest:[],
       after: s.SendID,
       project: s.Project,
       text: d.text,
@@ -2717,7 +2760,17 @@ function setup() {
         AgyEffort: d.ae,
       },
     }
-    d.text = ''
+    // 追加文字单独加密备份，重启后仅可手动取回，不能恢复自动执行权限。
+    flushBackup(s.ID)
+    if(isBrowser&&!mockHost){
+      writes=writes.then(async()=>{
+        await apiRequest('/api/drafts','POST',{Op:'save',Project:item.project,ID:item.backup,Text:item.text})
+        await apiRequest('/api/drafts','POST',{Op:'remove',Project:item.project,ID:s.ID,Text:item.text})
+      }).catch(()=>showToast('追加文字备份未完成，请检查草稿箱'))
+    }
+    if(follow.value[s.ID])follow.value[s.ID].rest.push(item)
+    else follow.value[s.ID]=item
+    d.text=''
   }
 
   function removeFollow(id: number, edit = false) {
@@ -2725,10 +2778,13 @@ function setup() {
     const d = drafts.value[id]
     if (!item || (edit && (!d || d.text))) return
     if (edit) {
-      d.text = item.text
-      d.write = false
-    }
-    delete follow.value[id]
+      Object.assign(d,{text:item.text,write:false,fast:false,plan:false})
+      recovered.set(id,{ID:item.backup,Text:item.text,Updated:0})
+      scheduleBackup()
+    }else writeBackup(item.project,item.backup,item.text,'remove')
+    const [next,...rest]=item.rest
+    if(next)follow.value[id]={...next,rest,paused:true}
+    else delete follow.value[id]
   }
 
   function advance(chats: Session[]) {
@@ -2750,7 +2806,7 @@ function setup() {
       if (item.paused) continue
       delete follow.value[id]
       const seq = ++serial
-      pending.value.set(id, { seq, text: '', follow: item.text })
+      pending.value.set(id, { seq, text: '', follow: item })
       void command('send', id, item.request, undefined, seq)
     }
   }
@@ -2859,6 +2915,7 @@ function setup() {
       sse.close()
       sse = null
     }
+    window.clearTimeout(reconnectTimer)
     const es = new EventSource('/events')
     sse = es
     es.onopen = () => {
@@ -2888,6 +2945,7 @@ function setup() {
       }
     })
     es.onerror = () => {
+      if(sse!==es)return
       if (connectionState.value !== 'unauthorized') {
         connectionState.value = 'reconnecting'
       }
@@ -2895,7 +2953,7 @@ function setup() {
       if (sse === es) sse = null
       window.clearTimeout(reconnectTimer)
       reconnectTimer = window.setTimeout(() => {
-        if (!document.hidden && connectionState.value !== 'unauthorized') connectSSE()
+        if (!sse && !document.hidden && connectionState.value !== 'unauthorized') connectSSE()
       }, 2500)
     }
   }
@@ -2930,7 +2988,7 @@ function setup() {
 
   return {
     center,alerts,shortcuts,centerTasks,gotoTask,clearCommands,
-    messageQuery, matchingMessages, reuseMessage,
+    historyHTML,messageQuery, matchingMessages, reuseMessage,
     scheduleBackup,flushBackup,listBackups,backups,backupProject,closeBackups,restoreBackup,removeBackup,
     framed, maximized, frameAction, frameTarget, startFrameDrag, connectionState,
     darkTheme,
@@ -3069,6 +3127,7 @@ function setup() {
     unavailable,
     quoteLine,
     follow,
+    pending,
     enqueueFollow,
     removeFollow,
     attach,

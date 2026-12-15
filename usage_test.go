@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 type promptPipe struct{ strings.Builder }
@@ -180,6 +181,88 @@ func TestUsageGuard(t *testing.T) {
 		args, err := sessionArgs(name, q)
 		if err != nil || !strings.Contains(strings.Join(args, " "), "--effort "+want) {
 			t.Fatal(args)
+		}
+	}
+}
+
+// TestParallelHelpers 用屏障验证两位协作者可并发且结果不会乱序。
+func TestParallelHelpers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	q := agentRequest{ID: 1, Lead: "Codex", Helper: "Claude Code", Second: "Antigravity", parallel: true}
+	ready := make(chan struct{})
+	seen := make(chan struct{})
+	result, ok := collectHelpers(ctx, q, "", "任务", func(c context.Context, name, _, _ string) (string, error) {
+		if name == q.Helper {
+			close(ready)
+			select {
+			case <-seen:
+			case <-c.Done():
+				return "", c.Err()
+			}
+		} else {
+			<-ready
+			close(seen)
+		}
+		return name, nil
+	}, func(agentEvent) {})
+	if !ok || result != "\n[Claude Code]\nClaude Code\n[Antigravity]\nAntigravity" {
+		t.Fatal(result)
+	}
+}
+
+// TestDailyUsage 确认明细淘汰后摘要仍包含当天所有已知用量。
+func TestDailyUsage(t *testing.T) {
+	s := &chatSession{ID: 1, Project: "p", Dir: "p"}
+	store := chatStore{items: []*chatSession{s}}
+	for range 258 {
+		store.update(agentEvent{ID: 1, Stat: &callStat{At: time.Now().UnixMilli(), Tokens: &tokenCount{Total: 7}}})
+	}
+	got := store.snapshot(map[string]string{"p": "p"}, 0)[0]
+	if len(s.Stats) != 256 || len(got.Stats) != 1 || got.Today.Calls != 258 || got.Today.Tokens != 1806 || got.Today.HasUSD {
+		t.Fatal(got.Today)
+	}
+}
+
+// TestHelperFailure 验证失败取消另一协作者且仅发出一次结束事件。
+func TestHelperFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	q := agentRequest{ID: 1, Lead: "Codex", Helper: "Claude Code", Second: "Antigravity", parallel: true}
+	var done []agentEvent
+	runAgentFlow(ctx, q, "", func(c context.Context, name, _, _ string) (string, error) {
+		if name == q.Lead {
+			return "分派", nil
+		}
+		if name == q.Helper {
+			return "", context.Canceled
+		}
+		<-c.Done()
+		return "", c.Err()
+	}, func(e agentEvent) {
+		if e.Done {
+			done = append(done, e)
+		}
+	})
+	if ctx.Err() != nil || len(done) != 1 || !done[0].Failed || done[0].Agent != q.Helper {
+		t.Fatal(done)
+	}
+}
+
+// TestHelperSlots 验证协作占用两个名额，容量不足时自动串行。
+func TestHelperSlots(t *testing.T) {
+	for _, limit := range []int{1, 2, 3} {
+		s := chatStore{limit: limit, jobs: agentSessions{}}
+		for i := 1; i <= 2; i++ {
+			s.items = append(s.items, &chatSession{ID: i, Dir: "dir", Project: "p"})
+			s.queue = append(s.queue, agentRequest{ID: i, Project: "p", Second: "Antigravity"})
+		}
+		s.schedule(map[string]string{"p": "dir"}, func(q agentRequest, dir string) error {
+			s.jobs[q.ID] = &agentJob{parallel: q.parallel}
+			return nil
+		})
+		if s.jobs[1].parallel != (limit > 1) || len(s.jobs) != 1+limit/3 || s.jobs[2] != nil && s.jobs[2].parallel {
+			t.Fatal(limit, s.jobs)
 		}
 	}
 }

@@ -176,6 +176,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var loading bool
 	var lastModels, lastAgy time.Time
 	var mentionSeq int
+	var stopMentions context.CancelFunc
 	queryModels := func() {
 		if querying || time.Since(lastAgy) < 15*time.Second {
 			return
@@ -196,15 +197,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			})
 		}()
 	}
-	refresh := func() {
-		if loading || time.Since(lastModels) < 15*time.Second {
-			return
-		}
+	checkCLI := func() {
 		packet.MissingCLI = nil
 		for _, agent := range []string{"Codex", "Claude Code", "Antigravity"} {
 			if _, e := exec.LookPath(agentArgs(agent)[0]); e != nil {
 				packet.MissingCLI = append(packet.MissingCLI, agent)
 			}
+		}
+	}
+	// PATH 检查不启动程序，打开工作台即可提示缺失的客户端。
+	checkCLI()
+	refresh := func() {
+		checkCLI()
+		if loading || time.Since(lastModels) < 15*time.Second {
+			return
 		}
 		lastModels = time.Now()
 		loading = true
@@ -334,9 +340,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				mentionSeq++
 				seq := mentionSeq
+				if stopMentions != nil {
+					stopMentions()
+				}
+				ctx, cancel := context.WithTimeout(loopCtx, 4*time.Second)
+				stopMentions = cancel
 				needle := strings.ToLower(cmd.Request.Prompt)
 				go func() {
-					ctx, cancel := context.WithTimeout(loopCtx, 4*time.Second)
 					defer cancel()
 					raw, e := runGit(ctx, root, "ls-files", "-z", "--cached", "--", ".")
 					var paths []string
@@ -345,13 +355,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							if len(name) <= 240 && reviewable(name) && strings.Contains(strings.ToLower(name), needle) {
 								paths = append(paths, name)
 							}
-							if len(paths) >= 1500 {
+							if len(paths) >= 64 {
 								break
 							}
 						}
 					}
 					dispatch(func() {
-						if seq == mentionSeq && packet.State.dirs[project] == root {
+						if seq != mentionSeq {
+							skipSnapshot = true
+							return
+						}
+						if packet.State.dirs[project] == root {
 							packet.MentionProject = project
 							packet.MentionFiles = paths
 						}
@@ -390,6 +404,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					}()
 				}
 			case "select":
+				if stopMentions != nil {
+					stopMentions()
+				}
 				mentionSeq++
 				packet.MentionProject = ""
 				packet.MentionFiles = nil

@@ -4,7 +4,7 @@
               <div v-if="modelChanged" class="composerNote info">下次发送将切换模型 · {{ active.Native ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="follow[current]" class="followBanner">
-                <span class="followText">{{ follow[current].paused ? '追加已暂停' : '本轮成功后自动只读发送' }} · {{ follow[current].text }}</span>
+                <span class="followText">{{ follow[current].paused ? '追加已暂停' : '本轮成功后自动只读发送' }}（共 {{1+follow[current].rest.length}} 条） · {{ follow[current].text }}</span>
                 <div class="rowGapSm">
                   <button class="textBtn" :disabled="!!draft.text" @click="removeFollow(current, true)">取回</button>
                   <button class="textBtn muted" @click="removeFollow(current)">取消</button>
@@ -18,7 +18,7 @@
                     <span v-if="commandHints[v]" class="suggestDesc">{{ commandHints[v] }}</span>
                   </button>
                 </template>
-                <div v-else class="suggestEmpty">暂无匹配 · 仅搜索前 1500 个 Git 跟踪路径</div>
+                <div v-else class="suggestEmpty">暂无匹配 · 输入关键字搜索 Git 跟踪文件</div>
               </div>
 
               <div v-if="agentPopover" class="agentPopover">
@@ -92,12 +92,12 @@
                 </div>
                 <textarea
                   ref="editor"
-                  class="composerInput compact"
+                  class="composerInput" :class="{compact:active.Messages?.length}"
                   v-model="draft.text"
                   maxlength="4000"
-                  rows="2"
+                  :rows="active.Messages?.length?2:4"
                   aria-label="消息输入框"
-                  placeholder="继续对话…  @ 引用文件 · / 快捷命令 · Enter 发送"
+                  placeholder="输入消息…  @ 引用文件 · / 快捷命令 · Enter 发送"
                   @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                   @paste="pasteImage"
                   @dragover.prevent
@@ -128,12 +128,12 @@
                     <button class="iconBtn xs" :disabled="!canImage || busy(active) || draft.loading" title="添加图片" @click="attachment?.click()">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="6" cy="6.5" r="1"/><path d="m2.5 11.5 3.3-3.2 2.4 2.2 2.1-2 3.2 3"/></svg>
                     </button>
-                    <button class="iconBtn xs mono" title="引用文件 (@)" @click="draft.text += (draft.text ? ' ' : '') + '@'; suggest(); editor?.focus()">@</button>
+                    <button class="iconBtn xs mono" title="引用文件 (@)"  :disabled="draft.text.length>3998" @click="draft.text += (draft.text ? ' ' : '') + '@'; suggest(); editor?.focus()">@</button>
                     <button class="iconBtn xs mono" :disabled="!!draft.text" title="快捷命令 (/)" @click="draft.text = '/'; suggest(); editor?.focus()">/</button>
                     <button
-                      v-if="busy(active) && !follow[current]"
+                      v-if="busy(active) && !follow[current]?.paused && (follow[current]?.rest.length??0)<2"
                       class="subtleBtn xs"
-                      :disabled="!active.SendID || !draft.text.trim() || draft.write || draft.fast || !!draft.image || draft.loading || draft.text.trimStart().startsWith('/') || !!suffix"
+                      :disabled="pending.has(active.ID) || !active.SendID || !draft.text.trim() || draft.write || draft.fast || !!draft.image || draft.loading || draft.text.trimStart().startsWith('/') || !!suffix"
                       @click="enqueueFollow(active)"
                     >成功后追加</button>
                     <button v-else class="sendBtn" :disabled="contextOpen || busy(active) || draft.loading || !draft.text.trim()" title="发送 (Enter)" aria-label="发送" @click="send(active)">

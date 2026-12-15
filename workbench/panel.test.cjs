@@ -6,7 +6,7 @@ const { transformSync } = require('esbuild')
 const vue = require('vue')
 
 // 使用真实 Vue 响应式逻辑和模拟的窗口管道，避免启动外部模型。
-function panel() {
+function panel(fetch) {
   const actions = []
   const window = { workbenchCommand: async cmd => actions.push(cmd) }
   let vm
@@ -17,7 +17,7 @@ function panel() {
   const source = readFileSync(require.resolve('./panel.ts'), 'utf8')
   const { code } = transformSync(source, { loader: 'ts', format: 'cjs' })
   runInNewContext(code, {
-    window,
+    window, fetch,
     render() {},
     require(name) {
       if (name === './format') return formatModule.exports
@@ -664,4 +664,66 @@ test('任务中心优先列出审批且查看不会批准任务',()=>{
  vm.gotoTask(vm.centerTasks[0])
  assert.equal(vm.active.Status,'待确认')
  assert.ok(!actions.some(a=>a.Action==='approve'||a.Action==='send'))
+})
+
+test('顶栏使用每日累计，不重复累加最后一次调用',()=>{
+ const {vm,push}=panel()
+ const Today={Start:new Date().setHours(0,0,0,0),Calls:300,Known:295,Tokens:42000,HasUSD:false}
+ push([{...vm.active,Today,Stats:[{At:Date.now(),Tokens:{totalTokens:12}}]}])
+ assert.equal(vm.topUsage.tokens,42000)
+ assert.equal(vm.topUsage.calls,300)
+ assert.match(vm.topUsage.title,/295\/300/)
+})
+
+test('多条追加逐个等待对应回执，失败时暂停剩余任务',()=>{
+ const {vm,push,actions}=panel()
+ const a={...vm.active,Status:'进行中',SendID:8}
+ push([a])
+ for(const text of ['一','二','三','四']){vm.draft.text=text;vm.enqueueFollow(vm.active)}
+ assert.equal(vm.draft.text,'四')
+ push([{...a,Status:'已完成'}],8)
+ const first=actions.at(-1).SendID
+ push([{...a,Status:'已完成'}],8)
+ push([{...a,SendID:first,Status:'已完成'}],first)
+ const second=actions.at(-1).SendID
+ push([{...a,SendID:second,Status:'失败'}],second)
+ assert.deepEqual(actions.filter(a=>a.Action==='send').map(a=>a.Request.Prompt),['一','二'])
+ assert.equal(vm.follow[a.ID].paused,true)
+ assert.equal(vm.draft.text,'四')
+})
+
+test('编译后的共享输入框、历史消息与任务中心均可渲染',async()=>{
+ const {vm,push}=panel()
+ const template=readFileSync('panel.html','utf8').replaceAll('<!-- shared-composer -->',()=>readFileSync('composer.html','utf8'))
+ const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
+ const {code}=transformSync(compiled,{loader:'ts',format:'cjs'})
+ const mod={exports:{}}
+ runInNewContext(code,{module:mod,exports:mod.exports,require:()=>vue})
+ const render=()=>require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
+ assert.match(await render(),/消息输入框/)
+ push([{...vm.active,Messages:[{Body:'用户',User:true,Label:'提问'},{Body:'收到',Label:'Codex'}]}])
+ assert.match(await render(),/编辑重发/)
+ vm.center=true
+ assert.match(await render(),/Windows 托盘提醒/)
+})
+
+test('日志脱敏失败保留原草稿，成功时前缀与正文共不超过 4000 字符',async()=>{
+ let ok=false
+ const {vm,window,actions}=panel(async()=>({ok,status:ok?200:500,text:async()=>JSON.stringify({text:'安全'.repeat(3000)})}))
+ const Tasks={p:[{ID:'dev',Name:'运行',Service:true,Favorite:true,Info:{}}]}
+ window.receiveDesktop({Tasks})
+ vm.inspectProject('p','dev')
+ window.receiveDesktop({Tasks,Watch:'dev',Log:'token=private'})
+ vm.draft.text='保留'
+ const id=vm.current
+ await vm.explainLog()
+ assert.equal(vm.current,id)
+ assert.equal(vm.draft.text,'保留')
+ assert.match(vm.toast,/脱敏失败/)
+ ok=true
+ await vm.explainLog()
+ assert.notEqual(vm.current,id)
+ assert.equal(vm.draft.text.length,4000)
+ assert.doesNotMatch(vm.draft.text,/private/)
+ assert.equal(actions.some(x=>x.Action==='send'),false)
 })

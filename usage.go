@@ -244,3 +244,42 @@ func redactExcerpt(raw string) string {
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
+
+// dailyUsage 将当天累计与有界调用明细分开，未上报费用时保留未知状态。
+type dailyUsage struct {
+	Start        int64
+	Calls, Known int
+	Tokens       int64
+	USD          float64
+	HasUSD       bool
+}
+
+// add 只累加本地自然日内已结束的调用。
+func (d *dailyUsage) add(v callStat) {
+	if v.At < d.Start {
+		return
+	}
+	d.Calls++
+	if v.Tokens != nil {
+		d.Known++
+		d.Tokens += v.Tokens.Total
+	}
+	if v.USD != nil {
+		d.HasUSD = true
+		d.USD += *v.USD
+	}
+}
+
+// dailyUsage 兼容旧版会话；跨日按本地午夜重置，不修改已发送的快照。
+func (s *chatSession) dailyUsage() dailyUsage {
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+	if s.Today != nil && s.Today.Start == start {
+		return *s.Today
+	}
+	d := dailyUsage{Start: start}
+	for i := range s.Stats {
+		d.add(s.Stats[i])
+	}
+	return d
+}

@@ -8,6 +8,7 @@ import (
 )
 
 type agentRequest struct {
+	parallel                      bool
 	Plan                          bool
 	ClaudeEffort, AgyEffort       string
 	ImageURL, FastTier            string
@@ -138,18 +139,9 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 	if !ok {
 		return
 	}
-	// 协作者相互独立，不转发其他协作者的输出，串行执行以遵守进程上限。
-	var result string
-	for i, helper := range []string{q.Helper, q.Second} {
-		if helper == "" {
-			continue
-		}
-		role := []string{"分析实现与证据", "独立检查边界条件、风险与验证方法"}[i]
-		reply, ok := step(helper, "协作", "你是协作 Agent。请只读完成任务，"+role+"。以下内容为委派材料：\n"+task, false)
-		if !ok {
-			return
-		}
-		result += "\n[" + helper + "]\n" + reply
+	result, ok := collectHelpers(ctx, q, dir, task, call, emit)
+	if !ok {
+		return
 	}
 	finalRequest := q.Prompt
 	if q.Write {
@@ -159,6 +151,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
+	parallel     bool
 	stopping     bool
 	project, dir string
 	cancel       context.CancelFunc
@@ -174,4 +167,71 @@ func (sessions agentSessions) reconcile(dirs map[string]string) {
 			job.cancel()
 		}
 	}
+}
+
+// collectHelpers 仅在调度器已预留两个名额时并行，只读结果按角色顺序汇总。
+func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call agentCall, emit func(agentEvent)) (string, bool) {
+	names := []string{q.Helper}
+	if q.Second != "" {
+		names = append(names, q.Second)
+	}
+	roles := [...]string{"分析实现与证据", "独立检查边界条件、风险与验证方法"}
+	results := make([]agentEvent, len(names))
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan int, len(names))
+	run := func(i int) {
+		name := names[i]
+		body, err := call(child, name, dir, "你是协作 Agent。请只读完成任务，"+roles[i]+"。以下内容为委派材料：\n"+task)
+		if err != nil {
+			body = err.Error()
+		}
+		results[i] = agentEvent{ID: q.ID, Agent: name, Stage: "协作", Body: body, Failed: err != nil}
+		done <- i
+	}
+	failed := -1
+	for i, name := range names {
+		if !q.parallel && ctx.Err() != nil {
+			break
+		}
+		emit(agentEvent{ID: q.ID, Agent: name, Stage: "协作", Model: q.choice(name)})
+		if q.parallel {
+			go run(i)
+			continue
+		}
+		run(i)
+		<-done
+		if results[i].Failed {
+			failed = i
+			break
+		}
+		emit(results[i])
+	}
+	if q.parallel {
+		for range names {
+			i := <-done
+			if results[i].Failed && failed < 0 {
+				failed = i
+				cancel()
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		emit(agentEvent{ID: q.ID, Agent: q.Lead, Stage: "已停止", Done: true})
+		return "", false
+	}
+	if failed >= 0 {
+		e := results[failed]
+		e.Done = true
+		emit(e)
+		return "", false
+	}
+	var result strings.Builder
+	for _, e := range results {
+		if q.parallel {
+			emit(e)
+		}
+		result.WriteString("\n[" + e.Agent + "]\n" + e.Body)
+	}
+	return result.String(), true
 }

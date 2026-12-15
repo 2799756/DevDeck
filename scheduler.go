@@ -74,7 +74,14 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			continue
 		}
 		conflict := q.Write && store.writeConflict(s.Dir)
-		if len(store.jobs) >= store.capacity() || conflict {
+		free := store.capacity() - len(store.jobs)
+		for _, job := range store.jobs {
+			if job.parallel {
+				free--
+			}
+		}
+		q.parallel = q.Second != "" && free >= 2
+		if free <= 0 || conflict {
 			s.Progress = "等待可用执行名额"
 			if conflict {
 				s.Progress = "等待当前目录或父子目录的写入任务结束"
@@ -106,6 +113,10 @@ func (store *chatStore) workspaceChats(dirs map[string]string, selected int) ([]
 			continue
 		}
 		item := chatSession{ID: s.ID, Title: s.Title, Lead: s.Lead, Helper: s.Helper, Status: s.Status, Detached: true}
+		if len(s.Stats) > 0 {
+			daily := s.dailyUsage()
+			item.Today = &daily
+		}
 		if s.ID == selected {
 			item.Messages = s.Messages
 		}

@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 var desktopDark atomic.Bool
@@ -21,6 +23,7 @@ type desktopTask struct {
 	HasLog, HasError  bool
 }
 type desktopSnapshot struct {
+	Health          string `json:",omitempty"`
 	Slot            uint8
 	Dark            bool
 	Console, Output string
@@ -37,7 +40,7 @@ func (a *App) desktopAction(q desktopRequest) error {
 	if q.Op == "theme" {
 		return toggleTheme()
 	}
-	if q.Op == "sync" {
+	if q.Op == "sync" || q.Op == "health" {
 		return nil
 	}
 	a.mu.Lock()
@@ -151,6 +154,9 @@ func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 	for _, p := range state["projects"].([]Project) {
 		for _, t := range p.Tasks {
 			s.Tasks[p.ID] = append(s.Tasks[p.ID], desktopTask{t.ID, t.Name, t.Service, p.favorite(t), runs[t.ID], a.HasLog(t.ID), a.HasLogError(t.ID)})
+			if q.Op == "health" && p.ID == q.Project && t.ID == q.Task {
+				s.Health = t.Name + " · " + checkLocalService(runs[t.ID])
+			}
 			if t.ID == q.Watch {
 				s.Watch = t.ID
 				s.LogSeq, s.Log = a.logTail(t.ID, q.LogSeq, q.ForceLog)
@@ -178,4 +184,21 @@ func (a *App) logTail(k string, prev uint64, force bool) (uint64, *string) {
 		}
 	}
 	return seq, &log
+}
+
+// checkLocalService 仅按需连接受管进程实际监听的首个本地端口，不发送业务数据。
+func checkLocalService(info Info) string {
+	if info.PID <= 0 {
+		return "进程未运行"
+	}
+	if len(info.Ports) == 0 {
+		return "进程运行中，尚未发现监听端口"
+	}
+	address := fmt.Sprintf("127.0.0.1:%d", info.Ports[0])
+	conn, err := net.DialTimeout("tcp4", address, 400*time.Millisecond)
+	if err != nil {
+		return address + " TCP 连接失败"
+	}
+	conn.Close()
+	return address + " TCP 可连接"
 }

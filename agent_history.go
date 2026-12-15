@@ -18,9 +18,10 @@ type planStep struct {
 	Done bool
 }
 type chatSession struct {
-	ForkOf                              int        `json:",omitempty"`
-	Steps                               []planStep `json:",omitempty"`
-	PlanID                              string     `json:",omitempty"`
+	Today                               *dailyUsage `json:",omitempty"`
+	ForkOf                              int         `json:",omitempty"`
+	Steps                               []planStep  `json:",omitempty"`
+	PlanID                              string      `json:",omitempty"`
 	planning                            bool
 	ClaudeEffort, AgyEffort             string
 	ClaudeCost                          *float64 `json:",omitempty"`
@@ -116,6 +117,8 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 			item.ReviewCount = len(r.files)
 		}
 		if len(item.Stats) > 0 {
+			daily := s.dailyUsage()
+			item.Today = &daily
 			item.Stats = slices.Clone(item.Stats[len(item.Stats)-1:])
 		}
 		item.stream = nil
@@ -162,6 +165,9 @@ func (store *chatStore) update(e agentEvent) {
 			}
 			s.ClaudeCost = total
 		}
+		daily := s.dailyUsage()
+		daily.add(stat)
+		s.Today = &daily
 		s.Stats = append(s.Stats, stat)
 		if len(s.Stats) > 256 {
 			s.Stats = slices.Clone(s.Stats[len(s.Stats)-256:])

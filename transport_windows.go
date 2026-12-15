@@ -141,12 +141,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	job := &agentJob{project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
+	job := &agentJob{parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
 	sessions[q.ID] = job
 	go func() {
 		defer cancel()
 		var changes *roundChanges
 		emit := func(event agentEvent) {
+			// 并行协作不混合展示两个提供方的增量文本，完整回复由编排层按角色交付。
+			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "") {
+				return
+			}
 			if ctx.Err() == context.DeadlineExceeded && event.Done {
 				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: "调用超过 30 分钟", Done: true, Failed: true}
 			}
@@ -165,19 +169,21 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			})
 		}
 		// 每个阶段独立记账，协作时只有最终汇总的 Codex 可以使用用户选择的写入权限。
-		phase := 0
+		assigned := false
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
-			phase++
+
 			stage := "回答"
 			if q.Compact {
 				stage = "压缩上下文"
 			}
 			if q.Helper != "" {
 				stage = "协作"
-				if phase == 1 {
-					stage = "分派"
-				} else if name == q.Lead {
+				if name == q.Lead {
 					stage = "汇总"
+					if !assigned {
+						stage = "分派"
+						assigned = true
+					}
 				}
 			}
 			stat := callStat{resumed: q.Thread != "", Agent: name, Model: q.choice(name), Stage: stage}

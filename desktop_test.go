@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -60,5 +61,21 @@ func TestDesktopShell(t *testing.T) {
 	}
 	if err := shells.command(a, desktopRequest{Op: "endShell", Project: "a"}); err != nil || shells["a"].running("a") {
 		t.Fatal("shell not stopped", err)
+	}
+}
+
+// TestLocalService 仅使用临时回环监听器测试进程和端口检测。
+func TestLocalService(t *testing.T) {
+	if checkLocalService(Info{}) != "进程未运行" || !strings.Contains(checkLocalService(Info{PID: 1}), "尚未") {
+		t.Fatal("误报运行状态")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	info := Info{PID: 1, Ports: []int{ln.Addr().(*net.TCPAddr).Port}}
+	if !strings.Contains(checkLocalService(info), "可连接") {
+		t.Fatal("本地端口检测失败")
 	}
 }
