@@ -6,9 +6,10 @@ import (
 )
 
 type reviewController struct {
-	serial int
-	cancel context.CancelFunc
-	round  *roundChanges
+	writing bool
+	serial  int
+	cancel  context.CancelFunc
+	round   *roundChanges
 }
 
 // close 取消旧预览，迟到的后台结果不能覆盖新会话。
@@ -22,8 +23,12 @@ func (c *reviewController) close(p *workspacePacket) {
 	p.Review = nil
 }
 
-// handle 仅对已预览的同一文件签发一次性操作；普通 Git 视图始终只读。
+// handle 仅对已预览的同一文件签发一次性操作；Git 写入需匹配预览摘要。
 func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatCommand, dispatch func(func())) {
+	if c.writing {
+		p.Notice = "Git 操作进行中"
+		return
+	}
 	if cmd.Action == "closeReview" {
 		c.close(p)
 		return
@@ -38,6 +43,18 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 	}
 	round := s.findRound(cmd.ID, req.Project, dir)
 	message := ""
+	if cmd.Action == "gitAction" {
+		v := p.Review
+		if (req.Op == "branch" || req.Op == "switch") && (len(s.jobs) > 0 || len(s.queue) > 0) {
+			p.Notice = "请等待 Agent 任务结束后切换分支"
+			return
+		}
+		if v == nil || v.Busy || v.Git == nil || v.Git.Stamp == "" || v.Git.Stamp != req.Stamp || v.Session != cmd.ID || v.Mode != req.Mode || v.Project != req.Project || v.Path != req.Path || s.writeConflict(dir) {
+			p.Notice = "预览已失效或存在写入任务，请刷新"
+			return
+		}
+		c.writing = true
+	}
 	if cmd.Action == "undoFile" {
 		v := p.Review
 		if v == nil || v.Busy || v.Token == "" || req.Token != v.Token || v.Mode != "round" || req.Mode != v.Mode || v.Session != cmd.ID || v.Project != req.Project || req.Path != v.Path || round == nil || round != c.round {
@@ -74,11 +91,18 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 	}
 	go func() {
 		defer cancel()
+		if cmd.Action == "gitAction" {
+			message = applyGit(ctx, dir, req, cmd.ID)
+			req.Path = ""
+		}
 		result := inspectReview(ctx, dir, req, cmd.ID, snapshot)
 		if message != "" {
 			result.Message = message + " " + result.Message
 		}
 		dispatch(func() {
+			if cmd.Action == "gitAction" {
+				c.writing = false
+			}
 			if c.serial != seq || p.Selected != cmd.ID || p.State.dirs[req.Project] != dir {
 				return
 			}

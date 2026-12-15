@@ -21,6 +21,7 @@ type reviewFile struct {
 	Counted, Undone, Binary bool
 }
 type reviewView struct {
+	Git                                        *gitSummary
 	Skipped                                    int
 	Before, After                              *string
 	Session                                    int
@@ -30,6 +31,7 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	Stamp, Op, Subject         string
 	Project, Mode, Path, Token string
 }
 
@@ -165,8 +167,13 @@ func pairDiff(ctx context.Context, a, b fileImage) (string, error) {
 }
 
 // inspectReview 路径必须先在服务端清单中出现，前端不能指定任意文件读取。
-func inspectReview(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges) reviewView {
-	v := reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: []reviewFile{}}
+func inspectReview(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges) (v reviewView) {
+	defer func() {
+		if req.Mode == "work" || req.Mode == "index" {
+			v.Git = gitOverview(ctx, dir, v)
+		}
+	}()
+	v = reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: []reviewFile{}}
 	var err error
 	if req.Mode == "round" {
 		if round == nil {

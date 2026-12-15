@@ -994,9 +994,10 @@
       </div>
     </header>
     <div class="reviewSubbar">
+      <strong v-if="review.Git">{{ review.Git.Branch }} · </strong>
       <template v-if="review.Mode === 'round'">最近一次可写任务{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}。单文件撤销仅恢复该文件，暂存区不变。</template>
-      <template v-else-if="review.Mode === 'work'">工作区与暂存区比较（含未跟踪文件），只读查看。</template>
-      <template v-else>暂存区与 HEAD 比较，只读查看。</template>
+      <template v-else-if="review.Mode === 'work'">工作区与暂存区比较（含未跟踪文件）。</template>
+      <template v-else>暂存区与 HEAD 比较。提交包含全部暂存文件。</template>
     </div>
     <div class="reviewGrid">
       <aside class="reviewSide">
@@ -1006,6 +1007,28 @@
         </div>
         <div v-if="fileSummary" class="modalSub">{{ fileSummary }}</div>
         <input class="textField xs fullW" v-model="findPath" placeholder="筛选文件路径…" aria-label="筛选文件路径">
+        <details v-if="review.Git?.Branches?.length">
+          <summary>本地分支</summary>
+          <small v-if="!review.Git.Clean">请先处理暂存、工作区和未跟踪文件。</small>
+          <template v-else>
+            <input class="textField xs fullW" v-model="branchName" maxlength="100" placeholder="新分支名">
+            <button class="textBtn" :disabled="waiting||!branchName.trim()" @click="gitAction('branch',branchName)">新建并切换</button>
+          </template>
+          <div style="max-height:20vh;overflow:auto">
+            <button v-for="name in review.Git.Branches" :key="name" class="fileRow" :disabled="waiting||!review.Git.Clean||name===review.Git.Branch.split(' · ')[0]" @click="gitAction('switch',name)">{{name}}</button>
+          </div>
+        </details>
+        <details v-if="review.Git?.Recent?.length">
+          <summary>近期提交 · 点击复制短哈希</summary>
+          <div style="max-height:25vh;overflow:auto">
+            <button v-for="line in review.Git.Recent" :key="line" class="fileRow" :title="line" @click="copyPlainText(line.split(' ')[0],'已复制提交编号')"><span class="filePath">{{line}}</span></button>
+          </div>
+        </details>
+        <template v-if="review.Mode==='index' && review.Git?.CanCommit">
+          <input class="textField xs fullW" v-model="commitSubjects[review.Project]" maxlength="200" placeholder="本地提交说明" aria-label="本地提交说明">
+          <button class="primaryBtn sm" :disabled="waiting||!commitSubjects[review.Project]?.trim()" @click="gitAction('commit')">提交全部暂存项 ({{fileList.length}})</button>
+        </template>
+        <small v-if="review.Git && !review.Git.Stamp && fileList.length">仅预览。请检查仓库根目录、隐藏文件、冲突或预览限制。</small>
         <nav class="reviewFiles">
           <button v-for="f in visibleFiles" :key="f.Path" class="fileRow" :class="{ active: f.Path === review.Path }" :title="f.Path" @click="openChanges(review.Mode, f.Path)">
             <span class="fileKind" :class="'kind' + f.Kind">{{ f.Undone ? '撤' : changeNames[f.Kind] || f.Kind }}</span>
@@ -1020,6 +1043,7 @@
         <div v-if="selectedFile" class="patchHead">
           <div class="rowGap"><strong class="mono">{{ selectedFile.Path }}</strong><span class="modalSub">点击行号引用到草稿</span></div>
           <div class="rowGapSm">
+            <button v-if="review.Git?.Stamp && review.Path" class="subtleBtn" :disabled="waiting" @click="gitAction(review.Mode==='work'?'stage':'unstage')">{{review.Mode==='work'?'暂存此文件':'取消暂存'}}</button>
             <div v-if="review.Mode === 'round'" class="segTabs">
               <button :class="{ active: side === 'Patch' }" @click="side = 'Patch'">Diff</button>
               <button v-if="review.Before != null" :class="{ active: side === 'Before' }" @click="side = 'Before'">修改前</button>

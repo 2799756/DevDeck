@@ -81,6 +81,7 @@ type Stat = {
 type Quota = { Agent: string; Name: string; Remaining: number; Reset: number }
 type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
 type Review = {
+  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; CanCommit:boolean}
   Skipped?: number
   Before?: string | null
   After?: string | null
@@ -255,7 +256,7 @@ type WorkbenchCmd = {
   ApprovalID?: string
   SendID?: number
   IDs?: number[]
-  Review?: { Project: string; Mode: string; Path: string; Token: string }
+  Review?: { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string }
 }
 
 declare global {
@@ -1598,6 +1599,24 @@ function setup() {
     })
   })
 
+  const branchName=ref('')
+  const commitSubjects=ref<Record<string,string>>({})
+  // 写入需明确确认，绑定当前项目、文件和预览版本，不自动重试。
+  async function gitAction(op:'stage'|'unstage'|'commit'|'branch'|'switch',name=''){
+    const r=review.value
+    if(!r?.Git?.Stamp||r.Busy||waiting.value||r.Session!==current.value||r.Project!==active.value?.Project)return
+    const subject=commitSubjects.value[r.Project]?.trim()||''
+    if(op==='commit'&&(!subject||!r.Git.CanCommit))return
+    const branch=op==='branch'||op==='switch'
+    if(branch&&(!name.trim()||!r.Git.Clean))return
+    const label=branch?(op==='branch'?'新建并切换到 ':'切换到 ')+name+'？将更新工作区。':op==='commit'?'提交全部 '+r.Files?.length+' 个暂存文件到本地分支 '+r.Git.Branch+'？\n'+subject+'\n将执行仓库配置的 Git 钩子，不推送。':(op==='stage'?'暂存整个文件（包括尚未暂存的改动）':'取消整个文件的暂存，保留工作区')+'？\n'+r.Path
+    if(!window.confirm(label))return
+    waiting.value=true
+    try{
+      await window.workbenchCommand({Action:'gitAction',ID:r.Session,Review:{Project:r.Project,Path:r.Path,Mode:r.Mode,Token:'',Stamp:r.Git.Stamp,Op:op,Subject:branch?name:op==='commit'?subject:''}})
+    }catch(e){waiting.value=false;showToast(String(e))}
+  }
+
   async function openChanges(mode: string, path = '', action = 'review') {
     const s = active.value
     const r = review.value
@@ -2244,6 +2263,7 @@ function setup() {
     if (typeof HasFork === 'boolean') hasFork.value = HasFork
     if (Review?.Token !== review.value?.Token) confirming.value = ''
     if (Review?.Path !== review.value?.Path || Review?.Mode !== review.value?.Mode) side.value = 'Patch'
+    if(Review?.Message?.startsWith('已在本地提交'))delete commitSubjects.value[Review.Project]
     review.value = Review ?? null
     waiting.value = !!Review?.Busy
     stars.value = Stars ?? []
@@ -3154,7 +3174,7 @@ function setup() {
     fileSummary,
     diffTotals,
     diffLines,
-    openChanges,
+    branchName,gitAction,commitSubjects,openChanges,
     closeChanges,
     team,
     providers,

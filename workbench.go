@@ -330,7 +330,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.Notice = ""
 			}
 			switch cmd.Action {
-			case "review", "undoFile", "closeReview":
+			case "review", "undoFile", "closeReview", "gitAction":
 				reviewer.handle(&packet, store, cmd, dispatch)
 			case "mentions":
 				project := cmd.Request.Project
@@ -435,7 +435,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 			}
 		}
-		if store.schedule(packet.State.dirs, func(q agentRequest, dir string) error { return store.jobs.start(q, dir, dispatch, publish) }) || saveAfterSchedule {
+		if !reviewer.writing && store.schedule(packet.State.dirs, func(q agentRequest, dir string) error { return store.jobs.start(q, dir, dispatch, publish) }) || saveAfterSchedule {
 			save()
 		}
 		store.pruneRounds(packet.State.dirs)

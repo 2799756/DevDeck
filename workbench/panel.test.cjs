@@ -727,3 +727,21 @@ test('日志脱敏失败保留原草稿，成功时前缀与正文共不超过 4
  assert.doesNotMatch(vm.draft.text,/private/)
  assert.equal(actions.some(x=>x.Action==='send'),false)
 })
+
+test('Git 写操作必须确认并绑定当前文件和预览版本',async()=>{
+ const {vm,actions,window}=panel()
+ const s={...vm.active}
+ const Review={Project:'p',Session:s.ID,Mode:'work',Path:'file.txt',Files:[{Path:'file.txt'}],Git:{Stamp:'v1',Branch:'main'}}
+ window.receiveWorkspace({Chats:[s],State:{Projects:[{ID:'p'}]},Review})
+ actions.length=0
+ window.confirm=()=>false
+ await vm.gitAction('stage')
+ assert.equal(actions.length,0)
+ window.confirm=()=>true
+ await vm.gitAction('stage')
+ await vm.gitAction('stage')
+ assert.equal(actions.length,1)
+ assert.equal(actions[0].Review.Stamp,'v1')
+ assert.equal(actions[0].Review.Path,'file.txt')
+ assert.equal(actions[0].Action,'gitAction')
+})
