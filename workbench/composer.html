@@ -108,7 +108,7 @@
                   maxlength="4000"
                   rows="2"
                   aria-label="消息输入框"
-                  placeholder="输入消息，@ 引用文件，/ 快捷命令"
+                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : '输入消息，@ 引用文件，/ 快捷命令'"
                   @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                   @paste="pasteImage"
                   @dragover.prevent

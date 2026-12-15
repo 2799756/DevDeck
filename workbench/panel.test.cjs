@@ -42,6 +42,28 @@ test('反复打开用量中心只读取快照，刷新按钮单独请求额度',
   assert.match(readFileSync(require.resolve('./panel.html'), 'utf8'), /@click="command\('refreshUsage'\)"/)
 })
 
+test('归档续聊直接发送，拒绝时保留草稿，确认后留在原会话', () => {
+  const {vm, actions, push} = panel()
+  const a = {...vm.active, ID:42, Status:'已归档', Messages:[{Body:'历史'}]}
+  push([a])
+  vm.filter = '已归档'
+  vm.select(a)
+  vm.draft.text = '继续'
+  actions.length = 0
+  vm.send(vm.active)
+  assert.deepEqual(actions.map(c => c.Action), ['send'])
+  push([a], actions[0].SendID)
+  assert.equal(vm.filter, '已归档')
+  assert.equal(vm.draft.text, '继续')
+  vm.send(vm.active)
+  const SendID = actions.at(-1).SendID
+  push([a], SendID - 1)
+  push([{...a, Status:'等待中', SendID}], SendID)
+  assert.equal(vm.filter, '全部')
+  assert.equal(vm.active.ID, a.ID)
+  assert.equal(vm.draft.text, '')
+})
+
 test('旧快照不会确认下一轮消息，合并回执保留新草稿', () => {
   const {vm, actions, push} = panel()
   const a = {...vm.active, Messages:[{User:false, Body:'上轮回答'}]}

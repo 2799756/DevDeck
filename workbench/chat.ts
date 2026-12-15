@@ -725,6 +725,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
     }
     saved.value = Chats
+    // 归档续聊入队后再切换列表，避免旧快照或发送失败时跳走。
+    if (filter.value === '已归档' && previous.get(current.value) === '已归档' &&
+        active.value && active.value.Status !== '已归档' && pending.value.has(current.value)) {
+      filter.value = '全部'
+    }
     for (const s of Chats) {
       const request = submitting.get(s.ID)
       if (!request) continue
@@ -1162,9 +1167,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       notice.value = '模型不支持当前附件或 Fast，请移除后再发送'
       return
     }
-    if (s.Detached || !d.text.trim() || busy(s) || s.Status === '已归档') return
+    if (s.Detached || !d.text.trim() || busy(s)) return
     agentPopover.value = false
-    filter.value = '全部'
+    if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
     promptHistory.value=[...promptHistory.value,d.text].slice(-50)
     historyIndex=-1

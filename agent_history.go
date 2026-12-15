@@ -631,8 +631,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if s.interrupted() || store.jobs[s.ID] != nil {
 			return fmt.Errorf("会话已在运行或排队")
 		}
-		if s.Project != q.Project || s.Dir != dir || s.Lead != q.Lead || s.Status == "已归档" {
+		if s.Project != q.Project || s.Dir != dir || s.Lead != q.Lead || (s.Status == "已归档" && q.Compact) {
 			return fmt.Errorf("会话归属或状态错误")
+		}
+		if s.Status == "已归档" && store.activeCount(dirs) >= 100 {
+			return fmt.Errorf("已达 100 个活跃会话，请先归档")
 		}
 		if q.Helper == "" && s.Helper == "" && s.Thread != "" {
 			q.Thread = s.Thread
@@ -692,6 +695,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Model = q.Model
 	s.Effort = q.Effort
 	s.Write = q.Write
+	// 续聊通过全部校验并入队后才解除归档。
+	s.Previous = ""
 	s.Status = "等待中"
 	s.Progress = "等待可用执行名额"
 	s.Actual = ""

@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+// TestArchivedSend 验证续聊受活跃上限约束，入队后沿用原线程。
+func TestArchivedSend(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	s := &chatSession{ID: 1, Project: "p", Dir: dir, Lead: "Codex", Thread: "old", Status: "已归档", Previous: "已完成"}
+	store := &chatStore{items: []*chatSession{s}}
+	for i := 0; i < 100; i++ {
+		store.items = append(store.items, &chatSession{Project: "p", Dir: dir, Status: "已完成"})
+	}
+	cmd := chatCommand{Action: "send", ID: 1, SendID: 2, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "继续"}}
+	if err := store.handle(cmd, dirs); err == nil || s.Status != "已归档" || s.Previous != "已完成" || len(store.queue) != 0 {
+		t.Fatal("超出上限时应保留归档")
+	}
+	store.items = store.items[:100]
+	if err := store.handle(cmd, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status != "等待中" || s.Previous != "" || len(store.queue) != 1 || store.queue[0].Thread != "old" {
+		t.Fatal("续聊未恢复原会话")
+	}
+}
+
 // TestTurnHelpers 验证同一会话可按消息切换协作者，且不会续接过期线程。
 func TestTurnHelpers(t *testing.T) {
 	dir := t.TempDir()
