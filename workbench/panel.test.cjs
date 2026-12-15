@@ -655,3 +655,13 @@ test('同项目多终端隔离命令与迟到的快照',()=>{
  vm.switchSlot(0)
  assert.equal(vm.shellInput[vm.shellKey],'保留')
 })
+
+test('任务中心优先列出审批且查看不会批准任务',()=>{
+ const {vm,actions,push}=panel()
+ const a={...vm.active,Status:'进行中'}
+ push([a,{...a,ID:a.ID+1,Status:'待确认'}])
+ assert.equal(vm.centerTasks[0].Status,'待确认')
+ vm.gotoTask(vm.centerTasks[0])
+ assert.equal(vm.active.Status,'待确认')
+ assert.ok(!actions.some(a=>a.Action==='approve'||a.Action==='send'))
+})

@@ -10,7 +10,7 @@
     <span v-else>与本地 DevDeck 服务连接中断，正在自动重连…</span>
   </div>
 
-  <div class="layoutSplit" :inert="palette || dashboard || !!review || settingsOpen || contextOpen">
+  <div class="layoutSplit" :inert="center || palette || dashboard || !!review || settingsOpen || contextOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
     <aside v-show="sidebarOpen" class="sidebar">
       <!-- 侧栏顶部品牌与快捷动作 -->
@@ -45,6 +45,9 @@
         <button class="navItem" @click="scope=''; showUsage(true)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 13V8.5M8 13V3.5M13 13V6.5"/></svg>
           <span class="flex1 textLeft">用量中心</span>
+        </button>
+        <button class="navItem" @click="center=true" title="Ctrl+Shift+J">
+          <span class="flex1 textLeft">任务中心与偏好</span>
           <span v-if="running" class="navBadge warn">{{ running }} 执行中</span>
         </button>
       </div>
@@ -654,6 +657,32 @@
           <button class="textBtn" @click="restoreBackup(b)">恢复到输入框</button>
           <button class="textBtn" @click="removeBackup(b)">删除备份</button>
         </section>
+      </div>
+    </section>
+  </div>
+  <div v-if="center" class="modalVeil" @click.self="center=false">
+    <section class="modalCard ctxModal" role="dialog" aria-modal="true" aria-label="任务中心">
+      <header class="modalHead"><h3>任务中心 · {{running}} 活动 / {{queued}} 排队</h3>
+        <button class="textBtn" @click="center=false">关闭</button></header>
+      <div class="draftList">
+        <section>
+          <label><input type="checkbox" :checked="alerts" @change="command('alerts',alerts?0:1)"> Windows 托盘提醒（本次运行，仅状态）</label>
+          <label><input type="checkbox" v-model="shortcuts"> 本窗口快捷键</label>
+          <p class="modalSub">Ctrl+Shift+J 任务中心 · Ctrl+K 命令 · Ctrl+L 日志</p>
+          <button class="textBtn" @click="clearCommands">清除命令历史</button>
+          <button v-if="project" class="textBtn" @click="center=false;listBackups()">管理项目草稿</button>
+          <button v-if="project" class="textBtn" @click="center=false;openProjectSettings(project.ID)">项目设置</button>
+        </section>
+        <p class="modalSub">Agent · 活动与最近任务</p>
+        <button v-for="s in centerTasks" :key="s.ID" class="menuItem" @click="gotoTask(s)">
+          <span>{{s.Status}} · {{s.Title}}</span><small>{{s.Lead}}</small>
+        </button>
+        <p class="modalSub">服务 · 运行与异常</p>
+        <template v-for="item in allTasks" :key="item.task.ID">
+          <button class="menuItem" v-if="item.task.Info.pid || item.task.HasError || item.task.Info.status==='failed'" @click="center=false;inspectProject(item.projectID,item.task.ID)">
+            <span>{{item.task.Name}}</span><small>{{item.task.Info.pid?'运行中':'异常'}} · 查看日志</small>
+          </button>
+        </template>
       </div>
     </section>
   </div>

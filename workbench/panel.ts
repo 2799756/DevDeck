@@ -140,6 +140,7 @@ type Draft = {
   write: boolean
 }
 type Packet = {
+  Alerts?:boolean
   Dark?: boolean
   Openers?: OpenerInfo[]
   HasFork?: boolean
@@ -1469,6 +1470,26 @@ function setup() {
   const query = ref('')
   const detached = computed(() => visible(''))
   const running = computed(() => saved.value.filter(s => busy(s)).length)
+  const center=ref(false)
+  const alerts=ref(false)
+  const shortcuts=ref(true)
+  // 审批优先，保留所有活跃任务和最近结束的会话。
+  const centerTasks=computed(()=>{
+    const all=saved.value.filter(s=>s.Status!=='已归档')
+    return [...all.filter(s=>s.Status==='待确认'),...all.filter(s=>busy(s)&&s.Status!=='待确认'),...all.filter(s=>!busy(s)).slice(0,12)]
+  })
+  function gotoTask(s:Session){
+    center.value=false
+    servicesOpen.value=false
+    query.value=''
+    filter.value='全部'
+    select(s)
+  }
+  // 只清理内存里的命令记录，不关闭终端、不清空未提交输入。
+  function clearCommands(){
+    for(const k of Object.keys(shellHistory)){delete shellHistory[k];delete shellHistPos[k]}
+    showToast('已清除所有终端命令历史')
+  }
   const queued = computed(() => saved.value.filter(s => s.Status === '等待中').length)
   const picked = computed(() => saved.value.filter(s => selectedIDs.value.includes(s.ID)))
   const filteredProjects = computed(() => {
@@ -2169,6 +2190,7 @@ function setup() {
     Dark,
     Openers,
     HasFork,
+    Alerts,
     MissingCLI,
     MentionFiles,
     MentionProject,
@@ -2212,6 +2234,13 @@ function setup() {
     const ids = new Set(State.Projects.map(p => p.ID))
     const source = active.value
     if (MentionProject === source?.Project && MentionProject) paths.value = MentionFiles ?? []
+    alerts.value=!!Alerts
+    const previous=new Map(saved.value.map(s=>[s.ID,s.Status]))
+    for(const s of Chats){
+      const before=previous.get(s.ID)
+      if(before && before!==s.Status && ['等待中','进行中','待确认'].includes(before) &&
+        ['待确认','已完成','失败','超时'].includes(s.Status))showToast('Agent 任务 · '+s.Status)
+    }
     saved.value = Chats
     missing.value = MissingCLI ?? []
     if (
@@ -2604,9 +2633,16 @@ function setup() {
   }
 
   function paletteKey(e: KeyboardEvent) {
+    if(center.value){if(e.key==='Escape')center.value=false;return}
     if(backupProject.value){if(e.key==='Escape')closeBackups();return}
     if (e.isComposing || e.repeat) return
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if(shortcuts.value && !palette.value && !settingsOpen.value && !contextOpen.value && !review.value && !dashboard.value &&
+      (e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='j'){
+      e.preventDefault()
+      center.value=true
+      return
+    }
+    if (shortcuts.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       togglePalette()
       return
@@ -2878,7 +2914,7 @@ function setup() {
       }
     })
     window.addEventListener('keydown', e => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+      if (shortcuts.value && !center.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
         e.preventDefault()
         toggleDock()
       }
@@ -2893,6 +2929,7 @@ function setup() {
   }
 
   return {
+    center,alerts,shortcuts,centerTasks,gotoTask,clearCommands,
     messageQuery, matchingMessages, reuseMessage,
     scheduleBackup,flushBackup,listBackups,backups,backupProject,closeBackups,restoreBackup,removeBackup,
     framed, maximized, frameAction, frameTarget, startFrameDrag, connectionState,

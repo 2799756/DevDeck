@@ -37,10 +37,11 @@ var (
 )
 
 const (
-	folderMsg    = 0x8013
-	trayCountMsg = 0x8012
-	wakeMsg      = 0x8005
-	trayMsg      = 0x8002
+	folderMsg     = 0x8013
+	agentAlertMsg = 0x8014
+	trayCountMsg  = 0x8012
+	wakeMsg       = 0x8005
+	trayMsg       = 0x8002
 )
 
 type folderRequest struct {
@@ -311,6 +312,16 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		} else if b == w.WM_RBUTTONUP {
 			showTrayMenu(h)
 		}
+	case agentAlertMsg:
+		// 通知只使用固定状态文本，避免泄露项目和提示词。
+		titles := [...]string{"任务等待审批", "任务已完成", "任务失败或超时"}
+		if a < uintptr(len(titles)) {
+			n := tray
+			n.UFlags = w.NIF_INFO
+			copy(n.SzInfoTitle[:], syscall.StringToUTF16("DevDeck"))
+			copy(n.SzInfo[:], syscall.StringToUTF16(titles[a]))
+			w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
+		}
 	case trayCountMsg:
 		updateTrayTip(int(a))
 	case folderMsg:
@@ -346,6 +357,9 @@ func openURL(url string) error {
 	}
 	return startExternal(filepath.Join(root, "explorer.exe"), url)
 }
+
+// alertAgent 交由托盘所属线程显示通知。
+func alertAgent(code uintptr) { w.PostMessage(wnd, agentAlertMsg, code, 0) }
 
 // notifyTrayLocked 在任务生命周期变化时推送计数，隐藏窗口无需轮询。
 func (a *App) notifyTrayLocked() {
