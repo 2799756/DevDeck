@@ -39,8 +39,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
      dock, expanded, servicesOpen, projectMenuId,
     headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output, collapsed,
     logText, shellText, shellRunning, timer, desktop, closePopovers,
-    inspectProject, toggleDock, explainLog, settingsOpen, addProjects, openProjectSettings,
-    closeProjectSettings, syncAllScripts, pausePolling, refreshDesktop,
+    inspectProject, toggleDock, explainLog, settingsOpen,
+    closeProjectSettings, pausePolling, refreshDesktop,
   } = services
 
   const detached = computed(() => visible(''))
@@ -1331,67 +1331,26 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // ============ 命令面板（Ctrl+K） ============
+  // ============ 搜索历史对话（Ctrl+K） ============
 
   const unavailable = computed(() => team.value.filter(a => missing.value.includes(a)))
   const palette = ref(false)
   const search = ref('')
   const pick = ref(0)
   const paletteInput = ref<HTMLInputElement>()
-  // 汇集全局入口和当前项目可用的命令。
+  // 缓存历史标题和项目名，输入时只匹配标题。
+  const historyTitles = computed(() => saved.value.map(item => ({
+    item, text: (item.Title || '').toLowerCase(),
+  })))
+  const projectNames = computed(() => new Map(projects.value.map(p => [p.ID, p.Name])))
   const hits = computed(() => {
-    const s = active.value
-    const items: { label: string; group?: string; run: () => void }[] = [
-      { label: '添加项目文件夹', group: '项目', run: () => void addProjects() },
-      { label: 'Agent 与模型管理中心', group: 'Agent', run: () => usage.openAgentHub() },
-      { label: '全局设置中心', group: '设置', run: () => settings.openGlobalSettings() },
-      { label: '任务与通知中心', group: '视图', run: () => { center.value = true } },
-      { label: '开关项目文件栏', group: '项目', run: () => services.toggleFileDrawer() },
-      { label: '切换深色 / 浅色主题', group: '视图', run: () => settings.switchTheme() },
-      { label: '开关底部服务日志面板', group: '服务', run: () => toggleDock() },
-      { label: '用量与额度', group: '统计', run: () => showUsage(true) },
-      { label: '刷新模型与 CLI 状态', group: 'Agent', run: () => void command('models') },
-      { label: '同步全部项目脚本', group: '项目', run: () => void syncAllScripts() },
-    ]
-    if (project.value) {
-      items.unshift(
-        { label: `项目设置 · ${project.value.Name}`, group: '项目', run: () => void openProjectSettings(project.value!.ID) },
-        { label: `打开项目终端 · ${project.value.Name}`, group: '服务', run: () => inspectProject(project.value!.ID, '', 'console') },
-      )
-      if (hasFork.value) {
-        items.push({ label: `在 Fork 中打开 · ${project.value.Name}`, group: 'Git', run: () => desktop('fork', project.value!.ID) })
-      }
-    }
-    if (s && !s.Detached) {
-      items.unshift(
-        { label: '新建会话 / 重置上下文', group: 'Agent', run: () => create(s.Project) },
-        { label: '查看 Git Diff', group: 'Git', run: () => void openChanges('work') },
-      )
-      if (!busy(s) && s.Status !== '已归档') {
-        items.unshift({
-          label: '只读规划',
-          group: 'Agent',
-          run: () => {
-            draft.value.write = false
-            draft.value.plan = true
-            editor.value?.focus()
-          },
-        })
-        if (s.Messages && providers.value.has(s.ID)) {
-          items.push({ label: '上下文与交接', group: 'Agent', run: () => openContext(s) })
-        }
-      }
-    }
-    for (const p of projects.value) {
-      items.push({ label: '打开项目 · ' + p.Name, group: '项目', run: () => services.focusProject(p.ID) })
-    }
-    for (const item of sessions.value) {
-      const label = [projects.value.find(p => p.ID === item.Project)?.Name, item.Title, item.Lead, item.Status]
-        .filter(Boolean)
-        .join(' · ')
+    const terms = search.value.trim().toLowerCase().split(/\s+/)
+    const items = []
+    for (const {item, text} of historyTitles.value) {
+      if (!terms.every(term => text.includes(term))) continue
       items.push({
-        label,
-        group: '会话',
+        label: item.Title || '未命名对话',
+        group: projectNames.value.get(item.Project),
         run: () => {
           query.value = ''
           filter.value = item.Status === '已归档' ? '已归档' : '全部'
@@ -1400,12 +1359,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           select(item)
         },
       })
+      if (items.length === 50) break
     }
-    const terms = search.value.trim().toLowerCase().split(/\s+/)
-    return items.filter(i => {
-      const text = [i.group, i.label].join(' ').toLowerCase()
-      return terms.every(t => text.includes(t))
-    }).slice(0, 50)
+    return items
   })
 
   // 键盘浏览长列表时保持选中项可见。
@@ -1413,7 +1369,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (isBrowser) document.querySelector(palette.value ? '.paletteRow.chosen' : '.suggestRow.chosen')?.scrollIntoView({block:'nearest'})
   }, {flush:'post'})
 
-  // 打开命令面板并重置搜索。
+  // 打开搜索历史对话并重置搜索。
   function togglePalette() {
     if (review.value || dashboard.value || settingsOpen.value) return
     palette.value = !palette.value

@@ -33,7 +33,7 @@
           <span class="brandText">DevDeck</span>
         </div>
         <div class="rowGapSm">
-          <button class="iconBtn sm" @click.stop="togglePalette" title="搜索与命令面板 (Ctrl+K)" aria-label="搜索与命令面板">
+          <button class="iconBtn sm" @click.stop="togglePalette" title="搜索历史对话 (Ctrl+K)" aria-label="搜索历史对话">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7.2" cy="7.2" r="4.6"/><line x1="10.8" y1="10.8" x2="13.8" y2="13.8"/></svg>
           </button>
           <button class="iconBtn sm" @click.stop="sidebarOpen = false" title="收起侧边栏" aria-label="收起侧边栏">
@@ -1155,21 +1155,21 @@
 
   <!-- include:review_overlay.html -->
 
-  <!-- ============ Modal 5：命令面板 (Ctrl+K) ============ -->
+  <!-- ============ Modal 5：搜索历史对话 (Ctrl+K) ============ -->
   <div v-if="palette" class="modalVeil topAlign" @click.self="togglePalette">
-    <section class="paletteCard" role="dialog" aria-label="命令面板" aria-modal="true">
+    <section class="paletteCard" role="dialog" aria-label="搜索历史对话" aria-modal="true">
       <div class="paletteInputRow">
         <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7.2" cy="7.2" r="4.6"/><line x1="10.8" y1="10.8" x2="13.8" y2="13.8"/></svg>
-        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索命令、项目或会话…" aria-label="搜索命令">
+        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题">
       </div>
       <div class="paletteList">
         <button v-for="(hit, i) in hits" :key="i" class="paletteRow" :class="{ chosen: i === pick }" @mouseenter="pick = i" @click="palette = false; hit.run()">
           <span v-if="hit.group" class="paletteGroup">{{ hit.group }}</span>
           <span class="paletteLabel">{{ hit.label }}</span>
         </button>
-        <p v-if="!hits.length" class="sideEmpty">未找到匹配项</p>
+        <p v-if="!hits.length" class="sideEmpty">未找到匹配的历史对话</p>
       </div>
-      <footer class="paletteFoot">↑ ↓ 选择 · Enter 执行 · Esc 关闭</footer>
+      <footer class="paletteFoot">↑ ↓ 选择 · Enter 打开 · Esc 关闭</footer>
     </section>
   </div>
 

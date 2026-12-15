@@ -916,7 +916,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       )
     }
     items.push(
-      { label: '命令面板', shortcut: 'Ctrl+K', run: () => togglePalette() },
+      { label: '搜索历史对话', shortcut: 'Ctrl+K', run: () => togglePalette() },
       { label: '添加项目文件夹…', run: () => void addProjects() },
       { divider: true },
       { label: servicesOpen.value ? '返回对话工作台' : '打开服务总览', run: () => { servicesOpen.value = !servicesOpen.value } },

@@ -27,7 +27,7 @@ const defaults = defaultGlobalSettings()
 const labels = ['通用','外观','工作台','Agent 与提示词','上下文','用量','Git','终端','通知','快捷键','隐私','高级']
 const settingsCategories = Object.keys(defaults).map((key,i)=>({key,label:labels[i]}))
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
-  key, label:['命令面板','任务中心','底部面板','设置中心','新建会话','项目文件'][i], desc:'默认 '+value,
+  key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建会话','项目文件'][i], desc:'默认 '+value,
 }))
 type Response = { settings: GlobalSettings; shells: ShellOption[]; autostartSupported: boolean }
 

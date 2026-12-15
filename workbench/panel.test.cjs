@@ -342,14 +342,8 @@ test('失败、停止、超时后仅手动恢复或取消队首', () => {
   }
 })
 
-test('命令面板只读规划和引用 Diff 行不自动发送',()=>{
+test('引用 Diff 行不自动发送',()=>{
  const {vm,actions,window}=panel()
- vm.draft.write=true
- vm.togglePalette()
- vm.search='只读规划'
- vm.paletteKey({key:'Enter',preventDefault(){}})
- assert.equal(vm.draft.plan,true)
- assert.equal(vm.draft.write,false)
  const s={...vm.active}
  window.receiveWorkspace({Chats:[s],State:{Projects:[{ID:'p'}]},Review:{Session:s.ID,Project:'p',Mode:'work',Path:'a.ts',Patch:'@@ -1 +4 @@\n-old\n+new\n'}})
  vm.draft.text='保留'
@@ -1402,12 +1396,8 @@ test('全局审批横幅和侧栏红标只展示待确认会话', async () => {
   assert.doesNotMatch(await renderPanel(vm),/class="approvalBanner"/)
 })
 
-test('命令面板可搜索四个全局入口，Escape 优先关闭文件预览', () => {
+test('Escape 优先关闭文件预览', () => {
   const {vm} = panel()
-  for (const label of ['Agent 与模型管理中心','全局设置中心','任务与通知中心','开关项目文件栏']) {
-    vm.search = label
-    assert.ok(vm.hits.some(hit => hit.label === label))
-  }
   vm.filePreviewOpen = vm.center = true
   vm.paletteKey({key:'Escape'})
   assert.equal(vm.filePreviewOpen, false)
@@ -1458,13 +1448,32 @@ test('进行中回车只追加一次，附件和输入法确认不入队',()=>{
  assert.equal(actions.filter(a=>a.Action==='enqueueFollow').length,1)
 })
 
-test('命令面板可按多词检索未建会话的项目',()=>{
- const {vm,window}=panel()
- window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'示例'},{ID:'q',Name:'portal'}]},Models:[],Notice:'',Selected:0})
- vm.search='portal 打开项目'
- assert.equal(vm.hits.length,1)
- vm.hits[0].run()
- assert.equal(vm.active.Project,'q')
+test('历史对话只匹配已保存的标题，支持多词和回车打开归档对话', () => {
+  const {vm, push} = panel()
+  vm.togglePalette()
+  assert.equal(vm.hits.length, 0)
+  const chat = {...vm.active, ID:42, Title:'修复 Portal 登录', Lead:'Codex', Status:'已归档'}
+  push([chat])
+  assert.equal(vm.hits.length, 1)
+  for (const term of ['项目', 'Codex', '已归档', '全局设置中心']) {
+    vm.search = term
+    assert.equal(vm.hits.length, 0)
+  }
+  vm.search = '登录 portal'
+  assert.equal(vm.hits[0].label, chat.Title)
+  vm.paletteKey({key:'Enter', preventDefault(){}})
+  assert.equal(vm.current, 42)
+  assert.equal(vm.filter, '已归档')
+  assert.equal(vm.palette, false)
+})
+
+test('历史对话最多显示 50 条，仍能检索后面的标题', () => {
+  const {vm, push} = panel()
+  push(Array.from({length:55}, (_, i) => ({...vm.active, ID:i+1, Title:'记录'+i})))
+  assert.equal(vm.hits.length, 50)
+  vm.search = '记录54'
+  assert.equal(vm.hits.length, 1)
+  assert.equal(vm.hits[0].label, '记录54')
 })
 
 test('发送失败保留原附件，成功后仅移除本轮文件',()=>{
