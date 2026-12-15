@@ -14,6 +14,7 @@ func TestCodexTurn(t *testing.T) {
 	frames := `{"id":1,"result":{}}
 {"id":2,"result":{"thread":{"id":"thread"},"model":"model-a","sandbox":{"type":"workspaceWrite"}}}
 {"id":3,"result":{"turn":{"id":"turn"}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300}}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"old","item":{"type":"fileChange","status":"completed","changes":[{"path":"bad"}]}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"failed","changes":[{"path":"bad"}]}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"completed","changes":[{"path":"a","kind":{"type":"add"},"diff":"ok"}]}}}
@@ -29,6 +30,7 @@ func TestCodexTurn(t *testing.T) {
 	q.report = func(items []reportedChange) { got = append(got, items...) }
 	choices := make(chan string, 1)
 	var delta, approval string
+	limits := []allowance{{Agent: "Codex", Name: "每周", Remaining: 50}, {Agent: "Antigravity", Name: "daily", Remaining: 60}}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	body, err := codexTurn(ctx, strings.NewReader(frames), &out, q, t.TempDir(), "测试", choices, func(e agentEvent) {
@@ -37,7 +39,11 @@ func TestCodexTurn(t *testing.T) {
 			choices <- "accept"
 		}
 		delta += e.Delta
+		limits = mergeCodexLimits(limits, e.limits)
 	})
+	if len(limits) != 3 || limits[2].Remaining != 88 || limits[2].Name != "5 小时" {
+		t.Fatal(limits)
+	}
 	if err != nil || body != "完成" || delta != "正在分析" || !strings.Contains(approval, "go test .") {
 		t.Fatal(err, body, delta, approval)
 	}

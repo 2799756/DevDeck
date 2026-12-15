@@ -125,6 +125,10 @@ func TestWorkspaceReconnect(t *testing.T) {
 	if jobCtx.Err() != nil || key == "" || current.Chats[0].ApprovalID != key || current.Chats[0].Status != "待确认" {
 		t.Fatal("重新打开后审批或任务丢失")
 	}
+	second.commands <- chatCommand{Action: "usage"}
+	if snapshot := read(second); snapshot.Checking || snapshot.Rows == nil {
+		t.Fatal("打开用量中心应只汇总本地记录")
+	}
 	second.commands <- chatCommand{ID: 7, Action: "decline", ApprovalID: key}
 	select {
 	case d := <-job.decisions:

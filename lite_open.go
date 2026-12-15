@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	w "github.com/lxn/win"
+
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
@@ -16,8 +16,6 @@ import (
 type opener struct{ key, label, path string }
 
 var openers []opener
-var opening bool
-var openResults = make(chan error, 1)
 
 // firstProgram 从系统安装路径及 PATH 中挑选存在的程序，不搜索项目目录。
 func firstProgram(paths ...string) string {
@@ -83,6 +81,7 @@ func detectOpeners() []opener {
 	}
 	home, _ := os.UserHomeDir()
 	options := []opener{{"folder", "打开目录", ""},
+		{"fork", "Fork", firstProgram(filepath.Join(local, "Fork", "Fork.exe"), filepath.Join(local, "Fork", "current", "Fork.exe"), lookupProgram("Fork.exe"))},
 		{"t3", "T3 Code", firstProgram(filepath.Join(home, ".t3", "bin", "t3.cmd"), lookupProgram("t3.cmd"), lookupProgram("t3.exe"))},
 		{"code", "VS Code", firstProgram(code, lookupProgram("Code.exe"), filepath.Join(local, "Programs", "Microsoft VS Code", "Code.exe"), filepath.Join(pf, "Microsoft VS Code", "Code.exe"))},
 		{"idea", "IntelliJ IDEA", firstProgram(idea64, idea)},
@@ -123,37 +122,6 @@ func openerLabel(key string) string {
 		}
 	}
 	return "未安装"
-}
-
-// openMenu 在首页临时选择工具，或在设置中修改项目默认值。
-func openMenu(p Project, setting bool) {
-	var items []struct {
-		label string
-		fn    func()
-	}
-	choices := openers
-	if setting {
-		choices = append([]opener{{"", "自动", ""}}, openers...)
-	}
-	for _, o := range choices {
-		label := o.label
-		if setting && p.Opener == o.key {
-			label += "  ✓"
-		}
-		items = append(items, struct {
-			label string
-			fn    func()
-		}{label, func() {
-			if setting {
-				draft.Opener = o.key
-				draw()
-				return
-			}
-			p.Opener = o.key
-			launchProject(p)
-		}})
-	}
-	showPopupMenu(items)
 }
 
 // startExternal 启动独立桌面程序，退出 DevDeck 时保留编辑器。
@@ -242,12 +210,18 @@ func openWithTool(p Project) error {
 	return fmt.Errorf("未找到默认工具 %s，已打开项目目录", key)
 }
 
-// launchProject 独立处理打开请求，避免编辑器启动期间阻塞服务启停。
-func launchProject(p Project) {
-	if opening {
-		return
+type openerInfo struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// availableOpeners 仅向浏览器发送工具标识和显示名称。
+func availableOpeners() ([]openerInfo, bool) {
+	list := []openerInfo{}
+	fork := false
+	for _, o := range openers {
+		list = append(list, openerInfo{o.key, o.label})
+		fork = fork || o.key == "fork"
 	}
-	opening = true
-	h := wnd
-	go func() { openResults <- openWithTool(p); w.PostMessage(h, 0x8008, 0, 0) }()
+	return list, fork
 }

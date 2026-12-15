@@ -10,13 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	webview "github.com/jchv/go-webview2"
-	"github.com/jchv/go-webview2/webviewloader"
-	w "github.com/lxn/win"
 )
-
-const workbenchFlag = "--agent-workbench"
 
 //go:embed workbench/assets
 var workbenchFiles embed.FS
@@ -36,6 +30,9 @@ type workspaceState struct {
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
+	Dark, HasFork      bool
+	Openers            []openerInfo
+	Desktop            *desktopSnapshot `json:",omitempty"`
 	MissingCLI         []string
 	MentionProject     string
 	MentionFiles       []string
@@ -57,25 +54,6 @@ type workspacePacket struct {
 
 // 工作台生命周期和待发送快照均由 deck.mu 保护。
 var workspaceUpdates chan workspaceState
-
-// openWorkbench 复用已有工作台，首次打开时启动独立的 WebView2 消息循环。
-func openWorkbench(projectID string) { openLogDraft(projectID, "") }
-
-// openLogDraft 将用户选择的日志交给对应项目的新草稿。
-func openLogDraft(projectID, excerpt string) {
-	exe, err := os.Executable()
-	if err != nil {
-		warn(err)
-		return
-	}
-	deck.mu.Lock()
-	if workspaceUpdates == nil {
-		workspaceUpdates = make(chan workspaceState, 1)
-		go serveWorkbench(exe, workspaceUpdates)
-	}
-	updateWorkbenchLocked(projectID, true, excerpt)
-	deck.mu.Unlock()
-}
 
 // updateWorkbenchLocked 合并尚未发送的项目变动，仅传递界面需要的字段。
 func updateWorkbenchLocked(selected string, activate bool, excerpts ...string) {
@@ -101,7 +79,7 @@ func updateWorkbenchLocked(selected string, activate bool, excerpts ...string) {
 	workspaceUpdates <- state
 }
 
-// closeWorkbench 主窗口退出时结束快照流，让子进程正常释放资源。
+// closeWorkbench 主窗口退出时结束快照流，让会话循环释放资源。
 func closeWorkbench() {
 	if deck == nil {
 		return
@@ -114,7 +92,7 @@ func closeWorkbench() {
 	}
 }
 
-// workbenchWindow 每个窗口拥有独立管道，关闭窗口不影响后台任务。
+// workbenchWindow 连接会话事件循环与本地广播器。
 type workbenchWindow struct {
 	commands chan chatCommand
 	packets  chan workspacePacket
@@ -130,7 +108,7 @@ func (state *workspaceState) preserveActivation(previous workspaceState) {
 	}
 }
 
-// enqueue 仅保留最新快照，复制正在展示的消息以便写管道时后台仍可更新历史。
+// enqueue 仅保留最新快照，复制正在展示的消息以便广播时后台仍可更新历史。
 func (win *workbenchWindow) enqueue(packet workspacePacket) {
 	select {
 	case previous := <-win.packets:
@@ -142,70 +120,13 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 		packet.State.preserveActivation(previous.State)
 	default:
 	}
+	packet.Stars = append([]string(nil), packet.Stars...)
 	for i := range packet.Chats {
 		if len(packet.Chats[i].Messages) > 0 {
 			packet.Chats[i].Messages = append([]chatMessage(nil), packet.Chats[i].Messages...)
 		}
 	}
 	win.packets <- packet
-}
-
-// startWorkbenchWindow 通过匿名管道异步收发窗口消息。
-func startWorkbenchWindow(exe string) (*workbenchWindow, error) {
-	cmd := exec.Command(exe, workbenchFlag)
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		in.Close()
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		in.Close()
-		out.Close()
-		return nil, err
-	}
-	win := &workbenchWindow{make(chan chatCommand), make(chan workspacePacket, 1), make(chan struct{})}
-	go func() {
-		defer in.Close()
-		enc := json.NewEncoder(in)
-		for {
-			select {
-			case <-win.done:
-				return
-			case data, ok := <-win.packets:
-				if !ok {
-					return
-				}
-				if err := enc.Encode(data); err != nil {
-					return
-				}
-			}
-		}
-	}()
-	go func() {
-		defer close(win.done)
-		dec := json.NewDecoder(out)
-		for {
-			var cmdMsg chatCommand
-			if dec.Decode(&cmdMsg) != nil {
-				break
-			}
-			win.commands <- cmdMsg
-		}
-		if err := cmd.Wait(); err != nil {
-			warn(fmt.Errorf("工作台意外退出：%w", err))
-		}
-	}()
-	return win, nil
-}
-
-// serveWorkbench 在原生进程维护会话，工作台关闭后继续处理执行和审批事件。
-func serveWorkbench(exe string, updates chan workspaceState) {
-	store, err := loadChats(filepath.Join(filepath.Dir(deck.file), "agent-sessions.json"))
-	runWorkspaceLoop(store, err, updates, func() (*workbenchWindow, error) { return startWorkbenchWindow(exe) }, func(ctx context.Context) ([]codexModel, error) { return listCodexModels(ctx, filepath.Dir(exe)) })
 }
 
 // runWorkspaceLoop 串行处理项目变更、窗口重连和 Agent 事件，窗口生命周期独立于会话。
@@ -220,14 +141,25 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	querying := false
 	if err != nil {
 		packet.Notice = "读取历史失败，原文件已保留，本次暂停保存"
-		warn(err)
+		go warn(err)
 	} else if store.skippedSessions > 0 {
 		packet.Notice = fmt.Sprintf("已跳过 %d 条异常会话，原文件已保留，其余会话可正常使用", store.skippedSessions)
 	}
 	writable := err == nil
+	loopCtx, cancelLoop := context.WithCancel(context.Background())
+	helper := newCodexHelper(loopCtx, 30*time.Second, startCodexProbe(dir))
+	defer func() { cancelLoop(); <-helper.done }()
+	if modelsForWindow == nil {
+		modelsForWindow = helper.models
+	}
 	callbacks := make(chan func(), 64)
 	shutdown := make(chan struct{})
 	defer close(shutdown)
+	defer func() {
+		for _, round := range store.rounds {
+			round.discard()
+		}
+	}()
 	defer store.jobs.reconcile(nil)
 	dispatch := func(f func()) {
 		select {
@@ -241,7 +173,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var commands <-chan chatCommand
 	var done <-chan struct{}
 	var loading bool
-	var lastModels, lastAgy, lastUsage time.Time
+	var lastModels, lastAgy time.Time
 	var mentionSeq int
 	queryModels := func() {
 		if querying || time.Since(lastAgy) < 15*time.Second {
@@ -250,7 +182,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		lastAgy = time.Now()
 		querying = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 			defer cancel()
 			models, e := agyModels(ctx, dir)
 			dispatch(func() {
@@ -276,7 +208,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		lastModels = time.Now()
 		loading = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(loopCtx, 25*time.Second)
 			defer cancel()
 			models, err := modelsForWindow(ctx)
 			dispatch(func() {
@@ -296,8 +228,16 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 	}
+	var pendingLimits []allowance
 	skipSnapshot := false
 	publish := func(e agentEvent) {
+		if len(e.limits) > 0 {
+			if packet.Checking {
+				pendingLimits = mergeCodexLimits(pendingLimits, e.limits)
+			}
+			packet.Limits = mergeCodexLimits(packet.Limits, e.limits)
+			return
+		}
 		// 后台会话的增量文本不在侧栏显示，切换时再发送最新正文。
 		skipSnapshot = e.Delta != ""
 		if skipSnapshot {
@@ -328,7 +268,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		case state, ok := <-updates:
 			if !ok {
 				if win != nil {
-					close(win.packets)
+					defer close(win.packets)
 				}
 				return
 			}
@@ -354,7 +294,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.ProcessedSend = 0
 				reporting = false
 				packet.Rows = nil
-				refresh()
 			}
 		case <-done:
 			reviewer.close(&packet)
@@ -384,7 +323,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				mentionSeq++
 				seq := mentionSeq
 				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+					ctx, cancel := context.WithTimeout(loopCtx, 4*time.Second)
 					defer cancel()
 					raw, e := runGit(ctx, root, "ls-files", "-z", "--cached", "--", ".")
 					var paths []string
@@ -419,14 +358,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.Rows = nil
 			case "usage":
 				reporting = true
-				if !packet.Checking && time.Since(lastUsage) >= 30*time.Second {
-					lastUsage = time.Now()
+				// 打开面板仅汇总本地数据，外部查询由刷新按钮显式触发。
+			case "refreshUsage":
+				if reporting && !packet.Checking {
 					packet.Checking = true
 					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+						ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 						defer cancel()
-						limits := readLimits(ctx, dir)
-						dispatch(func() { packet.Limits = limits; packet.Checking = false })
+						limits := readLimits(ctx, dir, helper)
+						dispatch(func() {
+							// 慢查询返回时保留期间收到的实时额度。
+							packet.Limits = mergeCodexLimits(limits, pendingLimits)
+							pendingLimits = nil
+							packet.Checking = false
+						})
 					}()
 				}
 			case "select":
@@ -476,97 +421,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			packet.Chats, _ = store.workspaceChats(packet.State.dirs, 0)
 		}
 		store.releaseBodies(packet.Selected)
+		packet.Dark = desktopDark.Load()
+		packet.Openers, packet.HasFork = availableOpeners()
 		win.enqueue(packet)
 		packet.Chats = nil
 		packet.State.Activate = false
 		packet.State.Select = ""
 		packet.State.LogDraft = ""
 	}
-}
-
-// runWorkbench 在子进程主线程创建窗口，仅加载随程序打包的本地资源。
-func runWorkbench() error {
-	if err := webviewloader.Check(); err != nil {
-		return err
-	}
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return fmt.Errorf("获取工作台缓存目录失败: %w", err)
-	}
-	html, err := workbenchFiles.ReadFile("workbench/assets/index.html")
-	if err != nil {
-		return err
-	}
-	js, err := workbenchFiles.ReadFile("workbench/assets/ui.js")
-	if err != nil {
-		return fmt.Errorf("缺少工作台资源，请通过 build.ps1 构建: %w", err)
-	}
-	view := webview.NewWithOptions(webview.WebViewOptions{
-		DataPath:  filepath.Join(dir, "DevDeck", "WebView2"),
-		AutoFocus: true,
-		WindowOptions: webview.WindowOptions{
-			Title: "DevDeck  ·  Agent 工作台", Width: 1280, Height: 800, Center: true,
-		},
-	})
-	if view == nil {
-		return fmt.Errorf("创建工作台失败，请检查 WebView2 Runtime")
-	}
-	defer view.Destroy()
-	view.SetSize(780, 540, webview.HintMin)
-	var latest workspacePacket
-	ready := false
-	enc := json.NewEncoder(os.Stdout)
-	push := func() {
-		if ready && latest.State.Projects != nil {
-			data, _ := json.Marshal(latest)
-			view.Eval("window.receiveWorkspace(" + string(data) + ")")
-		}
-	}
-	if err := view.Bind("workbenchCommand", func(cmd chatCommand) error {
-		if cmd.Action == "ready" {
-			ready = true
-			push()
-			return nil
-		}
-		return enc.Encode(cmd)
-	}); err != nil {
-		return fmt.Errorf("绑定工作台通信失败：%w", err)
-	}
-	go func() {
-		dec := json.NewDecoder(os.Stdin)
-		for {
-			var packet workspacePacket
-			if dec.Decode(&packet) != nil {
-				view.Dispatch(view.Terminate)
-				return
-			}
-			view.Dispatch(func() {
-				if packet.Delta != "" {
-					latest.appendDelta(packet.Selected, packet.Delta)
-					if ready {
-						data, _ := json.Marshal(packet.Delta)
-						view.Eval(fmt.Sprintf("window.receiveDelta(%d,%s)", packet.Selected, data))
-					}
-					return
-				}
-				if !ready {
-					packet.State.preserveActivation(latest.State)
-				}
-				latest = packet
-				push()
-				if packet.State.Activate {
-					h := w.HWND(uintptr(view.Window()))
-					if w.IsIconic(h) {
-						w.ShowWindow(h, w.SW_RESTORE)
-					}
-					w.SetForegroundWindow(h)
-				}
-			})
-		}
-	}()
-	view.SetHtml(strings.Replace(string(html), "/*BUNDLE*/", string(js), 1))
-	view.Run()
-	return nil
 }
 
 // appendDelta 合并尚未发送的片段，防止慢窗口丢字或丢掉首次打开的完整快照。

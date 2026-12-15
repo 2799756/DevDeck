@@ -22,6 +22,7 @@ type agentRequest struct {
 }
 
 type agentEvent struct {
+	limits                                 []allowance
 	changes                                *roundChanges
 	Stat                                   *callStat
 	Meter                                  *codexTokens

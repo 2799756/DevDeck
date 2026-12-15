@@ -1,0 +1,945 @@
+//go:build windows
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	w "github.com/lxn/win"
+	"golang.org/x/sys/windows"
+)
+
+const (
+	uiShellFlag      = "--ui-shell"
+	shellActivateMsg = 0x8021
+	shellThemeMsg    = 0x8022
+	shellCloseMsg    = 0x8023
+	shellDragMsg     = 0x8024
+	shellMinMsg      = 0x8025
+	shellToggleMsg   = 0x8026
+	shellSyncMsg     = 0x8027
+
+	// 裁剪 WebView2 后台特性与独立 GPU 进程，显著降低工作台内存占用。
+	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
+		"--disable-extensions --disable-background-networking --disable-sync " +
+		"--disable-component-update --disable-default-apps --disable-translate " +
+		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion " +
+		"--js-flags=--max-old-space-size=64"
+)
+
+var (
+	dwmapiDLL               = windows.NewLazySystemDLL("dwmapi.dll")
+	gdi32DLL                = windows.NewLazySystemDLL("gdi32.dll")
+	procDwmSetWindowAttr    = dwmapiDLL.NewProc("DwmSetWindowAttribute")
+	procDwmExtendFrame      = dwmapiDLL.NewProc("DwmExtendFrameIntoClientArea")
+	procSetProcessDpiCtx    = user32.NewProc("SetProcessDpiAwarenessContext")
+	procGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
+	procGetSysMetricsForDpi = user32.NewProc("GetSystemMetricsForDpi")
+	procReleaseCapture      = user32.NewProc("ReleaseCapture")
+	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	procFillRectShell       = user32.NewProc("FillRect")
+	procCreateSolidBrushSh  = gdi32DLL.NewProc("CreateSolidBrush")
+)
+
+var (
+	iidController2 = windows.GUID{Data1: 0xc979903e, Data2: 0xd4ca, Data3: 0x4228, Data4: [8]byte{0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}}
+	iidWebView19   = windows.GUID{Data1: 0x6921f954, Data2: 0x79b0, Data3: 0x437f, Data4: [8]byte{0xa9, 0x97, 0xc8, 0x58, 0x11, 0x89, 0x7c, 0x68}}
+)
+
+type shellDirective struct {
+	Op   string `json:"op"`
+	URL  string `json:"url,omitempty"`
+	Dark bool   `json:"dark,omitempty"`
+}
+
+type shellProcess struct {
+	mu   sync.Mutex
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	job  windows.Handle
+	done chan struct{}
+}
+
+var (
+	shellLaunchMu sync.Mutex
+	shellHostMu   sync.Mutex
+	activeProc    *shellProcess
+)
+
+// webviewLoaderPath 仅从当前可执行文件同目录定位官方加载器，避免搜索不安全目录。
+func webviewLoaderPath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	dll := filepath.Join(filepath.Dir(exe), "WebView2Loader.dll")
+	info, err := os.Stat(dll)
+	if err != nil || info.IsDir() {
+		return "", fmt.Errorf("未找到 WebView2Loader.dll")
+	}
+	return dll, nil
+}
+
+// checkWebView2Available 检查加载器与本机 WebView2 Runtime 是否就绪。
+func checkWebView2Available() (string, error) {
+	dllPath, err := webviewLoaderPath()
+	if err != nil {
+		return "", err
+	}
+	dll, err := windows.LoadDLL(dllPath)
+	if err != nil {
+		return "", err
+	}
+	defer dll.Release()
+	proc, err := dll.FindProc("GetAvailableCoreWebView2BrowserVersionString")
+	if err != nil {
+		return "", err
+	}
+	var ver *uint16
+	hr, _, _ := proc.Call(0, uintptr(unsafe.Pointer(&ver)))
+	if int32(hr) < 0 || ver == nil {
+		return "", fmt.Errorf("未检测到 WebView2 Runtime")
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(ver))
+	return dllPath, nil
+}
+
+// shellBrowserEnv 为渲染子进程注入精简后的 Chromium 启动参数，不影响主进程。
+func shellBrowserEnv(base []string) []string {
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="+webviewTrimArgs)
+}
+
+// openShellWindow 优先复用或按需拉起无边框 WebView2 子进程；不可用时回退默认浏览器。
+func openShellWindow() error {
+	shellLaunchMu.Lock()
+	defer shellLaunchMu.Unlock()
+
+	shellHostMu.Lock()
+	if activeProc != nil {
+		p := activeProc
+		shellHostMu.Unlock()
+		if p.send(shellDirective{Op: "activate"}) == nil {
+			return nil
+		}
+		shellHostMu.Lock()
+		if activeProc == p {
+			activeProc = nil
+		}
+	}
+	shellHostMu.Unlock()
+
+	if _, err := checkWebView2Available(); err != nil {
+		return openURL(dashboardURL)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return openURL(dashboardURL)
+	}
+	cmd := exec.Command(exe, uiShellFlag)
+	cmd.Env = shellBrowserEnv(os.Environ())
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return openURL(dashboardURL)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = in.Close()
+		return openURL(dashboardURL)
+	}
+	job := attachKillOnCloseJob(cmd.Process.Pid)
+	p := &shellProcess{cmd: cmd, in: in, job: job, done: make(chan struct{})}
+	shellHostMu.Lock()
+	activeProc = p
+	shellHostMu.Unlock()
+
+	if err := p.send(shellDirective{Op: "init", URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
+		closeShellWindow()
+		return openURL(dashboardURL)
+	}
+	go func() {
+		_ = cmd.Wait()
+		if p.job != 0 {
+			_ = windows.CloseHandle(p.job)
+		}
+		shellHostMu.Lock()
+		if activeProc == p {
+			activeProc = nil
+		}
+		shellHostMu.Unlock()
+		close(p.done)
+	}()
+	return nil
+}
+
+// attachKillOnCloseJob 绑定主进程退出自动清理的 Job Object，防止残留渲染子进程。
+func attachKillOnCloseJob(pid int) windows.Handle {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0
+	}
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		_ = windows.CloseHandle(job)
+		return 0
+	}
+	defer windows.CloseHandle(proc)
+	if err := windows.AssignProcessToJobObject(job, proc); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0
+	}
+	return job
+}
+
+// send 向已运行的无边框壳子进程写入单行 JSON 指令。
+func (p *shellProcess) send(d shellDirective) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.in == nil {
+		return fmt.Errorf("壳子进程管道已关闭")
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = p.in.Write(append(raw, '\n'))
+	return err
+}
+
+// syncShellTheme 同步深浅主题到正在显示的无边框壳子窗口。
+func syncShellTheme(dark bool) {
+	shellHostMu.Lock()
+	p := activeProc
+	shellHostMu.Unlock()
+	if p != nil {
+		_ = p.send(shellDirective{Op: "theme", Dark: dark})
+	}
+}
+
+// closeShellWindow 主进程退出时安全关闭渲染子进程并释放 WebView2 进程树。
+func closeShellWindow() {
+	shellHostMu.Lock()
+	p := activeProc
+	activeProc = nil
+	shellHostMu.Unlock()
+	if p == nil {
+		return
+	}
+	_ = p.send(shellDirective{Op: "close"})
+	p.mu.Lock()
+	if p.in != nil {
+		_ = p.in.Close()
+		p.in = nil
+	}
+	p.mu.Unlock()
+	if p.job != 0 {
+		_ = windows.TerminateJobObject(p.job, 0)
+	}
+}
+
+// ==================== 子进程侧：纯 Win32 无边框窗口 + 极简 COM WebView2 ====================
+
+type nccalcsizeParams struct {
+	rgrc  [3]w.RECT
+	lppos uintptr
+}
+
+type dwmMargins struct {
+	left, right, top, bottom int32
+}
+
+type shellComObj struct {
+	vtbl *[128]uintptr
+}
+
+type shellHandler struct {
+	vtbl  *[4]uintptr
+	shell *uiShell
+}
+
+type uiShell struct {
+	hwnd        w.HWND
+	dark        bool
+	url         string
+	origin      string
+	dpi         int32
+	controller  *shellComObj
+	controller2 *shellComObj
+	webview     *shellComObj
+	webview19   *shellComObj
+	envHandler  *shellHandler
+	ctrlHandler *shellHandler
+	msgHandler  *shellHandler
+	permHandler *shellHandler
+	newWinHandl *shellHandler
+}
+
+var currentShell *uiShell
+
+var (
+	shellEnvVtbl  [4]uintptr
+	shellCtrlVtbl [4]uintptr
+	shellMsgVtbl  [4]uintptr
+	shellPermVtbl [4]uintptr
+	shellNewWVtbl [4]uintptr
+	shellVtblOnce sync.Once
+)
+
+func initShellVtbls() {
+	shellVtblOnce.Do(func() {
+		qi := syscall.NewCallback(func(this *shellHandler, riid uintptr, ppv **shellHandler) uintptr {
+			if ppv != nil {
+				*ppv = this
+			}
+			return 0
+		})
+		ref := syscall.NewCallback(func(this *shellHandler) uintptr { return 1 })
+		shellEnvVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onEnvCompleted)}
+		shellCtrlVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onControllerCompleted)}
+		shellMsgVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onWebMessageReceived)}
+		shellPermVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onPermissionRequested)}
+		shellNewWVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onNewWindowRequested)}
+	})
+}
+
+func onEnvCompleted(this *shellHandler, hr uintptr, env *shellComObj) uintptr {
+	s := this.shell
+	if int32(hr) < 0 || env == nil {
+		w.PostQuitMessage(1)
+		return 0
+	}
+	// ICoreWebView2Environment::CreateCoreWebView2Controller (vtable[3])
+	syscall.SyscallN(env.vtbl[3], uintptr(unsafe.Pointer(env)), uintptr(s.hwnd), uintptr(unsafe.Pointer(s.ctrlHandler)))
+	return 0
+}
+
+func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) uintptr {
+	s := this.shell
+	if int32(hr) < 0 || ctrl == nil {
+		w.PostQuitMessage(1)
+		return 0
+	}
+	ctrlPtr := uintptr(unsafe.Pointer(ctrl))
+	syscall.SyscallN(ctrl.vtbl[1], ctrlPtr) // AddRef
+	s.controller = ctrl
+
+	// QueryInterface -> ICoreWebView2Controller2 设置无白闪背景色。
+	var ctrl2 *shellComObj
+	r, _, _ := syscall.SyscallN(ctrl.vtbl[0], ctrlPtr, uintptr(unsafe.Pointer(&iidController2)), uintptr(unsafe.Pointer(&ctrl2)))
+	if int32(r) >= 0 && ctrl2 != nil {
+		s.controller2 = ctrl2
+		s.applyWebViewBg()
+	}
+
+	// get_CoreWebView2 (vtable[25])
+	var wv *shellComObj
+	r, _, _ = syscall.SyscallN(ctrl.vtbl[25], ctrlPtr, uintptr(unsafe.Pointer(&wv)))
+	if int32(r) < 0 || wv == nil {
+		w.PostQuitMessage(1)
+		return 0
+	}
+	wvPtr := uintptr(unsafe.Pointer(wv))
+	syscall.SyscallN(wv.vtbl[1], wvPtr) // AddRef
+	s.webview = wv
+
+	// 配置精简与安全项：禁用状态栏、禁用默认右键菜单、禁用开发者工具。
+	var st *shellComObj
+	r, _, _ = syscall.SyscallN(wv.vtbl[3], wvPtr, uintptr(unsafe.Pointer(&st)))
+	if int32(r) >= 0 && st != nil {
+		stPtr := uintptr(unsafe.Pointer(st))
+		syscall.SyscallN(st.vtbl[10], stPtr, 0) // put_IsStatusBarEnabled(false)
+		syscall.SyscallN(st.vtbl[12], stPtr, 0) // put_AreDevToolsEnabled(false)
+		syscall.SyscallN(st.vtbl[14], stPtr, 0) // put_AreDefaultContextMenusEnabled(false)
+		syscall.SyscallN(st.vtbl[2], stPtr)     // Release
+	}
+
+	// QueryInterface -> ICoreWebView2_19 启用低内存目标等级（COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW = 1）。
+	var wv19 *shellComObj
+	r, _, _ = syscall.SyscallN(wv.vtbl[0], wvPtr, uintptr(unsafe.Pointer(&iidWebView19)), uintptr(unsafe.Pointer(&wv19)))
+	if int32(r) >= 0 && wv19 != nil {
+		s.webview19 = wv19
+		syscall.SyscallN(wv19.vtbl[120], uintptr(unsafe.Pointer(wv19)), 1)
+	}
+
+	var token uint64
+	syscall.SyscallN(wv.vtbl[23], wvPtr, uintptr(unsafe.Pointer(s.permHandler)), uintptr(unsafe.Pointer(&token))) // add_PermissionRequested
+	syscall.SyscallN(wv.vtbl[34], wvPtr, uintptr(unsafe.Pointer(s.msgHandler)), uintptr(unsafe.Pointer(&token)))  // add_WebMessageReceived
+	syscall.SyscallN(wv.vtbl[44], wvPtr, uintptr(unsafe.Pointer(s.newWinHandl)), uintptr(unsafe.Pointer(&token))) // add_NewWindowRequested
+
+	s.resizeWebView()
+	syscall.SyscallN(ctrl.vtbl[4], ctrlPtr, 1) // put_IsVisible(true)
+	syscall.SyscallN(wv.vtbl[5], wvPtr, uintptr(unsafe.Pointer(u(s.url))))
+	syscall.SyscallN(ctrl.vtbl[12], ctrlPtr, 0) // MoveFocus(PROGRAMMATIC)
+	return 0
+}
+
+// validateShellURL 仅放行本机回环 HTTP 地址，返回规范化的 origin。
+func validateShellURL(raw string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "http" || parsed.Host == "" || (parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost") {
+		return "", fmt.Errorf("仅允许加载本机回环地址")
+	}
+	return parsed.Scheme + "://" + parsed.Host + "/", nil
+}
+
+// sameShellOrigin 检查页面或消息来源是否与当前本地工作台同源。
+func sameShellOrigin(raw, origin string) bool {
+	if origin == "" {
+		return false
+	}
+	return strings.HasPrefix(raw, origin) || raw == strings.TrimSuffix(origin, "/")
+}
+
+// packWebViewColor 按 COREWEBVIEW2_COLOR 的 {A, R, G, B} 字节顺序打包颜色值。
+func packWebViewColor(a, r, g, b byte) uint32 {
+	return uint32(a) | uint32(r)<<8 | uint32(g)<<16 | uint32(b)<<24
+}
+
+func onPermissionRequested(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
+	s := this.shell
+	if args == nil {
+		return 0
+	}
+	argsPtr := uintptr(unsafe.Pointer(args))
+	var uriPtr *uint16
+	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&uriPtr)))
+	uri := ""
+	if uriPtr != nil {
+		uri = windows.UTF16PtrToString(uriPtr)
+		windows.CoTaskMemFree(unsafe.Pointer(uriPtr))
+	}
+	var kind uint32
+	syscall.SyscallN(args.vtbl[4], argsPtr, uintptr(unsafe.Pointer(&kind)))
+	// 仅允许同源页面读取剪贴板，支持自定义右键菜单的粘贴功能。
+	if kind == 6 && sameShellOrigin(uri, s.origin) {
+		syscall.SyscallN(args.vtbl[7], argsPtr, 1) // CoreWebView2PermissionStateAllow
+	}
+	return 0
+}
+
+func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
+	if args == nil {
+		return 0
+	}
+	argsPtr := uintptr(unsafe.Pointer(args))
+	var uriPtr *uint16
+	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&uriPtr)))
+	uri := ""
+	if uriPtr != nil {
+		uri = windows.UTF16PtrToString(uriPtr)
+		windows.CoTaskMemFree(unsafe.Pointer(uriPtr))
+	}
+	syscall.SyscallN(args.vtbl[6], argsPtr, 1) // put_Handled(true)
+	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
+		go func() { _ = openURL(uri) }()
+	}
+	return 0
+}
+
+func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
+	s := this.shell
+	if args == nil {
+		return 0
+	}
+	argsPtr := uintptr(unsafe.Pointer(args))
+	var srcPtr *uint16
+	syscall.SyscallN(args.vtbl[3], argsPtr, uintptr(unsafe.Pointer(&srcPtr)))
+	src := ""
+	if srcPtr != nil {
+		src = windows.UTF16PtrToString(srcPtr)
+		windows.CoTaskMemFree(unsafe.Pointer(srcPtr))
+	}
+	if !sameShellOrigin(src, s.origin) {
+		return 0
+	}
+	var msgPtr *uint16
+	r, _, _ := syscall.SyscallN(args.vtbl[5], argsPtr, uintptr(unsafe.Pointer(&msgPtr)))
+	if int32(r) < 0 || msgPtr == nil {
+		r, _, _ = syscall.SyscallN(args.vtbl[4], argsPtr, uintptr(unsafe.Pointer(&msgPtr)))
+	}
+	if int32(r) < 0 || msgPtr == nil {
+		return 0
+	}
+	raw := windows.UTF16PtrToString(msgPtr)
+	windows.CoTaskMemFree(unsafe.Pointer(msgPtr))
+
+	var q struct {
+		Op   string `json:"op"`
+		Dark *bool  `json:"dark"`
+	}
+	if json.Unmarshal([]byte(raw), &q) != nil {
+		return 0
+	}
+	// 所有窗口操作异步投递到宿主消息循环，避免在 COM 回调内触发模态拖拽或重入。
+	switch q.Op {
+	case "drag":
+		w.PostMessage(s.hwnd, shellDragMsg, 0, 0)
+	case "minimize":
+		w.PostMessage(s.hwnd, shellMinMsg, 0, 0)
+	case "toggle":
+		w.PostMessage(s.hwnd, shellToggleMsg, 0, 0)
+	case "close":
+		w.PostMessage(s.hwnd, shellCloseMsg, 0, 0)
+	case "sync":
+		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
+	case "theme":
+		if q.Dark != nil {
+			val := uintptr(0)
+			if *q.Dark {
+				val = 1
+			}
+			w.PostMessage(s.hwnd, shellThemeMsg, val, 0)
+		}
+	}
+	return 0
+}
+
+func (s *uiShell) px(v int32) int32 {
+	dpi := s.dpi
+	if dpi <= 0 {
+		dpi = 96
+	}
+	return (v*dpi + 48) / 96
+}
+
+func (s *uiShell) applyWebViewBg() {
+	if s.controller2 == nil {
+		return
+	}
+	col := packWebViewColor(0xFF, 0xFF, 0xFF, 0xFF) // 浅色 #ffffff
+	if s.dark {
+		col = packWebViewColor(0xFF, 0x18, 0x18, 0x1C) // 深色 #18181c
+	}
+	syscall.SyscallN(s.controller2.vtbl[27], uintptr(unsafe.Pointer(s.controller2)), uintptr(col))
+}
+
+func (s *uiShell) applyDwm() {
+	if s.hwnd == 0 {
+		return
+	}
+	round := uint32(2) // DWMWCP_ROUND
+	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 33, uintptr(unsafe.Pointer(&round)), 4)
+	darkVal := uint32(0)
+	border := uint32(0x00CBD5D8) // COLORREF BGR for #D8D5CB
+	if s.dark {
+		darkVal = 1
+		border = 0x00342C2C // COLORREF BGR for #2C2C34
+	}
+	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
+	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
+	// 仅底部延伸 1px 触发 Win11 原生外阴影，顶部保持 0 杜绝白条。
+	m := dwmMargins{bottom: 1}
+	procDwmExtendFrame.Call(uintptr(s.hwnd), uintptr(unsafe.Pointer(&m)))
+}
+
+func (s *uiShell) resizeWebView() {
+	if s.controller == nil || s.hwnd == 0 {
+		return
+	}
+	var rc w.RECT
+	w.GetClientRect(s.hwnd, &rc)
+	if !w.IsZoomed(s.hwnd) {
+		// 非最大化时保留 3dp 同色微边给宿主窗口响应 8 向原生缩放，最大化时全满贴边。
+		pad := max(int32(3), s.px(3))
+		topPad := max(int32(3), s.px(2))
+		if rc.Right-rc.Left > pad*2+40 && rc.Bottom-rc.Top > pad+topPad+40 {
+			rc.Left += pad
+			rc.Top += topPad
+			rc.Right -= pad
+			rc.Bottom -= pad
+		}
+	}
+	syscall.SyscallN(s.controller.vtbl[6], uintptr(unsafe.Pointer(s.controller)), uintptr(unsafe.Pointer(&rc)))
+}
+
+func (s *uiShell) notifyMaximized() {
+	if s.webview == nil {
+		return
+	}
+	flag := "false"
+	if w.IsZoomed(s.hwnd) {
+		flag = "true"
+	}
+	script := "window.receiveWindowState && window.receiveWindowState(" + flag + ")"
+	syscall.SyscallN(s.webview.vtbl[29], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(script))), 0)
+}
+
+func (s *uiShell) releaseCOM() {
+	if s.controller != nil {
+		syscall.SyscallN(s.controller.vtbl[24], uintptr(unsafe.Pointer(s.controller))) // Close
+		syscall.SyscallN(s.controller.vtbl[2], uintptr(unsafe.Pointer(s.controller)))  // Release
+		s.controller = nil
+	}
+	if s.controller2 != nil {
+		syscall.SyscallN(s.controller2.vtbl[2], uintptr(unsafe.Pointer(s.controller2)))
+		s.controller2 = nil
+	}
+	if s.webview19 != nil {
+		syscall.SyscallN(s.webview19.vtbl[2], uintptr(unsafe.Pointer(s.webview19)))
+		s.webview19 = nil
+	}
+	if s.webview != nil {
+		syscall.SyscallN(s.webview.vtbl[2], uintptr(unsafe.Pointer(s.webview)))
+		s.webview = nil
+	}
+}
+
+// shellFramePadding 计算窗口最大化时的系统不可见外框宽度，防止边缘内容被裁切。
+func shellFramePadding(h w.HWND) int32 {
+	dpi := int32(96)
+	if procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(uintptr(h)); d > 0 {
+			dpi = int32(d)
+		}
+	}
+	if procGetSysMetricsForDpi.Find() == nil {
+		frame, _, _ := procGetSysMetricsForDpi.Call(32, uintptr(dpi)) // SM_CXFRAME
+		pad, _, _ := procGetSysMetricsForDpi.Call(92, uintptr(dpi))   // SM_CXPADDEDBORDER
+		return int32(frame + pad)
+	}
+	return w.GetSystemMetrics(32) + w.GetSystemMetrics(92)
+}
+
+// shellHitTest 计算无边框窗口 8 向缩放热区，最大化时全交由客户区。
+func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
+	if w.IsZoomed(h) || s == nil {
+		return w.HTCLIENT
+	}
+	var rc w.RECT
+	w.GetWindowRect(h, &rc)
+	edge := s.px(6)
+	corner := s.px(12)
+	onL := x < rc.Left+edge
+	onR := x >= rc.Right-edge
+	onT := y < rc.Top+edge
+	onB := y >= rc.Bottom-edge
+	if y < rc.Top+corner && x < rc.Left+corner {
+		return w.HTTOPLEFT
+	}
+	if y < rc.Top+corner && x >= rc.Right-corner {
+		return w.HTTOPRIGHT
+	}
+	if y >= rc.Bottom-corner && x < rc.Left+corner {
+		return w.HTBOTTOMLEFT
+	}
+	if y >= rc.Bottom-corner && x >= rc.Right-corner {
+		return w.HTBOTTOMRIGHT
+	}
+	if onT {
+		return w.HTTOP
+	}
+	if onB {
+		return w.HTBOTTOM
+	}
+	if onL {
+		return w.HTLEFT
+	}
+	if onR {
+		return w.HTRIGHT
+	}
+	return w.HTCLIENT
+}
+
+// shellWndProc 处理无边框宿主窗口的 0 白框非客户区计算、8 向缩放、深浅背景与释放。
+func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
+	s := currentShell
+	switch msg {
+	case w.WM_NCCALCSIZE:
+		if a != 0 && b != nil {
+			if w.IsZoomed(h) {
+				pad := shellFramePadding(h)
+				params := (*nccalcsizeParams)(b)
+				params.rgrc[0].Left += pad
+				params.rgrc[0].Top += pad
+				params.rgrc[0].Right -= pad
+				params.rgrc[0].Bottom -= pad
+			}
+			return 0
+		}
+	case w.WM_NCHITTEST:
+		lp := uintptr(b)
+		return shellHitTest(h, s, int32(int16(lp)), int32(int16(lp>>16)))
+	case w.WM_GETMINMAXINFO:
+		if b != nil && s != nil {
+			mi := (*w.MINMAXINFO)(b)
+			mi.PtMinTrackSize = w.POINT{X: s.px(780), Y: s.px(520)}
+			return 0
+		}
+	case w.WM_ERASEBKGND:
+		return 1
+	case w.WM_PAINT:
+		var ps w.PAINTSTRUCT
+		hdc := w.BeginPaint(h, &ps)
+		if hdc != 0 && s != nil {
+			var rc w.RECT
+			w.GetClientRect(h, &rc)
+			// 按当前主题底色填充微边（左侧与侧栏同色、右侧与主画布同色），避免出现浅色细缝。
+			sideCol := uintptr(0x00F0F4F5) // #F5F4F0 BGR
+			mainCol := uintptr(0x00FFFFFF) // #FFFFFF BGR
+			if s.dark {
+				sideCol = 0x00151212 // #121215 BGR
+				mainCol = 0x001C1818 // #18181C BGR
+			}
+			mainBrush, _, _ := procCreateSolidBrushSh.Call(mainCol)
+			if mainBrush != 0 {
+				procFillRectShell.Call(uintptr(hdc), uintptr(unsafe.Pointer(&rc)), mainBrush)
+				w.DeleteObject(w.HGDIOBJ(mainBrush))
+			}
+			sideW := s.px(256)
+			if sideW < rc.Right {
+				sideRect := w.RECT{Left: 0, Top: 0, Right: sideW, Bottom: rc.Bottom}
+				sideBrush, _, _ := procCreateSolidBrushSh.Call(sideCol)
+				if sideBrush != 0 {
+					procFillRectShell.Call(uintptr(hdc), uintptr(unsafe.Pointer(&sideRect)), sideBrush)
+					w.DeleteObject(w.HGDIOBJ(sideBrush))
+				}
+			}
+		}
+		w.EndPaint(h, &ps)
+		return 0
+	case w.WM_SIZE:
+		if s != nil {
+			if procGetDpiForWindow.Find() == nil {
+				if d, _, _ := procGetDpiForWindow.Call(uintptr(h)); d > 0 {
+					s.dpi = int32(d)
+				}
+			}
+			s.resizeWebView()
+			s.notifyMaximized()
+		}
+		return 0
+	case 0x02E0: // WM_DPICHANGED
+		if s != nil && b != nil {
+			s.dpi = int32(a & 0xFFFF)
+			rc := (*w.RECT)(b)
+			w.SetWindowPos(h, 0, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, w.SWP_NOZORDER|w.SWP_NOACTIVATE)
+			s.resizeWebView()
+		}
+		return 0
+	case w.WM_MOVE:
+		if s != nil && s.controller != nil {
+			syscall.SyscallN(s.controller.vtbl[23], uintptr(unsafe.Pointer(s.controller))) // NotifyParentWindowPositionChanged
+		}
+		return 0
+	case w.WM_ACTIVATE:
+		if a&0xFFFF != 0 && s != nil && s.controller != nil {
+			syscall.SyscallN(s.controller.vtbl[12], uintptr(unsafe.Pointer(s.controller)), 0) // MoveFocus
+		}
+		return 0
+	case shellActivateMsg:
+		if w.IsIconic(h) {
+			w.ShowWindow(h, w.SW_RESTORE)
+		} else {
+			w.ShowWindow(h, w.SW_SHOW)
+		}
+		w.SetForegroundWindow(h)
+		return 0
+	case shellDragMsg:
+		if st, _, _ := procGetAsyncKeyState.Call(uintptr(w.VK_LBUTTON)); st&0x8000 != 0 {
+			procReleaseCapture.Call()
+			w.SendMessage(h, w.WM_NCLBUTTONDOWN, w.HTCAPTION, 0)
+		}
+		return 0
+	case shellMinMsg:
+		w.ShowWindow(h, w.SW_MINIMIZE)
+		return 0
+	case shellToggleMsg:
+		if w.IsZoomed(h) {
+			w.ShowWindow(h, w.SW_RESTORE)
+		} else {
+			w.ShowWindow(h, w.SW_MAXIMIZE)
+		}
+		return 0
+	case shellSyncMsg:
+		if s != nil {
+			s.notifyMaximized()
+		}
+		return 0
+	case shellThemeMsg:
+		if s != nil {
+			next := a != 0
+			if s.dark != next {
+				s.dark = next
+				s.applyDwm()
+				s.applyWebViewBg()
+				w.InvalidateRect(h, nil, true)
+			}
+		}
+		return 0
+	case shellCloseMsg, w.WM_CLOSE:
+		w.DestroyWindow(h)
+		return 0
+	case w.WM_DESTROY:
+		if s != nil {
+			s.releaseCOM()
+		}
+		w.PostQuitMessage(0)
+		return 0
+	}
+	return w.DefWindowProc(h, msg, a, uintptr(b))
+}
+
+// runUIShell 在独立子进程运行无边框 WebView2 窗口，关闭窗口即彻底退出并释放全部渲染内存。
+func runUIShell() error {
+	runtime.LockOSThread()
+	if procSetProcessDpiCtx.Find() == nil {
+		procSetProcessDpiCtx.Call(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+	}
+	w.OleInitialize()
+	defer w.OleUninitialize()
+
+	reader := bufio.NewReader(os.Stdin)
+	firstLine, err := reader.ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	var initCfg shellDirective
+	if err := json.Unmarshal(firstLine, &initCfg); err != nil || initCfg.Op != "init" || initCfg.URL == "" {
+		return fmt.Errorf("无效的启动指令")
+	}
+	origin, err := validateShellURL(initCfg.URL)
+	if err != nil {
+		return err
+	}
+
+	dllPath, err := webviewLoaderPath()
+	if err != nil {
+		return err
+	}
+	dll, err := windows.LoadDLL(dllPath)
+	if err != nil {
+		return err
+	}
+	defer dll.Release()
+	createEnvProc, err := dll.FindProc("CreateCoreWebView2EnvironmentWithOptions")
+	if err != nil {
+		return err
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	dataDir := filepath.Join(cacheDir, "DevDeck", "WebView2Shell")
+
+	initShellVtbls()
+	inst := w.GetModuleHandle(nil)
+	icon := buildAppIcon()
+	defer w.DestroyIcon(icon)
+
+	clsName := u("DevDeck.FramelessShell.01")
+	cls := w.WNDCLASSEX{
+		HInstance:     inst,
+		LpszClassName: clsName,
+		LpfnWndProc:   syscall.NewCallback(shellWndProc),
+		HCursor:       w.LoadCursor(0, w.MAKEINTRESOURCE(32512)),
+		HIcon:         icon,
+		HIconSm:       icon,
+	}
+	cls.CbSize = uint32(unsafe.Sizeof(cls))
+	if w.RegisterClassEx(&cls) == 0 {
+		return syscall.GetLastError()
+	}
+
+	s := &uiShell{dark: initCfg.Dark, url: initCfg.URL, origin: origin, dpi: 96}
+	s.envHandler = &shellHandler{vtbl: &shellEnvVtbl, shell: s}
+	s.ctrlHandler = &shellHandler{vtbl: &shellCtrlVtbl, shell: s}
+	s.msgHandler = &shellHandler{vtbl: &shellMsgVtbl, shell: s}
+	s.permHandler = &shellHandler{vtbl: &shellPermVtbl, shell: s}
+	s.newWinHandl = &shellHandler{vtbl: &shellNewWVtbl, shell: s}
+	currentShell = s
+	defer func() { currentShell = nil }()
+
+	screenW, screenH := w.GetSystemMetrics(0), w.GetSystemMetrics(1)
+	winW := min(int32(1240), max(int32(860), screenW*4/5))
+	winH := min(int32(820), max(int32(600), screenH*4/5))
+	if screenW > 1800 {
+		// 高分屏自动按系统 DPI 放宽初始物理像素尺寸。
+		winW = min(screenW*3/4, screenW-120)
+		winH = min(screenH*4/5, screenH-120)
+	}
+	hwnd := w.CreateWindowEx(
+		0, clsName, u("DevDeck"),
+		w.WS_OVERLAPPEDWINDOW|w.WS_CLIPCHILDREN,
+		(screenW-winW)/2, (screenH-winH)/2, winW, winH,
+		0, 0, inst, nil,
+	)
+	if hwnd == 0 {
+		return syscall.GetLastError()
+	}
+	s.hwnd = hwnd
+	if procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(uintptr(hwnd)); d > 0 {
+			s.dpi = int32(d)
+		}
+	}
+	s.applyDwm()
+	w.SetWindowPos(hwnd, 0, 0, 0, 0, 0, w.SWP_FRAMECHANGED|w.SWP_NOMOVE|w.SWP_NOSIZE|w.SWP_NOZORDER)
+	w.ShowWindow(hwnd, w.SW_SHOW)
+	w.UpdateWindow(hwnd)
+	w.SetForegroundWindow(hwnd)
+
+	hr, _, _ := createEnvProc.Call(0, uintptr(unsafe.Pointer(u(dataDir))), 0, uintptr(unsafe.Pointer(s.envHandler)))
+	if int32(hr) < 0 {
+		w.DestroyWindow(hwnd)
+		return fmt.Errorf("创建 WebView2 环境失败: 0x%x", uint32(hr))
+	}
+
+	// 监听主进程管道：收到唤醒/主题同步/主进程退出指令时通过消息通知 UI 线程。
+	go func() {
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				w.PostMessage(hwnd, shellCloseMsg, 0, 0)
+				return
+			}
+			var cmd shellDirective
+			if json.Unmarshal(line, &cmd) != nil {
+				continue
+			}
+			switch cmd.Op {
+			case "activate":
+				w.PostMessage(hwnd, shellActivateMsg, 0, 0)
+			case "theme":
+				val := uintptr(0)
+				if cmd.Dark {
+					val = 1
+				}
+				w.PostMessage(hwnd, shellThemeMsg, val, 0)
+			case "close":
+				w.PostMessage(hwnd, shellCloseMsg, 0, 0)
+				return
+			}
+		}
+	}()
+
+	var msg w.MSG
+	for w.GetMessage(&msg, 0, 0, 0) > 0 {
+		w.TranslateMessage(&msg)
+		w.DispatchMessage(&msg)
+	}
+	return nil
+}

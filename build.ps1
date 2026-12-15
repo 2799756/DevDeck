@@ -1,15 +1,17 @@
-﻿param([string]$OutputPath = 'build/DevDeck-Lite.exe')
+﻿param([string]$OutputPath = 'build/DevDeck-Lite.exe', [switch]$SkipWorkbench)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:Path="$PSScriptRoot\.tools\go\bin;$env:Path"
-if (!(Test-Path 'workbench/node_modules/.bin/tsc.cmd')) {
-    npm.cmd --prefix workbench ci --ignore-scripts --no-audit --no-fund
-    if ($LASTEXITCODE) { throw 'workbench dependencies failed' }
+if (!$SkipWorkbench) {
+    if (!(Test-Path 'workbench/node_modules/.bin/tsc.cmd')) {
+        npm.cmd --prefix workbench ci --ignore-scripts --no-audit --no-fund
+        if ($LASTEXITCODE) { throw 'workbench dependencies failed' }
+    }
+    npm.cmd --prefix workbench test
+    if ($LASTEXITCODE) { throw 'workbench tests failed' }
+    npm.cmd --prefix workbench run build
+    if ($LASTEXITCODE) { throw 'workbench build failed' }
 }
-npm.cmd --prefix workbench test
-if ($LASTEXITCODE) { throw 'workbench tests failed' }
-npm.cmd --prefix workbench run build
-if ($LASTEXITCODE) { throw 'workbench build failed' }
 go mod verify
 if ($LASTEXITCODE) { throw 'Go module verification failed' }
 go test -mod=readonly ./...

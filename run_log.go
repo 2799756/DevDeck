@@ -190,3 +190,52 @@ func (a *App) AppendLog(k, text string) bool {
 	_, _ = r.Write([]byte(text))
 	return true
 }
+
+// filterLogText 按关键字不区分大小写过滤日志行并返回匹配数。
+func filterLogText(clean, query string) (string, int) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return clean, 0
+	}
+	lines := strings.Split(clean, "\n")
+	var matched []string
+	for _, line := range lines {
+		if strings.Contains(strings.ToLower(line), q) {
+			matched = append(matched, line)
+		}
+	}
+	return strings.Join(matched, "\n"), len(matched)
+}
+
+// stripAnsi 过滤终端 ANSI 控制序列，避免原生文本框出现转义乱码。
+func stripAnsi(s string) string {
+	if !strings.ContainsRune(s, 0x1b) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	n := len(s)
+	for i := 0; i < n; i++ {
+		if s[i] == 0x1b {
+			if i+1 < n && s[i+1] == '[' {
+				i += 2
+				for i < n && !((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z')) {
+					i++
+				}
+				continue
+			}
+			if i+1 < n && s[i+1] == ']' {
+				i += 2
+				for i < n && s[i] != 0x07 && !(s[i] == 0x1b && i+1 < n && s[i+1] == '\\') {
+					i++
+				}
+				if i+1 < n && s[i] == 0x1b && s[i+1] == '\\' {
+					i++
+				}
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}

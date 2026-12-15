@@ -217,7 +217,11 @@ func inspectReview(ctx context.Context, dir string, req reviewRequest, session i
 		return v
 	}
 	if req.Mode == "round" {
-		pair := round.files[v.Path]
+		pair, e := round.files[v.Path].loaded()
+		if e != nil {
+			v.Message = e.Error()
+			return v
+		}
 		v.Patch, err = pairDiff(ctx, pair.before, pair.after)
 		v.Before = previewText(pair.before)
 		v.After = previewText(pair.after)

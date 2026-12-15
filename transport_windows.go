@@ -69,7 +69,8 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	}
 	defer diag.Close()
 	defer diagnostics.Close()
-	job, pi, err := launchManaged(args[0], windows.ComposeCommandLine(args), dir, os.Environ(), in, out, diag)
+	desktop, _ := ctx.Value(usageDesktopKey{}).(*uint16)
+	job, pi, err := launchManaged(args[0], windows.ComposeCommandLine(args), dir, desktop, os.Environ(), in, out, diag)
 	if err != nil {
 		return "", fmt.Errorf("启动失败：%w", err)
 	}

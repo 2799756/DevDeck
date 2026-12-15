@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -37,10 +38,15 @@ type treeImage struct {
 	root           fs.FileInfo
 }
 type filePair struct {
+	archive          string
+	offset           int64
+	split, total     int
+	digest           [32]byte
 	before, after    fileImage
 	undone, verified bool
 }
 type roundChanges struct {
+	cache         string
 	dir, project  string
 	session       int
 	at            int64
@@ -278,6 +284,10 @@ func (v *roundChanges) checkCurrent(path string) (*os.Root, error) {
 	if !pair.verified {
 		return nil, fmt.Errorf("无法核实全部改动来自 Agent，可能包含手动编辑，仅供预览")
 	}
+	pair, e := pair.loaded()
+	if e != nil {
+		return nil, e
+	}
 	root, e := os.OpenRoot(v.dir)
 	if e != nil {
 		return nil, e
@@ -306,7 +316,10 @@ func (v *roundChanges) restoreFile(path string) error {
 		return err
 	}
 	defer root.Close()
-	p := v.files[path]
+	p, err := v.files[path].loaded()
+	if err != nil {
+		return err
+	}
 	from, to := p.after, p.before
 	if p.undone {
 		from, to = to, from
@@ -336,7 +349,7 @@ func (v *roundChanges) restoreFile(path string) error {
 			return err
 		}
 	}
-	p.undone = !p.undone
+	v.files[path].undone = !p.undone
 	if from.present {
 		if err = root.Remove(backup); err != nil {
 			return fmt.Errorf("已恢复，临时副本未删除：%s", backup)
@@ -379,10 +392,14 @@ func rollbackFile(root *os.Root, name, backup string, cause error) error {
 
 // keepRound 每个会话保留最近一次写入快照，按总容量淘汰旧记录。
 func keepRound(rounds []*roundChanges, v *roundChanges) []*roundChanges {
+	v.archiveFiles()
 	out := []*roundChanges{v}
 	size := v.size
 	for _, old := range rounds {
 		if old.session == v.session || old.size+size > 64<<20 || len(out) >= 8 {
+			if old != v {
+				old.discard()
+			}
 			continue
 		}
 		out = append(out, old)
@@ -412,7 +429,11 @@ func boundedTree(ctx context.Context, dir string) treeImage {
 func (s *chatStore) pruneRounds(dirs map[string]string) {
 	s.rounds = slices.DeleteFunc(s.rounds, func(r *roundChanges) bool {
 		c := s.find(r.session)
-		return c == nil || c.Project != r.project || c.Dir != r.dir || dirs[r.project] != r.dir
+		remove := c == nil || c.Project != r.project || c.Dir != r.dir || dirs[r.project] != r.dir
+		if remove {
+			r.discard()
+		}
+		return remove
 	})
 }
 
@@ -571,4 +592,78 @@ func changeReports(dir string) (func(string, *filePair) bool, func([]reportedCha
 		}
 	}
 	return func(path string, p *filePair) bool { return reports[path].matches(p) }, record
+}
+
+// archiveFiles 按轮次写入临时文件，完整写入后才释放正文。
+func (v *roundChanges) archiveFiles() {
+	if v.cache != "" || len(v.files) == 0 {
+		return
+	}
+	dir, err := os.MkdirTemp("", "devdeck-round-*")
+	if err != nil {
+		return
+	}
+	path := filepath.Join(dir, "images")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		os.RemoveAll(dir)
+		return
+	}
+	var offset int64
+	for _, p := range v.files {
+		p.offset = offset
+		p.split = len(p.before.data)
+		p.total = p.split + len(p.after.data)
+		h := sha256.New()
+		for _, data := range [][]byte{p.before.data, p.after.data} {
+			if _, err = f.Write(data); err != nil {
+				f.Close()
+				os.RemoveAll(dir)
+				return
+			}
+			h.Write(data)
+		}
+		copy(p.digest[:], h.Sum(nil))
+		offset += int64(p.total)
+	}
+	if f.Close() != nil {
+		os.RemoveAll(dir)
+		return
+	}
+	v.cache = dir
+	for _, p := range v.files {
+		p.archive = path
+		p.before.data = nil
+		p.after.data = nil
+	}
+}
+
+// loaded 按需读取并校验单个文件的前后快照，不修改共享记录。
+func (p *filePair) loaded() (*filePair, error) {
+	if p.archive == "" {
+		return p, nil
+	}
+	f, err := os.Open(p.archive)
+	if err != nil {
+		return nil, fmt.Errorf("读取变更快照：%w", err)
+	}
+	defer f.Close()
+	data := make([]byte, p.total)
+	if _, err = f.ReadAt(data, p.offset); err != nil {
+		return nil, fmt.Errorf("读取变更快照：%w", err)
+	}
+	if sha256.Sum256(data) != p.digest {
+		return nil, fmt.Errorf("变更快照校验失败")
+	}
+	out := *p
+	out.before.data = data[:p.split:p.split]
+	out.after.data = data[p.split:]
+	return &out, nil
+}
+
+// discard 清理当前轮次独占的临时目录。
+func (v *roundChanges) discard() {
+	if v.cache != "" {
+		_ = os.RemoveAll(v.cache)
+	}
 }

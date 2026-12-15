@@ -47,6 +47,7 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	Desktop       *desktopRequest
 	Index, ForkID int
 	PlanID        string
 	Review        reviewRequest

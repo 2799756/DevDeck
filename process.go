@@ -145,15 +145,20 @@ func resolveComSpec() (string, error) {
 
 // start 通过扩展启动属性直接将子进程归入 Job Object 后运行。
 func (a *App) start(p Project, t Task, env []string) (err error) {
-	comspec, e := resolveComSpec()
-	if e != nil {
-		return fmt.Errorf("定位命令解释器失败: %w", e)
-	}
 	stdinFile, e := os.Open(os.DevNull)
 	if e != nil {
 		return e
 	}
 	defer stdinFile.Close()
+	return a.startWithInput(p, t, env, stdinFile, false)
+}
+
+// startWithInput 让服务和交互命令行复用同一套进程树托管与输出回收逻辑。
+func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File, interactive bool) (err error) {
+	comspec, e := resolveComSpec()
+	if e != nil {
+		return fmt.Errorf("定位命令解释器失败: %w", e)
+	}
 	rPipe, wPipe, e := os.Pipe()
 	if e != nil {
 		return e
@@ -166,7 +171,10 @@ func (a *App) start(p Project, t Task, env []string) (err error) {
 	}()
 
 	command := `cmd.exe /d /s /c "chcp 65001 >nul 2>nul & ` + t.Command + `"`
-	job, pi, e := launchManaged(comspec, command, p.Dir, env, stdinFile, wPipe, wPipe)
+	if interactive {
+		command = "cmd.exe /d /q /k chcp 65001 >nul"
+	}
+	job, pi, e := launchManaged(comspec, command, p.Dir, nil, env, stdinFile, wPipe, wPipe)
 	if e != nil {
 		return e
 	}
@@ -296,7 +304,7 @@ func (a *App) Restart(p, k string) error {
 }
 
 // launchManaged 在创建进程时绑定独立作业对象，仅继承指定的标准流。
-func launchManaged(exe, command, dir string, env []string, stdinFile, wPipe, stderr *os.File) (job windows.Handle, pi windows.ProcessInformation, err error) {
+func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdinFile, wPipe, stderr *os.File) (job windows.Handle, pi windows.ProcessInformation, err error) {
 	var e error
 	job, e = windows.CreateJobObject(nil, nil)
 	if e != nil {
@@ -360,6 +368,7 @@ func launchManaged(exe, command, dir string, env []string, stdinFile, wPipe, std
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = windows.STARTF_USESTDHANDLES | windows.STARTF_USESHOWWINDOW
 	si.ShowWindow = windows.SW_HIDE
+	si.Desktop = desktop
 	si.StdInput = inherit[0]
 	si.StdOutput = inherit[1]
 	si.StdErr = inherit[2]

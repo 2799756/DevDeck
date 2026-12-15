@@ -1,0 +1,480 @@
+// 纯前端安全渲染工具：Markdown 渲染与 ANSI 终端日志着色，严格转义 HTML 防 XSS。
+
+export function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
+function renderInline(raw: string): string {
+  const tokens: string[] = []
+  const stash = (html: string) => {
+    const id = `\x00T${tokens.length}\x00`
+    tokens.push(html)
+    return id
+  }
+  let text = escapeHtml(raw)
+  // 先保护行内代码，避免内部符号被二次格式化。
+  text = text.replace(/`([^`\n]+)`/g, (_, code: string) => stash(`<code class="inlineCode">${code}</code>`))
+  // 仅允许 http/https 链接，避免 javascript: 等协议注入。
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
+  )
+  text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+  text = text.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+  text = text.replace(/(^|[^\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
+  return text.replace(/\x00T(\d+)\x00/g, (_, i: string) => tokens[Number(i)] ?? '')
+}
+
+function isTableRow(line: string): boolean {
+  const t = line.trim()
+  return t.includes('|') && /^\|?.+\|.+\|?$/.test(t)
+}
+
+function isTableSep(line: string): boolean {
+  const t = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  const cells = t.split('|').map(c => c.trim())
+  return cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/.test(c))
+}
+
+function splitTableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
+}
+
+// 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块。
+export function renderMarkdown(source: string): string {
+  if (!source) return ''
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const out: string[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    // 空行跳过。
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    // 围栏代码块（支持未闭合流式输出）。
+    const fence = trimmed.match(/^(`{3,}|~{3,})\s*([a-zA-Z0-9_+#.-]*)\s*$/)
+    if (fence) {
+      const marker = fence[1][0]
+      const minLen = fence[1].length
+      const lang = fence[2] || ''
+      const body: string[] = []
+      i++
+      while (i < lines.length) {
+        const close = lines[i].trim()
+        if (close.length >= minLen && close.split('').every(ch => ch === marker)) {
+          i++
+          break
+        }
+        body.push(lines[i])
+        i++
+      }
+      const rawCode = body.join('\n')
+      const langTag = lang ? `<span class="codeLang">${escapeHtml(lang)}</span>` : '<span class="codeLang">code</span>'
+      out.push(
+        `<div class="codeBlock"><div class="codeBar">${langTag}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div><pre><code>${escapeHtml(rawCode)}</code></pre></div>`,
+      )
+      continue
+    }
+
+    // 标题 h1-h4。
+    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    if (heading) {
+      const level = heading[1].length
+      out.push(`<h${level} class="mdH${level}">${renderInline(heading[2])}</h${level}>`)
+      i++
+      continue
+    }
+
+    // 分割线。
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push('<hr class="mdHr">')
+      i++
+      continue
+    }
+
+    // 表格。
+    if (i + 1 < lines.length && isTableRow(line) && isTableSep(lines[i + 1])) {
+      const headers = splitTableCells(line)
+      i += 2
+      const rows: string[][] = []
+      while (i < lines.length && lines[i].trim() && isTableRow(lines[i])) {
+        rows.push(splitTableCells(lines[i]))
+        i++
+      }
+      const thead = `<thead><tr>${headers.map(h => `<th>${renderInline(h)}</th>`).join('')}</tr></thead>`
+      const tbody = `<tbody>${rows
+        .map(r => `<tr>${headers.map((_, idx) => `<td>${renderInline(r[idx] ?? '')}</td>`).join('')}</tr>`)
+        .join('')}</tbody>`
+      out.push(`<div class="mdTableWrap"><table class="mdTable">${thead}${tbody}</table></div>`)
+      continue
+    }
+
+    // 引用块。
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines: string[] = []
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      out.push(`<blockquote class="mdQuote">${quoteLines.map(renderInline).join('<br>')}</blockquote>`)
+      continue
+    }
+
+    // 无序列表 / 任务清单。
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const content = lines[i].replace(/^\s*[-*+]\s+/, '')
+        const task = content.match(/^\[([ xX])\]\s+(.+)$/)
+        if (task) {
+          const checked = task[1].toLowerCase() === 'x'
+          items.push(`<li class="mdTask ${checked ? 'done' : ''}"><span class="mdBox">${checked ? '✓' : ''}</span><span>${renderInline(task[2])}</span></li>`)
+        } else {
+          items.push(`<li>${renderInline(content)}</li>`)
+        }
+        i++
+      }
+      out.push(`<ul class="mdList">${items.join('')}</ul>`)
+      continue
+    }
+
+    // 有序列表。
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        const content = lines[i].replace(/^\s*\d+[.)]\s+/, '')
+        items.push(`<li>${renderInline(content)}</li>`)
+        i++
+      }
+      out.push(`<ol class="mdList">${items.join('')}</ol>`)
+      continue
+    }
+
+    // 普通段落：合并相邻普通文本行。
+    const para: string[] = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(`{3,}|~{3,})/.test(lines[i].trim()) &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^>\s?/.test(lines[i].trim()) &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !(i + 1 < lines.length && isTableRow(lines[i]) && isTableSep(lines[i + 1]))
+    ) {
+      para.push(lines[i])
+      i++
+    }
+    out.push(`<p class="mdP">${para.map(renderInline).join('<br>')}</p>`)
+  }
+
+  return out.join('')
+}
+
+// 去除 ANSI 控制码用于纯文本搜索、复制和过滤。
+export function stripAnsiText(input: string): string {
+  if (!input || !input.includes('\x1b')) return input
+  return input
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+}
+
+const ERROR_LINE_RE = /error|exception|fatal|severe|build failure|err!|panic:|syntaxerror|typeerror|失败|错误|异常/i
+const WARN_LINE_RE = /\bwarn(?:ing)?\b|警告/i
+
+const ANSI_FG_CLASS: Record<number, string> = {
+  30: 'ansi-black',
+  31: 'ansi-red',
+  32: 'ansi-green',
+  33: 'ansi-yellow',
+  34: 'ansi-blue',
+  35: 'ansi-magenta',
+  36: 'ansi-cyan',
+  37: 'ansi-white',
+  90: 'ansi-bright-black',
+  91: 'ansi-bright-red',
+  92: 'ansi-bright-green',
+  93: 'ansi-bright-yellow',
+  94: 'ansi-bright-blue',
+  95: 'ansi-bright-magenta',
+  96: 'ansi-bright-cyan',
+  97: 'ansi-bright-white',
+}
+
+function highlightQuery(text: string, lowerQuery: string): string {
+  if (!lowerQuery) return escapeHtml(text)
+  const lower = text.toLowerCase()
+  let pos = 0
+  let out = ''
+  while (pos < text.length) {
+    const idx = lower.indexOf(lowerQuery, pos)
+    if (idx < 0) {
+      out += escapeHtml(text.slice(pos))
+      break
+    }
+    if (idx > pos) out += escapeHtml(text.slice(pos, idx))
+    out += `<mark class="logHit">${escapeHtml(text.slice(idx, idx + lowerQuery.length))}</mark>`
+    pos = idx + lowerQuery.length
+  }
+  return out
+}
+
+function renderAnsiSingleLine(line: string, lowerQuery: string): string {
+  if (!line) return '&nbsp;'
+  // 清理非 SGR 控制序列（OSC / 其他 CSI）。
+  const cleaned = line
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-ln-~]/g, '')
+  if (!cleaned.includes('\x1b[')) {
+    return highlightQuery(cleaned, lowerQuery)
+  }
+  let fg = ''
+  let bold = false
+  let dim = false
+  let out = ''
+  const re = /\x1b\[([0-9;]*)m/g
+  let last = 0
+  let m: RegExpExecArray | null
+  const emit = (seg: string) => {
+    if (!seg) return
+    const content = highlightQuery(seg, lowerQuery)
+    const cls = [fg, bold ? 'ansi-bold' : '', dim ? 'ansi-dim' : ''].filter(Boolean).join(' ')
+    out += cls ? `<span class="${cls}">${content}</span>` : content
+  }
+  while ((m = re.exec(cleaned)) !== null) {
+    if (m.index > last) emit(cleaned.slice(last, m.index))
+    const codes = m[1] ? m[1].split(';').map(Number) : [0]
+    for (const c of codes) {
+      if (c === 0) {
+        fg = ''
+        bold = false
+        dim = false
+      } else if (c === 1) {
+        bold = true
+      } else if (c === 2) {
+        dim = true
+      } else if (c === 22) {
+        bold = false
+        dim = false
+      } else if (c === 39) {
+        fg = ''
+      } else if (ANSI_FG_CLASS[c]) {
+        fg = ANSI_FG_CLASS[c]
+      }
+    }
+    last = re.lastIndex
+  }
+  if (last < cleaned.length) emit(cleaned.slice(last))
+  return out || '&nbsp;'
+}
+
+export type RenderedLogs = {
+  html: string
+  plain: string
+  total: number
+  matched: number
+  errorCount: number
+}
+
+// 渲染带 ANSI 颜色、错误高亮与关键字筛选的日志文本。
+export function renderAnsiLogs(raw: string, query = '', errorsOnly = false, maxLines = 2500): RenderedLogs {
+  if (!raw) return { html: '', plain: '', total: 0, matched: 0, errorCount: 0 }
+  const allLines = raw.replace(/\r\n/g, '\n').split('\n')
+  const q = query.trim().toLowerCase()
+  const kept: { raw: string; clean: string; level: '' | 'err' | 'warn' }[] = []
+  let errorCount = 0
+  for (const line of allLines) {
+    const clean = stripAnsiText(line)
+    const isErr = ERROR_LINE_RE.test(clean)
+    if (isErr) errorCount++
+    if (errorsOnly && !isErr) continue
+    if (q && !clean.toLowerCase().includes(q)) continue
+    const level: '' | 'err' | 'warn' = isErr ? 'err' : WARN_LINE_RE.test(clean) ? 'warn' : ''
+    kept.push({ raw: line, clean, level })
+  }
+  const sliced = kept.length > maxLines ? kept.slice(-maxLines) : kept
+  const html = sliced
+    .map(item => {
+      const cls = item.level ? `logLine log-${item.level}` : 'logLine'
+      return `<div class="${cls}">${renderAnsiSingleLine(item.raw, q)}</div>`
+    })
+    .join('')
+  return {
+    html,
+    plain: kept.map(item => item.clean).join('\n'),
+    total: allLines.length,
+    matched: kept.length,
+    errorCount,
+  }
+}
+
+export type AgentMeta = {
+  id: string
+  name: string
+  vendor: string
+  short: string
+  defaultModel: string
+}
+
+const AGENT_META_MAP: Record<string, AgentMeta> = {
+  Codex: { id: 'Codex', name: 'Codex', vendor: 'OpenAI', short: 'Codex', defaultModel: '自动（Codex 默认）' },
+  'Claude Code': { id: 'Claude Code', name: 'Claude Code', vendor: 'Anthropic', short: 'Claude', defaultModel: '自动（Claude 默认）' },
+  Antigravity: { id: 'Antigravity', name: 'Antigravity', vendor: 'Google', short: 'Antigravity', defaultModel: '自动（Antigravity 默认）' },
+}
+
+// 固定内置品牌矢量图标（无动态拼接，安全可控）。
+const AGENT_ICON_SVG: Record<string, string> = {
+  Codex:
+    '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zM3.6 18.3a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06L9.74 19.95a4.5 4.5 0 0 1-6.14-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.83-3.39 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.41-.67zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86 6.29 11.7a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>',
+  'Claude Code':
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="2.4" x2="12" y2="21.6"/><line x1="2.4" y1="12" x2="21.6" y2="12"/><line x1="4.7" y1="5.6" x2="19.3" y2="18.4"/><line x1="19.3" y1="5.6" x2="4.7" y2="18.4"/><line x1="8.1" y1="3.3" x2="15.9" y2="20.7"/><line x1="15.9" y1="3.3" x2="8.1" y2="20.7"/></g><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg>',
+  Antigravity:
+    '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.8 2.2c.65 5.2 4.55 9.1 9.75 9.75-5.2.65-9.1 4.55-9.75 9.75-.65-5.2-4.55-9.1-9.75-9.75 5.2-.65 9.1-4.55 9.75-9.75Z"/><path d="M19.3 2.3c.25 1.75 1.55 3.05 3.3 3.3-1.75.25-3.05 1.55-3.3 3.3-.25-1.75-1.55-3.05-3.3-3.3 1.75-.25 3.05-1.55 3.3-3.3Z" opacity=".88"/></svg>',
+  DevDeck:
+    '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.8" fill="currentColor"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.8" fill="currentColor" opacity=".35"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.8" fill="currentColor" opacity=".35"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.8" fill="#10b981"/></svg>',
+}
+
+// 获取 Agent 品牌展示元数据。
+export function agentMeta(name: string): AgentMeta {
+  const key = (name || '').trim()
+  return AGENT_META_MAP[key] || { id: key, name: key || 'DevDeck', vendor: '', short: key || 'DevDeck', defaultModel: '自动（默认模型）' }
+}
+
+// 获取对应 Agent 的矢量品牌图标 SVG。
+export function agentIconSvg(name: string): string {
+  const key = (name || '').trim()
+  return AGENT_ICON_SVG[key] || AGENT_ICON_SVG.DevDeck
+}
+
+const MODEL_ALIASES: Record<string, string> = {
+  sonnet: 'Claude Sonnet',
+  opus: 'Claude Opus',
+  haiku: 'Claude Haiku',
+  'codex-mini-latest': 'Codex Mini',
+}
+
+const MODEL_WORDS: Record<string, string> = {
+  gpt: 'GPT',
+  codex: 'Codex',
+  claude: 'Claude',
+  sonnet: 'Sonnet',
+  opus: 'Opus',
+  haiku: 'Haiku',
+  gemini: 'Gemini',
+  pro: 'Pro',
+  flash: 'Flash',
+  mini: 'Mini',
+  nano: 'Nano',
+  spark: 'Spark',
+  astra: 'Astra',
+  neon: 'Neon',
+  max: 'Max',
+  ultra: 'Ultra',
+  lite: 'Lite',
+  turbo: 'Turbo',
+  preview: 'Preview',
+  thinking: 'Thinking',
+  exp: 'Exp',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+}
+
+// 将底层 CLI 模型标识格式化为专业易读的展示名称，同时不改动原始发送值。
+export function formatModelName(slug: string, agent = ''): string {
+  const raw = (slug || '').trim()
+  if (!raw) return ''
+  const lower = raw.toLowerCase()
+  if (MODEL_ALIASES[lower]) return MODEL_ALIASES[lower]
+
+  // 去掉末尾 8 位日期戳与 -latest 标记，保留核心型号。
+  let cleaned = raw.replace(/-(?:20\d{6}|latest)$/i, '')
+
+  // 合并 claude 模型中的短横版本号（如 claude-sonnet-4-6 -> claude-sonnet-4.6）。
+  if (/^claude-/i.test(cleaned)) {
+    cleaned = cleaned.replace(/(^|-)(\d)-(\d)(?=-|$)/g, '$1$2.$3')
+  }
+
+  // 处理 Gemini 末尾档位后缀（如 gemini-3.1-pro-high -> Gemini 3.1 Pro (High)）。
+  let tierSuffix = ''
+  if (/^gemini-/i.test(cleaned)) {
+    const tierMatch = cleaned.match(/-(high|medium|low)$/i)
+    if (tierMatch) {
+      tierSuffix = ` (${MODEL_WORDS[tierMatch[1].toLowerCase()] || tierMatch[1]})`
+      cleaned = cleaned.slice(0, -tierMatch[0].length)
+    }
+  }
+
+  const parts = cleaned.split('-').filter(Boolean)
+  if (!parts.length) return raw
+
+  const out: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]
+    const lp = p.toLowerCase()
+    // GPT-5.3 / GPT-5.4 / GPT-4o 保留连字符连接。
+    if (lp === 'gpt' && i + 1 < parts.length && /^\d/.test(parts[i + 1])) {
+      out.push(`GPT-${parts[i + 1]}`)
+      i++
+      continue
+    }
+    // OpenAI o 系列推理模型（o1 / o3 / o4-mini）。
+    if (/^o\d+[a-z]?$/i.test(lp)) {
+      if (i + 1 < parts.length && parts[i + 1].toLowerCase() === 'mini') {
+        out.push(`${lp}-mini`)
+        i++
+      } else {
+        out.push(lp)
+      }
+      continue
+    }
+    if (MODEL_WORDS[lp]) {
+      out.push(MODEL_WORDS[lp])
+    } else if (/^\d+(\.\d+)*$/.test(p)) {
+      out.push(p)
+    } else {
+      out.push(p.charAt(0).toUpperCase() + p.slice(1))
+    }
+  }
+
+  // Claude 简称回落补全品牌前缀。
+  if (agent === 'Claude Code' && out.length === 1 && !/^Claude\b/i.test(out[0])) {
+    out.unshift('Claude')
+  }
+  return out.join(' ') + tierSuffix
+}
+
+const EFFORT_LABELS: Record<string, { full: string; short: string }> = {
+  minimal: { full: 'Minimal · 极快', short: 'Min' },
+  low: { full: 'Low · 轻量', short: 'Low' },
+  medium: { full: 'Medium · 均衡', short: 'Med' },
+  high: { full: 'High · 深度', short: 'High' },
+  xhigh: { full: 'Extra High · 极深', short: 'XHigh' },
+  max: { full: 'Max · 最大推理', short: 'Max' },
+}
+
+// 格式化推理/思考强度完整下拉标签。
+export function formatEffortLabel(level: string): string {
+  const key = (level || '').trim().toLowerCase()
+  if (!key) return ''
+  return EFFORT_LABELS[key]?.full || level.charAt(0).toUpperCase() + level.slice(1)
+}
+
+// 格式化输入栏紧凑推理强度徽章。
+export function formatEffortShort(level: string): string {
+  const key = (level || '').trim().toLowerCase()
+  if (!key) return ''
+  return EFFORT_LABELS[key]?.short || level
+}

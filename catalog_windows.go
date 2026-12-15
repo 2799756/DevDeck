@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"os"
+	"log"
+
 	"slices"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 type allowance struct {
@@ -87,39 +90,87 @@ type usageWindow struct {
 	WindowDurationMins, ResetsAt int64
 }
 
-// readLimits 仅在用户打开用量页或刷新时查询官方额度，不读取登录文件。
-func readLimits(ctx context.Context, dir string) []allowance {
+type usageDesktopKey struct{}
+
+// usageDesktop 将额度查询及其子进程的窗口隔离到临时桌面，不切换用户桌面。
+func usageDesktop(ctx context.Context) (context.Context, func(), error) {
+	name := u("DevDeckUsage-" + rand.Text())
+	const desktopCreateWindow = 0x0002
+	handle, _, err := user32.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(name)), 0, 0, 0, desktopCreateWindow, 0)
+	if handle == 0 {
+		return ctx, nil, fmt.Errorf("创建用量查询桌面失败：%w", err)
+	}
+	return context.WithValue(ctx, usageDesktopKey{}, name), func() {
+		if ok, _, err := user32.NewProc("CloseDesktop").Call(handle); ok == 0 {
+			log.Printf("释放用量查询桌面失败：%v", err)
+		}
+	}, nil
+}
+
+// queryDesktop 创建临时桌面失败时保留隐藏窗口模式。
+func queryDesktop(ctx context.Context) (context.Context, func()) {
+	c, release, err := usageDesktop(ctx)
+	if err != nil {
+		log.Printf("%v，沿用隐藏窗口模式", err)
+		return ctx, func() {}
+	}
+	return c, release
+}
+
+type codexUsage struct {
+	RateLimits struct{ Primary, Secondary *usageWindow }
+}
+
+// allowances 统一转换主动查询和聊天通知中的额度窗口。
+func (res codexUsage) allowances() []allowance {
+	var out []allowance
+	for _, v := range []*usageWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
+		if v != nil && v.UsedPercent != nil && *v.UsedPercent >= 0 && *v.UsedPercent <= 100 {
+			label := fmt.Sprintf("%d 分钟", v.WindowDurationMins)
+			if v.WindowDurationMins == 10080 {
+				label = "每周"
+			} else if v.WindowDurationMins%60 == 0 {
+				label = fmt.Sprintf("%d 小时", v.WindowDurationMins/60)
+			}
+			out = append(out, allowance{"Codex", label, 100 - *v.UsedPercent, v.ResetsAt * 1000})
+		}
+	}
+	return out
+}
+
+// mergeCodexLimits 按周期合并通知，保留其他周期和提供方。
+func mergeCodexLimits(current, updates []allowance) []allowance {
+	next := slices.Clone(current)
+	for _, v := range updates {
+		i := slices.IndexFunc(next, func(a allowance) bool { return a.Agent == v.Agent && a.Name == v.Name })
+		if i < 0 {
+			next = append(next, v)
+		} else {
+			next[i] = v
+		}
+	}
+	return next
+}
+
+// readLimits 并行读取额度，Codex 复用模型查询连接。
+func readLimits(ctx context.Context, dir string, helper *codexHelper) []allowance {
 	rows := make(chan []allowance, 2)
 	go func() {
 		var out []allowance
-		_, _ = agentTransport(ctx, agentArgs("Codex"), dir, true, func(r, w *os.File) (string, error) {
-			c, err := connectCodex(r, w)
-			if err != nil {
-				return "", err
+		_ = helper.query(ctx, func(c *codexRPC) error {
+			var res codexUsage
+			if err := c.request(2, "account/rateLimits/read", nil, &res); err != nil {
+				return err
 			}
-			var res struct {
-				RateLimits struct{ Primary, Secondary *usageWindow }
-			}
-			if err = c.request(2, "account/rateLimits/read", nil, &res); err != nil {
-				return "", err
-			}
-			for _, v := range []*usageWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
-				if v != nil && v.UsedPercent != nil && *v.UsedPercent >= 0 && *v.UsedPercent <= 100 {
-					label := fmt.Sprintf("%d 分钟", v.WindowDurationMins)
-					if v.WindowDurationMins == 10080 {
-						label = "每周"
-					} else if v.WindowDurationMins%60 == 0 {
-						label = fmt.Sprintf("%d 小时", v.WindowDurationMins/60)
-					}
-					out = append(out, allowance{"Codex", label, 100 - *v.UsedPercent, v.ResetsAt * 1000})
-				}
-			}
-			return "", nil
+			out = res.allowances()
+			return nil
 		})
 		rows <- out
 	}()
 	go func() {
 		var out []allowance
+		ctx, release := queryDesktop(ctx)
+		defer release()
 		raw, err := runAgentCLI(ctx, []string{"agy.exe", "usage", "--json"}, dir, "")
 		var res struct {
 			Status  string

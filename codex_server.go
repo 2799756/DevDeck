@@ -11,7 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"os"
+
 	"slices"
 	"strings"
 	"time"
@@ -96,12 +96,17 @@ func (c *codexRPC) reject(id json.RawMessage) error {
 
 // listCodexModels 从本机已登录客户端获取可用模型与推理选项。
 func listCodexModels(ctx context.Context, dir string) ([]codexModel, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	h := newCodexHelper(ctx, 30*time.Second, startCodexProbe(dir))
+	defer func() { cancel(); <-h.done }()
+	return h.models(ctx)
+}
+
+// models 分页读取模型，重连后从第一页重新开始。
+func (h *codexHelper) models(ctx context.Context) ([]codexModel, error) {
 	var models []codexModel
-	_, err := agentTransport(ctx, agentArgs("Codex"), dir, true, func(r, w *os.File) (string, error) {
-		c, err := connectCodex(r, w)
-		if err != nil {
-			return "", err
-		}
+	err := h.query(ctx, func(c *codexRPC) error {
+		models = nil
 		var page struct {
 			Data       []codexModel
 			NextCursor string
@@ -109,8 +114,8 @@ func listCodexModels(ctx context.Context, dir string) ([]codexModel, error) {
 		params := rpcFields{"limit": 100}
 		for id := 2; id < 12; id++ {
 			page.NextCursor = ""
-			if err = c.request(id, "model/list", params, &page); err != nil {
-				return "", err
+			if err := c.request(id, "model/list", params, &page); err != nil {
+				return err
 			}
 			models = append(models, page.Data...)
 			if page.NextCursor == "" {
@@ -118,7 +123,7 @@ func listCodexModels(ctx context.Context, dir string) ([]codexModel, error) {
 			}
 			params["cursor"] = page.NextCursor
 		}
-		return "", nil
+		return nil
 	})
 	return models, err
 }
@@ -210,6 +215,15 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		f, err := c.read()
 		if err != nil {
 			return "", err
+		}
+		if f.Method == "account/rateLimits/updated" && len(f.ID) == 0 {
+			var update codexUsage
+			if json.Unmarshal(f.Params, &update) == nil {
+				if limits := update.allowances(); len(limits) > 0 {
+					emit(agentEvent{ID: q.ID, Agent: "Codex", limits: limits})
+				}
+			}
+			continue
 		}
 		var p struct {
 			ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string

@@ -177,9 +177,9 @@ func pickFoldersFallback(owner w.HWND, title string) []string {
 
 // pickFolders 优先使用现代文件夹选择器，失败时回退传统选择器。
 func pickFolders(title string, multi bool) []string {
-	dirs, err := pickFoldersModern(wnd, title, multi)
+	dirs, err := pickFoldersModern(0, title, multi)
 	if err != nil {
-		return pickFoldersFallback(wnd, title)
+		return pickFoldersFallback(0, title)
 	}
 	return dirs
 }

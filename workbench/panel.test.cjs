@@ -11,12 +11,20 @@ function panel() {
   const window = { workbenchCommand: async cmd => actions.push(cmd) }
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
+  const formatModule = { exports: {} }
+  const formatCode = transformSync(readFileSync(require.resolve('./format.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code
+  runInNewContext(formatCode, { exports: formatModule.exports, module: formatModule })
   const source = readFileSync(require.resolve('./panel.ts'), 'utf8')
-  const {code} = transformSync(source, {loader:'ts', format:'cjs'})
-  runInNewContext(code, {window, render() {}, require(name) {
-    assert.equal(name, 'vue')
-    return runtime
-  }})
+  const { code } = transformSync(source, { loader: 'ts', format: 'cjs' })
+  runInNewContext(code, {
+    window,
+    render() {},
+    require(name) {
+      if (name === './format') return formatModule.exports
+      assert.equal(name, 'vue')
+      return runtime
+    },
+  })
   const push = (Chats, ProcessedSend = 0) => window.receiveWorkspace({
     Chats, ProcessedSend, State:{Projects:[{ID:'p', Name:'项目'}], Select:''},
     Models:[], Notice:'', ModelError:'', Selected:0
@@ -24,6 +32,17 @@ function panel() {
   push([])
   return {vm, actions, push, window}
 }
+
+test('反复打开用量中心只读取快照，刷新按钮单独请求额度', () => {
+  const {vm, actions} = panel()
+  actions.length = 0
+  vm.showUsage(true)
+  vm.showUsage(false)
+  vm.showUsage(true)
+  assert.deepEqual(actions.map(a => a.Action), ['usage', 'hideUsage', 'usage'])
+  assert.equal(vm.checking, false)
+  assert.match(readFileSync(require.resolve('./panel.html'), 'utf8'), /@click="command\('refreshUsage'\)"/)
+})
 
 test('旧快照不会确认下一轮消息，合并回执保留新草稿', () => {
   const {vm, actions, push} = panel()
@@ -374,4 +393,211 @@ test('日志在对应项目新建独立只读草稿，不会自动发送',()=>{
  assert.equal(vm.draft.write,false)
  assert.match(vm.draft.text,/error 42/)
  assert.equal(actions.filter(a=>a.Action==='send').length,0)
+})
+
+test('切换任务丢弃过期日志，关闭面板后停止订阅',()=>{
+  const {vm,window,actions}=panel()
+  const Tasks={p:[{ID:'dev',Name:'运行',Service:true,Favorite:true,Info:{}},{ID:'build',Name:'构建',Service:false,Info:{}}]}
+  window.receiveDesktop({Tasks})
+  vm.inspectProject('p','','start')
+  assert.equal(actions.at(-1).Desktop.Task,'dev')
+  vm.inspectProject('p','build')
+  window.receiveDesktop({Tasks,Watch:'dev',Log:'other'})
+  assert.equal(vm.logText,'')
+  window.receiveDesktop({Tasks,Watch:'build',Log:'OK\nERROR: test'})
+  vm.errorsOnly=true
+  assert.equal(vm.logText,'ERROR: test')
+  vm.toggleDock()
+  assert.equal(actions.at(-1).Desktop.Watch,'')
+})
+
+test('项目终端仅在明确提交时发送命令，切换时保留各自输入',()=>{
+  const {vm,actions}=panel()
+  vm.inspectProject('p','','console')
+  assert.equal(actions.at(-1).Desktop.Op,'sync')
+  vm.shellInput.p='echo sample'
+  vm.submitLine()
+  assert.equal(actions.at(-1).Desktop.Line,'echo sample')
+  assert.equal(actions.at(-1).Desktop.Console,'p')
+  assert.equal(vm.shellInput.p,'')
+})
+
+test('Markdown 渲染支持代码块与表格，并严格拦截 HTML 和脚本注入', () => {
+  const { vm } = panel()
+  const md = '# 标题\n\n<script>alert(1)</script>\n\n[危险](javascript:alert(1)) [安全](https://example.com)\n\n```ts\nconst x = 1 < 2\n```\n\n| 列A | 列B |\n|---|---|\n| 值1 | 值2 |'
+  const html = vm.renderMarkdown(md)
+  assert.match(html, /<h1 class="mdH1">标题<\/h1>/)
+  assert.doesNotMatch(html, /<script>/)
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
+  assert.doesNotMatch(html, /href="javascript:/i)
+  assert.match(html, /href="https:\/\/example\.com"/)
+  assert.match(html, /codeCopyBtn/)
+  assert.match(html, /<table class="mdTable">/)
+})
+
+test('ANSI 日志渲染着色、错误高亮和双栏分屏独立刷新', () => {
+  const { vm, window, actions } = panel()
+  const Tasks = {
+    p: [
+      { ID: 'dev', Name: '前端', Service: true, Favorite: true, Info: { pid: 100, cpu: 1, memory: 20, seconds: 10, ports: [5173] } },
+      { ID: 'api', Name: '后端', Service: true, Favorite: true, Info: { pid: 101, cpu: 2, memory: 40, seconds: 20, ports: [8080] } },
+    ],
+  }
+  window.receiveDesktop({ Tasks })
+  vm.inspectProject('p', 'dev')
+  vm.toggleLogSplit()
+  assert.equal(vm.logSplit, true)
+  assert.equal(vm.secondTaskID, 'api')
+  assert.equal(actions.at(-1).Desktop.Watch2, 'api')
+  window.receiveDesktop({ Tasks, Watch: 'dev', Log: '\x1b[32mREADY\x1b[0m\n\x1b[31mERROR: boom\x1b[0m', LogSeq: 5, Watch2: 'api', Log2: 'API OK', LogSeq2: 2 })
+  assert.equal(vm.renderedLog1.errorCount, 1)
+  assert.match(vm.renderedLog1.html, /ansi-green/)
+  assert.match(vm.renderedLog1.html, /log-err/)
+  assert.equal(vm.logText2, 'API OK')
+  // SSE 推送不应提前解除正在进行的服务按钮锁定状态。
+  vm.inspectProject('p', 'dev', 'restart')
+  assert.equal(vm.pendingService, true)
+  window.receiveDesktop({ Tasks }, true)
+  assert.equal(vm.pendingService, true)
+})
+
+test('一键重置会话保留原主 Agent，并正确维护环境变量脱敏与双向同步', () => {
+  const { vm } = panel()
+  vm.active.Lead = 'Claude Code'
+  const prevID = vm.active.ID
+  vm.resetSession()
+  assert.notEqual(vm.active.ID, prevID)
+  assert.equal(vm.active.Lead, 'Claude Code')
+  assert.equal(vm.draft.text, '')
+  vm.settingsDraft = { id: 'p', name: 'Demo', dir: 'D:\\demo', env: 'API_TOKEN=secret123\nPORT=3000', opener: '', runtime: { java: '', node: '', manager: '' }, tasks: [] }
+  vm.envMode = 'raw'
+  vm.switchEnvMode('table')
+  assert.equal(vm.envRows.length, 2)
+  assert.equal(vm.envRows[0].secret, true)
+  assert.equal(vm.envRows[0].revealed, false)
+  assert.equal(vm.envRows[1].secret, false)
+  vm.addEnvRow()
+  vm.envRows[2].key = 'NODE_ENV'
+  vm.envRows[2].value = 'development'
+  vm.switchEnvMode('raw')
+  assert.match(vm.settingsDraft.env, /NODE_ENV=development/)
+})
+
+test('自定义右键菜单按项目、任务、全局场景生成动作，支持边角防溢出与 Esc 关闭', () => {
+  const { vm, window, actions } = panel()
+  window.innerWidth = 800
+  window.innerHeight = 600
+  const Tasks = {
+    p: [{ ID: 'dev', Name: '启动前端', Service: true, Favorite: true, HasLog: true, Info: { pid: 123, ports: [5173], cpu: 1, memory: 20, seconds: 10 } }],
+  }
+  window.receiveDesktop({ Tasks })
+  // 项目右键在右下角边缘应自动回弹不溢出视口。
+  vm.openProjectContextMenu({ clientX: 790, clientY: 590 }, { ID: 'p', Name: '项目' })
+  assert.equal(vm.ctxMenu.open, true)
+  assert.ok(vm.ctxMenu.x <= 800 - 228)
+  assert.ok(vm.ctxMenu.y <= 600 - 40)
+  assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '停止 启动前端'))
+  // 任务右键应包含端口打开与第二分栏对比。
+  vm.openTaskContextMenu({ clientX: 120, clientY: 120 }, 'p', Tasks.p[0])
+  const splitItem = vm.ctxMenu.items.find(i => !i.divider && i.label === '在第二分栏对比日志')
+  assert.ok(splitItem)
+  assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '在浏览器打开 :5173'))
+  vm.runContextItem(splitItem)
+  assert.equal(vm.ctxMenu.open, false)
+  assert.equal(vm.logSplit, true)
+  assert.equal(vm.secondTaskID, 'dev')
+  // 全局右键应拦截原生浏览器菜单并允许 Esc 关闭。
+  let prevented = false
+  vm.openGlobalContextMenu({ clientX: 50, clientY: 50, preventDefault() { prevented = true } })
+  assert.equal(prevented, true)
+  assert.equal(vm.ctxMenu.open, true)
+  vm.paletteKey({ key: 'Escape', preventDefault() {} })
+  assert.equal(vm.ctxMenu.open, false)
+  assert.ok(actions.length > 0)
+})
+
+test('顶栏实时用量摘要聚合今日 Token、上下文占比与额度告警', () => {
+  const { vm, window } = panel()
+  const now = Date.now()
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p1', Name: 'demo' }], Select: 'p1' },
+    Selected: 10,
+    Chats: [
+      {
+        ID: 10,
+        Project: 'p1',
+        Title: '排查问题',
+        Status: '已完成',
+        Lead: 'Codex',
+        Stats: [
+          {
+            Agent: 'Codex',
+            Model: 'gpt-5',
+            Stage: 'run',
+            At: now,
+            Millis: 1200,
+            USD: 0.045,
+            Failed: false,
+            Project: 'p1',
+            Session: 10,
+            ContextSize: 100000,
+            ContextUsed: 84000,
+            Tokens: { inputTokens: 10000, outputTokens: 2400, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 12400 },
+          },
+        ],
+        Messages: [{ Label: 'Codex', Body: 'ok', User: false }],
+      },
+    ],
+    Limits: [{ Agent: 'Codex', Name: '5h', Remaining: 78.4, Reset: now + 3600000 }],
+    Models: [],
+    ProcessedSend: 0,
+    Notice: '',
+    ModelError: '',
+  })
+  assert.equal(vm.topUsage.tokens, 12400)
+  assert.equal(vm.topUsage.ctx, 84)
+  assert.equal(vm.topUsage.minQuota, 78)
+  assert.equal(vm.topUsage.warn, true)
+  assert.match(vm.topUsage.label, /今日 12\.4K/)
+  assert.match(vm.topUsage.label, /上下文 84%/)
+  assert.match(vm.topUsage.label, /余量 78%/)
+})
+
+test('原生窗口状态回调同步最大化标志并清理旧轮询依赖', () => {
+  const { vm, window } = panel()
+  assert.equal(vm.framed, false)
+  assert.equal(vm.maximized, false)
+  assert.equal(typeof window.receiveWindowState, 'function')
+  window.receiveWindowState(true)
+  assert.equal(vm.maximized, true)
+  window.receiveWindowState(false)
+  assert.equal(vm.maximized, false)
+})
+
+test('模型名称格式化、思考强度文案与三方矢量图标展示专业一致', () => {
+  const { vm } = panel()
+  // OpenAI / Codex
+  assert.equal(vm.formatModelName('gpt-5.3-codex', 'Codex'), 'GPT-5.3 Codex')
+  assert.equal(vm.formatModelName('gpt-5.4-mini', 'Codex'), 'GPT-5.4 Mini')
+  assert.equal(vm.formatModelName('gpt-6.3-astra', 'Codex'), 'GPT-6.3 Astra')
+  assert.equal(vm.formatModelName('o4-mini', 'Codex'), 'o4-mini')
+  assert.equal(vm.formatModelName('o3-pro', 'Codex'), 'o3 Pro')
+  // Anthropic / Claude Code
+  assert.equal(vm.formatModelName('sonnet', 'Claude Code'), 'Claude Sonnet')
+  assert.equal(vm.formatModelName('opus', 'Claude Code'), 'Claude Opus')
+  assert.equal(vm.formatModelName('claude-sonnet-4-6', 'Claude Code'), 'Claude Sonnet 4.6')
+  assert.equal(vm.formatModelName('claude-3-7-sonnet-20250219', 'Claude Code'), 'Claude 3.7 Sonnet')
+  // Google / Antigravity
+  assert.equal(vm.formatModelName('gemini-3.1-pro-high', 'Antigravity'), 'Gemini 3.1 Pro (High)')
+  assert.equal(vm.formatModelName('gemini-4-neon', 'Antigravity'), 'Gemini 4 Neon')
+  // Effort labels & icons
+  assert.equal(vm.formatEffortLabel('xhigh'), 'Extra High · 极深')
+  assert.equal(vm.formatEffortShort('medium'), 'Med')
+  for (const name of ['Codex', 'Claude Code', 'Antigravity']) {
+    assert.match(vm.agentIconSvg(name), /^<svg viewBox="0 0 24 24"/)
+    assert.ok(vm.agentMeta(name).vendor)
+  }
+  // 切换主 Agent 卡片时重置协作者与草稿强度
+  vm.selectLead(vm.active, 'Claude Code')
+  assert.equal(vm.active.Lead, 'Claude Code')
 })
