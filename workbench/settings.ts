@@ -109,9 +109,6 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   // 启动时加载设置，读取失败时禁止用默认值覆盖磁盘。
   async function initSettings(svc: ReturnType<typeof createServices>) {
     services=svc
-    const receive=window.receiveDesktop
-    // 旧桌面快照的二值主题不能覆盖跟随系统与实时预览。
-    if(!offline) window.receiveDesktop=(snapshot,fromSSE)=>receive({...snapshot,Dark:undefined},fromSSE)
     if(!offline) {
       try {
         const r=await apiRequest<Response>('/api/settings')

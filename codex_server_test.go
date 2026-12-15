@@ -19,6 +19,7 @@ func TestCodexTurn(t *testing.T) {
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"failed","changes":[{"path":"bad"}]}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"completed","changes":[{"path":"a","kind":{"type":"add"},"diff":"ok"}]}}}
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"正在分析"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"，请确认"}}
 {"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"thread","turnId":"turn","command":"go test ."}}
 {"method":"item/completed","params":{"threadId":"other","turnId":"turn","item":{"type":"agentMessage","text":"别的会话"}}}
 {"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","text":"完成","phase":"final_answer"}}}
@@ -35,6 +36,9 @@ func TestCodexTurn(t *testing.T) {
 	defer cancel()
 	body, err := codexTurn(ctx, strings.NewReader(frames), &out, q, t.TempDir(), "测试", choices, func(e agentEvent) {
 		if e.Approval != "" {
+			if delta != "正在分析，请确认" {
+				t.Fatal("审批前未刷新文本")
+			}
 			approval = e.Approval
 			choices <- "accept"
 		}
@@ -44,7 +48,7 @@ func TestCodexTurn(t *testing.T) {
 	if len(limits) != 3 || limits[2].Remaining != 88 || limits[2].Name != "5 小时" {
 		t.Fatal(limits)
 	}
-	if err != nil || body != "完成" || delta != "正在分析" || !strings.Contains(approval, "go test .") {
+	if err != nil || body != "完成" || delta != "正在分析，请确认" || !strings.Contains(approval, "go test .") {
 		t.Fatal(err, body, delta, approval)
 	}
 	if len(got) != 1 || got[0].Path != "a" || got[0].Kind.Type != "add" {
@@ -324,5 +328,25 @@ func TestStage2Attachments(t *testing.T) {
 	m := store.items[0].Messages[0]
 	if m.Body != "问题" || !strings.Contains(m.Label, "a.txt") || !strings.Contains(store.queue[0].Prompt, "正文") {
 		t.Fatal(m)
+	}
+}
+
+// TestCommentarySequence 验证进展与命令按事件顺序保留且不重复流式正文。
+func TestCommentarySequence(t *testing.T) {
+	const frames = `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"a"},"sandbox":{"type":"readOnly"}}}
+{"id":3,"result":{"turn":{"id":"t"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"a","turnId":"t","delta":"先检查"}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","id":"x","phase":"commentary","text":"先检查"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"commandExecution","id":"y","command":"go test"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","id":"z","phase":"final_answer","text":"完成"}}}
+{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}}
+`
+	s := &chatSession{ID: 1}
+	store := chatStore{items: []*chatSession{s}}
+	var out strings.Builder
+	body, err := codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1}, t.TempDir(), "test", nil, store.update)
+	if err != nil || body != "完成" || s.Partial != "" || len(s.Activities) < 2 || s.Activities[0].Detail != "先检查" || s.Activities[1].Kind != "command" {
+		t.Fatal(err, body, s.Activities)
 	}
 }

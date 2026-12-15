@@ -1,0 +1,14 @@
+<div v-if="group.note" class="workNote">{{ group.note }}</div>
+<div v-else-if="group.steps.length===1 && !group.steps[0].Detail" class="workNote briefStep" :class="group.steps[0].Status">{{workLabel(group.steps)}}</div>
+<details v-else class="workSteps" :class="{working:group.steps.some(a=>a.Status==='running'), issue:group.steps.some(a=>a.Status==='failed')}">
+  <summary><span>{{ workLabel(group.steps) }}</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+  <pre v-if="group.steps.length===1 && group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
+  <div v-else class="workTree">
+    <div v-for="a in group.steps" :key="a.ID" class="workStep">
+      <span class="activityState" :class="a.Status">{{ ({running:'●',done:'✓',waiting:'…',failed:'×'})[a.Status] }}</span>
+      <details v-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
+      <span v-else>{{a.Title}}</span>
+      <small v-if="a.Millis">{{ (a.Millis/1000).toFixed(1) }}s</small>
+    </div>
+  </div>
+</details>

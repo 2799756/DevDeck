@@ -22,6 +22,7 @@ func (store *chatStore) stop(s *chatSession) {
 		job.cancel()
 		s.Progress, s.Status = "正在停止", "进行中"
 		s.Approval, s.ApprovalID = "", ""
+		s.Interaction = nil
 		s.saved = false
 		return
 	}
@@ -81,8 +82,17 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			}
 		}
 		q.parallel = q.Second != "" && free >= 2
-		if free <= 0 || conflict {
+		limited := false
+		for _, p := range []agentProfile{q.codex, q.claude} {
+			if p.Name != "" && store.running(p.Name) >= p.capacity() {
+				limited = true
+			}
+		}
+		if free <= 0 || conflict || limited {
 			s.Progress = "等待可用执行名额"
+			if limited {
+				s.Progress = "等待实例并发名额"
+			}
 			if conflict {
 				s.Progress = "等待当前目录或父子目录的写入任务结束"
 			}

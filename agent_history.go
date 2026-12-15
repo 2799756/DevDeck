@@ -37,44 +37,54 @@ type compactRecord struct {
 }
 
 type chatSession struct {
-	WorktreeDir                         string          `json:",omitempty"`
-	ProjectRoot                         string          `json:",omitempty"`
-	Compactions                         []compactRecord `json:",omitempty"`
-	Activities                          []agentActivity `json:",omitempty"`
-	turnMillis                          int64
-	Follows                             []followEntry `json:",omitempty"`
-	Today                               *dailyUsage   `json:",omitempty"`
-	ForkOf                              int           `json:",omitempty"`
-	Steps                               []planStep    `json:",omitempty"`
-	PlanID                              string        `json:",omitempty"`
-	planning                            bool
-	ClaudeEffort, AgyEffort             string
-	ClaudeCost                          *float64 `json:",omitempty"`
-	Native                              bool     `json:",omitempty"`
-	ReviewCount                         int      `json:",omitempty"`
-	HasReview                           bool     `json:",omitempty"`
-	Second, ClaudeModel, AgyModel       string
-	Stats                               []callStat
-	Baseline                            *tokenCount
-	stream                              *strings.Builder
-	lazy, saved                         bool
-	Previous                            string
-	Detached                            bool
-	ApprovalID                          string
-	SendID                              int64
-	ID                                  int
-	Project, Title, Status              string
-	Pinned                              bool  `json:",omitempty"`
-	LastMessageAt                       int64 `json:",omitempty"`
-	Lead, Helper, Model, Effort         string
-	Actual, Progress, Approval, Partial string
-	Write                               bool
-	Messages                            []chatMessage
-	Thread                              string
-	Dir                                 string
+	RelayID                                       string            `json:",omitempty"`
+	AwaitingInput                                 bool              `json:",omitempty"`
+	Interaction                                   *codexInteraction `json:",omitempty"`
+	InstanceTokens                                map[string]int64  `json:",omitempty"`
+	Profile, ProfileKey, ClaudeProfile, ClaudeKey string
+	Diagnosis, FailedAgent                        string
+	Started                                       int64
+	WorktreeDir                                   string          `json:",omitempty"`
+	ProjectRoot                                   string          `json:",omitempty"`
+	Compactions                                   []compactRecord `json:",omitempty"`
+	Activities                                    []agentActivity `json:",omitempty"`
+	turnMillis                                    int64
+	Follows                                       []followEntry `json:",omitempty"`
+	Today                                         *dailyUsage   `json:",omitempty"`
+	ForkOf                                        int           `json:",omitempty"`
+	Steps                                         []planStep    `json:",omitempty"`
+	PlanID                                        string        `json:",omitempty"`
+	planning                                      bool
+	ClaudeEffort, AgyEffort                       string
+	ClaudeCost                                    *float64 `json:",omitempty"`
+	Native                                        bool     `json:",omitempty"`
+	ReviewCount                                   int      `json:",omitempty"`
+	HasReview                                     bool     `json:",omitempty"`
+	Second, ClaudeModel, AgyModel                 string
+	Stats                                         []callStat
+	Baseline                                      *tokenCount
+	stream                                        *strings.Builder
+	lazy, saved                                   bool
+	Previous                                      string
+	Detached                                      bool
+	ApprovalID                                    string
+	SendID                                        int64
+	ID                                            int
+	Project, Title, Status                        string
+	Lead, Helper, Model, Effort                   string
+	Actual, Progress, Approval, Partial           string
+	Write                                         bool
+	Messages                                      []chatMessage
+	Thread                                        string
+	Dir                                           string
+	Pinned                                        bool  `json:",omitempty"`
+	LastMessageAt                                 int64 `json:",omitempty"`
 }
 
 type chatCommand struct {
+	Relay         relayAccount
+	Answers       []string
+	Config        agentProfile
 	FollowID      int64
 	Desktop       *desktopRequest
 	Index, ForkID int
@@ -89,6 +99,10 @@ type chatCommand struct {
 }
 
 type chatStore struct {
+	relays             []relayAccount
+	profiles, allowed  agentProfiles
+	managed            bool
+	claudeError        string
 	fixed, roots       map[string]string
 	usage              usageStore
 	skippedSessions    int
@@ -194,6 +208,10 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 			}
 		}
 		item := *s
+		item.AwaitingInput = s.Interaction != nil && len(s.Interaction.Questions) > 0 && s.Status == "待确认"
+		if s.Status != "待确认" {
+			item.Interaction = nil
+		}
 		item.Compactions = slices.Clone(s.Compactions)
 		item.ProjectRoot = ""
 		item.Activities = nil
@@ -212,6 +230,12 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 			item.ReviewCount = len(r.files)
 		}
 		if len(item.Stats) > 0 {
+			item.InstanceTokens = map[string]int64{}
+			for _, stat := range item.Stats {
+				if stat.Tokens != nil {
+					item.InstanceTokens[stat.Agent] += stat.Tokens.Total
+				}
+			}
 			daily := s.dailyUsage()
 			item.Today = &daily
 			item.Stats = slices.Clone(item.Stats[len(item.Stats)-1:])
@@ -220,9 +244,11 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 		item.Dir = ""
 		item.Native = s.Thread != "" && s.Helper == ""
 		item.Thread = ""
+		item.ProfileKey, item.ClaudeKey = "", ""
 		if s.ID != selected {
 			item.Messages = nil
 			item.Partial = ""
+			item.Interaction = nil
 			item.Approval, item.ApprovalID = "", ""
 		}
 		list = append(list, item)
@@ -236,9 +262,15 @@ func (store *chatStore) update(e agentEvent) {
 	if s == nil {
 		return
 	}
+	if job := store.jobs[e.ID]; job != nil && job.stopping && e.Approval != "" {
+		return
+	}
 	if e.ActivityItem != nil {
 		s.saved = false
 		a := *e.ActivityItem
+		if a.Kind == "commentary" {
+			s.Partial, s.stream = "", nil
+		}
 		a.Detail = activityText(a.Detail, 2048)
 		i := slices.IndexFunc(s.Activities, func(v agentActivity) bool { return v.ID == a.ID })
 		if i >= 0 {
@@ -312,6 +344,7 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if e.Approval != "" {
 		s.ApprovalID = id()
+		s.Interaction = e.Interaction
 		s.Approval = e.Approval
 		s.Status = "待确认"
 		return
@@ -335,6 +368,10 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		var activities []agentActivity
 		if e.Done {
+			if e.Failed {
+				s.Diagnosis = agentDiagnosis(e.Stage, e.Body)
+				s.FailedAgent = e.Agent
+			}
 			activities = slices.Clone(s.Activities)
 			s.Activities = nil
 			for i, a := range activities {
@@ -359,6 +396,7 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		s.planning = false
 		s.Status = "已完成"
+		s.Interaction = nil
 		s.Approval, s.ApprovalID = "", ""
 		if e.Failed {
 			s.Status = "失败"
@@ -487,6 +525,17 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if paused && len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
 			}
+		case "localHistory":
+			// 只解除本地线程引用，不删除 CLI 历史或跨实例重绑。
+			if s.Thread == "" || s.Helper != "" || s.interrupted() || job != nil || s.Status == "已归档" || cmd.SendID != s.SendID {
+				return fmt.Errorf("原生会话已更新或仍在运行，请刷新后重试")
+			}
+			s.Thread, s.Actual, s.Write = "", "", false
+			s.Baseline, s.ClaudeCost = nil, nil
+			if len(s.Follows) > 0 {
+				s.Follows[0].Paused = true
+			}
+			s.append(chatMessage{Label: "DevDeck", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
 		case "fork":
 			if s.interrupted() || job != nil || cmd.SendID != s.SendID || cmd.ForkID <= 0 || store.find(cmd.ForkID) != nil || cmd.Index < 0 || cmd.Index >= len(s.Messages) || !s.Messages[cmd.Index].Context || store.activeCount(dirs) >= 100 {
 				return fmt.Errorf("分支位置已失效或会话已达上限")
@@ -496,7 +545,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					return fmt.Errorf("分支编号不可用")
 				}
 			}
-			branch := &chatSession{ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
+			branch := &chatSession{RelayID: s.RelayID, Profile: s.Profile, ProfileKey: s.ProfileKey, ClaudeProfile: s.ClaudeProfile, ClaudeKey: s.ClaudeKey, ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
 			for _, m := range s.Messages[:cmd.Index+1] {
 				if m.Context {
 					branch.append(m)
@@ -509,13 +558,28 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.Steps[cmd.Index].Done = !s.Steps[cmd.Index].Done
 		case "stop":
+			if cmd.SendID != 0 && cmd.SendID != s.SendID {
+				return fmt.Errorf("任务轮次已更新")
+			}
 			store.stop(s)
-		case "accept", "decline":
+		case "accept", "decline", "answer":
 			if job == nil || s.Status != "待确认" || s.Approval == "" || cmd.ApprovalID == "" || cmd.ApprovalID != s.ApprovalID {
 				return fmt.Errorf("审批已失效")
 			}
+			choice := cmd.Action
+			asking := s.Interaction != nil && len(s.Interaction.Questions) > 0
+			if asking && choice == "accept" || !asking && choice == "answer" {
+				return fmt.Errorf("请按当前请求类型操作")
+			}
+			if choice == "answer" {
+				result, err := inputResult(s.Interaction.Questions, cmd.Answers)
+				if err != nil {
+					return err
+				}
+				choice = result
+			}
 			select {
-			case job.decisions <- cmd.Action:
+			case job.decisions <- choice:
 			default:
 				return fmt.Errorf("已提交审批")
 			}
@@ -524,7 +588,20 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if cmd.Action == "accept" {
 				decision = "已允许一次"
 			}
-			s.append(chatMessage{Label: "权限审批", Body: decision + " · " + activityText(s.Approval, 2048)})
+			if asking {
+				if cmd.Action == "answer" {
+					decision = "已回答"
+				} else {
+					decision = "已跳过"
+				}
+				s.append(chatMessage{Label: "交互提问", Body: decision + " · " + s.Approval})
+			} else {
+				if s.Interaction != nil && s.Interaction.TurnPermission && cmd.Action == "accept" {
+					decision = "已允许本轮"
+				}
+				s.append(chatMessage{Label: "权限审批", Body: decision + " · " + activityText(s.Approval, 2048)})
+			}
+			s.Interaction = nil
 			s.Approval, s.ApprovalID = "", ""
 		case "delete":
 			if job != nil || s.Status != "已归档" {
@@ -576,6 +653,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	q := cmd.Request
 	q.ID = cmd.ID
 	q.Thread = ""
+	if err := store.bindRelay(&q, s); err != nil {
+		return err
+	}
+	if err := store.bindInstances(&q, s); err != nil {
+		return err
+	}
 	if s != nil && cmd.SendID != 0 && s.SendID >= cmd.SendID {
 		return fmt.Errorf("该请求已处理，请勿重复发送")
 	}
@@ -661,8 +744,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					continue
 				}
 				if len(prior)+len(m.Body)+len(m.Label)+6 > 48000 {
-					if prior == "" && s.ForkOf != 0 {
-						return fmt.Errorf("分支最后一条消息过长，请使用精简交接")
+					if prior == "" {
+						return fmt.Errorf("最后一条历史消息过长，请使用精简交接")
 					}
 					break
 				}
@@ -682,17 +765,25 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			return fmt.Errorf("已达 100 个活跃会话，请先归档")
 		}
 		title := []rune(body)
-		s = &chatSession{ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: string(title[:min(len(title), 26)]), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
+		s = &chatSession{RelayID: q.RelayID, ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: string(title[:min(len(title), 26)]), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
 		if q.WorktreeDir != "" {
 			s.ProjectRoot = dirs[q.Project]
 		}
 		store.items = append([]*chatSession{s}, store.items...)
 	}
 	s.saved = false
-	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact {
+	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact && q.Lead != "API" {
 		chars := []rune(fixed)
 		q.Prompt = "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n" + q.Prompt
 	}
+	if q.codex.Name != "" {
+		s.Profile, s.ProfileKey = q.Profile, q.codex.binding()
+	}
+	if q.claude.Name != "" {
+		s.ClaudeProfile, s.ClaudeKey = q.ClaudeProfile, q.claude.binding()
+	}
+	s.Diagnosis, s.FailedAgent = "", ""
+	s.Started = time.Now().UnixMilli()
 	store.queue = append(store.queue, q)
 	// 本轮协作者由消息指定，协作后使用本地历史，避免续接缺失本轮内容的原生线程。
 	if q.Helper != "" || s.Helper != "" {

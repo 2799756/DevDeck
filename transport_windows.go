@@ -6,6 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -40,6 +41,21 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 		return "", fmt.Errorf("请安装 %s 并加入 PATH：%w", args[0], err)
 	}
 	args[0] = exe
+	env := os.Environ()
+	if pair, ok := ctx.Value(instanceContext{}).(instanceHomes); ok {
+		switch strings.ToLower(filepath.Base(exe)) {
+		case "codex.exe":
+			if pair.codex == "" {
+				return "", fmt.Errorf("未启用 Codex 实例")
+			}
+			env = profileEnv(env, pair.codex)
+		case "claude.exe":
+			if pair.claude == "" {
+				return "", fmt.Errorf("未启用 Claude Code 实例")
+			}
+			env = claudeEnv(env, pair.claude)
+		}
+	}
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("访问项目目录失败：%w", err)
@@ -69,7 +85,7 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	defer diag.Close()
 	defer diagnostics.Close()
 	desktop, _ := ctx.Value(usageDesktopKey{}).(*uint16)
-	job, pi, err := launchManaged(args[0], windows.ComposeCommandLine(args), dir, desktop, os.Environ(), in, out, diag)
+	job, pi, err := launchManaged(args[0], windows.ComposeCommandLine(args), dir, desktop, env, in, out, diag)
 	if err != nil {
 		return "", fmt.Errorf("启动失败：%w", err)
 	}
@@ -116,7 +132,7 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 			return "", err
 		}
 		if code != 0 {
-			return "", fmt.Errorf("调用失败（退出码 %d）%s", code, summary)
+			return body, fmt.Errorf("调用失败（退出码 %d）%s", code, summary)
 		}
 	}
 	return body, nil
@@ -132,15 +148,18 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	// 发出首个模型请求前确认所选团队程序齐全，避免协作中途因缺少 CLI 失败。
 	for _, name := range []string{q.Lead, q.Helper, q.Second} {
-		if name == "" {
+		if name == "" || name == "API" {
 			continue
 		}
 		if _, err := resolveAgentCLI(agentArgs(name)[0]); err != nil {
 			return fmt.Errorf("未找到 %s，请安装官方 %s 并加入 PATH", name, agentArgs(name)[0])
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	job := &agentJob{parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
+	if q.timeout == 0 {
+		q.timeout = 30
+	}
+	ctx, cancel := context.WithTimeout(withInstances(context.Background(), q.codex.Home, q.claude.Home), time.Duration(q.timeout)*time.Minute)
+	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
 	sessions[q.ID] = job
 	go func() {
 		defer cancel()
@@ -151,7 +170,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				return
 			}
 			if ctx.Err() == context.DeadlineExceeded && event.Done {
-				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: "调用超过 30 分钟", Done: true, Failed: true}
+				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("调用超过 %d 分钟", q.timeout), Done: true, Failed: true}
 			}
 			dispatch(func() {
 				if sessions[q.ID] != job || job.stopping && !event.Done && event.Stat == nil {
@@ -207,6 +226,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				emit(agentEvent{ID: q.ID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
+			if name == "API" {
+				return q.relay.turn(ctx, prompt, &stat)
+			}
 			args, err := sessionArgs(name, q)
 			if err != nil {
 				return "", err
@@ -236,6 +258,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return agyTurn(r, w, q, prompt, &stat, emit) })
 			case "Claude Code":
+				args = append(args, "--setting-sources", "user")
+				if q.claude.Role != "" {
+					args = append(args, "--append-system-prompt", q.claude.Role)
+				}
 				if q.ClaudeModel != "" {
 					args = append(args, "--model", q.ClaudeModel)
 				}
@@ -280,4 +306,12 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		runAgentFlow(ctx, q, dir, call, emit)
 	}()
 	return nil
+}
+
+type instanceContext struct{}
+type instanceHomes struct{ codex, claude string }
+
+// withInstances 将实例目录限定在独立进程树，避免并发任务串用。
+func withInstances(ctx context.Context, codex, claude string) context.Context {
+	return context.WithValue(ctx, instanceContext{}, instanceHomes{codex, claude})
 }

@@ -4,11 +4,10 @@
     <header class="modalHead">
       <div>
         <h3>全局设置中心</h3>
-        <p class="modalSub">集中管理外观、工作台、Agent、上下文、用量、Git、终端、通知与隐私策略</p>
       </div>
       <div class="rowGap">
         <span class="mutedText" v-if="settingsDirty" style="font-size:11.5px;color:var(--amber)">有未保存改动</span>
-        <button class="iconBtn" type="button" @click="closeGlobalSettings()">✕</button>
+        <button class="iconBtn" type="button" aria-label="关闭设置" @click="closeGlobalSettings()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
     </header>
 
@@ -22,6 +21,18 @@
           type="button"
           @click="globalTab = cat.key"
         >
+          <svg v-if="cat.key==='general'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>
+          <svg v-if="cat.key==='appearance'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 3v18m3-14v10m3-8v6"/></svg>
+          <svg v-if="cat.key==='workbench'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16M9 14h12"/></svg>
+          <svg v-if="cat.key==='agent'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M4 7h16v13H4zM9 12v3m6-3v3"/></svg>
+          <svg v-if="cat.key==='context'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4zM8 9h8m-8 4h4"/></svg>
+          <svg v-if="cat.key==='usage'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9m6 10V4m6 15v-6m5 7H3"/></svg>
+          <svg v-if="cat.key==='git'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM5 7v10m2 2a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm13-14a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-2 2c0 9-13 2-13 10"/></svg>
+          <svg v-if="cat.key==='terminal'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM7 8l4 4-4 4m6 0h4"/></svg>
+          <svg v-if="cat.key==='notifications'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0"/></svg>
+          <svg v-if="cat.key==='shortcuts'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h20v14H2zM6 9h1m4 0h1m4 0h1M7 15h10"/></svg>
+          <svg v-if="cat.key==='privacy'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>
+          <svg v-if="cat.key==='advanced'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6"/></svg>
           {{ cat.label }}
         </button>
       </nav>

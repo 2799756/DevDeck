@@ -164,6 +164,31 @@ test('切换、文件预览及撤销绑定同一检查点', async () => {
   assert.equal(commands.at(-1).Review.Token, 'token')
 })
 
+test('并排差异对齐不等长替换，跨区块保持评注位置', async () => {
+  const { g } = await fixture()
+  g.review.value.Patch = 'diff --git a/a b/a\n@@ -1,3 +1,2 @@\n-a\n-b\n+c\n d\n@@ -9 +8,2 @@\n e\n+f\n'
+  assert.deepEqual(g.diffRows.value, [[1], [2,4], [3,-1], [5,5], [6], [7,7], [-1,8]])
+  g.openDiffCommentBox(3)
+  g.diffCommentDraft.value = '检查删除'
+  g.diffLayout.value = 'inline'
+  g.submitDiffComment(3)
+  assert.equal(g.commentsAtLine('a.ts', '旧2')[0].code, '-b')
+  assert.deepEqual(g.diffRows.value[0], [1])
+  g.diffLayout.value = 'raw'
+  assert.deepEqual(g.diffRows.value[0], [0])
+})
+
+test('单侧文件默认单栏，非文本差异保留说明', async () => {
+  const { g } = await fixture()
+  for (const patch of ['@@ -0,0 +1 @@\n+x', '@@ -1 +0,0 @@\n-x']) {
+    g.review.value.Patch = 'diff --git a/after/file b/after/file\n' + patch
+    assert.equal(g.splitDiff.value, false)
+    assert.deepEqual(g.diffRows.value, [[1], [2]])
+  }
+  g.review.value.Patch = 'Binary files differ'
+  assert.deepEqual(g.diffRows.value, [[0]])
+})
+
 test('编译并渲染真实审查模板', async () => {
   const template = require('node:fs').readFileSync(require.resolve('./review_overlay.html'), 'utf8')
   const render = new Function('Vue', compile(template, { mode: 'function', prefixIdentifiers: true }).code)(vue)
@@ -174,5 +199,7 @@ test('编译并渲染真实审查模板', async () => {
   }) }))
   assert.match(html, /未检测到 GitHub CLI/)
   assert.match(html, /新建并切换/)
-  assert.match(html, /\+new/)
+  assert.match(html, /diffPair/)
+  assert.match(html, /<code>old<\/code>/)
+  assert.match(html, /<code>new<\/code>/)
 })

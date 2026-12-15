@@ -1,0 +1,330 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type agentProfile struct {
+	Claude                            bool `json:",omitempty"`
+	Name, Home                        string
+	Label, Color, Role, Model, Effort string
+	Limit, Timeout                    int
+	Disabled                          bool
+}
+
+type agentProfiles []agentProfile
+
+// loadProfiles 只从用户目录加载实例白名单，配置出错时禁止回退到其他账号。
+func loadProfiles(file string) (agentProfiles, error) {
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("无法读取 %s：%w", filepath.Base(file), err)
+	}
+	var profiles agentProfiles
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &profiles) != nil || profiles == nil {
+		return nil, fmt.Errorf("%s 需包含实例名称 Name 和绝对目录 Home 的数组", filepath.Base(file))
+	}
+	for i := range profiles {
+		profiles[i].Claude = filepath.Base(file) == "claude-profiles.json"
+	}
+	return profiles, profiles.validate()
+}
+
+var profileColor = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
+
+// validate 统一检查磁盘和界面提交的配置。
+func (profiles agentProfiles) validate() error {
+	if len(profiles) > 64 {
+		return fmt.Errorf("最多配置 64 个实例")
+	}
+	seen := map[string]bool{}
+	for i, p := range profiles {
+		key := strings.ToLower(p.Name)
+		if p.Name == "" || strings.TrimSpace(p.Name) != p.Name || seen[key] || !filepath.IsAbs(p.Home) || strings.ContainsRune(p.Home, 0) {
+			return fmt.Errorf("实例标识重复或目录不是绝对路径")
+		}
+		if p.Claude && (!slices.Contains([]string{"", "low", "medium", "high", "max"}, p.Effort) || strings.HasPrefix(p.Model, "-") || strings.ContainsAny(p.Model, " \r\n\t\x00") || strings.ContainsRune(p.Role, 0)) {
+			return fmt.Errorf("Claude Code 模型或推理强度无效")
+		}
+		if len(p.Name) > 96 || len(p.Label) > 96 || len(p.Role) > 4096 || len(p.Model) > 128 || len(p.Effort) > 32 || p.Limit < 0 || p.Limit > 32 || p.Timeout < 0 || p.Timeout > 240 || (p.Color != "" && !profileColor.MatchString(p.Color)) || p.Model == "" && p.Effort != "" {
+			return fmt.Errorf("请检查实例字段、并发数与超时时间")
+		}
+		profiles[i].Home = filepath.Clean(p.Home)
+		for _, other := range profiles[:i] {
+			if strings.EqualFold(other.Home, profiles[i].Home) {
+				return fmt.Errorf("该配置目录已被其他实例使用")
+			}
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+// resolve 由原生端解析实例名称，拒绝已移除或失效的目录。
+func (profiles agentProfiles) resolve(name string) (agentProfile, error) {
+	for _, p := range profiles {
+		if p.Name == name && !p.Disabled {
+			info, err := os.Stat(p.Home)
+			if err != nil || !info.IsDir() {
+				return agentProfile{}, fmt.Errorf("实例 %s 的配置目录不可用", name)
+			}
+			return p, nil
+		}
+	}
+	return agentProfile{}, fmt.Errorf("实例不可用，请新建会话并选择已配置的实例")
+}
+
+// binding 记录目录指纹，避免实例改名或换目录后误用原线程。
+func (p agentProfile) binding() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(p.Home))))
+}
+
+// profileEnv 仅替换子进程的实例目录，不改变主进程或其他并发会话。
+func profileEnv(base []string, home string) []string {
+	env := make([]string, 0, len(base)+1)
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		if key == "CODEX_HOME" || key == "CLAUDECODE" || key == "OPENAI_API_KEY" || strings.HasPrefix(key, "CODEX_") || strings.HasPrefix(key, "CLAUDE_") || strings.HasPrefix(key, "ANTHROPIC_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "CODEX_HOME="+home)
+}
+
+// capacity 为旧配置提供默认并发上限。
+func (p agentProfile) capacity() int {
+	if p.Limit == 0 {
+		return 3
+	}
+	return p.Limit
+}
+
+// running 汇总该实例占用的任务，包括审批等待中的任务。
+func (s *chatStore) running(name string) int {
+	count := 0
+	for _, job := range s.jobs {
+		if job.profile == name || job.claude == name {
+			count++
+		}
+	}
+	return count
+}
+
+// permit 限定本机允许的标识和目录组合，未设置策略的用户可自由添加。
+func (allowed agentProfiles) permit(profiles agentProfiles) error {
+	if allowed == nil {
+		return nil
+	}
+	for _, p := range profiles {
+		if p.Claude {
+			continue
+		}
+		if !slices.ContainsFunc(allowed, func(a agentProfile) bool { return a.Name == p.Name && strings.EqualFold(a.Home, p.Home) }) {
+			return fmt.Errorf("该实例或目录不在本机允许范围内")
+		}
+	}
+	return nil
+}
+
+// profileChange 单次只更新一个实例，保存成功后再替换内存快照。
+func (s *chatStore) profileChange(action string, p agentProfile) error {
+	next := slices.Clone(s.profiles)
+	i := slices.IndexFunc(next, func(v agentProfile) bool { return v.Name == p.Name })
+	if i < 0 && action != "addProfile" {
+		return fmt.Errorf("实例不存在")
+	}
+	if i >= 0 && next[i].Claude != p.Claude {
+		return fmt.Errorf("不能更改实例类型")
+	}
+	for _, q := range s.queue {
+		if (q.codex.Name == p.Name || q.claude.Name == p.Name) && (action == "removeProfile" || p.Disabled) {
+			return fmt.Errorf("请先结束排队任务")
+		}
+	}
+	switch action {
+	case "addProfile":
+		if i >= 0 {
+			return fmt.Errorf("实例标识已存在")
+		}
+		next = append(next, p)
+	case "saveProfile":
+		if !strings.EqualFold(next[i].Home, p.Home) {
+			return fmt.Errorf("请新建实例以使用另一个配置目录")
+		}
+		if p.Disabled && s.running(p.Name) > 0 {
+			return fmt.Errorf("请先结束该实例的任务")
+		}
+		next[i] = p
+	case "removeProfile":
+		if s.running(p.Name) > 0 {
+			return fmt.Errorf("实例仍有运行中的任务")
+		}
+		next = slices.Delete(next, i, i+1)
+	case "defaultProfile":
+		if next[i].Disabled {
+			return fmt.Errorf("请先启用实例")
+		}
+		selected := next[i]
+		copy(next[1:i+1], next[:i])
+		next[0] = selected
+	default:
+		return fmt.Errorf("未知实例操作")
+	}
+	if err := next.validate(); err != nil {
+		return err
+	}
+	if err := s.allowed.permit(next); err != nil {
+		return err
+	}
+	if (action == "addProfile" || action == "saveProfile") && !p.Disabled {
+		if _, err := next.resolve(p.Name); err != nil {
+			return err
+		}
+	}
+	filename := "codex-profiles.json"
+	if p.Claude {
+		filename = "claude-profiles.json"
+	}
+	file := filepath.Join(filepath.Dir(s.file), filename)
+	group := agentProfiles{}
+	for _, entry := range next {
+		if entry.Claude == p.Claude {
+			group = append(group, entry)
+		}
+	}
+	if err := writeProfileJSON(file, group); err != nil {
+		return err
+	}
+	s.profiles = next
+	return nil
+}
+
+// writeProfileJSON 使用同目录临时文件保存配置，写入失败保留原文件。
+func writeProfileJSON(file string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicWrite(file, data)
+}
+
+// loadInstances 加载当前用户的实例与可选的 Codex 目录白名单。
+func (store *chatStore) loadInstances() error {
+	store.managed = true
+	profiles, profileErr := loadProfiles(filepath.Join(filepath.Dir(store.file), "codex-profiles.json"))
+	allowed, errPolicy := loadProfiles(filepath.Join(filepath.Dir(store.file), "codex-allowed.json"))
+	if errPolicy != nil {
+		profileErr = errPolicy
+	}
+	if profileErr == nil {
+		profileErr = allowed.permit(profiles)
+	}
+	if profileErr == nil {
+		store.profiles = profiles
+	}
+	store.allowed = allowed
+	claudes, ce := loadProfiles(filepath.Join(filepath.Dir(store.file), "claude-profiles.json"))
+	if ce == nil && claudes == nil {
+		if home, e := os.UserHomeDir(); e == nil {
+			path := filepath.Join(home, ".claude")
+			if info, e := os.Stat(path); e == nil && info.IsDir() {
+				claudes = agentProfiles{{Name: "Claude", Home: path, Claude: true, Color: "#bf6342"}}
+			}
+		}
+	}
+	if ce == nil {
+		combined := append(store.profiles, claudes...)
+		if ce = combined.validate(); ce == nil {
+			store.profiles = combined
+		}
+	}
+	if ce != nil {
+		store.claudeError = ce.Error()
+	}
+
+	return profileErr
+}
+
+// bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录。
+func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
+	if !store.managed && store.profiles == nil {
+		return nil
+	}
+	q.timeout = 240
+	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
+		if agent != "Codex" && agent != "Claude Code" {
+			continue
+		}
+		claude := agent == "Claude Code"
+		name, target := &q.Profile, &q.codex
+		if claude {
+			name, target = &q.ClaudeProfile, &q.claude
+		}
+		if s != nil {
+			bound, key := s.Profile, s.ProfileKey
+			if claude {
+				bound, key = s.ClaudeProfile, s.ClaudeKey
+			}
+			if bound != "" {
+				if *name != "" && *name != bound {
+					return fmt.Errorf("原 %s 实例已绑定，请新建会话", agent)
+				}
+				*name = bound
+				p, err := store.profiles.resolve(bound)
+				if err != nil || p.binding() != key {
+					return fmt.Errorf("原 %s 实例已移除、禁用或换目录", agent)
+				}
+			} else if s.Lead == agent && s.Thread != "" {
+				return fmt.Errorf("原线程没有实例绑定，请分支后继续")
+			}
+		}
+		if *name == "" {
+			for _, p := range store.profiles {
+				if !p.Disabled && p.Claude == claude {
+					*name = p.Name
+					break
+				}
+			}
+		}
+		p, err := store.profiles.resolve(*name)
+		if err != nil {
+			return err
+		}
+		if p.Claude != claude {
+			return fmt.Errorf("实例类型与 %s 不符", agent)
+		}
+		*target = p
+		timeout := p.Timeout
+		if timeout == 0 {
+			timeout = 30
+		}
+		q.timeout = min(q.timeout, timeout)
+	}
+	if q.codex.Name == "" && q.claude.Name == "" {
+		q.timeout = 30
+	}
+	return nil
+}
+
+// matchesCodex 只接收与当前默认目录绑定的启用实例的实时额度。
+func (profiles agentProfiles) matchesCodex(name, home string) bool {
+	for _, p := range profiles {
+		if !p.Claude && !p.Disabled && p.Name == name && p.Home == home && home != "" {
+			return true
+		}
+	}
+	return false
+}

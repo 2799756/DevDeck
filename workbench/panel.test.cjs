@@ -1542,6 +1542,210 @@ test('顶栏切换终端与日志保留会话草稿，重复点击收起',()=>{
   assert.equal(vm.draft.text,'继续开发')
 })
 
+test('实例管理保留开发分支的三方协作，提交两侧绑定并展示排队任务', async () => {
+  const {vm,window,actions}=panel()
+  const Configs=[{Name:'Blue',Model:'demo',Home:'D:/test',Limit:1},{Claude:true,Name:'Review',Model:'sonnet',Home:'D:/mock'}]
+  const packet={InstanceReady:true,State:{Projects:[{ID:'p',Name:'Project'}]},Configs,Chats:[],Models:[],Notice:'',ModelError:''}
+  window.receiveWorkspace(packet)
+  vm.create('p')
+  vm.draft.text='@Claude Code @Antigravity check'
+  vm.send(vm.active)
+  const send=actions.findLast(x=>x.Action==='send')
+  assert.equal(send.Request.Profile,'Blue')
+  assert.equal(send.Request.ClaudeProfile,'Review')
+  assert.equal(send.Request.Second,'Antigravity')
+  const row={...vm.active,SendID:send.SendID,Status:'等待中',InstanceTokens:{Codex:55}}
+  window.receiveWorkspace({...packet,Chats:[row],ProcessedSend:send.SendID})
+  const i=vm.instances
+  assert.equal(i.tasks(Configs[0]).length,1)
+  assert.match(i.usage('Blue'),/55 tokens/)
+  i.stopTask(row)
+  assert.equal(actions.at(-1).SendID,send.SendID)
+  i.stageTemplate({...Configs[0],Provider:'Codex'},'Blue')
+  i.applyTemplate()
+  assert.equal(i.form.Home,'')
+  const render=new Function('Vue',require('@vue/compiler-dom').compile(require('./template.cjs')('instances.html'),{prefixIdentifiers:true}).code)(vue)
+  const html=await require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>()=>render(vm,[])}))
+  assert.match(html,/保存设置/)
+})
+
+test('编辑另一实例不覆盖会话模型列表，禁用后阻止错误发送',async()=>{
+  const {vm,window,actions}=panel()
+  const Configs=[{Name:'Blue',Home:'D:/A'},{Name:'Green',Home:'D:/B'}]
+  const Catalogs={Blue:{Models:[{Model:'a'}]},Green:{Models:[{Model:'b'}]}}
+  const packet={InstanceReady:true,State:{Projects:[{ID:'p',Name:'Project'}]},Configs,Chats:[],Models:[],Catalogs}
+  window.receiveWorkspace(packet)
+  vm.create('p')
+  await vue.nextTick()
+  vm.instances.editProfile(Configs[1])
+  window.receiveWorkspace(packet)
+  assert.equal(vm.instances.formModels[0].Model,'b')
+  assert.equal(vm.models[0].Model,'a')
+  vm.instances.choose('Green',false)
+  await vue.nextTick()
+  assert.equal(vm.models[0].Model,'b')
+  window.receiveWorkspace({...packet,Configs:Configs.slice(0,1)})
+  vm.draft.text='mock'
+  vm.send(vm.active)
+  assert.ok(!actions.some(x=>x.Action==='send'))
+})
+
+test('交互问题支持多题选项与自由输入，切换编号清空旧答案',async()=>{
+ const {vm,push,actions}=panel()
+ const item={...vm.active,Status:'待确认',Approval:'问题',ApprovalID:'ask-1',
+    Interaction:{Questions:[{ID:'style',Header:'类型',Question:'选择',Options:[{Label:'蓝色',Description:'色调'}]},{ID:'text',Question:'备注'}]}}
+ push([item])
+ assert.match(await renderPanel(vm),/Codex 等待你的回答/)
+ vm.replies[0]='蓝色'
+ assert.equal(vm.complete,false)
+ vm.replies[1]='test'
+ await vm.answerQuestions()
+ assert.equal(actions.at(-1).ApprovalID,'ask-1')
+ assert.deepEqual(Array.from(actions.at(-1).Answers),['蓝色','test'])
+ push([{...item,ApprovalID:'ask-2'}])
+ assert.equal(vm.replies.length,0)
+})
+
+test('切换本地历史绑定当前轮次，保留草稿且不自动发送', async()=>{
+ const {vm,push,actions}=panel()
+ const s={...vm.active,ID:33,SendID:41,Status:'失败',Native:true,Messages:[{User:true,Body:'问题',Context:false}]}
+ push([s])
+ vm.select(s)
+ vm.draft.text='继续'
+ vm.draft.write=vm.draft.fast=true
+ vm.openContext(vm.active)
+ assert.match(await renderPanel(vm),/确认切换到本地历史/)
+ vm.localHistory(vm.active)
+ assert.equal(actions.at(-1).Action,'localHistory')
+ assert.equal(actions.at(-1).SendID,41)
+ assert.equal(vm.draft.text,'继续')
+ assert.equal(vm.draft.write||vm.draft.fast,false)
+ assert.equal(actions.some(a=>a.Action==='send'),false)
+})
+
+test('失败回填不取压缩之前的问题或混入现有附件',()=>{
+ const {vm,push}=panel()
+ const s={...vm.active,ID:21,Status:'失败',Messages:[{User:true,Body:'问题'},{User:true,Body:'压缩',Maintenance:true}]}
+ push([s])
+ vm.select(s)
+ vm.retryPrompt(vm.active)
+ assert.equal(vm.draft.text,'')
+ push([{...s,Messages:s.Messages.slice(0,1)}])
+ vm.draft.files=['a']
+ vm.retryPrompt(vm.active)
+ assert.equal(vm.draft.text,'')
+ vm.draft.files=[]
+ vm.draft.fast=vm.draft.plan=true
+ vm.retryPrompt(vm.active)
+ assert.equal(vm.draft.text,'问题')
+ assert.equal(vm.draft.fast||vm.draft.plan,false)
+})
+
+test('过程说明隔开工具组，单步输出一次展开，普通回复不显示空步骤',async()=>{
+ const {vm,push}=panel()
+ const events=[
+  {ID:'1',Kind:'reply',Title:'生成回复'},
+  {ID:'2',Kind:'stage',Title:'模型推理处理'},
+  {ID:'3',Kind:'commentary',Detail:'先核对配置'},
+  {ID:'4',Kind:'command',Status:'done',Title:'检查命令',Detail:'测试通过'},
+  {ID:'5',Kind:'commentary',Detail:'接着读取结果'},
+  {ID:'6',Kind:'read',Status:'done',Title:'读取文件'},
+ ]
+ assert.equal(vm.workGroups(events.slice(0,2)).length,0)
+ const s={...vm.active,ID:22,Status:'已完成',Messages:[{Label:'Codex · 回答',Body:'最终内容',Activities:events}]}
+ push([s]);vm.select(s)
+ const html=await renderPanel(vm)
+ assert.match(html,/先核对配置[\s\S]*检查命令[\s\S]*测试通过[\s\S]*接着读取结果[\s\S]*读取文件[\s\S]*最终内容/)
+ assert.equal((html.match(/class="workSteps"/g)||[]).length,1)
+ assert.doesNotMatch(html,/生成回复|模型推理处理|查找本会话消息|跟随滚动/)
+})
+
+test('会话搜索按需出现，手动回到底部解除滚动锁',async()=>{
+ const {vm,push}=panel()
+ const s={...vm.active,ID:32,Status:'已完成',Messages:[{Label:'Codex',Body:'ok'}]}
+ push([s]);vm.select(s)
+ vm.toggleFind(true)
+ assert.match(await renderPanel(vm),/查找本会话消息/)
+ vm.messageQuery='ok';vm.onlyMatches=true
+ vm.toggleFind(false)
+ assert.equal(vm.messageQuery,'')
+ assert.equal(vm.onlyMatches,false)
+ vm.history={scrollTop:40,scrollHeight:900,clientHeight:200}
+ vm.trackScroll()
+ assert.equal(vm.scrollLocked,true)
+ vm.history.scrollTop=700
+ vm.trackScroll()
+ assert.equal(vm.scrollLocked,false)
+ assert.equal(vm.atBottom,true)
+})
+
+test('快捷主题不会被后续桌面状态覆盖',async()=>{
+ const {vm,sandbox,window}=panel()
+ const dataset={}
+ sandbox.document={documentElement:{dataset,style:{setProperty(){},removeProperty(){}}}}
+ vm.switchTheme()
+ assert.equal(dataset.theme,'dark')
+ window.setTimeout=()=>0
+ window.receiveDesktop({Dark:false,Tasks:{}})
+ assert.equal(dataset.theme,'dark')
+ vm.switchTheme()
+ assert.equal(dataset.theme,'light')
+})
+
+test('API 账号选择与切换不会把已发送会话交给另一个账号',async()=>{
+ const {vm,window,actions}=panel()
+ const Relays=['first','second'].map(ID=>({ID,Name:ID,Base:'https://example.invalid/v1',Protocol:'chat',Model:'test'}))
+ const state={State:{Projects:[{ID:'p',Name:'项目'}]},Relays,Chats:[],Models:[],InstanceReady:true,Configs:[]}
+ window.receiveWorkspace(state)
+ vm.openAgentHub()
+ vm.relay.open=true
+ vm.relay.edit()
+ vm.relay.key='fake-key'
+ assert.match(await renderPanel(vm),/接口根地址/)
+ vm.relay.choose('first')
+ assert.equal(vm.relay.key,'')
+ assert.equal(vm.active.Lead,'API')
+ vm.draft.text='hello'
+ vm.send(vm.active)
+ const send=actions.find(a=>a.Action==='send')
+ assert.equal(send.Request.RelayID,'first')
+ assert.equal(send.Request.Write,false)
+ const saved={...vm.active,SendID:send.SendID,Status:'已完成',Messages:[{User:true,Body:'hello'}]}
+ window.receiveWorkspace({...state,Chats:[saved],ProcessedSend:send.SendID,Selected:saved.ID})
+ vm.relay.choose('second')
+ assert.notEqual(vm.active.ID,saved.ID)
+ assert.equal(vm.active.RelayID,'second')
+ assert.equal(vm.draft.text,'')
+ assert.equal(vm.saved[0].RelayID,'first')
+})
+
+test('长文件按行分块，保留行号、转义和末块高度',()=>{
+ const {vm}=panel()
+ vm.filePreviewData={Path:'a.ts',Content:Array.from({length:4000},(_,i)=>'const v'+i+' = "<x>"').join('\r\n')+'\r\n'}
+ assert.equal(vm.previewBlocks.length,84)
+ assert.equal(vm.previewBlocks[1].rows[0].no,49)
+ assert.equal(vm.previewBlocks.at(-1).rows.at(-1).no,4000)
+ assert.equal(vm.previewBlocks.reduce((n,b)=>n+b.height,0),84000)
+ assert.match(vm.previewBlocks[40].rows[10].html,/&lt;/)
+})
+
+test('提供商切换只显示对应账号，编辑中保护草稿',async()=>{
+ const {vm}=panel()
+ vm.instances.ready=true
+ vm.instances.configs=[{Name:'A1',Model:'demo'},{Name:'B2',Claude:true}]
+ vm.openAgentHub()
+ assert.match(await renderPanel(vm),/accountTable/)
+ vm.chooseProvider('Claude Code')
+ assert.equal(vm.instances.group[0].Name,'B2')
+ vm.instances.editProfile(vm.instances.group[0])
+ vm.chooseProvider('API')
+ assert.equal(vm.relay.open,false)
+ vm.instances.form=undefined
+ vm.chooseProvider('API')
+ assert.equal(vm.relay.open,true)
+ assert.match(await renderPanel(vm),/添加账号/)
+})
+
 test('归档入口可检索和恢复旧对话，返回时保留原草稿', () => {
   const {vm,push}=panel()
   const initial=vm.current
