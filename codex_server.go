@@ -142,7 +142,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	if q.Write {
 		features["request_permissions_tool"] = true
 	}
-	params["config"] = rpcFields{"features": features}
+	config := rpcFields{"features": features}
+	params["config"] = config
 	if q.codex.Role != "" {
 		params["developerInstructions"] = q.codex.Role
 	}
@@ -156,7 +157,21 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		}
 
 	}
-	if q.Write {
+	expected := "readOnly"
+	if q.Write && q.Review {
+		params["approvalPolicy"] = "untrusted"
+	} else if q.Write {
+		// Windows 未设置沙箱时会静默退回只读。只补当前线程，尊重已有配置。
+		var settings struct {
+			Config struct{ Windows struct{ Sandbox string } }
+		}
+		if err := c.request(4, "config/read", rpcFields{"cwd": dir, "includeLayers": false}, &settings); err != nil {
+			return "", fmt.Errorf("读取 Codex 沙箱设置失败：%w", err)
+		}
+		if settings.Config.Windows.Sandbox == "" {
+			config["windows"] = rpcFields{"sandbox": "unelevated"}
+		}
+		expected = "workspaceWrite"
 		params["sandbox"] = "workspace-write"
 		params["approvalPolicy"] = "on-request"
 	}
@@ -167,15 +182,18 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		Thread                 struct{ ID, Cwd string }
 		Model, ReasoningEffort string
 		Sandbox                struct{ Type string }
+		ApprovalPolicy         json.RawMessage
 	}
 	if err = c.request(2, method, params, &started); err != nil {
 		return "", err
 	}
-	expected := "readOnly"
-	if q.Write {
-		expected = "workspaceWrite"
+	if len(started.ApprovalPolicy) != 0 && string(started.ApprovalPolicy) != fmt.Sprintf("%q", params["approvalPolicy"]) {
+		return "", fmt.Errorf("Codex 未采用所选审核策略，请检查实例配置")
 	}
 	if started.Sandbox.Type != expected {
+		if expected == "workspaceWrite" && started.Sandbox.Type == "readOnly" {
+			return "", fmt.Errorf("Codex 仅提供只读沙箱，请切换到审核模式或检查 Windows 沙箱配置")
+		}
 		return "", fmt.Errorf("Codex 实际沙箱 %q 与请求不符，已停止", started.Sandbox.Type)
 	}
 	if started.Thread.Cwd != "" && writeRoot(started.Thread.Cwd) != writeRoot(dir) {

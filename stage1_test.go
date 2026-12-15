@@ -131,3 +131,21 @@ func TestCodexServiceHost(t *testing.T) {
 		}
 	}
 }
+
+// TestRemoveQueuedFollow 验证移除中间消息不影响队首暂停状态和其余消息顺序。
+func TestRemoveQueuedFollow(t *testing.T) {
+	dir := t.TempDir()
+	s := &chatSession{ID: 10, Project: "p", Dir: dir, Status: "失败", Follows: []followEntry{{ID: 1, Paused: true}, {ID: 2}, {ID: 3}}}
+	store := &chatStore{file: filepath.Join(dir, "sessions.json"), items: []*chatSession{s}}
+	cmd := chatCommand{Action: "cancelFollow", ID: 10, FollowID: 2}
+	dirs := map[string]string{"p": dir}
+	if err := store.handle(cmd, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.handle(cmd, dirs); err == nil {
+		t.Fatal("重复移除未被拒绝")
+	}
+	if len(s.Follows) != 2 || !s.Follows[0].Paused || s.Follows[0].ID != 1 || s.Follows[1].ID != 3 {
+		t.Fatal("剩余队列异常")
+	}
+}

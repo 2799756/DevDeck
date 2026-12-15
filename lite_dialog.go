@@ -4,9 +4,6 @@ import (
 	"fmt"
 	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
-	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -180,44 +177,6 @@ func pickFolders(title string, multi bool) []string {
 	dirs, err := pickFoldersModern(0, title, multi)
 	if err != nil {
 		return pickFoldersFallback(0, title)
-	}
-	return dirs
-}
-
-// extractDroppedDirs 从 WM_DROPFILES 中提取拖入的文件夹路径（拖入文件则取其所在目录）。
-func extractDroppedDirs(hDrop uintptr) []string {
-	drop := w.HDROP(hDrop)
-	defer w.DragFinish(drop)
-	n := w.DragQueryFile(drop, 0xFFFFFFFF, nil, 0)
-	if n == 0 {
-		return nil
-	}
-	seen := map[string]bool{}
-	var dirs []string
-	for i := uint(0); i < n; i++ {
-		need := w.DragQueryFile(drop, i, nil, 0)
-		if need == 0 {
-			continue
-		}
-		buf := make([]uint16, need+1)
-		if w.DragQueryFile(drop, i, &buf[0], need+1) != need {
-			continue
-		}
-		raw := syscall.UTF16ToString(buf)
-		st, err := os.Stat(raw)
-		if err != nil {
-			continue
-		}
-		dir := raw
-		if !st.IsDir() {
-			dir = filepath.Dir(raw)
-		}
-		clean := filepath.Clean(dir)
-		key := strings.ToLower(clean)
-		if !seen[key] {
-			seen[key] = true
-			dirs = append(dirs, clean)
-		}
 	}
 	return dirs
 }

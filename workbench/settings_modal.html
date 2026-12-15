@@ -188,7 +188,7 @@
 
         <!-- 4. Agent -->
         <div class="formStack" v-if="globalTab === 'agent'">
-          <div><h4 class="settingsSecTitle">Agent 偏好与快捷提示词</h4><p class="settingsSecDesc">设置默认主 Agent、只读/写入策略及常用提示词模板</p></div>
+          <div><h4 class="settingsSecTitle">Agent 偏好与快捷提示词</h4><p class="settingsSecDesc">设置新会话的默认 Agent、权限和常用提示词</p></div>
           <div class="settingGroupCard">
             <div class="settingRow">
               <div class="settingLabel">
@@ -203,10 +203,13 @@
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>默认允许 Codex 写入</strong>
-                <small>关闭时所有新会话均以安全只读模式启动</small>
+                <strong>Codex 默认权限</strong>
+                <small>审核时先询问再修改。自动时可直接修改项目内文件。</small>
               </div>
-              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.agent.defaultWrite"><span class="toggleTrack"></span></label>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.defaultWrite" aria-label="Codex 默认权限">
+                <option :value="false">审核</option>
+                <option :value="true">自动</option>
+              </select>
             </div>
             <div class="settingRow">
               <div class="settingLabel">

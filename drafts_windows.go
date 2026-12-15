@@ -30,6 +30,9 @@ func (d *dashboard) draftAPI(op, project string, session int, body string) (any,
 		}
 	}
 	file := filepath.Join(filepath.Dir(d.app.file), "drafts.dpapi")
+	if project == standaloneChat {
+		dir = filepath.Join(filepath.Dir(file), "chat-workspaces")
+	}
 	d.app.mu.Unlock()
 	if dir == "" || project == "" {
 		return nil, fmt.Errorf("草稿项目不可用")

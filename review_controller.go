@@ -37,7 +37,7 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 	root := p.State.dirs[req.Project]
 	dir := root
 	item := s.find(cmd.ID)
-	if cmd.ID <= 0 || cmd.ID != p.Selected || dir == "" || item != nil && (item.Project != req.Project || !item.belongsTo(p.State.dirs)) {
+	if req.Project == standaloneChat || cmd.ID <= 0 || cmd.ID != p.Selected || dir == "" || item != nil && (item.Project != req.Project || !item.belongsTo(p.State.dirs)) {
 		c.close(p)
 		p.Notice = "项目或会话已变化，请重新打开变更"
 		return

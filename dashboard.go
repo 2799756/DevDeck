@@ -198,7 +198,7 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if path == "/" && r.Method == "GET" && d.matches(r.URL.Query().Get("token")) {
 		http.SetCookie(out, &http.Cookie{Name: "devdeck_session", Value: d.sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		h.Del("Content-Type")
-		http.Redirect(out, r, "/", 302)
+		http.Redirect(out, r, "/", http.StatusFound)
 		return
 	}
 	cookie, e := r.Cookie("devdeck_session")
@@ -557,7 +557,11 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	defer cancel()
 	switch r.URL.Path {
 	case "/api/files/list":
-		return listProjectDir(p.Dir, q.Path)
+		rows, err := listProjectDir(p.Dir, q.Path)
+		if err == nil {
+			markProjectFileStatus(ctx, filepath.Join(p.Dir, q.Path), rows)
+		}
+		return rows, err
 	case "/api/files/read":
 		return readProjectFilePreview(p.Dir, q.Path)
 	case "/api/projects/open-file":

@@ -114,11 +114,21 @@ type chatStore struct {
 	jobs               agentSessions
 }
 
-// belongsTo 根据登记时的项目根目录判断会话是否仍有关联。
+const standaloneChat = ":chat"
+
+// chatDir 为每个独立对话分配固定目录，不接收前端传入的工作路径。
+func chatDir(root string, id int) string {
+	return filepath.Join(root, fmt.Sprint(id))
+}
+
+// belongsTo 根据登记时的项目根目录或独立对话编号校验归属。
 func (s *chatSession) belongsTo(dirs map[string]string) bool {
 	root := dirs[s.Project]
 	if root == "" {
 		return false
+	}
+	if s.Project == standaloneChat {
+		return s.ID > 0 && s.WorktreeDir == "" && s.Dir == chatDir(root, s.ID)
 	}
 	if s.WorktreeDir == "" {
 		return s.Dir == root
@@ -145,8 +155,22 @@ func registeredWorktree(root, target string) (string, error) {
 	return "", fmt.Errorf("工作树未在当前项目登记或目录不可用")
 }
 
-// startChecked 在排队结束后复核工作树，防止期间被移除。
+// startChecked 在排队结束后复核工作树，按需创建独立对话目录。
 func (s *chatSession) startChecked(q agentRequest, dirs map[string]string, start func(agentRequest, string) error) error {
+	if s.Project == standaloneChat {
+		if !s.belongsTo(dirs) {
+			return fmt.Errorf("独立对话目录已变更")
+		}
+		for _, dir := range []string{dirs[standaloneChat], s.Dir} {
+			if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
+				return fmt.Errorf("创建对话目录失败: %w", err)
+			}
+			info, err := os.Lstat(dir)
+			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("独立对话目录不可用")
+			}
+		}
+	}
 	if s.WorktreeDir != "" {
 		if _, err := registeredWorktree(dirs[s.Project], s.Dir); err != nil {
 			return err
@@ -468,12 +492,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			return fmt.Errorf("会话已失效")
 		}
 		detached := !s.belongsTo(dirs)
-		if (cmd.Action == "relink" && s.Status != "已归档" || cmd.Action == "restore" && s.Status == "已归档") && store.activeCount(dirs) >= 100 {
+		if (cmd.Action == "relink" && detached && s.Status != "已归档" || cmd.Action == "restore" && s.Status == "已归档") && store.activeCount(dirs) >= 100 {
 			return fmt.Errorf("已达 100 个活跃会话，请先归档")
 		}
 		if cmd.Action == "relink" {
 			dir := dirs[cmd.Request.Project]
-			if !detached || dir == "" || s.interrupted() || store.jobs[s.ID] != nil {
+			if (!detached && s.Project != standaloneChat) || cmd.Request.Project == standaloneChat || dir == "" || s.interrupted() || store.jobs[s.ID] != nil {
 				return fmt.Errorf("无法重新关联")
 			}
 			s.Follows = nil
@@ -497,6 +521,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		switch cmd.Action {
 		case "enqueueFollow":
 			q := cmd.Request
+			if q.Review {
+				return fmt.Errorf("追加消息仅支持只读")
+			}
 			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Write || q.FastTier != "" || len(q.images()) > 0 || len(q.AttachedFiles) > 0 || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
 				return fmt.Errorf("追加任务已失效、队列已满或请求非只读")
 			}
@@ -511,7 +538,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.Follows = append(s.Follows, followEntry{ID: cmd.FollowID, Prompt: q.Prompt, Plan: q.Plan, Model: q.Model, Effort: q.Effort, ClaudeModel: q.ClaudeModel, AgyModel: q.AgyModel, ClaudeEffort: q.ClaudeEffort, AgyEffort: q.AgyEffort})
 		case "cancelFollow", "resumeFollow":
-			if len(s.Follows) == 0 || s.Follows[0].ID != cmd.FollowID {
+			// 按编号移除任意待发消息，恢复操作仍限定为队首。
+			index := slices.IndexFunc(s.Follows, func(f followEntry) bool { return f.ID == cmd.FollowID })
+			if index < 0 || (cmd.Action == "resumeFollow" && index != 0) {
 				return fmt.Errorf("追加队列已更新")
 			}
 			if cmd.Action == "resumeFollow" {
@@ -521,7 +550,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				return store.sendFollow(s)
 			}
 			paused := s.Follows[0].Paused
-			s.Follows = s.Follows[1:]
+			s.Follows = slices.Delete(s.Follows, index, index+1)
 			if paused && len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
 			}
@@ -546,6 +575,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				}
 			}
 			branch := &chatSession{RelayID: s.RelayID, Profile: s.Profile, ProfileKey: s.ProfileKey, ClaudeProfile: s.ClaudeProfile, ClaudeKey: s.ClaudeKey, ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
+			if branch.Project == standaloneChat {
+				branch.Dir = chatDir(dirs[standaloneChat], branch.ID)
+			}
 			for _, m := range s.Messages[:cmd.Index+1] {
 				if m.Context {
 					branch.append(m)
@@ -652,6 +684,13 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	q := cmd.Request
 	q.ID = cmd.ID
+	// 审核通过后可能写入，须与自动模式共用写入互斥和变更记录。
+	if q.Review {
+		if q.Write || q.Plan || q.Compact || q.Lead != "Codex" {
+			return fmt.Errorf("审核权限仅适用于普通 Codex 对话")
+		}
+		q.Write = true
+	}
 	q.Thread = ""
 	if err := store.bindRelay(&q, s); err != nil {
 		return err
@@ -693,6 +732,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		q.ClaudeEffort, q.AgyEffort = s.ClaudeEffort, s.AgyEffort
 	}
 	dir := dirs[q.Project]
+	if q.Project == standaloneChat {
+		if !filepath.IsAbs(dir) || q.WorktreeDir != "" || len(q.AttachedFiles) != 0 {
+			return fmt.Errorf("独立对话不支持项目文件或工作树")
+		}
+		dir = chatDir(dir, q.ID)
+	}
 	if s != nil {
 		if !s.belongsTo(dirs) {
 			return fmt.Errorf("会话项目目录已变更")

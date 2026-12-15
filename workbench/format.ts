@@ -1,22 +1,18 @@
 // 纯前端安全渲染工具：Markdown 渲染与 ANSI 终端日志着色，严格转义 HTML 防 XSS。
 
-// 按目录用途、特殊文件名和扩展名选择图标配色。
+// 文件夹统一使用琥珀色，文件按名称和扩展名选择图标配色。
 export function fileIconTone(name: string, isDir: boolean): string {
   const key = name.toLowerCase()
-  if (isDir) {
-    if (/^(src|source|api|router|routes|lib|cmd|internal)$/.test(key)) return 'blue'
-    if (/^(components|views|pages|layout|layouts|plugins|directive|directives)$/.test(key)) return 'purple'
-    if (/^(assets|images|icons|styles|css|public|static)$/.test(key)) return 'pink'
-    if (/^(tests?|__tests__|spec|store|utils|helpers)$/.test(key)) return 'green'
-    if (/^(dist|build|bin|out|target|node_modules|\.github|\.git)$/.test(key)) return 'slate'
-    return 'amber'
-  }
+  if (isDir) return 'amber'
   if (/^(package(-lock)?\.json|\.git.*|yarn\.lock|pnpm-lock\.yaml)$/.test(key)) return 'red'
   if (/^(vite|webpack|rollup|vitest)\.config\.|^\.env(\.|$)/.test(key)) return 'purple'
   if (/^(license|copying)(\.|$)/.test(key)) return 'amber'
+  if (/(_test\.go|\.(test|spec)\.[cm]?[jt]sx?)$/.test(key)) return 'green'
+  if (/(\.go|^go\.(mod|sum|work))$/.test(key)) return 'cyan'
+  if (/\.(md|mdx)$/.test(key)) return 'purple'
   if (/\.(vue|sh|bash|sql)$/.test(key)) return 'green'
   if (/\.(js|jsx|mjs|cjs|json|jsonc|yaml|yml|toml)$/.test(key)) return 'amber'
-  if (/\.(ts|tsx|mts|cts|go|py|md|mdx|ps1|c|cpp|h)$/.test(key)) return 'blue'
+  if (/\.(ts|tsx|mts|cts|py|ps1|c|cpp|h)$/.test(key)) return 'blue'
   if (/\.(html?|xml|java|rs|svelte)$/.test(key)) return 'red'
   if (/\.(css|scss|sass|less|cs|php)$/.test(key)) return 'purple'
   if (/\.(svg|png|jpe?g|gif|webp|ico|avif)$/.test(key)) return 'pink'
@@ -677,11 +673,13 @@ const EFFORT_LABELS: Record<string, { full: string; short: string }> = {
   max: { full: 'Max · 最大推理', short: 'Max' },
 }
 
-// 格式化推理/思考强度完整下拉标签。
-export function formatEffortLabel(level: string): string {
+// 格式化推理强度标签，模型选择器可省略档位说明。
+export function formatEffortLabel(level: string, withDescription = true): string {
   const key = (level || '').trim().toLowerCase()
   if (!key) return ''
-  return EFFORT_LABELS[key]?.full || level.charAt(0).toUpperCase() + level.slice(1)
+  const label = EFFORT_LABELS[key]?.full
+  if (!label) return level.charAt(0).toUpperCase() + level.slice(1)
+  return withDescription ? label : label.split(' · ')[0]
 }
 
 // 格式化输入栏紧凑推理强度徽章。

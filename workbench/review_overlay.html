@@ -1,6 +1,6 @@
 <!-- ========== 全屏覆盖：代码变更审查、Git 工作流、Worktree 与多轮检查点 ========== -->
 <section class="fullOverlay" v-if="review" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流" @keydown.esc="confirming ? confirming = '' : closeChanges()">
-  <header class="overlayHead">
+  <header class="overlayHead reviewHead">
     <div class="topLeft">
       <button class="ghostBtn sm" type="button" @click="closeChanges()">← 返回对话</button>
       <h3>Git · {{ project?.Name || review.Project }}</h3>
@@ -14,7 +14,7 @@
     </div>
     <div class="topRight">
       <div class="segTabs">
-        <button v-for="t in tabs" :key="t[0]" type="button" :class="{ active: review.Mode === t[0] }" :disabled="waiting || review.Busy" @click="openChanges(t[0])">
+        <button v-for="t in tabs" :key="t[0]" :title="t[2]" type="button" :class="{ active: review.Mode === t[0] }" :disabled="waiting || review.Busy" @click="openChanges(t[0])">
           {{ t[1] }}
         </button>
       </div>
@@ -29,9 +29,9 @@
   </header>
 
   <div class="reviewSubbar">
-    <template v-if="review.Mode === 'round'">检查点{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}</template>
-    <template v-else-if="review.Mode === 'work'">工作区与暂存区比较</template>
-    <template v-else>暂存区与 HEAD 比较</template>
+    <template v-if="review.Mode === 'round'">本轮任务开始前与结束后比较{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}</template>
+    <template v-else-if="review.Mode === 'work'">未暂存 · 暂存区 → 工作区</template>
+    <template v-else>已暂存 · HEAD → 暂存区</template>
     <span v-if="fileSummary"> · {{ fileSummary }}</span>
     <span v-if="diffTotals.known"> · <b class="numAdd">+{{ diffTotals.add }}</b>  <b class="numDel">−{{ diffTotals.remove }}</b></span>
     <span v-if="review.Message" style="color:var(--amber)"> · {{ review.Message }}</span>
@@ -45,11 +45,17 @@
 
   <div class="reviewGrid">
     <aside class="reviewSide">
-      <input class="textField xs" v-model="findPath" placeholder="筛选变更文件…">
+      <div class="reviewSearch">
+        <input class="textField xs" type="search" v-model="findPath" placeholder="筛选变更文件…" aria-label="筛选变更文件">
+        <div class="segTabs" v-if="!findPath">
+          <button type="button" :aria-pressed="groupByDirectory" :class="{active:groupByDirectory}" @click="groupByDirectory=true">目录</button>
+          <button type="button" :aria-pressed="!groupByDirectory" :class="{active:!groupByDirectory}" @click="groupByDirectory=false">平铺</button>
+        </div>
+      </div>
 
-      <!-- 多轮检查点列表（仅最近写入标签显示） -->
+      <!-- 多轮检查点列表（仅会话快照标签显示） -->
       <details class="reviewSection" v-if="review.Mode === 'round' && review.Checkpoints?.length" open>
-        <summary>多轮检查点（{{ review.Checkpoints.length }}）</summary>
+        <summary>会话快照（{{ review.Checkpoints.length }}）</summary>
         <div class="reviewSectionBody">
           <div class="reviewListScroll">
             <button
@@ -62,7 +68,7 @@
               @click="selectCheckpoint(cp.ID)"
             >
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                检查点 {{ cp.ID.slice(0, 8) }}
+                {{ cp.ID === review.Checkpoints[0]?.ID ? '最新一轮' : new Date(cp.At).toLocaleDateString() }}
               </span>
               <span class="mutedText monoText" style="flex:none">{{ cp.Files }} 文件<template v-if="cp.Undone">（撤 {{ cp.Undone }}）</template> · {{ new Date(cp.At).toLocaleTimeString() }}</span>
             </button>
@@ -98,23 +104,31 @@
 
       <!-- 文件列表 -->
       <div class="reviewFiles">
-        <button
-          class="fileRow"
-          v-for="f in visibleFiles"
-          :key="f.Path"
-          :title="f.Path + ' · ' + (changeNames[f.Kind] || f.Kind)"
-          :disabled="waiting || review.Busy"
-          type="button"
-          :class="{ active: review.Path === f.Path }"
-          @click="openChanges(review.Mode, f.Path)"
-        >
-          <span class="fileKind" :class="'kind' + f.Kind">{{ f.Undone ? '撤' : f.Kind }}</span>
-          <span class="fileName">{{ f.Path.slice(f.Path.lastIndexOf('/') + 1) }}</span>
-          <span class="fileDir">{{ f.Path.slice(0, f.Path.lastIndexOf('/') + 1) }}</span>
-          <span class="diffNums" v-if="f.Counted">
-            <i class="numAdd">+{{ f.Added }}</i> <i class="numDel">-{{ f.Removed }}</i>
-          </span>
-        </button>
+        <template v-for="row in reviewRows" :key="row.path">
+          <button v-if="'folded' in row" class="fileRow folderRow" type="button" :title="row.path"
+            :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
+            :aria-expanded="!row.folded" @click="toggleDirectory(row.path)">
+            <svg viewBox="0 0 24 16" aria-hidden="true"><path :d="row.folded ? 'M1 5l3 3-3 3' : 'M0 7l3 3 3-3'"/><path d="M9 3h5l2 2h6v8H9z"/></svg>
+            <span class="fileName">{{ row.name }}</span><span class="mutedText">{{ row.count }}</span>
+          </button>
+          <button
+            class="fileRow"
+            v-else
+            :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
+            :title="row.file.Path + ' · ' + (changeNames[row.file.Kind] || row.file.Kind)"
+            :disabled="waiting || review.Busy"
+            type="button"
+            :class="{ active: review.Path === row.file.Path }"
+            @click="openChanges(review.Mode, row.file.Path)"
+          >
+            <span class="fileKind" :class="'kind' + row.file.Kind">{{ row.file.Undone ? '撤' : row.file.Kind }}</span>
+            <span class="fileName">{{ row.file.Path.slice(row.file.Path.lastIndexOf('/') + 1) }}</span>
+            <span v-if="!groupByDirectory || findPath" class="fileDir">{{ row.file.Path.slice(0, row.file.Path.lastIndexOf('/') + 1) }}</span>
+            <span class="diffNums" v-if="row.file.Counted">
+              <i class="numAdd">+{{ row.file.Added }}</i> <i class="numDel">-{{ row.file.Removed }}</i>
+            </span>
+          </button>
+        </template>
         <div class="emptyBox" v-if="!visibleFiles.length" style="padding:16px">{{ findPath ? '没有匹配的文件' : '当前视图暂无变更文件' }}</div>
       </div>
       <div v-if="review.Skipped" class="inlineAlert warn" style="border-radius:8px;border:1px solid var(--line)">快照跳过 {{ review.Skipped }} 项</div>
@@ -136,11 +150,10 @@
         </div>
       </details>
 
-      <details class="reviewSection moreGit" v-if="review.Git && (review.Mode !== 'round' || review.Git.Recent?.length)" :key="review.Mode">
-        <summary>更多 Git 操作</summary>
+      <div class="gitSections" v-if="review.Git && (review.Mode !== 'round' || review.Git.Recent?.length)" :key="review.Mode">
         <!-- 分支管理 -->
-        <details class="reviewSection" v-if="review.Mode !== 'round' && review.Git">
-          <summary>分支管理（{{ review.Git.Branch || '—' }}）</summary>
+        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git">
+          <summary>分支管理</summary>
           <div class="reviewSectionBody">
             <div class="rowGap">
               <input class="textField xs" style="flex:1" v-model="branchName" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '新分支名'">
@@ -165,8 +178,8 @@
         </details>
 
         <!-- 近期提交（点击复制短哈希） -->
-        <details class="reviewSection" v-if="review.Git?.Recent?.length">
-          <summary>近期提交 · 点击复制哈希</summary>
+        <details name="gitSection" class="reviewSection" v-if="review.Git?.Recent?.length">
+          <summary>提交记录 · 点击复制编号</summary>
           <div class="reviewSectionBody">
             <div class="reviewListScroll">
               <button v-for="line in review.Git.Recent" :key="line" class="fileRow" type="button" :title="line" @click="copyPlainText(line.split(' ')[0], '已复制提交编号')">
@@ -176,9 +189,9 @@
           </div>
         </details>
 
-        <!-- Pull Request 与 CI 状态 -->
-        <details class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onPRSectionToggle($event)">
-          <summary>Pull Request 与 CI</summary>
+        <!-- Pull Request 与检查 状态 -->
+        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onPRSectionToggle($event)">
+          <summary>Pull Request 与检查</summary>
           <div class="reviewSectionBody">
             <div class="rowBetween">
               <span class="mutedText" style="font-size:11.5px">GitHub CLI (gh) 状态</span>
@@ -222,8 +235,8 @@
         </details>
 
         <!-- Git Worktree 多 Agent 隔离目录 -->
-        <details class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onWorktreeSectionToggle($event)">
-          <summary>Git Worktree（{{ worktrees.length }}）</summary>
+        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onWorktreeSectionToggle($event)">
+          <summary>工作树 · Worktree</summary>
           <div class="reviewSectionBody">
             <div class="rowBetween">
               <span class="mutedText" style="font-size:11px">为多 Agent 分配独立分支与目录，避免修改冲突</span>
@@ -255,7 +268,7 @@
           </div>
         </details>
 
-      </details>
+      </div>
 
       <!-- 行级审查评论汇总 -->
       <details class="reviewSection" v-if="diffComments.length" open>

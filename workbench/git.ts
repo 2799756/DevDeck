@@ -1,5 +1,6 @@
+import { standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
+import type { Change, GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
 import type { createSettings } from './settings'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -21,13 +22,59 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   const confirming = ref('')
   const waiting = ref(false)
   const tabs = [
-    ['round', '最近写入'],
-    ['work', '工作区'],
-    ['index', '暂存区'],
+    ['work', '工作区', '比较暂存区与工作区，查看尚未暂存的修改'],
+    ['index', '暂存区', '比较 HEAD 与暂存区，查看将要提交的修改'],
+    ['round', '会话快照', '比较当前会话中某轮可写任务开始和结束时的文件内容'],
   ]
   const changeNames: Record<string, string> = { A: '新增', M: '修改', D: '删除', '?': '未跟踪', T: '类型', U: '冲突' }
   const fileList = computed(() => review.value?.Files ?? [])
   const visibleFiles = computed(() => fileList.value.filter(f => f.Path.toLowerCase().includes(findPath.value.toLowerCase())))
+  const groupByDirectory = ref(true)
+  const foldedDirs = ref(new Set<string>())
+  watch([current, () => review.value?.Project, () => review.value?.Mode], () => foldedDirs.value.clear())
+
+  // 目录按完整路径独立折叠，搜索时临时平铺命中路径。
+  function toggleDirectory(path: string) {
+    const dirs = foldedDirs.value
+    if (dirs.has(path)) dirs.delete(path)
+    else dirs.add(path)
+  }
+
+  type Folder = { path: string; children: Map<string, Folder>; files: Change[]; count: number }
+  type FileRow = { path: string; depth: number; file: Change } |
+    { path: string; depth: number; name: string; count: number; folded: boolean }
+  // 将匹配的文件按目录优先排列，保留原始路径用于请求差异。
+  const reviewRows = computed<FileRow[]>(() => {
+    if (!groupByDirectory.value || findPath.value) {
+      return visibleFiles.value.map(file => ({ path: file.Path, depth: 0, file }))
+    }
+    const root: Folder = { path: '', children: new Map(), files: [], count: 0 }
+    for (const file of visibleFiles.value) {
+      let parent = root
+      for (const name of file.Path.split('/').slice(0, -1)) {
+        let child = parent.children.get(name)
+        if (!child) {
+          child = { path: parent.path + name + '/', children: new Map(), files: [], count: 0 }
+          parent.children.set(name, child)
+        }
+        child.count++
+        parent = child
+      }
+      parent.files.push(file)
+    }
+    const rows: FileRow[] = []
+    // 按展开状态输出可见行，目录计数包含所有子目录。
+    function append(folder: Folder, depth: number) {
+      for (const [name, child] of folder.children) {
+        const folded = foldedDirs.value.has(child.path)
+        rows.push({ path: child.path, depth, name, count: child.count, folded })
+        if (!folded) append(child, depth + 1)
+      }
+      for (const file of folder.files) rows.push({ path: file.Path, depth, file })
+    }
+    append(root, 0)
+    return rows
+  })
   const selectedFile = computed(() => fileList.value.find(f => f.Path === review.value?.Path))
   const fileSummary = computed(() => {
     const counts = new Map<string, number>()
@@ -197,6 +244,23 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
 
 
   const gitQuickStatus = ref<GitRemoteStatus | null>(null)
+  // 顶栏复用项目状态，非 Git 项目仍可直接查看会话快照。
+  const gitEntry = computed(() => {
+    const s = gitQuickStatus.value
+    if (!s?.IsRepo) {
+      const snapshot = s?.IsRepo === false && active.value?.HasReview
+      return { mode: snapshot ? 'round' : 'work', title: snapshot ? '查看会话快照' : '查看文件变更', dot: '' }
+    }
+    const conflicts = s.Conflicts?.length || 0
+    const changes = [`未暂存 ${s.Dirty}`, `已暂存 ${s.Staged}`]
+    if (conflicts) changes.push(`冲突 ${conflicts}`)
+    const sync = s.Upstream ? `${s.Upstream} · 领先 ${s.Ahead} · 落后 ${s.Behind}` : '未设置上游分支'
+    return {
+      mode: 'work',
+      title: `查看工作区变更 · ${s.Branch || 'HEAD'}\n${changes.join(' · ')}\n${sync}`,
+      dot: conflicts ? 'err' : s.Dirty || s.Staged ? 'warn' : '',
+    }
+  })
   const gitRemoteBusy = ref(false)
   const aiCommitBusy = ref(false)
   const prInfo = ref<PRInfo | null>(null)
@@ -212,7 +276,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   const diffComments = ref<{ id: string; path: string; line: number | string; code: string; body: string }[]>([])
   const activeCommentIdx = ref(-1)
   const diffCommentDraft = ref('')
-  const projectID = computed(() => active.value?.Project)
+  const projectID = computed(() => active.value?.Project === standaloneChat ? undefined : active.value?.Project)
   let statusVersion = 0
   let scope = 0
   let commentID = 0
@@ -503,7 +567,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
 
   return {
-    gitQuickStatus, gitRemoteBusy, refreshGitQuickStatus, runGitRemoteOp, refreshReviewAndGit,
+    gitQuickStatus, gitEntry, gitRemoteBusy, refreshGitQuickStatus, runGitRemoteOp, refreshReviewAndGit,
     aiCommitBusy, generateCommitMessage, prInfo, prLoading, prCreating, prForm, loadGitPR,
     onPRSectionToggle, submitCreatePR, prCheckClass, sendConflictsToAgent,
     diffComments, activeCommentIdx, diffCommentDraft, commentLine, openDiffCommentBox, submitDiffComment,
@@ -511,7 +575,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     worktrees, worktreeLoading, worktreeForm, loadWorktrees, onWorktreeSectionToggle,
     submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, side, findPath, confirming, waiting, tabs,
-    changeNames, fileList, visibleFiles, selectedFile, fileSummary, diffTotals,
+    changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
     diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }

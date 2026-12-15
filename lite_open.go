@@ -111,19 +111,6 @@ func defaultOpener(p Project) string {
 	return "folder"
 }
 
-// openerLabel 返回设置页默认工具名称。
-func openerLabel(key string) string {
-	if key == "" {
-		return "自动"
-	}
-	for _, o := range openers {
-		if o.key == key {
-			return o.label
-		}
-	}
-	return "未安装"
-}
-
 // startExternal 启动独立桌面程序，退出 DevDeck 时保留编辑器。
 func startExternal(path string, args ...string) error {
 	c := exec.Command(path, args...)

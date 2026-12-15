@@ -8,6 +8,59 @@ import (
 	"testing"
 )
 
+// TestDuplicateBatch 验证重复编号不会先删除有效会话再返回错误。
+func TestDuplicateBatch(t *testing.T) {
+	s := &chatSession{ID: 1, Status: "已归档"}
+	store := &chatStore{items: []*chatSession{s}}
+	if err := store.handle(chatCommand{Action: "deleteMany", IDs: []int{1, 1}}, nil); err == nil || store.find(1) != s {
+		t.Fatal("重复编号应在删除前拒绝", err)
+	}
+}
+
+// TestStandaloneChat 使用临时目录验证独立执行、历史恢复和关联项目。
+func TestStandaloneChat(t *testing.T) {
+	base := t.TempDir()
+	dirs := map[string]string{standaloneChat: filepath.Join(base, "chat-workspaces")}
+	store := &chatStore{file: filepath.Join(base, "agent-sessions.json"), jobs: agentSessions{}, limit: 2}
+	for id := 1; id <= 2; id++ {
+		if err := store.handle(chatCommand{Action: "send", ID: id, Request: agentRequest{Project: standaloneChat, Lead: "Codex", Prompt: "你好"}}, dirs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := 0
+	store.schedule(dirs, func(q agentRequest, dir string) error {
+		if dir != chatDir(dirs[standaloneChat], q.ID) || !validDir(dir) {
+			t.Fatal(dir)
+		}
+		started++
+		return nil
+	})
+	if started != 2 || store.find(1).Dir == store.find(2).Dir {
+		t.Fatal("独立工作目录无效")
+	}
+	for _, s := range store.items {
+		s.Status = "已完成"
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := loaded.workspaceChats(dirs, 1)
+	if err != nil || len(rows) != 2 || rows[0].Detached || rows[1].Detached {
+		t.Fatal(rows, err)
+	}
+	dirs["p"] = t.TempDir()
+	if err := loaded.handle(chatCommand{Action: "relink", ID: 1, Request: agentRequest{Project: "p"}}, dirs); err != nil {
+		t.Fatal(err)
+	}
+	if s := loaded.find(1); s.Dir != dirs["p"] || s.Project != "p" || len(s.Messages) == 0 || s.Messages[0].Context || s.Write {
+		t.Fatal(s)
+	}
+}
+
 // TestArchivedSend 验证续聊受活跃上限约束，入队后沿用原线程。
 func TestArchivedSend(t *testing.T) {
 	dir := t.TempDir()

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // capacity 限制并发进程数，默认允许三个会话。
@@ -105,6 +106,8 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			store.update(agentEvent{ID: q.ID, Stage: "启动", Body: err.Error(), Done: true, Failed: true})
 			continue
 		}
+		// 从实际启动时计时，排除等待并发名额的时间。
+		s.Started = time.Now().UnixMilli()
 		s.Status, s.Progress = "进行中", "正在启动"
 	}
 	clear(store.queue[len(pending):])
@@ -145,12 +148,17 @@ func (store *chatStore) releaseBodies(selected int) {
 	}
 }
 
-// batch 清理指定分类中已归档的记录，逐项复核，跳过活动任务。
+// batch 在归档或删除前复核整批编号，避免部分执行后才发现重复项。
 func (store *chatStore) batch(ids []int, action string, dirs map[string]string) error {
 	if len(ids) == 0 {
 		return fmt.Errorf("请先选择会话")
 	}
+	seen := make(map[int]bool, len(ids))
 	for _, id := range ids {
+		if seen[id] {
+			return fmt.Errorf("重复的会话编号：%d", id)
+		}
+		seen[id] = true
 		s := store.find(id)
 		if s == nil || s.interrupted() || store.jobs[id] != nil || action == "delete" && s.Status != "已归档" {
 			return fmt.Errorf("所选会话状态已改变")

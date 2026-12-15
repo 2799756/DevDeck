@@ -35,7 +35,7 @@ func TestCheckServiceHealth(t *testing.T) {
 		case "/ok":
 			w.WriteHeader(204)
 		case "/redirect":
-			http.Redirect(w, r, "/failed", 302)
+			http.Redirect(w, r, "/failed", http.StatusFound)
 		default:
 			w.WriteHeader(503)
 		}

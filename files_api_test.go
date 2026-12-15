@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,51 @@ func writePreviewFixture(t *testing.T, dir, name, data string) {
 	}
 	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestProjectFileStatus 验证子目录、特殊文件名、忽略规则与冲突优先级。
+func TestProjectFileStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("未安装 Git")
+	}
+	dir := t.TempDir()
+	writePreviewFixture(t, dir, ".gitignore", "*.tmp\n")
+	writePreviewFixture(t, dir, "src/main.go", "before")
+	writePreviewFixture(t, dir, "src/clean.go", "same")
+	for _, args := range [][]string{
+		{"init", "-q"}, {"add", "."},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial"},
+	} {
+		if _, err := runGit(t.Context(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePreviewFixture(t, dir, "src/main.go", "after")
+	writePreviewFixture(t, dir, "src/新 文件.go", "new")
+	writePreviewFixture(t, dir, "src/cache.tmp", "ignored")
+	writePreviewFixture(t, dir, "src/added.go", "added")
+	if _, err := runGit(t.Context(), dir, "add", "src/added.go"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := listProjectDir(dir, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	markProjectFileStatus(t.Context(), filepath.Join(dir, "src"), rows)
+	want := map[string]string{"main.go": "已修改", "clean.go": "", "新 文件.go": "未跟踪", "cache.tmp": "已忽略", "added.go": "已添加"}
+	if len(rows) != len(want) {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		if row.GitStatus != want[row.Name] {
+			t.Errorf("%s: got %q, want %q", row.Name, row.GitStatus, want[row.Name])
+		}
+	}
+	for _, code := range []string{"DD", "AU", "UD", "UA", "DU", "AA", "UU"} {
+		if projectFileGitStatus(code) != "冲突" {
+			t.Error(code)
+		}
 	}
 }
 

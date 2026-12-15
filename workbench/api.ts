@@ -56,15 +56,18 @@ export function createApi(state: PanelState) {
   } = state
 
   const toast = ref('')
+  const chatToast = ref(false)
   let toastTimer = 0
 
-  function showToast(msg: string) {
+  // 对话复制提示跟随输入框，其余通知沿用全局位置。
+  function showToast(msg: string, inChat = false) {
+    chatToast.value = inChat
     toast.value = msg
     if (typeof window.clearTimeout === 'function') window.clearTimeout(toastTimer)
     if (typeof window.setTimeout === 'function') {
       toastTimer = window.setTimeout(() => {
         if (toast.value === msg) toast.value = ''
-      }, 2800)
+      }, inChat ? 1500 : 2800)
     }
   }
 
@@ -95,17 +98,18 @@ export function createApi(state: PanelState) {
     return data as T
   }
 
-  async function copyPlainText(text: string, label = '已复制') {
+  // 复制文本并在对应区域提示结果。
+  async function copyPlainText(text: string, label = '已复制', inChat = false) {
     if (!text) return
     try {
       await navigator.clipboard.writeText(text)
-      showToast(label)
+      showToast(label, inChat)
     } catch {
-      showToast('复制失败，请手动选中复制')
+      showToast('复制失败，请手动选中复制', inChat)
     }
   }
 
   return {
-    toast, showToast, apiRequest, copyPlainText,
+    toast, chatToast, showToast, apiRequest, copyPlainText,
   }
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -16,6 +17,7 @@ type projectFileEntry struct {
 	Name, Path string
 	IsDir      bool
 	Size       int64
+	GitStatus  string `json:",omitempty"`
 }
 type filePreview struct {
 	Path, Content string
@@ -62,6 +64,52 @@ func listProjectDir(dir, rel string) ([]projectFileEntry, error) {
 	return projectDirEntries(root, rel)
 }
 
+// markProjectFileStatus 只查询本层可见文件，Git 不可用或超时时保留默认配色。
+func markProjectFileStatus(ctx context.Context, dir string, rows []projectFileEntry) {
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	args := []string{"status", "--porcelain=v1", "-z", "--no-renames", "--ignored=traditional", "--untracked-files=all", "--"}
+	files := make(map[string]*projectFileEntry)
+	for i := range rows {
+		if !rows[i].IsDir {
+			files[rows[i].Name] = &rows[i]
+			args = append(args, rows[i].Name)
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	data, err := runGit(ctx, dir, args...)
+	if err != nil {
+		return
+	}
+	for record := range strings.SplitSeq(string(data), "\x00") {
+		if len(record) < 4 {
+			continue
+		}
+		// porcelain 路径从仓库根目录开始，查询范围已限定在同一层。
+		if file := files[path.Base(record[3:])]; file != nil {
+			file.GitStatus = projectFileGitStatus(record[:2])
+		}
+	}
+}
+
+// projectFileGitStatus 将索引和工作区状态合并为文件树提示，冲突优先。
+func projectFileGitStatus(xy string) string {
+	switch xy {
+	case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+		return "冲突"
+	case "??":
+		return "未跟踪"
+	case "!!":
+		return "已忽略"
+	case "A ", "AM", " A":
+		return "已添加"
+	default:
+		return "已修改"
+	}
+}
+
 // projectDirEntries 在已打开的项目内限制单次枚举数量。
 func projectDirEntries(root *os.Root, rel string) ([]projectFileEntry, error) {
 	name := "."
@@ -94,7 +142,7 @@ func projectDirEntries(root *os.Root, rel string) ([]projectFileEntry, error) {
 		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
 			continue
 		}
-		out = append(out, projectFileEntry{e.Name(), p, info.IsDir(), info.Size()})
+		out = append(out, projectFileEntry{Name: e.Name(), Path: p, IsDir: info.IsDir(), Size: info.Size()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].IsDir != out[j].IsDir {

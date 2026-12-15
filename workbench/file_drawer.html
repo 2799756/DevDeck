@@ -26,10 +26,11 @@
       :key="row.Path"
       class="fileTreeRow"
       :data-tone="row.iconTone"
+      :data-git="row.GitStatus"
       :class="{ active: filePreviewData?.Path === row.Path }"
       :style="{ paddingLeft: (8 + row.depth * 14) + 'px' }"
       type="button"
-      :title="row.Path"
+      :title="row.GitStatus ? row.Path + ' · Git ' + row.GitStatus : row.Path"
       @click="row.IsDir ? toggleFileDir(row.Path) : openFilePreview(row.Path)"
     >
       <span style="width:11px;text-align:center;flex:none;color:var(--muted);font-size:10px">

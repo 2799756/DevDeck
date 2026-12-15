@@ -11,6 +11,23 @@ import (
 	w "github.com/lxn/win"
 )
 
+// TestTrayText 检查固定缓冲区截断中文和增补字符时的结束符。
+func TestTrayText(t *testing.T) {
+	buf := make([]uint16, 4)
+	setTrayText(buf, "好😀")
+	if syscall.UTF16ToString(buf) != "好😀" || buf[3] != 0 {
+		t.Fatal(buf)
+	}
+	setTrayText(buf, "你好😀")
+	if syscall.UTF16ToString(buf) != "你好" || buf[3] != 0 {
+		t.Fatal(buf)
+	}
+	setTrayText(buf, "短")
+	if buf[1] != 0 || buf[2] != 0 {
+		t.Fatal(buf)
+	}
+}
+
 // TestShellBrowserEnv 验证裁剪参数会覆盖旧环境变量并保留其余环境项。
 func TestShellBrowserEnv(t *testing.T) {
 	base := []string{

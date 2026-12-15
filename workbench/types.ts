@@ -329,7 +329,7 @@ export type CustomPrompt = { id: string; name: string; content: string }
 export type FavCommand = { id: string; label: string; command: string; project: string }
 export type ProjectRuleFile = { name: string; path: string; size: number; nativeCLI: string[] }
 export type ShellOption = { Key: string; Label: string; Available: boolean; Path: string }
-export type ProjectFileEntry = { Name: string; Path: string; IsDir: boolean; Size: number }
+export type ProjectFileEntry = { Name: string; Path: string; IsDir: boolean; Size: number; GitStatus?: string }
 export type FilePreview = { Path: string; Content: string; Lines: number; Size: number; Truncated: boolean }
 export type GitWorktree = { Path: string; Branch: string; Head: string; Bare: boolean; Detached: boolean; Locked: boolean; IsMain: boolean }
 export type GitRemoteStatus = { Branch: string; Upstream: string; Ahead: number; Behind: number; Dirty: number; Staged: number; Conflicts: string[] | null; IsRepo: boolean }
@@ -349,3 +349,6 @@ export type GlobalSettings = {
   privacy: { maxSessions: number; historyRetentionDays: number }
   advanced: { pollIntervalMs: number; diagnosticLevel: string }
 }
+
+// 内部对话归属标识，与后端保持一致，不加入项目列表。
+export const standaloneChat = ':chat'

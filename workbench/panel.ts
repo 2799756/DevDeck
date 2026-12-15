@@ -1,10 +1,11 @@
+import { standaloneChat } from './types'
 import { createSettings } from './settings'
 import { createChat } from './chat'
 import { createServices } from './services'
 import { createUsage } from './usage'
 import { createGit } from './git'
 import { createApi } from './api'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import type { Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
@@ -44,7 +45,6 @@ function createState() {
   const deleting = ref(0)
   const limit = ref(3)
   const targetProject = ref('')
-  const selectedIDs = ref<number[]>([])
   const query = ref('')
   const center=ref(false)
   const alerts=ref(false)
@@ -84,7 +84,7 @@ function createState() {
     sessions, drafts, current, filter, statuses, active,
     project, draft, models, efforts, history, editor,
     notice, modelError, pending, deleting, limit, targetProject,
-    selectedIDs, query, center, alerts, shortcuts, stars,
+    query, center, alerts, shortcuts, stars,
     agy, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
 }
@@ -123,11 +123,44 @@ function workLabel(steps:Activity[]){
 function setup() {
   const logOptions=ref(false)
   const state = createState()
+  const liveGroups = computed(() => workGroups(state.active.value?.Activities))
+  const liveStep = computed(() => liveGroups.value.some(g => g.steps.some(a => a.Status === 'running' || a.Status === 'waiting')))
+  const now = ref(Date.now())
+  // 侧栏和回复标题共用分秒格式，短回复保留十分之一秒。
+  function replyDuration(millis:number, live=false) {
+    if (!live && millis < 10000) return millis < 100 ? '<0.1s' : (millis/1000).toFixed(1)+'s'
+    const seconds = Math.max(0, Math.floor(millis / 1000))
+    const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
+    return parts.map(n => String(n).padStart(2, '0')).join(':')
+  }
+  // 仅计时组件订阅时钟，避免每秒重绘整段对话。
+  function RunTime({started}: {started:number}) {
+    return replyDuration(now.value - started, true)
+  }
+  if (typeof document !== 'undefined') {
+    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && s.Started))
+    let timer: number | undefined
+    // 多个会话共用一个时钟，隐藏窗口或任务结束时停止。
+    function syncClock() {
+      window.clearInterval(timer)
+      if (!document.hidden && running.value) {
+        now.value = Date.now()
+        timer = window.setInterval(() => { now.value = Date.now() }, 1000)
+      }
+    }
+    watch(running, syncClock, {immediate:true})
+    document.addEventListener('visibilitychange', syncClock)
+    onScopeDispose(() => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', syncClock)
+    })
+  }
   // 回答只保存在当前请求中，切换问题或会话时清除。
   const replies=ref<string[]>([])
   const questions=computed(()=>state.active.value?.Interaction?.Questions||[])
   const complete=computed(()=>questions.value.length>0 && questions.value.every((_,i)=>replies.value[i]?.trim()))
-  watch(()=>state.active.value?.ApprovalID,()=>{replies.value=[]},{flush:'sync'})
+  watch([state.current, () => state.active.value?.ApprovalID], () => { replies.value = [] }, {flush:'sync'})
   // 按请求编号提交，重复或过期的提交由后台拦截。
   async function answerQuestions(){
     const s=state.active.value
@@ -174,107 +207,20 @@ function setup() {
   // 模型名称和服务端标识均可搜索。
   const hubModels=computed(()=>usage.agentHubCards.value.find(c=>c.name===hubProvider.value)?.models.filter(m=>
     (m.id+' '+m.label).toLowerCase().includes(hubSearch.value.trim().toLowerCase()))||[])
-  const {
-    connectionState, darkTheme, sidebarOpen, pinned, hasFork, openers,
-    agentPopover, projects, saved, current, filter, statuses,
-    active, project, draft, models, efforts, history,
-    editor, notice, modelError, pending, deleting, limit,
-    targetProject, selectedIDs, query, center, alerts, shortcuts,
-    agyError, contextOpen, busy, command,
-  } = state
-  const {
-    toast, showToast, copyPlainText,
-  } = api
-  const {
-    limits, dashboard, checking, range, provider, scope,
-    modelFilter, providers, lastCall, topUsage, modelKeys, filtered,
-    totals, trend, showUsage, keyOf, favorite, choices,
-  } = usage
-  const {
-    framed, maximized, frameAction, frameTarget, startFrameDrag,
-    taskMap, dock, expanded, dockSize, servicesOpen, projectMenuId,
-    headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, logQuery, errorsOnly,
-    logPaused, logBox, logSplit, secondTaskID, logQuery2, errorsOnly2,
-    logPaused2, logBox2, serviceError, pendingService, collapsed, taskFor,
-    currentTask, allTasks, secondTask, live, totalCPU, totalMemory,
-    renderedLog1, renderedLog2, logText, logText2, consoleOpen, shellInput,
-    shellText, shellRunning, shellBox, renderedShell, slot, shellKey,
-    switchSlot, jumpLog, submitLine, shellKeydown, toggleLogSplit, selectSecondTask,
-    desktop, focusProject, closePopovers, showContextMenu, runContextItem, openProjectContextMenu,
-    openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, openLogContextMenu, openGlobalContextMenu, toggleProjectMenu,
-    inspectProject, toggleDock, resizeDock, explainLog, appendLogDivider, openLocalPort,
-    settingsOpen, settingsLoading, settingsSaving, settingsTab, settingsError, settingsHasRunning,
-    settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete, settingsDraft, settingsRuntimes, settingsPlan,
-    editingTaskIdx, envMode, envRows, syncEnvToText, switchEnvMode, addEnvRow,
-    removeEnvRow, addProjects, openProjectSettings, closeProjectSettings, refreshSettingsRuntime, browseProjectDir,
-    browseRuntimeDir, redetectProjectTasks, addSettingsTask, removeSettingsTask, saveProjectSettings, deleteCurrentProject,
-    syncAllScripts, clearCommands,
-  } = services
-  const {
-    detached, running, centerTasks, gotoTask, queued, picked,
-    filteredProjects, batch, relink, agents, team,
-    toggleAgentPopover, visible, backups, backupProject, flushBackup, scheduleBackup,
-    listBackups, closeBackups, restoreBackup, removeBackup, messageQuery, historyHTML,
-    matchingMessages, reuseMessage, select, reconcile, create, resetSession,
-    quickPrompt, transfer, destination, changeModel, modelChanged, openContext,
-    transferDraft, localHistory, compact, closeDraft, retryPrompt, resetAgent, selectLead,
-    activeEffort, fastTier, canImage, attachment, attach, pasteImage,
-    paths, cursor, commandHints, suffix, options, suggest,
-    choose, send, keydown, unavailable, palette, search,
-    pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
-    stepAt, onHistoryClick,
-    followBlock, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI,
-  } = chat
-
+  // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
+  const { controls, taskCenter, ...chatBindings } = chat
   return {
-    hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, workGroups, workLabel, replies, questions, complete, answerQuestions, ...services, ...settings, ...usage, instances:chat.instances, ...chat.controls, ...git,
-    isBrowser: state.isBrowser,
+    ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
+    toast: api.toast, chatToast: api.chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
+    hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
+    workGroups, workLabel, liveGroups, liveStep, RunTime, replies, questions, complete, answerQuestions,
+    renderMarkdown, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
+    groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。
     createWorktreeSession(wt: Parameters<typeof git.createWorktreeSession>[0]) {
       git.createWorktreeSession(wt, (projectID, worktreeDir, branch) => chat.create(projectID, worktreeDir, branch))
     },
-    worktreeLabel: chat.worktreeLabel, ...chat.taskCenter,
-    center, alerts, shortcuts, centerTasks, gotoTask, clearCommands,
-    historyHTML, messageQuery, matchingMessages, reuseMessage, scheduleBackup, flushBackup,
-    listBackups, backups, backupProject, closeBackups, restoreBackup, removeBackup,
-    framed, maximized, frameAction, frameTarget, startFrameDrag, connectionState,
-    darkTheme, sidebarOpen, pinned, hasFork, openers, toast,
-    showToast, renderMarkdown, stripAnsiText, agentBadge, agentMeta, agentIconSvg,
-    formatModelName, formatEffortLabel, formatEffortShort, activeEffort, selectLead, formatDuration,
-    onHistoryClick, agentPopover, toggleAgentPopover, resetSession, quickPrompt, commandHints,
-    groupedProjects: computed(() => services.groupProjects(filteredProjects.value)),
-    filteredProjects, servicesOpen, projectMenuId, headerMenuOpen,
-    filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, showContextMenu, runContextItem, openProjectContextMenu,
-    openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, openLogContextMenu, openGlobalContextMenu, focusProject,
-    closePopovers, toggleProjectMenu, consoleOpen, slot, switchSlot, shellKey,
-    jumpLog, shellInput, shellText, shellRunning, shellBox, renderedShell,
-    submitLine, shellKeydown, taskMap, taskFor, currentTask, allTasks,
-    secondTask, secondTaskID, logSplit, toggleLogSplit, selectSecondTask, live,
-    totalCPU, totalMemory, dock, expanded, dockSize, logText,
-    logText2, renderedLog1, renderedLog2, logQuery, logQuery2, errorsOnly,
-    errorsOnly2, logPaused, logPaused2, logBox, logBox2, serviceError,
-    pendingService, collapsed, desktop, inspectProject, toggleDock,
-    resizeDock, explainLog, appendLogDivider, copyPlainText, openLocalPort, settingsOpen, settingsLoading, settingsSaving, settingsTab, settingsError,
-    settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete, settingsDraft, settingsRuntimes,
-    settingsPlan, editingTaskIdx, envMode, envRows, switchEnvMode, addEnvRow,
-    removeEnvRow, syncEnvToText, addProjects, openProjectSettings, closeProjectSettings, refreshSettingsRuntime,
-    browseProjectDir, browseRuntimeDir, redetectProjectTasks, addSettingsTask, removeSettingsTask, saveProjectSettings,
-    deleteCurrentProject, syncAllScripts, forkAt, stepAt, palette, search, pick,
-    hits, paletteInput, togglePalette, paletteKey, unavailable,
-    followBlock, follow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, pending, enqueueFollow, removeFollow, attach, attachment,
-    pasteImage, canImage, fastTier, choose, suggest, options,
-    cursor, suffix, paths, team, providers, lastCall,
-    topUsage, modelKeys, agyError, choices, favorite,
-    keyOf, dashboard, checking, showUsage, limits, range,
-    scope, provider, modelFilter, totals, filtered, trend,
-    limit, targetProject, query, selectedIDs, detached, running,
-    queued, picked, batch, relink, deleting, projects,
-    saved, current, active, project, filter, statuses,
-    draft, models, efforts, agents, changeModel, contextOpen,
-    transfer, destination, modelChanged, openContext, transferDraft, localHistory, compact,
-    closeDraft, retryPrompt, history, editor, notice, modelError,
-    visible, busy, select, create, command, reconcile,
-    resetAgent, send, keydown,
   }
 }
 

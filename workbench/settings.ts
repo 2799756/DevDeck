@@ -31,7 +31,7 @@ const settingsCategories = [
   ['workbench','工作台','应用','记忆布局 左侧边栏 宽度 文件树 终端 日志 抽屉 高度 窗口'],
   ['notifications','通知','应用','托盘 审批 完成 失败 超时 服务退出 提示音 声音 提醒'],
   ['shortcuts','快捷键','应用','键盘 组合键 绑定 搜索历史对话 任务中心 新建会话 项目文件'],
-  ['agent','Agent 与提示词','开发','模型 Codex 写入 只读 并行任务 并发 快捷提示词 模板'],
+  ['agent','Agent 与提示词','开发','模型 Codex 权限 自动 审核 写入 只读 并行任务 并发 快捷提示词 模板'],
   ['context','上下文','开发','阈值 占用 压缩 提醒 项目规则文件'],
   ['usage','用量','开发','Token 统计周期 额度 费用 预警 每日 每月 美元'],
   ['git','Git','开发','分支 前缀 提交信息 模板 Worktree 目录'],
@@ -40,7 +40,7 @@ const settingsCategories = [
   ['advanced','高级','系统','性能 采样间隔 轮询 诊断报告 日志级别 导出 脱敏'],
 ] as const
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
-  key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建会话','项目文件'][i], desc:'默认 '+value,
+  key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建独立对话','项目文件'][i], desc:'默认 '+value,
 }))
 type Response = { settings: GlobalSettings; shells: ShellOption[]; autostartSupported: boolean }
 

@@ -5,12 +5,33 @@
               <div v-if="modelChanged" class="composerNote info">下次发送将切换模型 · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="followBlock && draft.text.trim()" class="composerNote">{{ followBlock }}</div>
-              <div v-if="follow[current]" class="followBanner">
-                <span class="followText">{{ follow[current][0].Paused ? '追加已暂停' : '本轮成功后自动只读发送' }}（共 {{follow[current].length}} 条） · {{ follow[current][0].Prompt }}</span>
-                <div class="rowGapSm">
-                  <button v-if="follow[current][0].Paused" class="textBtn" :disabled="busy(active)" @click="resumeFollow(current)">继续</button>
-                  <button class="textBtn" :disabled="!!draft.text" @click="removeFollow(current, true)">取回</button>
-                  <button class="textBtn muted" @click="removeFollow(current)">取消</button>
+              <div v-if="follow[current]" :key="current" class="followBanner" role="region" aria-label="待发送消息">
+                <div v-if="follow[current].length > 1 || follow[current][0].Paused" class="followHead">
+                  <strong>待发送 · {{ follow[current].length }}</strong>
+                  <template v-if="follow[current][0].Paused">
+                    <span class="followPaused">已暂停</span>
+                    <button class="textBtn brand" :disabled="busy(active)" @click="resumeFollow(current)">继续发送</button>
+                  </template>
+                  <span v-else>本轮成功后依次只读发送</span>
+                </div>
+                <div v-for="(item,index) in follow[current]" :key="item.ID" class="followRow">
+                  <span v-if="follow[current].length === 1 && !item.Paused" class="followBadge" title="本轮成功后自动以只读模式发送">待发送</span>
+                  <span v-else class="followIndex">{{ index + 1 }}</span>
+                  <details class="followText">
+                    <summary title="展开或收起消息">
+                      <span>{{ item.Prompt }}</span>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                    </summary>
+                  </details>
+                  <button class="iconBtn xs" :disabled="!!draft.text || !!draft.image || !!draft.files.length || draft.loading"
+                    :aria-label="'将第 ' + (index + 1) + ' 条消息移回输入框'"
+                    :title="draft.loading ? '正在加载附件' : draft.text || draft.image || draft.files.length ? '请先清空输入框' : '移回输入框，修改后需重新发送'"
+                    @click="removeFollow(current,true,item.ID)">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m2 14 3.5-.8L14 4.7 11.3 2 2.8 10.5 2 14Zm7.5-10.2 2.7 2.7"/></svg>
+                  </button>
+                  <button class="iconBtn xs followRemove" :aria-label="'移除第 ' + (index + 1) + ' 条消息'" title="从队列移除，不再发送" @click="removeFollow(current,false,item.ID)">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+                  </button>
                 </div>
               </div>
 
@@ -34,7 +55,7 @@
               </div>
               <div v-else-if="promptMenu" class="suggestMenu" :style="fullscreen?{bottom:'auto',top:'48px'}:null">
                 <div class="rowGapSm">
-                  <button v-if="active.Lead!=='API'" class="subtleBtn xs" @click="pickFiles();promptMenu=false">附文件</button>
+                  <button v-if="project && active.Lead!=='API'" class="subtleBtn xs" @click="pickFiles();promptMenu=false">附文件</button>
                   <button v-if="canImage" class="subtleBtn xs" :disabled="busy(active)||draft.loading" @click="attachment?.click();promptMenu=false">加图片</button>
                 </div>
                 <div class="rowGapSm">
@@ -113,15 +134,15 @@
                   </div>
                 </div>
                 <aside class="pickerEffort" aria-label="推理强度">
-                  <div>推理强度 · {{ agentMeta(active.Lead).short }}</div>
+                  <div>推理强度</div>
                   <button v-for="level in ['', ...effortOptions(active.Lead,draft[keyOf(active.Lead)])]" :key="level"
                           :disabled="busy(active)" :aria-pressed="activeEffort(active.Lead)===level"
                           @click="draft[active.Lead==='Codex'?'effort':active.Lead==='Claude Code'?'ce':'ae']=level">
-                    {{ level ? formatEffortLabel(level) : '默认' }}<span v-if="activeEffort(active.Lead)===level">✓</span>
+                    {{ level ? formatEffortLabel(level, false) : '默认' }}<span v-if="activeEffort(active.Lead)===level">✓</span>
                   </button>
                 </aside>
               </section>
-              <div v-if="team.length>1" class="composerNote info">本轮只读协作 · {{ team.slice(1).join('、') }}　由 {{ active.Lead }} 汇总</div>
+              <div v-if="team.length>1" class="composerNote info">只读协作者 · {{ team.slice(1).join('、') }}　由 {{ active.Lead }} 汇总</div>
 
                 <div class="attachStrip" v-if="draft.images.length||draft.files.length">
                   <div v-for="(img,i) in draft.images" :key="i" class="attachThumb">
@@ -137,7 +158,7 @@
                   maxlength="4000"
                   rows="2"
                   aria-label="消息输入框"
-                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : '描述任务，@ 引用文件，/ 使用命令'"
+                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
                   @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                   @paste="pasteImage"
                   @dragover.prevent
@@ -167,8 +188,17 @@
                       <span v-if="team.length>1" class="miniNum">+{{ team.length-1 }}</span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
-                    <button class="chipBtn modeSwitch" :aria-pressed="draft.plan" title="先生成执行计划" :class="{ on: draft.plan }" :disabled="busy(active)" @click="draft.plan = !draft.plan; if (draft.plan) draft.write = false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M3 5l1 1 2-2M3 11l1 1 2-2M3 17l1 1 2-2"/></svg>规划</button>
-                    <button v-if="active.Lead === 'Codex'" class="chipBtn modeSwitch" :aria-pressed="draft.write && !draft.plan" title="切换本轮写入权限" :class="{ warnOn: draft.write && !draft.plan }" :disabled="busy(active) || draft.plan" @click="draft.write = !draft.write"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>{{ draft.write && !draft.plan ? (team.length>1 ? '汇总可写' : '可写') : '只读' }}</button>
+                    <button v-if="draft.plan" class="chipBtn" :disabled="busy(active)" title="退出本轮只读计划" @click="draft.plan=false">只读计划 ×</button>
+                    <label v-else-if="active.Lead === 'Codex'" class="chipBtn permissionPick" :class="{on:draft.write}"
+                      :title="draft.write ? '工作目录内自动修改，超出权限时询问' : '修改文件或运行不受信任的命令前询问'">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>
+                      <span>{{ draft.write ? '自动' : '审核' }}</span>
+                      <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                      <select v-model="draft.write" aria-label="当前对话的 Codex 权限" :disabled="busy(active)">
+                        <option :value="false">审核</option>
+                        <option :value="true">自动</option>
+                      </select>
+                    </label>
 
                     <button v-if="fastTier" class="chipBtn" :class="{ on: draft.fast }" :disabled="busy(active)" @click="draft.fast = !draft.fast">⚡ Fast</button>
                   </div>

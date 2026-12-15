@@ -189,16 +189,41 @@ test('单侧文件默认单栏，非文本差异保留说明', async () => {
   assert.deepEqual(g.diffRows.value, [[0]])
 })
 
+test('目录折叠按路径隔离，筛选与平铺保留同名文件及原始路径', async () => {
+  const { g } = await fixture()
+  const paths = ['a.ts', 'src/ui/a.ts', 'src/b.ts', 'test/ui/a.ts']
+  g.review.value.Files = paths.map(Path => ({ Path, Kind: 'M' }))
+  assert.equal(g.reviewRows.value[0].count, 2)
+  assert.equal(g.reviewRows.value[2].depth, 2)
+  g.toggleDirectory('src/ui/')
+  assert.deepEqual(g.reviewRows.value.filter(r => r.file).map(r => r.path), ['src/b.ts', 'test/ui/a.ts', 'a.ts'])
+  g.findPath.value = 'UI/A'
+  assert.deepEqual(g.reviewRows.value.map(r => r.path), ['src/ui/a.ts', 'test/ui/a.ts'])
+  g.findPath.value = ''
+  assert.equal(g.reviewRows.value[1].folded, true)
+  g.groupByDirectory.value = false
+  assert.deepEqual(g.reviewRows.value.map(r => r.path), paths)
+  g.groupByDirectory.value = true
+  g.review.value.Mode = 'index'
+  await nextTick()
+  assert.equal(g.reviewRows.value[1].folded, false)
+})
+
 test('编译并渲染真实审查模板', async () => {
   const template = require('node:fs').readFileSync(require.resolve('./review_overlay.html'), 'utf8')
   const render = new Function('Vue', compile(template, { mode: 'function', prefixIdentifiers: true }).code)(vue)
   const { g } = await fixture()
   g.prInfo.value = { GHAvailable: false }
+  g.review.value.Files = [{ Path: 'src/a.ts', Kind: 'M', Counted: true, Added: 2, Removed: 1 }]
   const html = await renderToString(vue.createSSRApp({ render, setup: () => ({
     ...g, project: null, hasFork: false, globalSettings: { git: {} },
   }) }))
   assert.match(html, /未检测到 GitHub CLI/)
   assert.match(html, /新建并切换/)
+  assert.match(html, /会话快照/)
+  assert.match(html, /folderRow/)
+  assert.match(html, /src\/a.ts · 修改/)
+  assert.doesNotMatch(html, /更多 Git 操作/)
   assert.match(html, /diffPair/)
   assert.match(html, /<code>old<\/code>/)
   assert.match(html, /<code>new<\/code>/)

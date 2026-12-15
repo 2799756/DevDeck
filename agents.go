@@ -70,7 +70,7 @@ type agentRequest struct {
 	ID                            int
 	Project, Lead, Helper, Prompt string
 	Model, Effort, Thread         string
-	Write                         bool
+	Write, Review                 bool
 }
 
 type agentEvent struct {

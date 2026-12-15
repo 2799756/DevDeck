@@ -67,6 +67,22 @@ var folders = make(chan folderRequest, 1)
 // u 将 Go 字符串转为 Windows UTF-16 指针。
 func u(s string) *uint16 { v, _ := syscall.UTF16PtrFromString(s); return v }
 
+// setTrayText 写入托盘固定缓冲区，截断时保留结束符和完整的代理对。
+func setTrayText(dst []uint16, text string) {
+	if len(dst) == 0 {
+		return
+	}
+	clear(dst)
+	value, err := syscall.UTF16FromString(text)
+	if err != nil {
+		return
+	}
+	n := copy(dst[:len(dst)-1], value)
+	if n > 0 && dst[n-1] >= 0xd800 && dst[n-1] <= 0xdbff {
+		dst[n-1] = 0
+	}
+}
+
 // warn 弹出简短错误提示。
 func warn(e error) {
 	if e != nil {
@@ -176,8 +192,7 @@ func updateTrayStatus(serviceCount, agentActive, agentApprovals int) {
 		}
 		lastBadge = badge
 	}
-	clear(tray.SzTip[:])
-	copy(tray.SzTip[:], syscall.StringToUTF16(tip))
+	setTrayText(tray.SzTip[:], tip)
 	w.Shell_NotifyIcon(w.NIM_MODIFY, &tray)
 	if old != 0 && old != badgeIcon {
 		w.DestroyIcon(old)
@@ -374,7 +389,7 @@ func main() {
 	defer stop()
 	tray = w.NOTIFYICONDATA{HWnd: wnd, UID: 1, UFlags: 7, UCallbackMessage: trayMsg, HIcon: appIcon}
 	tray.CbSize = uint32(unsafe.Sizeof(tray))
-	copy(tray.SzTip[:], syscall.StringToUTF16("DevDeck"))
+	setTrayText(tray.SzTip[:], "DevDeck")
 	w.Shell_NotifyIcon(w.NIM_ADD, &tray)
 	defer func() {
 		if badgeIcon != 0 {
@@ -413,8 +428,8 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		if a < uintptr(len(titles)) {
 			n := tray
 			n.UFlags = w.NIF_INFO
-			copy(n.SzInfoTitle[:], syscall.StringToUTF16("DevDeck"))
-			copy(n.SzInfo[:], syscall.StringToUTF16(titles[a]))
+			setTrayText(n.SzInfoTitle[:], "DevDeck")
+			setTrayText(n.SzInfo[:], titles[a])
 			w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
 		}
 	case agentCountMsg:

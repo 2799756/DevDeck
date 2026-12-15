@@ -12,6 +12,7 @@ import (
 // TestCodexTurn 模拟官方协议帧，验证恢复、流式消息、权限决策和最终回答。
 func TestCodexTurn(t *testing.T) {
 	frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"thread"},"model":"model-a","sandbox":{"type":"workspaceWrite"}}}
 {"id":3,"result":{"turn":{"id":"turn"}}}
 {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300}}}}
@@ -54,7 +55,7 @@ func TestCodexTurn(t *testing.T) {
 	if len(got) != 1 || got[0].Path != "a" || got[0].Kind.Type != "add" {
 		t.Fatal(got)
 	}
-	for _, word := range []string{"thread/resume", `"decision":"accept"`, `"effort":"high"`, `"model":"model-a"`} {
+	for _, word := range []string{"thread/resume", `"windows":{"sandbox":"unelevated"}`, `"approvalPolicy":"on-request"`, `"decision":"accept"`, `"effort":"high"`, `"model":"model-a"`} {
 		if !strings.Contains(out.String(), word) {
 			t.Fatal(word, out.String())
 		}
@@ -63,6 +64,43 @@ func TestCodexTurn(t *testing.T) {
 	out.Reset()
 	if _, err := codexTurn(ctx, strings.NewReader(frames), &out, q, t.TempDir(), "测试", choices, func(agentEvent) {}); err == nil || strings.Contains(out.String(), "turn/start") {
 		t.Fatal("沙箱不匹配时仍继续运行")
+	}
+}
+
+// TestCodexPermissionModes 检查审核请求、已配置沙箱及权限不匹配时的中止行为。
+func TestCodexPermissionModes(t *testing.T) {
+	const frames = `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"t"},"sandbox":{"type":"readOnly"},"approvalPolicy":"untrusted"}}
+{"id":3,"result":{"turn":{"id":"r"}}}
+{"method":"item/fileChange/requestApproval","id":7,"params":{"threadId":"t","turnId":"r"}}
+{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","text":"完成","phase":"final_answer"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}
+`
+	q := agentRequest{ID: 1, Lead: "Codex", Write: true, Review: true}
+	var out strings.Builder
+	ch := make(chan string, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err := codexTurn(ctx, strings.NewReader(frames), &out, q, t.TempDir(), "test", ch, func(e agentEvent) {
+		if e.Approval != "" {
+			ch <- "decline"
+		}
+	})
+	if err != nil || !strings.Contains(out.String(), `"decision":"decline"`) || !strings.Contains(out.String(), `"approvalPolicy":"untrusted"`) || !strings.Contains(out.String(), `"sandbox":"read-only"`) {
+		t.Fatal(err, out.String())
+	}
+	out.Reset()
+	wrong := strings.Replace(frames, "untrusted", "never", 1)
+	if _, err = codexTurn(ctx, strings.NewReader(wrong), &out, q, t.TempDir(), "test", nil, func(agentEvent) {}); err == nil || strings.Contains(out.String(), "turn/start") {
+		t.Fatal("审核策略不匹配时仍继续运行")
+	}
+	out.Reset()
+	q.Review = false
+	configured := strings.Replace(frames, `{"id":2`, `{"id":4,"result":{"config":{"windows":{"sandbox":"elevated"}}}}
+{"id":2`, 1)
+	configured = strings.Replace(configured, "untrusted", "on-request", 1)
+	if _, err = codexTurn(ctx, strings.NewReader(configured), &out, q, t.TempDir(), "test", nil, func(agentEvent) {}); err == nil || !strings.Contains(err.Error(), "只读沙箱") || strings.Contains(out.String(), "unelevated") || strings.Contains(out.String(), "turn/start") {
+		t.Fatal(err, out.String())
 	}
 }
 

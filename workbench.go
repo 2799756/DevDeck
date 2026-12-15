@@ -457,6 +457,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 			}
 			reviewer.close(&packet)
+			// 仅登记执行根目录，独立对话不参与项目列表、服务和任务统计。
+			if state.dirs == nil {
+				state.dirs = make(map[string]string)
+			}
+			state.dirs[standaloneChat] = filepath.Join(dir, "chat-workspaces")
 			packet.State = state
 			store.roots = state.dirs
 			store.fixed = make(map[string]string)
@@ -618,6 +623,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			case "mentions":
 				project := cmd.Request.Project
 				root := packet.State.dirs[project]
+				if project == standaloneChat {
+					root = ""
+				}
 				if root == "" || cmd.ID != packet.Selected {
 					continue
 				}

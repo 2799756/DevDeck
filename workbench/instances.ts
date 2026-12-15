@@ -1,5 +1,5 @@
 import {computed,ref,reactive,watch} from 'vue'
-import type {Packet,Profile,Session,Template,Model} from './types'
+import type {Packet,Profile,Session,Template} from './types'
 import type {PanelState} from './panel'
 import type {createApi} from './api'
 

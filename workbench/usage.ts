@@ -9,7 +9,7 @@ import type { PanelState } from './panel'
 // 按当前筛选条件计算用量和模型选项。
 export function createUsage(state: PanelState, api: ReturnType<typeof createApi>, settings: ReturnType<typeof createSettings>) {
   const {
-    saved, current, filter, active, draft, models,
+    saved, current, active, draft, models,
     stars, agy, command,
   } = state
 
@@ -37,7 +37,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const seq=++ruleRequest
     rules.value=[]
     ruleStatus.value='规则检测已关闭'
-    if(!globalSettings.value.context.detectRuleFiles) return
+    if(!id || !globalSettings.value.context.detectRuleFiles) return
     ruleStatus.value='正在检测…'
     try {
       const files=state.mockHost ? [] : await apiRequest<ProjectRuleFile[]>('/api/projects/'+encodeURIComponent(id)+'/rules')
@@ -309,6 +309,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       cost: costs ? '$' + sum('USD').toFixed(4) : '—',
     }
   })
+  const trendMetric = ref('Token')
+  // 只切换图表指标，保留未上报和部分上报的区别。
   const trend = computed(() => {
     const today = new Date()
     const n =
@@ -319,12 +321,14 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
           : range.value === '本月'
             ? Math.min(7, today.getDate())
             : 7
-    const days = Array.from({ length: n }, (_, i) => ({
-      date: new Date(today.getFullYear(), today.getMonth(), today.getDate() - n + 1 + i).toLocaleDateString(),
-      count: 0,
-      known: 0,
-      calls: 0,
-    }))
+    const days = Array.from({ length: n }, (_, i) => {
+      const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - n + 1 + i)
+      return {
+        date: day.toLocaleDateString(),
+        shortDate: (day.getMonth() + 1) + '/' + day.getDate(),
+        count: 0, known: 0, calls: 0,
+      }
+    })
     for (const r of summary.value) {
       const date = new Date(r.At).toLocaleDateString()
       const day = days.find(d => d.date === date)
@@ -333,11 +337,12 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       day.known += r.Known
       day.count += r.Total
     }
-    const top = Math.max(1, ...days.map(d => d.count))
+    const byCalls = trendMetric.value === '调用次数'
+    const top = Math.max(1, ...days.map(d => byCalls ? d.calls : d.count))
     return days.map(d => ({
       ...d,
-      width: (d.count * 100) / top,
-      label: d.calls && !d.known ? '—' : d.count.toLocaleString() + (d.known < d.calls ? '*' : ''),
+      height: ((byCalls ? d.calls : d.count) * 100) / top,
+      label: byCalls ? d.calls.toLocaleString() : d.calls && !d.known ? '—' : d.count.toLocaleString() + (d.known < d.calls ? '*' : ''),
     }))
   })
 
@@ -368,7 +373,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   return {
     dailyBuckets, rows, limits, dashboard, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
-    filtered, totals, trend, showUsage, keyOf, favorite,
+    filtered, totals, trend, trendMetric, showUsage, keyOf, favorite,
     pickerQuery,
     choices, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, rules, ruleStatus, loadRules, contextMeter, compactions,

@@ -273,6 +273,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			default:
 				turn := q
 				turn.Write = q.canWrite(name, stage)
+				turn.Review = turn.Write && q.Review
 				if turn.Write {
 					before := boundedTree(ctx, dir)
 					reports, record := changeReports(dir)

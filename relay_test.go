@@ -97,7 +97,7 @@ func TestRelayReject(t *testing.T) {
 		if r.URL.Path != "/models" {
 			t.Error("跟随了重定向")
 		}
-		http.Redirect(w, r, "/fake-secret", 302)
+		http.Redirect(w, r, "/fake-secret", http.StatusFound)
 	}))
 	defer srv.Close()
 	a.Base = srv.URL

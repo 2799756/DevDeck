@@ -1,8 +1,9 @@
+import { standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Status, ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
+import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { fileIconTone, renderAnsiLogs, highlightCode, escapeHtml, stripAnsiText } from './format'
+import { fileIconTone, renderAnsiLogs, highlightCode, escapeHtml } from './format'
 import { parseEnvRows, serializeEnvRows } from './api'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -15,7 +16,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     isBrowser, mockHost, connectionState, darkTheme, pinned, hasFork,
     openers, agentPopover, projects, saved, empty, drafts,
     current, filter, active, project, draft, editor,
-    notice, deleting, targetProject, query, center, busy,
+    notice, deleting, query, busy,
     command,
   } = state
   const {
@@ -25,7 +26,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     openChanges,
   } = git
   const {
-    scope, providers, showUsage, favorite,
+    scope, providers, showUsage,
   } = usage
   const { visible, select, create, openContext, closeDraft, forkAt, togglePalette } = actions
 
@@ -704,6 +705,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (title && title !== s.Title) void command('rename', s.ID, {Prompt: title})
   }
 
+  // 双击标题和右键菜单共用行内编辑入口。
+  function startRename(s: Session) {
+    if (!providers.value.has(s.ID) || s.Detached || busy(s) || s.Status === '已归档') return
+    sessionName.value = s.Title
+    editingSession.value = s.ID
+    nextTick(() => document.querySelector<HTMLInputElement>('.sessionRename')?.select())
+  }
+
   // 会话右键菜单（侧栏会话项）。
   function openSessionContextMenu(e: MouseEvent, s: Session) {
     const isSaved = providers.value.has(s.ID)
@@ -711,7 +720,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const items: ContextMenuItem[] = [
       { label: '打开此会话', run: () => select(s) },
     ]
-    if (!s.Detached && s.Project) {
+    if (!s.Detached && s.Project && s.Project !== standaloneChat) {
       items.push(
         { label: '同项目新建空白会话', run: () => create(s.Project) },
         {
@@ -726,11 +735,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (isSaved && !s.Detached && !isBusy && s.Status !== '已归档') {
       items.push(
         { label: s.Pinned ? '取消置顶' : '置顶会话', run: () => void command(s.Pinned ? 'unpin' : 'pin', s.ID) },
-        { label: '重命名', run: () => {
-          sessionName.value = s.Title
-          editingSession.value = s.ID
-          nextTick(() => document.querySelector<HTMLInputElement>('.sessionRename')?.select())
-        } },
+        { label: '重命名', run: () => startRename(s) },
       )
       items.push({
         label: '上下文压缩与交接…',
@@ -776,9 +781,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const s = active.value
     const items: ContextMenuItem[] = []
     if (sel) {
-      items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容') })
+      items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
     }
-    items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制') })
+    items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
     if (s && m.Context && !s.Detached && !busy(s)) {
       items.push(
         { divider: true },
@@ -1605,8 +1610,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     termTabs, addTermTab, closeTermTab, termQuery, shellKind, shellOptions, clearShell,
     favoriteCommands, favoriteInput, runFavorite, explainShell, openShellMenu,
     slot, shellKey, switchSlot, jumpLog, submitLine, shellKeydown,
-    toggleLogSplit, selectSecondTask, timer, desktop, focusProject, closePopovers,
-    editingSession, sessionName, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
+    toggleLogSplit, selectSecondTask, desktop, focusProject, closePopovers,
+    editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
     openLogContextMenu, openGlobalContextMenu, toggleProjectMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,

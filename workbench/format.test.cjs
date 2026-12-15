@@ -14,8 +14,12 @@ function loadFormat() {
 
 test('文件图标按目录、特殊文件名和扩展名分色', () => {
   const { fileIconTone } = loadFormat()
-  assert.equal(fileIconTone('src', true), 'blue')
-  assert.equal(fileIconTone('components', true), 'purple')
+  assert.equal(fileIconTone('src', true), 'amber')
+  assert.equal(fileIconTone('agents.go', false), 'cyan')
+  assert.equal(fileIconTone('agents_test.go', false), 'green')
+  assert.equal(fileIconTone('panel.test.cjs', false), 'green')
+  assert.equal(fileIconTone('AGENTS.md', false), 'purple')
+  assert.equal(fileIconTone('components', true), 'amber')
   assert.equal(fileIconTone('App.VUE', false), 'green')
   assert.equal(fileIconTone('main.js', false), 'amber')
   assert.equal(fileIconTone('vite.config.js', false), 'purple')

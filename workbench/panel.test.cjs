@@ -31,6 +31,61 @@ function panel(fetch) {
   return {vm, actions, push, window, sandbox}
 }
 
+test('按项目复用会话筛选结果，关键字和置顶状态变化后重新分组', () => {
+  const {vm, push} = panel()
+  const base = {...vm.active, Status:'已完成', Lead:'Codex'}
+  push([{...base, ID:41, Title:'design'}, {...base, ID:42, Title:'review', Pinned:true},
+    {...base, ID:43, Title:'archived', Status:'已归档'}, {...base, ID:44, Detached:true}])
+  const ids = id => Array.from(vm.visible(id), s => s.ID)
+  vm.filter='已完成'
+  assert.deepEqual(ids('p'), [42,41])
+  assert.deepEqual(ids(''), [44])
+  assert.equal(vm.visible('p'), vm.visible('p'))
+  vm.query='  DESIGN '
+  assert.deepEqual(ids('p'), [41])
+  vm.query='项目'
+  vm.saved.find(s => s.ID===42).Pinned=false
+  assert.deepEqual(ids('p'), [41,42])
+  vm.filter='已归档'
+  assert.deepEqual(ids('p'), [43])
+})
+
+test('切换会话时相同的审批编号也要清空未提交答案', () => {
+  const {vm, push} = panel()
+  const base = {...vm.active, Status:'待确认', ApprovalID:'same', AwaitingInput:true}
+  push([{...base, ID:41}, {...base, ID:42}])
+  vm.select(vm.saved[0])
+  vm.replies=['上一个会话的回复']
+  vm.select(vm.saved[1])
+  assert.equal(vm.replies.length, 0)
+})
+
+test('无项目时独立对话保留草稿，发送后可切换项目并回到历史', () => {
+  const {vm,actions,window,push}=panel()
+  const empty=()=>window.receiveWorkspace({Chats:[],State:{Projects:[],Select:''},Models:[],Selected:0})
+  empty()
+  vm.paletteKey({key:'n',ctrlKey:true,preventDefault(){}})
+  assert.equal(vm.active.Project,vm.standaloneChat)
+  const id=vm.current
+  vm.draft.text='你好'
+  empty()
+  assert.equal(vm.active.ID,id)
+  assert.equal(vm.project,undefined)
+  assert.equal(vm.projects.length,0)
+  assert.equal(vm.draft.text,'你好')
+  vm.send(vm.active)
+  const sent=actions.at(-1)
+  assert.equal(sent.Action,'send')
+  assert.equal(sent.Request.Project,':chat')
+  assert.equal(sent.Request.Write,false)
+  push([{...vm.active,Title:'你好',Messages:[{Body:'你好'}],SendID:sent.SendID}],sent.SendID)
+  vm.create('p')
+  assert.equal(vm.project.ID,'p')
+  vm.select(vm.visible(vm.standaloneChat)[0])
+  assert.equal(vm.active.Title,'你好')
+  assert.equal(vm.project,undefined)
+})
+
 test('反复打开用量中心只读取快照，刷新按钮单独请求额度', () => {
   const {vm, actions} = panel()
   actions.length = 0
@@ -131,10 +186,10 @@ test('排队不可重复发送，未关联记录仅允许查看和管理', async
   const before=actions.length
   vm.send(vm.active)
   assert.equal(actions.length,before)
-  vm.selectedIDs=[b.ID]
-  await vm.batch('archiveMany')
-  assert.equal(actions.at(-1).Action,'archiveMany')
-  assert.equal(actions.at(-1).IDs[0],b.ID)
+  vm.openSessionContextMenu({clientX:30,clientY:40},b)
+  vm.ctxMenu.items.find(item=>item.label==='归档会话').run()
+  assert.equal(actions.at(-1).Action,'archive')
+  assert.equal(actions.at(-1).ID,b.ID)
 })
 
 test('三方自由组合、分开选模型、收藏置顶',()=>{
@@ -237,6 +292,13 @@ test('趋势补齐自然日，区分没有调用与未上报',()=>{
  assert.equal(vm.trend.length,7)
  assert.equal(vm.trend.at(-1).label,'—')
  assert.equal(vm.trend.at(-2).label,'0')
+ vm.trendMetric='调用次数'
+ assert.equal(vm.trend.at(-1).label,'1')
+ assert.equal(vm.trend.at(-1).height,100)
+ assert.equal(vm.trend.at(-2).height,0)
+ vm.trendMetric='Token'
+ assert.equal(vm.trend.at(-1).height,0)
+ assert.equal(vm.trend.at(-1).label,'—')
 })
 
 test('交接只复制有效消息到只读草稿，不覆盖原文或自动发送',()=>{
@@ -611,6 +673,8 @@ test('模型名称格式化、思考强度文案与三方矢量图标展示专�
   assert.equal(vm.formatModelName('gemini-4-neon', 'Antigravity'), 'Gemini 4 Neon')
   // Effort labels & icons
   assert.equal(vm.formatEffortLabel('xhigh'), 'Extra High · 极深')
+  assert.equal(vm.formatEffortLabel('xhigh', false), 'Extra High')
+  assert.equal(vm.formatEffortLabel('ultra', false), 'Ultra')
   assert.equal(vm.formatEffortShort('medium'), 'Med')
   for (const name of ['Codex', 'Claude Code', 'Antigravity']) {
     assert.match(vm.agentIconSvg(name), /^<svg viewBox="0 0 24 24"/)
@@ -679,8 +743,8 @@ test('任务中心优先列出审批且查看不会批准任务',()=>{
  const {vm,actions,push}=panel()
  const a={...vm.active,Status:'进行中'}
  push([a,{...a,ID:a.ID+1,Status:'待确认'}])
- assert.equal(vm.centerTasks[0].Status,'待确认')
- vm.gotoTask(vm.centerTasks[0])
+ assert.equal(vm.filteredTaskCards[0].statusKey,'approval')
+ vm.jumpToTaskSession(vm.filteredTaskCards[0].id)
  assert.equal(vm.active.Status,'待确认')
  assert.ok(!actions.some(a=>a.Action==='approve'||a.Action==='send'))
 })
@@ -798,7 +862,7 @@ test('Git 写操作必须确认并绑定当前文件和预览版本',async()=>{
  assert.equal(actions[0].Action,'gitAction')
 })
 
-test('搜索循环跳转保留上下文，重新生成只回填只读草稿',async()=>{
+test('搜索循环跳转保留上下文，编辑重发只回填只读草稿',async()=>{
  const {vm,push,actions}=panel()
  push([{...vm.active,Messages:[{User:true,Body:'问题'},{Body:'答复'},{User:true,Body:'问题二'},{Body:'回答'}]}])
  let target=''
@@ -813,7 +877,7 @@ test('搜索循环跳转保留上下文，重新生成只回填只读草稿',asy
  vm.jumpMessage(1)
  assert.equal(vm.highlightJump,0)
  vm.draft.write=true
- vm.regenerate(3)
+ vm.reuseMessage(vm.active.Messages[2].Body,false)
  assert.equal(vm.draft.text,'问题二')
  assert.equal(vm.draft.write,false)
  assert.ok(!actions.some(a=>a.Action==='send'))
@@ -1378,7 +1442,18 @@ test('日志文件链接普通点击定位，修饰键点击仅交给外部编�
   assert.deepEqual(JSON.parse(calls[1][1]),{project:'p',path:'a.ts',line:1})
 })
 
-test('Worktree 会话默认只读，发送与追加均保留工作目录', async () => {
+test('Codex 对话区分自动、审核与仅限只读的计划', () => {
+  for (const [write, plan] of [[true,false],[false,false],[false,true]]) {
+    const {vm, actions} = panel()
+    Object.assign(vm.draft, {write,plan,text:'检查项目'})
+    vm.send(vm.active)
+    const {Request} = actions.at(-1)
+    assert.equal(Request.Write, write)
+    assert.equal(Request.Review, !write && !plan)
+  }
+})
+
+test('Worktree 会话默认审核，发送与追加均保留工作目录', async () => {
   const {vm, actions, push} = panel()
   vm.globalSettings.agent.defaultWrite = true
   vm.review = {Session:vm.current, Project:'p', Mode:'work'}
@@ -1454,10 +1529,11 @@ test('六个生产片段完整展开并通过真实 Vue SSR 渲染', async () =>
   assert.doesNotMatch(full,/<!--\s*(include:|shared-composer)/)
   vm.agentHubOpen = vm.globalSettingsOpen = vm.fileDrawerOpen = vm.center = true
   vm.review = {Session:vm.current,Project:'p',Mode:'work',Git:{Branch:'main',Branches:[]}}
-  vm.gitQuickStatus = {IsRepo:true,Branch:'main',Dirty:1,Ahead:2,Behind:1}
+  vm.gitQuickStatus = {IsRepo:true,Branch:'main',Dirty:1,Staged:0,Upstream:'origin/main',Ahead:2,Behind:1}
   vm.active.WorktreeDir = 'D:/trees/demo'
   const html = await renderPanel(vm)
-  for (const text of ['消息输入框','Agent 与模型管理中心','全局设置','fileDrawer','变更与 Git 工作流','taskCenterModal','topBranchPill dirty','worktreeBadge','↑2 ↓1']) {
+  assert.doesNotMatch(html, /<button[^>]*topBranchPill/)
+  for (const text of ['消息输入框','Agent 与模型管理中心','全局设置','fileDrawer','变更与 Git 工作流','taskCenterModal','gitToggle','badgeDot warn','worktreeBadge','origin/main · 领先 2 · 落后 1']) {
     assert.ok(html.includes(text), text)
   }
 })
@@ -1816,8 +1892,28 @@ test('归档入口可检索和恢复旧对话，返回时保留原草稿', () =>
   assert.equal(vm.archiveCount,0)
 })
 
+test('会话行只操作本行，运行时隐藏按钮，已归档时只提供恢复', () => {
+  const html=require('./template.cjs')()
+  const actions=html.match(/<div v-if="[^"]+" class="sessionActions">[\s\S]*?<\/div>/)[0]
+  const render=vue.compile(actions)
+  const calls=[]
+  const s={ID:9,Title:'历史记录',Status:'已完成'}
+  // 隐藏操作时 Vue 返回注释节点。
+  function buttons() {
+    const node=render({s,editingSession:0,providers:new Set([9]),busy:()=>s.Status==='进行中',
+      command:(action,id)=>calls.push([action,id])},[])
+    return node.type===vue.Comment ? [] : node.children.filter(v=>v.type==='button')
+  }
+  buttons().forEach(button=>button.props.onClick())
+  s.Status='进行中'
+  assert.equal(buttons().length,0)
+  s.Status='已归档'
+  buttons().forEach(button=>button.props.onClick())
+  assert.deepEqual(calls,[['pin',9],['archive',9],['restore',9]])
+})
+
 test('项目内置顶会话优先，菜单操作使用目标会话编号', () => {
-  const {vm,push,actions}=panel()
+  const {vm,push,actions,sandbox}=panel()
   const row={ID:9,Project:'p',Title:'历史记录',Status:'已完成',Lead:'Codex',Pinned:true}
   push([{...row,ID:10,Pinned:false},row])
   assert.equal(vm.visible('p')[0].ID,9)
@@ -1825,8 +1921,72 @@ test('项目内置顶会话优先，菜单操作使用目标会话编号', () =>
   vm.ctxMenu.items.find(item=>item.label==='取消置顶').run()
   assert.equal(actions.at(-1).Action,'unpin')
   assert.equal(actions.at(-1).ID,9)
-  vm.editingSession=9
+  vm.startRename({...row,Status:'已归档'})
+  assert.equal(vm.editingSession,0)
+  sandbox.document={querySelector:()=>null}
+  vm.startRename(row)
+  assert.equal(vm.editingSession,9)
+  assert.equal(vm.sessionName,row.Title)
   vm.sessionName=' 新标题 '
   vm.finishRename(row)
   assert.equal(actions.at(-1).Request.Prompt,'新标题')
+})
+
+test('侧栏显示运行时长，进展与命令在同一回复标题下', async () => {
+  const {vm,push}=panel()
+  const s={...vm.active,ID:77,Title:'检查目录',Lead:'Codex',Status:'进行中',Started:Date.now()-83500,
+    Activities:[{ID:'n',Kind:'commentary',Detail:'先检查目录结构'},
+      {ID:'c',Kind:'command',Status:'running',Title:'列出项目文件',Detail:'dir'}]}
+  push([s]);vm.select(s)
+  const html=await renderPanel(vm)
+  assert.ok(/class="sessionSubTag" data-status="进行中"[^>]*>进行中 01:23/.test(html))
+  assert.match(html,/class="replyTime live"[^>]*>01:23<\/small>/)
+  assert.ok(/class="agentHead"[\s\S]*?先检查目录结构[\s\S]*?列出项目文件/.test(html))
+  assert.ok(!html.includes('class="typingRow"'))
+  push([{...s,Status:'已完成',Activities:[],LastMessageAt:Date.now()}])
+  const done=await renderPanel(vm)
+  assert.ok(!done.includes('进行中 01:23'))
+  assert.ok(done.includes('class="sessionDone"'))
+  assert.ok(done.includes('class="sessionSubTag">刚刚'))
+  assert.ok(!done.includes('Agent 任务 · 已完成'))
+})
+
+test('单条追加使用紧凑预览，暂停后显示恢复操作并保护输入中的草稿',async()=>{
+  const {vm,push}=panel()
+  const item={ID:12,Prompt:'先检查依赖\n再验证构建'}
+  const s={...vm.active,ID:76,Lead:'Codex',Status:'进行中',SendID:1,Follows:[item]}
+  push([s]);vm.select(s)
+  const html=await renderPanel(vm)
+  assert.ok(html.includes('class="followBadge"'))
+  assert.ok(!html.includes('class="followHead"'))
+  assert.match(html,/<details class="followText">[\s\S]*先检查依赖\n再验证构建/)
+  push([{...s,Status:'已完成',Follows:[{...item,Paused:true}]}])
+  vm.draft.text='保留草稿'
+  const paused=await renderPanel(vm)
+  assert.match(paused,/followPaused">已暂停[\s\S]*继续发送/)
+  assert.match(paused,/disabled[^>]*aria-label="将第 1 条消息移回输入框"/)
+  assert.ok(!paused.includes('class="followBadge"'))
+})
+
+test('队列逐条展示并按编号移回，连续回答省略重复身份，复制提示跟随输入框',async()=>{
+  const {vm,push,actions,sandbox}=panel()
+  const s={...vm.active,ID:76,Lead:'Codex',Status:'进行中',SendID:1,
+    Messages:[{Label:'Codex · 回答',Body:'首次',Millis:1230},{User:true,Body:'追问'},{Label:'Codex · 回答',Body:'再次',Context:true,Millis:83000}],
+    Follows:[{ID:12,Prompt:'先检查依赖'},{ID:13,Prompt:'再验证构建'}]}
+  push([s]);vm.select(s)
+  sandbox.navigator={clipboard:{writeText:async()=>{}}}
+  await vm.copyPlainText('再次','已复制回复',true)
+  const html=await renderPanel(vm)
+  assert.ok(html.includes('class="toastBubble chatToast"'))
+  assert.equal((html.match(/class="agentHead"/g)||[]).length,1)
+  assert.match(html,/class="agentHead"[\s\S]*?>1\.2s<\/small>[\s\S]*?首次[\s\S]*?class="replyHead"[\s\S]*?>01:23<\/small>[\s\S]*?再次/)
+  for(const label of ['编辑重发','引用','复制']) assert.ok(html.includes('aria-label="'+label+'"'))
+  assert.doesNotMatch(html,/>(编辑重发|引用|复制|从此处分支)<\/button>/)
+  assert.ok(!html.includes('重新生成'))
+  assert.ok(/先检查依赖[\s\S]*移回输入框[\s\S]*再验证构建/.test(html))
+  assert.ok(html.includes('待发送 · 2'))
+  assert.ok(html.includes('aria-label="移除第 2 条消息"'))
+  await vm.removeFollow(s.ID,true,13)
+  assert.equal(vm.draft.text,'再验证构建')
+  assert.equal(actions.at(-1).FollowID,13)
 })

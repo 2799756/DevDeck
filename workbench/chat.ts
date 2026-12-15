@@ -1,8 +1,9 @@
+import { standaloneChat } from './types'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { FollowItem, Status, Project, Model, Message, Review, Session, Backup } from './types'
+import type { FollowItem, Session, Backup } from './types'
 import { agentMeta, renderMarkdown } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -21,7 +22,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     projects, saved, empty, sessions, drafts, current,
     filter, active, project, draft, models, history,
     editor, notice, modelError, pending, deleting, limit,
-    targetProject, selectedIDs, query, center, alerts, shortcuts,
+    targetProject, query, center, alerts, shortcuts,
     stars, agy, agyError, contextOpen, busy, command,
     scroll, atBottom, scrollLocked,
   } = state
@@ -38,18 +39,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const {
      dock, expanded, servicesOpen, projectMenuId,
     headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output, collapsed,
-    logText, shellText, shellRunning, timer, desktop, closePopovers,
+    logText, shellText, shellRunning, desktop, closePopovers,
     inspectProject, toggleDock, explainLog, settingsOpen,
     closeProjectSettings, pausePolling, refreshDesktop,
   } = services
 
   const detached = computed(() => visible(''))
   const running = computed(() => saved.value.filter(s => busy(s)).length)
-  // 审批优先，保留所有活跃任务和最近结束的会话。
-  const centerTasks=computed(()=>{
-    const all=saved.value.filter(s=>s.Status!=='已归档')
-    return [...all.filter(s=>s.Status==='待确认'),...all.filter(s=>busy(s)&&s.Status!=='待确认'),...all.filter(s=>!busy(s)).slice(0,12)]
-  })
+  // 从任务中心回到会话，保留审批状态。
   function gotoTask(s:Session){
     center.value=false
     servicesOpen.value=false
@@ -85,18 +82,23 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const priority = key === 'approval' ? 0 : key === 'running' ? 1 : key === 'queued' ? 2 : 3
     return [{ s, key, priority }]
   }).sort((a, b) => a.priority - b.priority))
-  const taskCenterTabs = computed(() => (Object.keys(labels) as Tab[]).map(key => ({
-    key, label: labels[key], count: key === 'services' ? liveTaskCards.value.length :
-      key === 'all' ? tasks.value.length : tasks.value.filter(t => t.key === key).length,
-  })))
+  // 一次统计各分类数量，切换标签时复用排序后的列表。
+  const taskCenterTabs = computed(() => {
+    const counts = new Map<Tab, number>([['all', tasks.value.length], ['services', liveTaskCards.value.length]])
+    for (const {key} of tasks.value) counts.set(key, (counts.get(key) ?? 0) + 1)
+    return (Object.keys(labels) as Tab[]).map(key => ({key, label: labels[key], count: counts.get(key) ?? 0}))
+  })
   // 仅为当前分类汇总各轮耗时和用量。
   const filteredTaskCards = computed(() => tasks.value
     .filter(t => taskCenterTab.value === 'all' || t.key === taskCenterTab.value)
     .map(({ s, key }) => {
-      const millis = s.Stats?.reduce((n, st) => n + (st.Millis || 0), 0) || 0
-      const tokens = s.Stats?.reduce((n, st) => n + (st.Tokens?.totalTokens || 0), 0) || 0
+      let millis = 0, tokens = 0
+      for (const st of s.Stats ?? []) {
+        millis += st.Millis || 0
+        tokens += st.Tokens?.totalTokens || 0
+      }
       return {
-        id: s.ID, title: s.Title, projectName: projects.value.find(p => p.ID === s.Project)?.Name || s.Project,
+        id: s.ID, title: s.Title, projectName: s.Project === standaloneChat ? '独立对话' : projects.value.find(p => p.ID === s.Project)?.Name || s.Project,
         lead: s.Lead, helpers: [s.Helper, s.Second].filter(Boolean).join(' + '),
         worktree: worktreeLabel(s.WorktreeDir), statusKey: key, statusLabel: s.Status,
         pillClass: key === 'approval' ? 'urgent' : key === 'done' || key === 'stopped' ? '' : key,
@@ -120,7 +122,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     liveTaskCards, taskCenterTabs, filteredTaskCards, jumpToTaskSession, openTaskLogFromCenter,
   }
   const queued = computed(() => saved.value.filter(s => s.Status === '等待中').length)
-  const picked = computed(() => saved.value.filter(s => selectedIDs.value.includes(s.ID)))
   const archiveCount = computed(() => saved.value.filter(s => s.Status === '已归档').length)
   let beforeArchive = 0
   // 切换归档时清空旧筛选，返回时优先回到原会话。
@@ -130,7 +131,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     filter.value = entering ? '已归档' : '全部'
     servicesOpen.value = false
     query.value = ''
-    selectedIDs.value = []
     closePopovers()
     const previous = !entering && sessions.value.find(s => s.ID === beforeArchive && s.Status !== '已归档')
     if (previous) select(previous)
@@ -161,20 +161,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return detached.value.length ? [...list, { ID: '', Name: '未关联项目' }] : list
   })
 
-  async function batch(action: string) {
-    if (!picked.value.length) return
-    if (action === 'deleteMany' && !window.confirm('删除所选的 ' + picked.value.length + ' 条本地归档？升级前的备份将保留。')) return
-    try {
-      await window.workbenchCommand({ Action: action, ID: 0, IDs: picked.value.map(s => s.ID) })
-      selectedIDs.value = []
-    } catch (err) {
-      notice.value = String(err)
-    }
-  }
-
   // 重关联时清除原项目的附件和写权限。
   function relink() {
-    if (targetProject.value && window.confirm('保留历史供查看，在新目录开始独立对话并重置为只读？')) {
+    if (targetProject.value && window.confirm('保留历史供查看，在新目录开始独立对话并重置为审核模式？')) {
       draft.value.write = false
       draft.value.image = ''
       draft.value.files=[]
@@ -312,34 +301,34 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // 项目内先列出置顶会话，归档保留原顺序。
+  // 每次筛选只遍历一遍会话，避免每个项目和每次界面刷新都重新搜索。
+  const visibleByProject = computed(() => {
+    const groups = new Map<string, Session[]>()
+    const keyword = query.value.trim().toLowerCase()
+    const names = keyword && new Map(projects.value.map(p => [p.ID, p.Name]))
+    const mode = filter.value
+    for (const s of sessions.value) {
+      const matches = mode === '全部' ? s.Status !== '已归档'
+        : mode === '任务' ? busy(s)
+        : mode === '草稿' ? !providers.value.has(s.ID)
+        : providers.value.has(s.ID) && s.Status === mode
+      if (!matches) continue
+      if (names && ![s.Title, s.Lead, s.Helper, s.Second, s.Model, s.Actual, s.ClaudeModel,
+        s.AgyModel, names.get(s.Project)].join(' ').toLowerCase().includes(keyword)) continue
+      const id = s.Detached ? '' : s.Project
+      const rows = groups.get(id)
+      if (rows) rows.push(s)
+      else groups.set(id, [s])
+    }
+    if (mode !== '已归档') {
+      for (const rows of groups.values()) rows.sort((a, b) => Number(!!b.Pinned) - Number(!!a.Pinned))
+    }
+    return groups
+  })
+
+  // 空编号保留给失去项目关联的会话。
   function visible(id: string) {
-    const rows = sessions.value.filter(
-      s =>
-        (id ? s.Project === id && !s.Detached : s.Detached) &&
-        [
-          s.Title,
-          s.Lead,
-          s.Helper,
-          s.Second,
-          s.Model,
-          s.Actual,
-          s.ClaudeModel,
-          s.AgyModel,
-          projects.value.find(p => p.ID === s.Project)?.Name,
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(query.value.trim().toLowerCase()) &&
-        (filter.value === '全部'
-          ? s.Status !== '已归档'
-          : filter.value === '任务'
-            ? busy(s)
-            : filter.value === '草稿'
-              ? !providers.value.has(s.ID)
-              : providers.value.has(s.ID) && s.Status === filter.value),
-    )
-    return filter.value === '已归档' ? rows : rows.sort((a,b) => Number(!!b.Pinned) - Number(!!a.Pinned))
+    return visibleByProject.value.get(id) ?? []
   }
 
   const backups = ref<Backup[]>([])
@@ -376,14 +365,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 仅在用户打开面板时读取当前项目，切换后忽略旧响应。
   async function listBackups() {
-    const Project=project.value?.ID
+    const Project=active.value?.Project
     if(!Project)return
     closePopovers()
     for(const id of dirty.keys())flushBackup(id)
     await writes
     try{
       const rows=await apiRequest<Backup[]>('/api/drafts','POST',{Op:'list',Project})
-      if(project.value?.ID!==Project)return
+      if(active.value?.Project!==Project)return
       backups.value=rows
       backupProject.value=Project
     }catch{showToast('无法读取加密草稿，原文件已保留')}
@@ -395,7 +384,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 原会话已失效时新建空白草稿，不恢复写权限、Fast、附件或待发任务。
   function restoreBackup(row:Backup) {
     const p=backupProject.value
-    if(!p||project.value?.ID!==p)return
+    if(!p||active.value?.Project!==p)return
     const target=sessions.value.find(s=>s.ID===row.ID&&s.Project===p&&!s.Detached&&s.Status!=='已归档')
     if(target&&(busy(target)||drafts.value[target.ID]?.files.length||drafts.value[target.ID]?.image||drafts.value[target.ID]?.text)){
       showToast('原会话正在运行或已有草稿，请先处理当前内容')
@@ -410,7 +399,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   async function removeBackup(row:Backup) {
     const p=backupProject.value
-    if(!p||p!==project.value?.ID||!window.confirm('删除这份加密备份？当前编辑框不会清空。'))return
+    if(!p||p!==active.value?.Project||!window.confirm('删除这份加密备份？当前编辑框不会清空。'))return
     try{
       await apiRequest('/api/drafts','POST',{Op:'remove',Project:p,ID:row.ID,Text:row.Text})
       if(backupProject.value===p)backups.value=backups.value.filter(b=>b.ID!==row.ID)
@@ -475,6 +464,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       shellRunning.value = false
     }
     current.value = s.ID
+    if (s.Project === standaloneChat) dock.value = false
     if (dock.value) desktop()
     drafts.value[s.ID] ??= {
       images: [], files: [],
@@ -497,7 +487,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   function reconcile() {
-    const list = [...projects.value.flatMap(p => visible(p.ID)), ...detached.value]
+    const list = [...visible(standaloneChat), ...projects.value.flatMap(p => visible(p.ID)), ...detached.value]
     if (!list.some(s => s.ID === current.value)) {
       if (list.length) select(list[0])
       else {
@@ -528,7 +518,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       ID: ++serial,
       Profile:instances.profiles[0],ClaudeProfile:instances.claudes[0]?.Name,
       Project: id,
-      Title: worktreeDir ? (branch ? 'Worktree · ' + branch : 'Worktree 会话') : '新会话',
+      Title: worktreeDir ? (branch ? 'Worktree · ' + branch : 'Worktree 会话') : id === standaloneChat ? '新对话' : '新会话',
       WorktreeDir: worktreeDir,
       Status: '已完成',
       Lead: pref.defaultLead,
@@ -549,7 +539,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     empty.value.unshift(s)
     select(s)
-    draft.value.write = worktreeDir ? false : pref.defaultWrite
+    draft.value.write = worktreeDir || id === standaloneChat ? false : pref.defaultWrite
     nextTick(() => editor.value?.focus())
   }
 
@@ -620,7 +610,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 生成只读交接摘录并按需读取项目规则。
   function openContext(s: Session) {
     if (busy(s) || !s.Messages || s.Detached || !providers.value.has(s.ID)) return
-    void usage.loadRules(s.Project)
+    void usage.loadRules(s.Project === standaloneChat ? '' : s.Project)
     destination.value = s.Lead
     const messages = s.Messages.filter(m => m.Context)
     const clip = (text: string, n: number) =>
@@ -757,7 +747,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     limits.value = Limits ?? []
     checking.value = !!Checking
     limit.value = Limit ?? 3
-    selectedIDs.value = selectedIDs.value.filter(id => Chats.some(s => s.ID === id && !busy(s)))
     const el = history.value
     const followScroll = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 72
     projects.value = State.Projects
@@ -773,7 +762,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
        !usage.effortOptions('Codex',draft.value.model).includes(draft.value.effort)) draft.value.effort=''
     notice.value = Notice
     modelError.value = ModelError
-    const ids = new Set(State.Projects.map(p => p.ID))
+    const ids = new Set([standaloneChat, ...State.Projects.map(p => p.ID)])
     const source = active.value
     // 同项目内切换会话或连续搜索时，忽略早先查询的候选。
     const lookup = filePicker.value ? fileNeedle.value : suffix.value?.[1]
@@ -789,7 +778,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const before=previous.get(s.ID)
       if(before && before!==s.Status && ['等待中','进行中','待确认'].includes(before) &&
         ['待确认','已完成','失败','超时'].includes(s.Status)){
-        showToast('Agent 任务 · '+s.Status)
+        // 成功状态由对应会话行展示，保留需要处理的提示。
+        if(s.Status!=='已完成') showToast('Agent 任务 · '+s.Status)
         settings.playNotificationTone(s.Status==='待确认'?'approval':s.Status==='已完成'?'complete':'failure')
       }
     }
@@ -797,7 +787,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (restored && filter.value === '已归档') {
       filter.value = '全部'
       query.value = ''
-      selectedIDs.value = []
       collapsed.value[restored.Project] = false
       showToast('会话已恢复，可继续对话')
     } else if (Chats.some(s => s.Status === '已归档' && previous.has(s.ID) && previous.get(s.ID) !== '已归档')) {
@@ -823,7 +812,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       transfer.value = ''
       contextOpen.value = false
     }
-    if(backupProject.value && project.value?.ID!==backupProject.value)closeBackups()
+    if(backupProject.value && active.value?.Project!==backupProject.value)closeBackups()
     const valid = new Set([...Chats, ...empty.value.filter(s => ids.has(s.Project))].map(s => s.ID))
     for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) {
       delete drafts.value[Number(key)]
@@ -869,7 +858,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (first || ids.has(State.Select)) {
       const startServices=first && globalSettings.value.general.startView==='services'
       query.value = ''
-      selectedIDs.value = []
       first = false
       filter.value = '全部'
       const last = Chats.find(s => s.ID === Selected && s.Status !== '已归档')
@@ -1058,7 +1046,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   watch([()=>draft.value?.text,fullscreen,editor],grow,{flush:'post'})
   // 保留完整消息下标，默认展示匹配项周围的对话。
   const onlyMatches=ref(false),highlightJump=ref(-1)
-  const visibleMessages=computed(()=>onlyMatches.value?matchingMessages.value:(active.value?.Messages||[]).map((m,i)=>({m,i})))
+  // 普通回复只在首次出现和切换 Agent 时标注身份，保留特殊阶段标题。
+  const visibleMessages=computed(()=>{
+    let previous=''
+    const rows=onlyMatches.value?matchingMessages.value:(active.value?.Messages||[]).map((m,i)=>({m,i}))
+    return rows.map(({m,i})=>{
+      const label=(m.Label || active.value?.Lead || '').replace(/ · 回答$/, '')
+      const showHead=!m.User && (label!==previous || label.includes(' · ') || !agents.includes(label))
+      if(!m.User) previous=label
+      return {m,i,showHead}
+    })
+  })
+  const showLiveHead=computed(()=>{
+    const rows=visibleMessages.value
+    for(let i=rows.length-1;i>=0;i--){
+      const m=rows[i].m
+      if(!m.User) return m.Label?.replace(/ · 回答$/, '')!==active.value?.Lead
+    }
+    return true
+  })
   watch(messageQuery,()=>{highlightJump.value=-1},{flush:'sync'})
   const matchIndex=computed(()=>matchingMessages.value.findIndex(row=>row.i===highlightJump.value))
   // 循环定位匹配项并暂停流式跟随。
@@ -1070,11 +1076,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     scrollLocked.value=true
     nextTick(()=>history.value?.querySelector?.('[data-message="'+highlightJump.value+'"]')?.scrollIntoView({block:'center'}))
   }
-  // 仅恢复上一条用户输入，等待用户确认发送。
-  function regenerate(i:number){
-    const m=active.value?.Messages?.slice(0,i).reverse().find(m=>m.User&&!m.Maintenance)
-    if(m&&!draft.value.files.length)reuseMessage(m.Body)
-  }
+
   // 记录阅读位置，手动上滚时暂停跟随。
   function trackScroll(){
     const el=history.value
@@ -1093,9 +1095,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if(filePicker.value&&id===current.value)void command('mentions',id,{Project:active.value?.Project,Prompt:fileNeedle.value})
     },160)
   }
-  const controls={relay,switchAccount,findOpen,findField,toggleFind,promptOptions,filterFiles,directories,filePicker,fileNeedle,pickFiles,attachFile,attachFiles,lightbox,fullscreen,promptMenu,promptText,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,matchIndex,jumpMessage,regenerate,trackScroll,scrollBottom,scrollLocked,atBottom,ctxPercent}
+  const controls={relay,switchAccount,findOpen,findField,toggleFind,promptOptions,filterFiles,directories,filePicker,fileNeedle,pickFiles,attachFile,attachFiles,lightbox,fullscreen,promptMenu,promptText,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,ctxPercent}
   const paths = ref<string[] | null>(null)
   const cursor = ref(0)
+  const projectCommands = new Set(['/diff', '/review', '/log', '/test'])
   const commands = ['/plan', '/new', '/context', '/compact', '/handoff', '/diff', '/usage', '/models', '/stop', '/review', '/test', '/design', '/log']
   const commandHints: Record<string, string> = {
     '/design': '架构与实现规划',
@@ -1128,12 +1131,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(filePicker.value||promptMenu.value)return []
     if (suffix.value) {
       const needle = suffix.value[1].toLowerCase()
+      if(active.value?.Project === standaloneChat) return agents.filter(a=>a.toLowerCase().includes(needle))
       return [...agents,'git',...directories.value.filter(p=>p.toLowerCase().includes(needle)).slice(0,4),...(paths.value||[])].filter(p=>p.toLowerCase().includes(needle)).slice(0,14)
     }
     if(!/^\/[^/\s]*$/.test(t)) return []
     const needle=t.slice(1).toLowerCase()
     const shortcuts=promptOptions.value.map((_,i)=>'/提示'+(i+1))
     return [...commands,...shortcuts].filter((c,i)=>{
+      if(active.value?.Project === standaloneChat && projectCommands.has(c)) return false
       const index=i-commands.length
       const named=globalSettings.value.agent.customPrompts[index-customPrompts.value.length]
       const hint=commandHints[c] || [named?.name,promptOptions.value[index]].join(' ')
@@ -1147,6 +1152,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     cursor.value = 0
     filePicker.value=false;promptMenu.value=false
     window.clearTimeout?.(mentionTimer)
+    if(active.value?.Project === standaloneChat) return
     if(suffix.value && active.value && typeof window.setTimeout==='function' && !mockHost){
       paths.value = null
       directories.value = []
@@ -1175,7 +1181,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     const custom=promptOptions.value.find((_,i)=>value==='/提示'+(i+1))
     if(custom){usePrompt(custom);return}
-    if (!commands.includes(value)) {
+    if (!commands.includes(value) || (s.Project === standaloneChat && projectCommands.has(value))) {
       notice.value = '未知快捷命令。发送以 / 开头的文本请使用 //'
       return
     }
@@ -1286,6 +1292,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         Model: s.Lead==='API'?'':d.model,
         Effort: s.Lead==='API'?'':d.effort,
         Write: !d.plan && d.write && s.Lead === 'Codex',
+        Review: !d.plan && !d.write && s.Lead === 'Codex',
       },
       undefined,
       seq,
@@ -1342,7 +1349,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const historyTitles = computed(() => saved.value.map(item => ({
     item, text: (item.Title || '').toLowerCase(),
   })))
-  const projectNames = computed(() => new Map(projects.value.map(p => [p.ID, p.Name])))
+  const projectNames = computed(() => new Map(projects.value.map(p => [p.ID, p.Name])).set(standaloneChat, '独立对话'))
   const hits = computed(() => {
     const terms = search.value.trim().toLowerCase().split(/\s+/)
     const items = []
@@ -1354,7 +1361,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         run: () => {
           query.value = ''
           filter.value = item.Status === '已归档' ? '已归档' : '全部'
-          selectedIDs.value = []
           collapsed.value[item.Project] = false
           select(item)
         },
@@ -1407,9 +1413,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (e.isComposing || e.repeat) return
     if(!palette.value && !settingsOpen.value && !contextOpen.value && !review.value && !dashboard.value){
       if(matchesShortcut(e,'settings')){e.preventDefault();settings.openGlobalSettings();return}
-      if(matchesShortcut(e,'newSession') && project.value){e.preventDefault();create(project.value.ID);return}
+      if(matchesShortcut(e,'newSession')){e.preventDefault();create(standaloneChat);return}
       if(matchesShortcut(e,'files') && project.value){e.preventDefault();services.toggleFileDrawer();return}
-      if(matchesShortcut(e,'dock')){e.preventDefault();toggleDock();return}
+      if(matchesShortcut(e,'dock') && project.value){e.preventDefault();toggleDock();return}
     }
     if(shortcuts.value && !palette.value && !settingsOpen.value && !contextOpen.value && !review.value && !dashboard.value &&
       matchesShortcut(e,'tasks')){
@@ -1509,14 +1515,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // 使用队首编号取消，避免过期点击误删下一条。
-  async function removeFollow(id: number, edit = false) {
-    const item = follow.value[id]?.[0]
+  // 按消息编号移除，避免队列推进后误删其他消息。
+  async function removeFollow(id: number, edit = false, followID = follow.value[id]?.[0]?.ID) {
+    const item = follow.value[id]?.find(f => f.ID === followID)
     const d = drafts.value[id]
-    if (!item || (edit && (!d || d.text))) return
+    if (!item || (edit && (!d || d.text || d.image || d.files.length || d.loading))) return
     if (edit) {
       Object.assign(d, { text: item.Prompt, write: false, fast: false, plan: item.Plan })
       scheduleBackup()
+      nextTick(() => { if (current.value === id) editor.value?.focus() })
     }
     try {
       await window.workbenchCommand({ Action: 'cancelFollow', ID: id, FollowID: item.ID })
@@ -1585,7 +1592,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!btn) return
     const code = btn.dataset.copyCode
     if (code != null) {
-      void copyPlainText(code, '代码已复制')
+      void copyPlainText(code, '代码已复制', true)
       btn.textContent = '已复制 ✓'
       window.setTimeout(() => {
         btn.textContent = '复制代码'
@@ -1655,7 +1662,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     })
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        desktop()
+        refreshDesktop()
         if (!sse && isBrowser && !mockHost && connectionState.value !== 'unauthorized') connectSSE()
       } else {
         pausePolling()
@@ -1671,8 +1678,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   return {
     controls: {...controls, archiveCount, toggleArchive, sessionTime, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, modelKeysDown},
-    detached, running, centerTasks, gotoTask, queued, picked, worktreeLabel, taskCenter,
-    instances, filteredProjects, batch, relink, agents, team,
+    detached, running, gotoTask, queued, worktreeLabel, taskCenter,
+    instances, filteredProjects, relink, agents, team,
     toggleAgentPopover, visible, backups, backupProject, flushBackup, scheduleBackup,
     listBackups, closeBackups, restoreBackup, removeBackup, messageQuery, historyHTML,
     matchingMessages, reuseMessage, select, reconcile, create, resetSession,
