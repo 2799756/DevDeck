@@ -1,39 +1,76 @@
-<aside>
-  <div class="brand"><b>◈</b> DevDeck <small>工作台</small></div>
+<aside :inert="palette || dashboard || !!review">
+  <div class="brand"><b>◈</b> DevDeck <button title="命令面板 Ctrl+K" @click="togglePalette">Ctrl K</button><button class="usageBtn" @click="scope='';showUsage(true)">用量 ↗</button></div>
   <label>会话
-    <select v-model="filter" @change="reconcile">
-      <option>全部</option><option v-for="s in statuses" :key="s">{{s}}</option>
+    <select v-model="filter" @change="selectedIDs=[]; reconcile()">
+      <option>全部</option><option value="任务">活动任务 ({{running}})</option><option>草稿</option><option v-for="s in statuses" :key="s">{{s}}</option>
+    </select>
+  </label>
+  <input class="search" v-model="query" placeholder="搜索标题、项目、Agent 或模型" aria-label="搜索标题、项目、Agent 或模型" @input="selectedIDs=[]; reconcile()">
+  <label>并发上限
+    <select :value="limit" @change="command('limit',Number($event.target.value))">
+      <option v-for="n in 8" :key="n" :value="n">{{n}}</option>
     </select>
   </label>
   <nav>
-    <section v-for="p in projects" :key="p.ID">
+    <section v-for="p in [...projects,...(detached.length?[{ID:'',Name:'未关联项目'}]:[])]" :key="p.ID">
       <div class="folder"><strong :title="p.Name">{{p.Name}}</strong>
-        <button :aria-label="'新建会话 · '+p.Name" title="新建会话" @click="create(p.ID)">＋</button>
+        <button v-if="p.ID && saved.some(s=>s.Project===p.ID && busy(s))" @click="command('stopProject',0,{Project:p.ID})" title="停止该项目的所有 Agent 任务">停止</button>
+        <button v-if="p.ID" :aria-label="'新建会话 · '+p.Name" title="新建会话" @click="create(p.ID)">＋</button>
       </div>
-      <button v-for="s in visible(p.ID)" :key="s.ID" class="row" :class="{chosen: current===s.ID}" @click="select(s)">
-        <span :title="s.Title">{{s.Title}}<small>{{s.Lead}}{{s.Helper?' + '+s.Helper:''}}</small></span>
-        <small :data-status="s.Status">{{saved.some(c=>c.ID===s.ID)?s.Status:'草稿'}}</small>
+      <div class="entry" v-for="s in visible(p.ID)" :key="s.ID">
+      <input v-if="!busy(s) && providers.has(s.ID)" type="checkbox" v-model="selectedIDs" :value="s.ID" :aria-label="'选择 '+s.Title">
+      <button class="row" :class="{chosen: current===s.ID}" @click="select(s)">
+        <span :title="s.Progress||s.Title">{{s.Title}}<small v-if="filter==='任务'">{{s.Lead}} · {{s.Progress||s.Status}}</small><small v-else>{{s.Lead}}{{s.Helper?' + '+s.Helper:''}}{{s.Second?' + '+s.Second:''}}</small></span>
+        <small :data-status="s.Status">{{providers.has(s.ID)?s.Status:'草稿'}}</small>
       </button>
+      </div>
     </section>
   </nav>
-  <footer>历史保存在本机 · 关窗后继续运行</footer>
+  <footer v-if="picked.length">已选 {{picked.length}}
+    <button v-if="picked.every(s=>s.Status==='已归档')" @click="batch('deleteMany')">删除归档</button>
+    <button v-else @click="batch('archiveMany')">批量归档</button>
+  </footer>
+  <footer v-if="running">执行中 {{running-queued}} · 排队 {{queued}}<button @click="command('stopAll')">全部停止</button></footer>
+  <footer v-else>历史保存在本机 · 关窗后继续运行</footer>
 </aside>
-<main v-if="active && draft">
-  <header><span>{{project?.Name}}　/　{{active.Title}}</span>
+<main v-if="active && draft" :inert="palette || dashboard || !!review">
+  <header><span>{{active.Detached?'未关联项目':project?.Name}}　/　{{active.Title}}</span>
+    <button v-if="!active.Detached" class="changesBtn" @click="openChanges(active.HasReview?'round':'work')" title="查看最近写入、工作区和暂存区">变更{{active.HasReview?' · '+(active.ReviewCount||0):''}}</button>
     <div v-if="active.Status==='已归档'">
       <button v-if="deleting!==current" @click="deleting=current">删除本地记录</button>
       <template v-else><button @click="deleting=0">取消</button><button @click="command('delete')">确认删除</button></template>
-      <button @click="command('restore')">恢复会话</button>
+      <button v-if="!active.Detached" @click="command('restore')">恢复会话</button>
     </div>
     <button v-else-if="busy(active)" @click="command('stop')">停止</button>
     <button v-else-if="saved.some(s=>s.ID===current)" @click="command('archive')">归档</button>
+    <template v-else>
+      <button v-if="deleting===current" @click="deleting=0">取消</button>
+      <button @click="closeDraft(active)">{{deleting===current?'确认丢弃':'关闭草稿'}}</button>
+    </template>
   </header>
   <div v-if="notice" class="warning">{{notice}}</div>
+  <div v-if="active.Detached" class="warning">仅查看历史
+    <select v-model="targetProject" aria-label="关联到项目"><option value="">选择项目</option><option v-for="p in projects" :key="p.ID" :value="p.ID">{{p.Name}}</option></select>
+    <button :disabled="!targetProject||busy(active)" @click="relink">重新关联</button>
+  </div>
+  <button v-if="lastCall" class="lastCall" title="最近一次阶段调用，点击查看本会话用量" @click="scope='current';showUsage(true)">
+    {{lastCall.Agent}} · {{lastCall.Model||'默认模型'}}　{{lastCall.Tokens?.totalTokens?.toLocaleString()??'—'}} Token · {{(lastCall.Millis/1000).toFixed(1)}} 秒
+    <span v-if="lastCall.ContextSize && lastCall.ContextUsed"> · 最近上下文约 {{Math.round(lastCall.ContextUsed/lastCall.ContextSize*100)}}%</span>
+  </button>
+  <small v-if="active.ForkOf" class="lastCall">会话分支 · 仅复制有效文字，首次发送携带最近约 48 KB 历史。项目文件仍共享。</small>
+  <details v-if="active.Steps?.length&&!active.Detached" class="tasklist">
+    <summary>计划进度　{{active.Steps.filter(t=>t.Done).length}} / {{active.Steps.length}}　<progress :value="active.Steps.filter(t=>t.Done).length" :max="active.Steps.length"></progress></summary>
+    <div v-for="(t,i) in active.Steps" :key="active.PlanID+i">
+      <label><input type="checkbox" :checked="t.Done" :disabled="active.Status==='已归档'" @change="stepAt(i)"><span :class="{done:t.Done}">{{t.Text}}</span></label>
+      <button v-if="active.Status!=='已归档'" :disabled="busy(active)||!!draft.text||!!draft.image" title="填入草稿，确认后手动发送" @click="stepAt(i,true)">准备执行</button>
+    </div>
+  </details>
   <div ref="history" class="history">
     <div class="empty" v-if="!active.Messages?.length && !busy(active)"><h2>开始新会话</h2>
-      选择主 Agent，或开启协作让另一位 Agent 参与。<br>首次发送后固定角色，点击项目旁的 ＋ 可并行新建会话。</div>
+      选择主 Agent，可再选一至两位协作者。<br>首次发送后固定角色，点击项目旁的 ＋ 可并行新建会话。</div>
     <article v-for="(m,i) in active.Messages" :key="i" :class="{user:m.User}">
-      <b>{{m.Label}}</b><p>{{m.Body}}</p>
+      <b>{{m.Label}}</b>
+      <button class="branch" v-if="m.Context&&!active.Detached&&!busy(active)" title="复制到此为止的有效文字记录，新建独立会话，不会改变代码" @click="forkAt(i)">从此处分支</button><p>{{m.Body}}</p>
     </article>
     <article v-if="active.Approval" :key="active.ApprovalID" class="approval">
       <b>Codex 请求额外权限</b><p>{{active.Approval}}</p>
@@ -42,35 +79,194 @@
     </article>
     <article v-else-if="busy(active)" role="status"><b>●　{{active.Progress || '正在提交'}}　{{active.Actual}}</b><p>{{active.Partial}}</p></article>
   </div>
-  <div class="composer" v-if="active.Status!=='已归档'">
+  <div class="composer" v-if="!active.Detached && active.Status!=='已归档'">
+    <small class="warning sharing" v-if="unavailable.length">未在 PATH 找到 {{unavailable.join('、')}}，请安装对应 CLI 后刷新模型。</small>
     <div class="agents">
-      <select aria-label="主 Agent" v-model="active.Lead" :disabled="!!active.Messages?.length || busy(active)" @change="resetAgent(active)">
-        <option v-for="name in agents" :key="name">{{name}}</option>
+      <select aria-label="主 Agent" v-model="active.Lead" :disabled="providers.has(current)||busy(active)" @change="resetAgent(active)">
+        <option v-for="name in agents" :value="name" :key="name">主 · {{name}}</option>
       </select>
-      <label><input type="checkbox" v-model="active.Helper" :true-value="active.Lead==='Codex'?'Claude Code':'Codex'" false-value=""
-        :disabled="!!active.Messages?.length || busy(active)" @change="draft.write=false">协作 · {{active.Lead==='Codex'?'Claude Code':'Codex'}}</label>
-      <template v-if="active.Lead==='Codex'||active.Helper==='Codex'">
-        <select aria-label="Codex 模型" v-model="draft.model" :disabled="busy(active)" @change="draft.effort=''">
-          <option value="">Codex 默认模型</option>
-          <option v-for="m in models" :key="m.Model" :value="m.Model">{{m.Model}}</option>
-          <option v-if="draft.model && !models.some(m=>m.Model===draft.model)" :value="draft.model">{{draft.model}}</option>
-        </select>
-        <select aria-label="推理强度" v-model="draft.effort" :disabled="busy(active)||!draft.model" title="选择模型后可设置推理强度">
-          <option value="">默认推理</option>
-          <option v-for="e in efforts" :key="e.ReasoningEffort">{{e.ReasoningEffort}}</option>
-        </select>
-        <select v-if="!active.Helper" aria-label="权限" v-model="draft.write" :disabled="busy(active)">
-          <option :value="false">只读</option><option :value="true">项目可写 · 越权询问</option>
-        </select>
-      </template>
+      <label v-for="name in agents.filter(a=>a!==active.Lead)" :key="name">
+        <input type="checkbox" :checked="team.includes(name)" :disabled="providers.has(current)||busy(active)" @change="toggleHelper(active,name)">{{name}}
+      </label>
+      <button title="刷新模型列表" @click="command('models')">刷新模型</button>
     </div>
-    <div class="warning" v-if="modelError && (active.Lead==='Codex'||active.Helper==='Codex')">{{modelError}}<button @click="command('models')">重试</button></div>
-    <textarea ref="editor" v-model="draft.text" maxlength="4000" rows="3" @keydown="keydown"
-      aria-label="消息" placeholder="输入消息，Shift + Enter 换行"></textarea>
-    <div><small>{{active.Helper?'只读 · 分派 → 协作 → 汇总':active.Actual || (draft.write?'项目可写':'只读')}}</small>
-      <button class="primary" :disabled="busy(active)||!draft.text.trim()" @click="send(active)">发送 ↑</button></div>
+    <div class="modelGrid">
+      <div class="picker" v-for="a in team" :key="a">
+        <small>{{a}}{{a==='Claude Code'?' · 别名':''}}</small>
+        <select :aria-label="a+' 模型'" v-model="draft[keyOf(a)]" :disabled="busy(active)" @change="changeModel(a)">
+          <option value="">CLI 默认模型</option>
+          <option v-for="m in choices(a)" :key="m" :value="m">{{favorite(a,m)?'★ ':''}}{{m}}</option>
+        </select>
+        <button :disabled="!draft[keyOf(a)]" :aria-label="a+' 收藏模型'" :title="favorite(a,draft[keyOf(a)])?'取消收藏':'收藏并置顶'" @click="command('favorite',0,{Lead:a,Model:draft[keyOf(a)]})">{{favorite(a,draft[keyOf(a)])?'★':'☆'}}</button>
+      </div>
+    </div>
+    <div class="agents" v-if="team.length>1||active.Lead!=='Codex'">
+      <label v-for="a in team.filter(a=>a!=='Codex')" :key="a">{{a}} 思考
+        <select :aria-label="a+' 思考等级'" :disabled="busy(active)" v-model="draft[a==='Claude Code'?'ce':'ae']">
+          <option value="">默认</option><option v-for="level in ['low','medium','high','xhigh','max']" :key="level">{{level}}</option>
+        </select>
+      </label>
+      <small>可用等级取决于模型和 CLI 版本</small>
+    </div>
+    <div class="agents" v-if="team.includes('Codex')">
+      <select aria-label="推理强度" v-model="draft.effort" :disabled="busy(active)||!draft.model">
+        <option value="">默认推理</option>
+        <option v-for="e in efforts" :key="e.ReasoningEffort">{{e.ReasoningEffort}}</option>
+      </select>
+      <select v-if="active.Lead==='Codex'" aria-label="权限" v-model="draft.write" :disabled="busy(active)||draft.plan">
+        <option :value="false">只读</option><option :value="true">{{active.Helper?'仅汇总时项目可写':'项目可写'}} · 越权询问</option>
+      </select>
+    </div>
+    <div v-if="modelError && team.includes('Codex')" class="warning">{{modelError}}</div>
+    <div v-if="agyError && team.includes('Antigravity')" class="warning">{{agyError}}</div>
+    <small v-if="active.Helper" class="sharing">任务与必要上下文将交给 {{team.join('、')}}，协作者结果交主 Agent 汇总。</small>
+    <section class="ctx" v-if="providers.has(current)">
+      <button :disabled="busy(active)||!active.Messages" @click="contextOpen?contextOpen=false:openContext(active)">上下文 · {{active.Native?'原生会话':active.Helper?'协作历史':'本地历史'}} {{contextOpen?'▴':'▾'}}</button>
+      <small v-if="modelChanged">下次发送切换模型 · {{active.Native?'尝试续接原会话':'使用历史上下文'}}</small>
+      <template v-if="contextOpen && !busy(active)">
+        <p v-if="lastCall?.ContextSize && lastCall.ContextUsed">最近一次上报约 {{lastCall.ContextUsed.toLocaleString()}} / {{lastCall.ContextSize.toLocaleString()}} Token，切换模型后容量可能变化。</p>
+        <p v-else>CLI 未提供可用的上下文占用数据。</p>
+        <small class="warning" v-if="lastCall?.ContextSize && lastCall.ContextUsed>=lastCall.ContextSize*0.8">上次占用已达到 80%，建议压缩或精简后新开会话。</small>
+        <p v-if="active.Native && active.Lead==='Codex'"><button @click="compact(active)">原生压缩</button> 使用当前会话的原模型，可能消耗 Token。保留本地记录。</p>
+        <p>本地精简与交接 · 摘取原任务和最近 4 条有效消息，长文会截断。请核对敏感内容，补充文件和下一步要求。</p>
+        <textarea v-model="transfer" rows="5" maxlength="4000" aria-label="可编辑的交接内容"></textarea>
+        <div class="agents">
+          <select v-model="destination" aria-label="目标 Agent"><option v-for="a in agents" :key="a">{{a}}</option></select>
+          <button :disabled="!transfer.trim()" @click="transferDraft(active)">{{destination===active.Lead?'用精简稿新开会话':'生成交接草稿'}}</button>
+          <button @click="transferDraft(active,true)">空白新会话</button>
+        </div>
+        <small>{{transfer.length}} / 4000 · 仅创建只读草稿，手动发送后才交给目标 Agent。原会话保留。官方 CLI 可能另存历史。</small>
+      </template>
+    </section>
+    <section v-if="!contextOpen" class="extras">
+      <div class="agents">
+        <input hidden type="file" ref="attachment" accept="image/png,image/jpeg" @change="attach($event.target.files[0]);$event.target.value=''">
+        <label title="本轮只读生成方案，不会自动实施"><input type="checkbox" v-model="draft.plan" @change="draft.write=false">只读规划</label>
+        <button :disabled="!canImage||busy(active)||draft.loading" @click="attachment?.click()" title="独立 Codex 图片模型 · 1 张 PNG/JPEG，最多 2 MiB">＋ 图片</button>
+        <button @click="draft.text+=(draft.text?' ':'')+'@';suggest();editor?.focus()" title="引用 Git 跟踪文件的路径">@ 文件</button>
+        <button :disabled="!!draft.text" @click="draft.text='/';suggest();editor?.focus()">/ 命令</button>
+        <label v-if="fastTier" title="仅本轮请求，可能更快消耗额度"><input type="checkbox" :disabled="busy(active)" v-model="draft.fast">Fast · 仅本轮</label>
+        <small v-if="draft.fast">可能额外消耗额度</small><small v-else-if="active.Lead==='Codex'&&!active.Helper&&!fastTier">Fast 需模型明确支持</small>
+      </div>
+      <div v-if="draft.image"><img :src="draft.image" alt="待发送图片"><small>随消息发送给 Codex，官方会话可能保留</small><button :disabled="busy(active)" @click="draft.image=''">移除</button></div>
+      <div v-if="options.length" class="agents"><button v-for="(v,i) in options" :key="v" :class="{chosen:cursor===i}" @click="choose(v)">{{v}}</button></div>
+      <small v-else-if="suffix">暂无匹配 · 仅搜索前 1500 个可用 Git 跟踪路径</small>
+    </section>
+    <div v-if="follow[current]" class="follow">
+      <small>{{follow[current].paused?'追加暂停':'本轮成功后只读发送'}} · {{follow[current].text}}</small>
+      <button :disabled="!!draft.text" @click="removeFollow(current,true)">取回编辑</button>
+      <button @click="removeFollow(current)">取消</button>
+    </div>
+    <textarea @input="suggest" @paste="pasteImage" @dragover.prevent @drop.prevent="attach($event.dataTransfer.files[0])" v-show="!contextOpen" ref="editor" v-model="draft.text" maxlength="4000" rows="3" @keydown="keydown"
+      aria-label="消息" placeholder="输入消息 · @ 引用路径 · / 快捷命令 · Shift + Enter 换行"></textarea>
+    <div v-show="!contextOpen"><small>{{active.Helper?(draft.write?'汇总可写':'只读')+' · 分派 → 协作 → 汇总':active.Actual || (draft.write?'项目可写':'只读')}}</small>
+      <button v-if="!draft.text && ['失败','超时','已停止'].includes(active.Status) && active.Messages?.some(m=>m.User&&!m.Maintenance)" @click="retryPrompt(active)">回填上次问题</button>
+      <button v-if="busy(active)&&!follow[current]" :disabled="!active.SendID||!draft.text.trim()||draft.write||draft.fast||draft.image||draft.loading||draft.text.trimStart().startsWith('/')||!!suffix" title="仅当前会话成功时发送一条只读文本，切走时可能暂停，关闭窗口会取消" @click="enqueueFollow(active)">成功后追加 · 只读</button>
+      <button v-else class="primary" :disabled="contextOpen||busy(active)||draft.loading||!draft.text.trim()" @click="send(active)">发送 ↑</button></div>
   </div>
 </main>
-<main v-else class="empty"><h2>{{projects.length?'暂无匹配会话':'还没有项目'}}</h2>
+<main v-else class="empty" :inert="palette || dashboard || !!review"><div v-if="notice" class="warning">{{notice}}</div><h2>{{projects.length?'暂无匹配会话':'还没有项目'}}</h2>
   {{projects.length?'选择其他状态，或点击项目旁的 ＋ 新建会话。':'请先在 DevDeck 极简窗口添加项目。'}}
 </main>
+<section v-if="dashboard" role="dialog" aria-label="用量中心" class="meter" @keydown.esc="showUsage(false)">
+  <header><b>用量中心</b><div><button :disabled="checking" @click="showUsage(true)">{{checking?'读取额度中…':'刷新额度'}}</button> <button @click="showUsage(false)">返回工作台 ×</button></div></header>
+  <div class="report">
+    <h3>账户剩余额度</h3>
+    <div class="cards">
+      <div v-for="a in agents" :key="a"><b>{{a}}</b>
+        <p v-if="!limits.some(l=>l.Agent===a)">{{checking && a!=='Claude Code'?'正在查询':'暂无官方数据'}}</p>
+        <p v-for="l in limits.filter(l=>l.Agent===a)" :class="{low:l.Remaining<=15}">
+          {{l.Name}} · 剩余 {{l.Remaining.toFixed(1)}}% {{l.Remaining<=15?' · 额度较低':''}}
+          <progress max="100" :value="l.Remaining"></progress>
+          <small v-if="l.Reset">重置 {{new Date(l.Reset).toLocaleString()}}</small>
+        </p>
+      </div>
+    </div>
+    <p>额度仅从官方 CLI 读取。Antigravity 需要支持 agy usage 的版本及已登录账号。Claude Code 暂无独立额度查询。</p>
+    <h3>本机调用记录</h3>
+    <div class="filters">
+      <select v-model="range" aria-label="统计时间"><option>今日</option><option>本周</option><option>本月</option><option>全部</option></select>
+      <select v-model="scope" aria-label="项目范围"><option value="">所有项目</option><option value="current">当前会话</option><option v-for="p in projects" :value="p.ID">{{p.Name}}</option></select>
+      <select v-model="provider" @change="modelFilter=''" aria-label="统计 Agent"><option value="">全部 Agent</option><option v-for="a in agents">{{a}}</option></select>
+      <select v-model="modelFilter" aria-label="统计模型"><option value="">全部模型</option><option v-for="m in modelKeys">{{m}}</option></select>
+    </div>
+    <div class="cards">
+      <div>Token 合计<strong>{{totals.total}}</strong><small>{{totals.known}} / {{totals.calls}} 次调用有计数</small></div>
+      <div>输入 / 输出<strong>{{totals.input}} / {{totals.output}}</strong><small>缓存 {{totals.cache}} · 推理 {{totals.thinking}}</small></div>
+      <div>CLI 估算费用<strong>{{totals.cost}}</strong><small>{{totals.costs}} 次返回费用 · 非账单</small></div>
+    </div>
+    <p>每会话保留最近 256 次阶段调用。缺失项以 — 显示，缓存与推理不重复加总。删除会话也会清除其统计。</p>
+    <p>筛选范围内最近 {{trend.length}} 个自然日 · — 未上报 · * 部分上报。无历史归属的记录不计入单个项目。</p>
+    <div class="bars" v-for="d in trend"><small>{{d.date}}</small><i :style="{width:d.width+'%'}"></i><span>{{d.label}}</span></div>
+    <h3>最近调用 · 最多 100 条</h3>
+    <p v-if="!filtered.length">当前筛选范围内还没有调用记录。</p>
+    <table v-else><thead><tr><th>时间</th><th>Agent / 模型</th><th>阶段</th><th>耗时</th><th>Token</th></tr></thead>
+      <tbody><tr v-for="r in filtered.slice(0,100)"><td>{{new Date(r.At).toLocaleString()}}</td><td>{{r.Agent}}<br>{{r.Model||'默认模型'}}</td><td>{{r.Stage}}{{r.Failed?' · 未完成':''}}</td><td>{{(r.Millis/1000).toFixed(1)}}s</td><td>{{r.Tokens?.totalTokens?.toLocaleString()??'—'}}</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section v-if="review" class="meter review" role="dialog" aria-modal="true" aria-label="文件变更" @keydown.esc="confirming ? confirming='' : closeChanges()">
+  <header>
+    <span>文件变更　/　{{project?.Name}}</span>
+    <div class="tabs"><button v-for="[mode,label] in tabs" :key="mode" :class="{chosen:review.Mode===mode}" @click="openChanges(mode)">{{label}}</button></div>
+    <button @click="openChanges(review.Mode,review.Path)" :disabled="waiting">刷新</button>
+    <button @click="closeChanges">关闭 ×</button>
+  </header>
+  <div class="reviewInfo">
+    <template v-if="review.Mode==='round'">最近一次可写任务{{review.At?' · '+new Date(review.At).toLocaleString():''}}。前后快照可能包含同期手动编辑。仅当前主程序运行期间保留，最多 8 个会话，共 64 MiB。</template>
+    <template v-else-if="review.Mode==='work'">工作区与暂存区比较，包含未跟踪文件。只读查看，撤销请切换到「最近写入」。</template>
+    <template v-else>暂存区与 HEAD 比较。这里不会修改 Git 索引。</template>
+  </div>
+  <div class="reviewGrid">
+    <aside>
+      <b>{{fileList.length}} 个文件 <small v-if="diffTotals.known===fileList.length && fileList.length">+{{diffTotals.add}} −{{diffTotals.remove}}</small></b>
+      <small class="limits" v-if="fileSummary">{{fileSummary}}</small>
+      <input class="search" v-model="findPath" placeholder="筛选文件路径" aria-label="筛选文件路径">
+      <nav>
+        <button v-for="f in visibleFiles" :key="f.Path" class="fileRow" :class="{chosen:f.Path===review.Path}" :title="f.Path" @click="openChanges(review.Mode,f.Path)">
+          <span :class="'tag kind'+f.Kind">{{f.Undone?'已撤销':changeNames[f.Kind]||f.Kind}}</span>
+          <span>{{f.Path}}</span>
+          <small v-if="f.Counted">+{{f.Added}} −{{f.Removed}}</small>
+        </button>
+        <p v-if="fileList.length&&!visibleFiles.length">没有匹配的路径</p>
+      </nav>
+      <div v-if="review.Skipped" class="warning">快照中有 {{review.Skipped}} 项因大小、格式或读取限制被跳过。</div>
+      <small class="limits">排除常见凭证与依赖目录。快照限 UTF-8 普通文件，每文件 1 MiB，每侧合计 32 MiB。改名按删除与新增展示。</small>
+    </aside>
+    <main>
+      <div class="patchTitle" v-if="selectedFile">
+        <strong>{{selectedFile.Path}}</strong><small>点击行号引用到草稿</small>
+        <small v-if="selectedFile.Counted">+{{selectedFile.Added}} −{{selectedFile.Removed}}</small>
+        <button class="rollback" v-if="review.Token && !confirming" :disabled="waiting" @click="confirming=review.Token">{{selectedFile.Undone?'重做此文件':'撤销此文件'}}</button>
+      </div>
+      <div v-if="review.Mode==='round'&&selectedFile" class="tabs sideTabs">
+        <button :class="{chosen:side==='Patch'}" @click="side='Patch'">Diff</button>
+        <button v-if="review.Before!=null" :class="{chosen:side==='Before'}" @click="side='Before'">修改前</button>
+        <button v-if="review.After!=null" :class="{chosen:side==='After'}" @click="side='After'">修改后</button>
+        <small v-if="selectedFile.Undone">已撤销 · 仍显示原始对比</small>
+      </div>
+      <div v-if="confirming && selectedFile && review.Token===confirming" class="confirmFile">
+        <b>确认{{selectedFile.Undone?'重做':'撤销'}}「{{selectedFile.Path}}」？</b>
+        <p>{{(selectedFile.Undone?selectedFile.Kind==='D':selectedFile.Kind==='A')?'将移除此文件。':'将按快照恢复整个文件。'}}同期手动修改也会受影响，暂存区保持不变。</p>
+        <button @click="confirming=''">取消</button>
+        <button class="primary" :disabled="waiting" @click="openChanges('round',review.Path,'undoFile')">确认{{selectedFile.Undone?'重做':'撤销'}}</button>
+      </div>
+      <div class="warning" v-if="review.Message">{{review.Message}}</div>
+      <div v-if="waiting" class="empty">正在读取变更…</div>
+      <div v-else-if="review.Patch" class="patch" :key="review.Mode+review.Path+side" tabindex="0">
+        <div class="patchInner"><div v-for="(l,n) in diffLines" :key="n" class="codeLine" :class="l.kind"><span class="lineRef" @click="quoteLine(n)">{{l.left}}</span><span class="lineRef" @click="quoteLine(n)">{{l.right}}</span><code>{{l.text}}</code></div></div>
+      </div>
+      <div v-else-if="!review.Message" class="empty">{{selectedFile?'空文件或仅属性变化':'没有可显示的变更'}}</div>
+    </main>
+  </div>
+</section>
+
+<section class="veil" v-if="palette" @click.self="togglePalette">
+  <section class="palette" role="dialog" aria-label="命令面板" aria-modal="true">
+    <input ref="paletteInput" v-model="search" @input="pick=0" placeholder="搜索命令、项目或会话" aria-label="搜索命令">
+    <button v-for="(hit,i) in hits" :key="i" :class="{chosen:i===pick}" @click="palette=false;hit.run()">{{hit.label}}</button>
+    <p v-if="!hits.length">未找到匹配项</p>
+    <footer>↑ ↓ 选择　Enter 执行　Esc 关闭</footer>
+  </section>
+</section>

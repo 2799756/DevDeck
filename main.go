@@ -64,13 +64,9 @@ var (
 	termBrush    w.HBRUSH
 	scale        int32 = 96
 	state              = map[string]Info{}
-	ready              = make(chan map[string]Info, 1)
-	results            = make(chan error, 16)
-	reading      bool
 	busy         bool
 	pinned       bool
 	darkMode     bool
-	pending      bool
 	tracking     bool
 	hoverKey     string
 	pressedKey   string
@@ -84,12 +80,22 @@ var (
 )
 
 const (
-	sampled   = 0x8003
-	finished  = 0x8004
-	wakeMsg   = 0x8005
-	redrawMsg = 0x8006
-	trayMsg   = 0x8002
+	trayCountMsg = 0x8012
+	sampled      = 0x8003
+	finished     = 0x8004
+	wakeMsg      = 0x8005
+	redrawMsg    = 0x8006
+	trayMsg      = 0x8002
 )
+
+// uiBackground 收拢异步任务回执，窗口状态只在 UI 线程更新。
+type uiBackground struct {
+	reading, pending, scanningScripts bool
+	ready                             chan map[string]Info
+	results, scriptErrors             chan error
+}
+
+var background = uiBackground{ready: make(chan map[string]Info, 1), results: make(chan error, 1), scriptErrors: make(chan error, 1)}
 
 type uiPref struct {
 	Dark          bool    `json:"dark"`
@@ -413,9 +419,9 @@ func main() {
 	}
 	openers = detectOpeners()
 	loadPrefs(filepath.Join(dir, "ui.json"))
-	deck = &App{projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
+	deck = &App{trayNotify: func(n int) { w.PostMessage(wnd, trayCountMsg, uintptr(n), 0) }, projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
 	if b, e := os.ReadFile(deck.file); e == nil {
-		if e = json.Unmarshal(b, &deck.projects); e != nil {
+		if e = decodeProjects(b, &deck.projects); e != nil {
 			warn(e)
 			return
 		}
@@ -602,6 +608,10 @@ func handleKeydown(msg w.MSG) bool {
 			return true
 		}
 	case 76: // Ctrl+L
+		if idx := paneIndexForCtrl(msg.HWnd); ctrl && idx >= 0 {
+			logToDraft(idx)
+			return true
+		}
 		if ctrl && mode == "" {
 			if item := activeNavItem(); item != nil {
 				logs(item.project, item.task)
@@ -733,17 +743,18 @@ func flashNotice(msg string) {
 
 // sample 异步拉取进程状态，窗口不可见时不采样。
 func sample() {
-	if reading {
-		pending = true
+	if background.reading {
+		background.pending = true
 		return
 	}
 	if wnd == 0 || !w.IsWindowVisible(wnd) || w.IsIconic(wnd) {
 		return
 	}
-	reading = true
+	background.reading = true
+	h := wnd
 	go func() {
-		ready <- deck.State()["runs"].(map[string]Info)
-		w.PostMessage(wnd, sampled, 0, 0)
+		background.ready <- deck.State()["runs"].(map[string]Info)
+		w.PostMessage(h, sampled, 0, 0)
 	}()
 }
 
@@ -754,9 +765,10 @@ func action(fn func() error) {
 	}
 	busy = true
 	draw()
+	h := wnd
 	go func() {
-		results <- fn()
-		w.PostMessage(wnd, finished, 0, 0)
+		background.results <- fn()
+		w.PostMessage(h, finished, 0, 0)
 	}()
 }
 
@@ -1089,12 +1101,18 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		w.KillTimer(h, 1)
 		sample()
 		return 0
+	case trayCountMsg:
+		updateTrayTip(int(a))
+		return 0
 	case 0x8008:
 		opening = false
 		warn(<-openResults)
 		return 0
 	case 0x8007:
-		scanningScripts = false
+		background.scanningScripts = false
+		if err := <-background.scriptErrors; err != nil {
+			warn(err)
+		}
 		if a != 0 {
 			draw()
 		}
@@ -1104,15 +1122,15 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		return 0
 	case finished:
 		busy = false
-		warn(<-results)
+		warn(<-background.results)
 		sample()
 		draw()
 		return 0
 	case sampled:
-		reading = false
-		state = <-ready
-		if pending {
-			pending = false
+		background.reading = false
+		state = <-background.ready
+		if background.pending {
+			background.pending = false
 			sample()
 		}
 		activeCount := 0
@@ -1121,7 +1139,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 				activeCount++
 			}
 		}
-		updateTrayTip(activeCount)
+
 		if (activeCount > 0 || busy) && w.IsWindowVisible(h) && !w.IsIconic(h) {
 			w.SetTimer(h, 1, 2000, 0)
 		}
@@ -1132,20 +1150,37 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 	return w.DefWindowProc(h, m, a, b)
 }
 
-var scanningScripts bool
-
 // refreshScripts 返回工作台时异步同步命令，后台隐藏或编辑时跳过。
 func refreshScripts() {
-	if wnd == 0 || scanningScripts || mode != "" || !w.IsWindowVisible(wnd) || w.IsIconic(wnd) {
+	if wnd == 0 || background.scanningScripts || mode != "" || !w.IsWindowVisible(wnd) || w.IsIconic(wnd) {
 		return
 	}
-	scanningScripts = true
+	background.scanningScripts = true
 	h := wnd
 	go func() {
 		var changed uintptr
-		if deck.syncScripts() {
+		ok, err := deck.syncAndSaveScripts()
+		if err != nil {
+			err = fmt.Errorf("同步脚本失败：%w", err)
+		}
+		background.scriptErrors <- err
+		if ok {
 			changed = 1
 		}
 		w.PostMessage(h, 0x8007, changed, 0)
 	}()
+}
+
+// notifyTrayLocked 在任务生命周期变化时推送计数，隐藏窗口无需轮询。
+func (a *App) notifyTrayLocked() {
+	if a.trayNotify == nil {
+		return
+	}
+	n := 0
+	for _, r := range a.runs {
+		if r.active() {
+			n++
+		}
+	}
+	a.trayNotify(n)
 }

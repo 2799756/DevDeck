@@ -1,0 +1,144 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// capacity 限制并发进程数，默认允许三个会话。
+func (store *chatStore) capacity() int {
+	if store.limit == 0 {
+		return 3
+	}
+	return store.limit
+}
+
+// stop 支持取消排队和运行中的任务，并立即撤销待确认操作。
+func (store *chatStore) stop(s *chatSession) {
+	if job := store.jobs[s.ID]; job != nil {
+		job.stopping = true
+		job.cancel()
+		s.Progress, s.Status = "正在停止", "进行中"
+		s.Approval, s.ApprovalID = "", ""
+		s.saved = false
+		return
+	}
+	for i, q := range store.queue {
+		if q.ID == s.ID {
+			store.queue = slices.Delete(store.queue, i, i+1)
+			store.update(agentEvent{ID: s.ID, Stage: "已停止", Done: true})
+			return
+		}
+	}
+}
+
+// writeRoot 解析目录别名，按 Windows 不区分大小写的路径边界比较。
+func writeRoot(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	return strings.TrimRight(strings.ToUpper(filepath.Clean(dir)), string(filepath.Separator)) + string(filepath.Separator)
+}
+
+// writeConflict 双向检查父子目录，排队和单文件撤销共享此约束。
+func (store *chatStore) writeConflict(dir string) bool {
+	var target string
+	for id, job := range store.jobs {
+		if s := store.find(id); s != nil && s.Write {
+			if target == "" {
+				target = writeRoot(dir)
+			}
+			active := writeRoot(job.dir)
+			if strings.HasPrefix(active, target) || strings.HasPrefix(target, active) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// schedule 在串行事件循环中按顺序启动符合条件的任务，启动前重新检查目录。
+func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest, string) error) bool {
+	changed := false
+	pending := store.queue[:0]
+	for _, q := range store.queue {
+		s := store.find(q.ID)
+		if s == nil {
+			continue
+		}
+		if dirs[q.Project] != s.Dir {
+			store.update(agentEvent{ID: q.ID, Stage: "已停止", Done: true})
+			changed = true
+			continue
+		}
+		conflict := q.Write && store.writeConflict(s.Dir)
+		if len(store.jobs) >= store.capacity() || conflict {
+			s.Progress = "等待可用执行名额"
+			if conflict {
+				s.Progress = "等待当前目录或父子目录的写入任务结束"
+			}
+			pending = append(pending, q)
+			continue
+		}
+		changed = true
+		s.saved = false
+		if err := start(q, s.Dir); err != nil {
+			store.update(agentEvent{ID: q.ID, Stage: "启动", Body: err.Error(), Done: true, Failed: true})
+			continue
+		}
+		s.Status, s.Progress = "进行中", "正在启动"
+	}
+	clear(store.queue[len(pending):])
+	store.queue = pending
+	return changed
+}
+
+// workspaceChats 向独立分组提供失关联记录，禁止直接对原目录执行操作。
+func (store *chatStore) workspaceChats(dirs map[string]string, selected int) ([]chatSession, error) {
+	if err := store.ensureBody(store.find(selected)); err != nil {
+		return nil, err
+	}
+	list := store.snapshot(dirs, selected)
+	for _, s := range store.items {
+		if s.Dir != "" && dirs[s.Project] == s.Dir {
+			continue
+		}
+		item := chatSession{ID: s.ID, Title: s.Title, Lead: s.Lead, Helper: s.Helper, Status: s.Status, Detached: true}
+		if s.ID == selected {
+			item.Messages = s.Messages
+		}
+		list = append(list, item)
+	}
+	return list, nil
+}
+
+// releaseBodies 释放后台已落盘会话的正文，保持摘要可用。
+func (store *chatStore) releaseBodies(selected int) {
+	for _, s := range store.items {
+		if s.ID != selected && s.saved && !s.interrupted() && !s.lazy {
+			s.Messages = nil
+			s.lazy = true
+		}
+	}
+}
+
+// batch 清理指定分类中已归档的记录，逐项复核，跳过活动任务。
+func (store *chatStore) batch(ids []int, action string, dirs map[string]string) error {
+	if len(ids) == 0 {
+		return fmt.Errorf("请先选择会话")
+	}
+	for _, id := range ids {
+		s := store.find(id)
+		if s == nil || s.interrupted() || store.jobs[id] != nil || action == "delete" && s.Status != "已归档" {
+			return fmt.Errorf("所选会话状态已改变")
+		}
+	}
+	for _, id := range ids {
+		if err := store.handle(chatCommand{ID: id, Action: action}, dirs); err != nil {
+			return err
+		}
+	}
+	return nil
+}

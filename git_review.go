@@ -1,0 +1,313 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type reviewFile struct {
+	Path, Kind              string
+	Added, Removed          int
+	Counted, Undone, Binary bool
+}
+type reviewView struct {
+	Skipped                                    int
+	Before, After                              *string
+	Session                                    int
+	Project, Mode, Path, Patch, Message, Token string
+	At                                         int64
+	Files                                      []reviewFile
+	Busy                                       bool
+}
+type reviewRequest struct {
+	Project, Mode, Path, Token string
+}
+
+// runGit 使用参数数组、字面路径和只读命令，不执行外部 diff 或 textconv。
+func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	flags := []string{"--no-pager", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false"}
+	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
+	cmd.Dir = dir
+	hideGit(cmd)
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(v), "GIT_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, fmt.Errorf("无法运行 Git，请检查安装及 PATH")
+	}
+	data, err := io.ReadAll(io.LimitReader(out, (6<<20)+1))
+	if len(data) > 6<<20 || err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("Git 输出超过限制或读取失败")
+	}
+	err = cmd.Wait()
+	var status *exec.ExitError
+	if err != nil && !(slices.Contains(args, "--no-index") && errors.As(err, &status) && status.ExitCode() == 1) {
+		return nil, fmt.Errorf("Git 读取失败，请检查仓库、权限或文件状态")
+	}
+	return data, nil
+}
+
+// diffArgs 工作区相对索引，暂存区相对 HEAD，重命名展开为删除与新增。
+func diffArgs(mode string) []string {
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--relative"}
+	if mode == "index" {
+		args = append(args, "--cached")
+	}
+	return args
+}
+
+// gitFiles 使用 NUL 分隔的 Git 输出，保留中文、空格和特殊路径。
+func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
+	args := diffArgs(mode)
+	raw, err := runGit(ctx, dir, append(args, "--name-status", "-z", "--", ".")...)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(string(raw), "\x00")
+	files := []reviewFile{}
+	for i := 0; i+1 < len(parts); i += 2 {
+		if reviewable(parts[i+1]) {
+			files = append(files, reviewFile{Path: parts[i+1], Kind: parts[i]})
+		}
+	}
+	if mode == "work" {
+		raw, err = runGit(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range strings.Split(string(raw), "\x00") {
+			if reviewable(path) {
+				files = append(files, reviewFile{Path: path, Kind: "?"})
+			}
+		}
+	}
+	if len(files) > 5000 {
+		return nil, fmt.Errorf("变更超过 5000 项，请在更小的项目中查看")
+	}
+	stats, err := runGit(ctx, dir, append(args, "--numstat", "-z", "--", ".")...)
+	if err != nil {
+		return nil, err
+	}
+	index := map[string]*reviewFile{}
+	for i := range files {
+		index[files[i].Path] = &files[i]
+	}
+	for _, line := range bytes.Split(stats, []byte{0}) {
+		fields := strings.SplitN(string(line), "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		f := index[fields[2]]
+		if f == nil {
+			continue
+		}
+		if fields[0] == "-" {
+			f.Binary = true
+			continue
+		}
+		f.Added, _ = strconv.Atoi(fields[0])
+		f.Removed, _ = strconv.Atoi(fields[1])
+		f.Counted = true
+	}
+	slices.SortFunc(files, func(a, b reviewFile) int { return strings.Compare(a.Path, b.Path) })
+	return files, nil
+}
+
+// pairDiff 使用隔离的临时目录比较内存快照，不创建 Git 对象或修改项目文件。
+func pairDiff(ctx context.Context, a, b fileImage) (string, error) {
+	dir, err := os.MkdirTemp("", "devdeck-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	for _, folder := range []string{"before", "after"} {
+		if err = os.Mkdir(filepath.Join(dir, folder), 0700); err != nil {
+			return "", err
+		}
+	}
+	for file, img := range map[string]fileImage{"before/file": a, "after/file": b} {
+		if img.present {
+			if err = os.WriteFile(filepath.Join(dir, file), img.data, 0600); err != nil {
+				return "", err
+			}
+		}
+	}
+	raw, err := runGit(ctx, dir, "diff", "--no-index", "--no-textconv", "--no-ext-diff", "--no-color", "--no-renames", "--", "before", "after")
+	if err != nil {
+		if _, missing := exec.LookPath("git"); missing != nil {
+			return plainDiff(a, b), nil
+		}
+		return "", err
+	}
+	if len(raw) == 0 {
+		return "内容一致，仅权限或文件状态变化", nil
+	}
+	return string(raw), nil
+}
+
+// inspectReview 路径必须先在服务端清单中出现，前端不能指定任意文件读取。
+func inspectReview(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges) reviewView {
+	v := reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: []reviewFile{}}
+	var err error
+	if req.Mode == "round" {
+		if round == nil {
+			v.Message = "还没有可用的写入快照。完成一次项目可写任务后再查看。"
+			return v
+		}
+		v.At = round.at
+		v.Skipped = round.skipped
+		if round.notice != "" {
+			v.Message = round.notice
+			return v
+		}
+		for _, path := range round.roundPaths() {
+			p := round.files[path]
+			kind := "M"
+			if !p.before.present {
+				kind = "A"
+			} else if !p.after.present {
+				kind = "D"
+			}
+			v.Files = append(v.Files, reviewFile{Path: path, Kind: kind, Undone: p.undone})
+		}
+	} else if req.Mode == "work" || req.Mode == "index" {
+		v.Files, err = gitFiles(ctx, dir, req.Mode)
+		if err != nil {
+			v.Message = err.Error()
+			return v
+		}
+	} else {
+		v.Message = "不支持的比较模式"
+		return v
+	}
+	if len(v.Files) == 0 {
+		return v
+	}
+	pos := 0
+	if req.Path != "" {
+		pos = slices.IndexFunc(v.Files, func(f reviewFile) bool { return f.Path == req.Path })
+		if pos < 0 {
+			v.Message = "文件已不在变更列表中，请刷新"
+			return v
+		}
+	}
+	f := &v.Files[pos]
+	v.Path = f.Path
+	if f.Binary {
+		v.Message = "二进制文件，仅显示状态"
+		return v
+	}
+	if req.Mode == "round" {
+		pair := round.files[v.Path]
+		v.Patch, err = pairDiff(ctx, pair.before, pair.after)
+		v.Before = previewText(pair.before)
+		v.After = previewText(pair.after)
+		if err == nil {
+			root, e := round.checkCurrent(v.Path)
+			if e != nil {
+				v.Message = e.Error()
+			} else {
+				root.Close()
+				v.Token = id()
+			}
+		}
+	} else if f.Kind == "?" {
+		var root *os.Root
+		root, err = os.OpenRoot(dir)
+		if err == nil {
+			defer root.Close()
+			var img fileImage
+			img, err = readImage(root, v.Path)
+			if err == nil && img.present {
+				v.Patch, err = pairDiff(ctx, fileImage{}, img)
+			}
+		}
+	} else {
+		var raw []byte
+		raw, err = runGit(ctx, dir, append(diffArgs(req.Mode), "--patch", "--", v.Path)...)
+		v.Patch = string(raw)
+	}
+	if err != nil {
+		v.Message = err.Error()
+		v.Token = ""
+		return v
+	}
+	if !utf8.ValidString(v.Patch) || strings.IndexByte(v.Patch, 0) >= 0 {
+		v.Patch = ""
+		v.Message = "非 UTF-8 文本，无法显示"
+		v.Token = ""
+		return v
+	}
+	if !f.Counted {
+		inHunk := false
+		for _, line := range strings.Split(v.Patch, "\n") {
+			if strings.HasPrefix(line, "@@ ") {
+				inHunk = true
+			}
+			if !inHunk {
+				continue
+			}
+			if strings.HasPrefix(line, "+") {
+				f.Added++
+			}
+			if strings.HasPrefix(line, "-") {
+				f.Removed++
+			}
+		}
+		f.Counted = true
+	}
+	if len(v.Patch) > 512<<10 || strings.Count(v.Patch, "\n") > 6000 {
+		v.Message = "Diff 过长，仅显示前部，已禁止不完整预览的撤销"
+		v.Token = ""
+		v.Patch = strings.ToValidUTF8(v.Patch[:min(len(v.Patch), 512<<10)], "")
+		v.Patch = strings.Join(strings.SplitN(v.Patch, "\n", 6001)[:min(6000, strings.Count(v.Patch, "\n")+1)], "\n")
+	}
+	return v
+}
+
+// previewText 仅按需传输所选文件的有限正文；空文件与缺失文件分开表示。
+func previewText(img fileImage) *string {
+	if !img.present || len(img.data) > 512<<10 || bytes.Count(img.data, []byte{'\n'}) > 6000 {
+		return nil
+	}
+	text := string(img.data)
+	return &text
+}
+
+// plainDiff 未安装 Git 时提供整文件前后对照，不将其伪装成 Git 补丁。
+func plainDiff(a, b fileImage) string {
+	var out strings.Builder
+	out.WriteString("未找到 Git，以下为完整文件前后对照\n@@ -1 +1 @@\n")
+	for i, img := range []fileImage{a, b} {
+		for line := range strings.SplitAfterSeq(string(img.data), "\n") {
+			if line == "" {
+				continue
+			}
+			out.WriteByte("-+"[i])
+			out.WriteString(line)
+			if !strings.HasSuffix(line, "\n") {
+				out.WriteString("\n\\ No newline at end of file\n")
+			}
+		}
+	}
+	return out.String()
+}

@@ -402,7 +402,9 @@ func drawSingleLogView() {
 		copyIcon, copyStyle, copyTip = icoCheck, btnEmerald, "已复制"
 	}
 	rx -= 26
+	iconBtn("log:agent", rx-30, barY, 26, icoLog, btnGhost, "选中日志到 Agent 草稿 · Ctrl+L", p.bgBase, func() { logToDraft(0) })
 	iconBtn("log:copy", rx, barY, 26, copyIcon, copyStyle, copyTip, p.bgBase, func() { copyLogPane(0) })
+	rx -= 30
 	rx -= 6
 	fillRect(rx, barY+6, 1, 14, p.border)
 	rx -= 7
@@ -1016,7 +1018,12 @@ func form() {
 			current.Service = !current.Service
 			draw()
 		})
-		drawText(cx, topY+134, cardW-120, 24, "勾选归入服务行；不勾选归入底部「构建」药丸按钮", p.textMuted, smallFont, w.DT_LEFT)
+		treeLabel := "□  启动器退出后继续托管子进程"
+		if current.FollowTree {
+			treeLabel = "☑  启动器退出后继续托管子进程"
+		}
+		drawText(cx, topY+134, cardW-120, 24, treeLabel, p.textPrimary, font, w.DT_LEFT)
+		addHit("cmd:tree", cx, topY+134, cardW-120, 24, func() { current.FollowTree = !current.FollowTree; draw() })
 
 		footY := height - 68
 		cancelFn := settingsPage

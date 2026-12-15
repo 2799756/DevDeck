@@ -141,31 +141,49 @@ func mergeScripts(p *Project, next map[string]Task, runs map[string]*run) {
 	p.Scripts = next
 }
 
-// syncScripts 在锁外读取文件，合并时以最新项目配置为准。
-func (a *App) syncScripts() bool {
-	changed := false
+// syncScripts 返回本次是否成功合并配置。
+func (a *App) syncScripts() bool { changed, _ := a.syncAndSaveScripts(); return changed }
+
+// syncAndSaveScripts 锁外读取各项目，批量落盘成功后再替换任务列表和日志索引。
+func (a *App) syncAndSaveScripts() (bool, error) {
 	a.mu.Lock()
 	items := append([]Project(nil), a.projects...)
 	a.mu.Unlock()
-	for _, item := range items {
-		next, ok := readScripts(item.Dir, item.Runtime.Manager)
-		if !ok {
+	updates := make([]map[string]Task, len(items))
+	for i, p := range items {
+		updates[i], _ = readScripts(p.Dir, p.Runtime.Manager)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var list []Project
+	var runs map[string]*run
+	for idx, item := range items {
+		next := updates[idx]
+		if next == nil {
 			continue
 		}
-		a.mu.Lock()
 		for i, p := range a.projects {
-			if p.ID == item.ID && p.Dir == item.Dir && p.Runtime.Manager == item.Runtime.Manager {
-				// 脚本内容由包管理器运行时读取，名称、类型和启动命令未变时无需重建列表。
-				if maps.EqualFunc(p.Scripts, next, func(old, fresh Task) bool { old.ID = ""; return old == fresh }) {
-					break
-				}
-				mergeScripts(&p, next, a.runs)
-				changed = true
-				a.projects[i] = p
+			if p.ID != item.ID || p.Dir != item.Dir || p.Runtime.Manager != item.Runtime.Manager {
+				continue
+			}
+			if maps.EqualFunc(p.Scripts, next, func(old, fresh Task) bool { old.ID = ""; return old == fresh }) {
 				break
 			}
+			if list == nil {
+				list = append([]Project(nil), a.projects...)
+				runs = maps.Clone(a.runs)
+			}
+			mergeScripts(&p, next, runs)
+			list[i] = p
+			break
 		}
-		a.mu.Unlock()
 	}
-	return changed
+	if list == nil {
+		return false, nil
+	}
+	if err := persistProjects(a.file, list); err != nil {
+		return false, err
+	}
+	a.projects, a.runs = list, runs
+	return true, nil
 }

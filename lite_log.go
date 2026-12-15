@@ -1411,3 +1411,28 @@ func showTaskPickerMenu(idx int) {
 		showFluentMenu(items)
 	}
 }
+
+// logToDraft 只读取当前分栏的选区，不访问剪贴板或自动调用模型。
+func logToDraft(idx int) {
+	if idx < 0 || idx >= visiblePaneCount() {
+		return
+	}
+	p := &logPanes[idx]
+	if p.ctrl == 0 || !p.isRich {
+		flashNotice("当前日志控件不支持选区引用")
+		return
+	}
+	var sel charRange
+	w.SendMessage(p.ctrl, emExGetSel, 0, uintptr(unsafe.Pointer(&sel)))
+	if sel.Min < 0 || sel.Max <= sel.Min || sel.Max-sel.Min > 3200 {
+		flashNotice("请选择 1 至 3200 个字符的日志")
+		return
+	}
+	buf := make([]uint16, 2*(sel.Max-sel.Min)+2)
+	tr := textRangeW{Chrg: sel, Text: &buf[0]}
+	w.SendMessage(p.ctrl, emGetTextRange, 0, uintptr(unsafe.Pointer(&tr)))
+	text := redactExcerpt(syscall.UTF16ToString(buf))
+	if text != "" {
+		openLogDraft(p.project.ID, text)
+	}
+}

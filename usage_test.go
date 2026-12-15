@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+type promptPipe struct{ strings.Builder }
+
+// Close 模拟终端的标准输入结束。
+func (p *promptPipe) Close() error { return nil }
+
+// TestGoogleFrames 仅读取最后一次统计，不累计中间结果，不把用户输入拼入命令。
+func TestGoogleFrames(t *testing.T) {
+	frames := `{"event":"init","init":{"model":"example-model","permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"分析","usage":{"total_tokens":80}}}
+{"event":"result","result":{"status":"SUCCESS","response":"完成","usage":{"input_tokens":70,"output_tokens":30,"thinking_tokens":20,"cache_read_tokens":50,"total_tokens":100}}}
+`
+	var pipe promptPipe
+	var stat callStat
+	var delta string
+	prompt := "测试\n\"中文\""
+	body, err := agyTurn(strings.NewReader(frames), &pipe, agentRequest{ID: 1}, prompt, &stat, func(e agentEvent) { delta += e.Delta })
+	if err != nil || body != "完成" || delta != "分析" || stat.Tokens == nil || stat.Tokens.Total != 100 || stat.Tokens.Cache != 50 || stat.Tokens.Thinking != 20 {
+		t.Fatal(stat, err)
+	}
+	var input struct{ Message struct{ Content string } }
+	if json.Unmarshal([]byte(pipe.String()), &input) != nil || input.Message.Content != prompt {
+		t.Fatal("标准输入协议错误")
+	}
+	if validSlug("--skip") || validSlug("name --flag") || !validSlug("gemini-3.5-pro") {
+		t.Fatal("模型校验错误")
+	}
+}
+
+// TestAccounting 防止重复计费与未知值误报。
+func TestAccounting(t *testing.T) {
+	var stat callStat
+	answer, err := parseClaude(`{"result":"ok","total_cost_usd":0.01,"usage":{"input_tokens":3,"output_tokens":7,"cache_read_input_tokens":20,"cache_creation_input_tokens":10},"modelUsage":{"claude-test":{}}}`, &stat)
+	if err != nil || answer != "ok" || stat.Model != "claude-test" || stat.Tokens.Total != 40 || *stat.USD != 0.01 {
+		t.Fatal(stat, err)
+	}
+	before := tokenCount{Total: 10, Input: 5, Output: 5}
+	after := tokenCount{Total: 25, Input: 15, Output: 10}
+	if after.difference(before).Total != 15 || before.difference(after) != nil || before.difference(before) != nil {
+		t.Fatal("累计差额异常")
+	}
+}
+
+// TestThreeAgents 验证任意主 Agent 和两个不同协作者，最终由主 Agent 复核。
+func TestThreeAgents(t *testing.T) {
+	names := []string{"Codex", "Claude Code", "Antigravity"}
+	for i, lead := range names {
+		q := agentRequest{ID: 2, Lead: lead, Project: "p", Helper: names[(i+1)%3], Second: names[(i+2)%3], Prompt: "拆分任务", ClaudeModel: "opus", AgyModel: "test-1", Model: "test-2"}
+		dir := t.TempDir()
+		if err := q.validate(dir); err != nil {
+			t.Fatal(err)
+		}
+		var calls []string
+		var last agentEvent
+		runAgentFlow(t.Context(), q, dir, func(_ context.Context, name, _, prompt string) (string, error) {
+			calls = append(calls, name)
+			if len(calls) == 3 && strings.Contains(prompt, "一号材料") {
+				t.Fatal("协作者串流")
+			}
+			if len(calls) == 4 && (!strings.Contains(prompt, "一号材料") || !strings.Contains(prompt, "二号材料")) {
+				t.Fatal("丢失协作结果")
+			}
+			return []string{"委派", "一号材料", "二号材料", "汇总"}[len(calls)-1], nil
+		}, func(e agentEvent) { last = e })
+		if strings.Join(calls, "/") != strings.Join([]string{lead, q.Helper, q.Second, lead}, "/") || !last.Done || last.Failed {
+			t.Fatal(calls, last)
+		}
+		q.Second = q.Helper
+		if q.validate(dir) == nil {
+			t.Fatal("重复角色")
+		}
+	}
+}
+
+// TestWriteBoundary 保证协作者、分派和未授权的调用都没有写入权限。
+func TestWriteBoundary(t *testing.T) {
+	q := agentRequest{Lead: "Codex", Helper: "Claude Code", Second: "Antigravity", Write: true}
+	for _, name := range []string{"Codex", "Claude Code", "Antigravity"} {
+		for _, stage := range []string{"分派", "协作", "汇总", "回答"} {
+			if q.canWrite(name, stage) != (name == "Codex" && stage == "汇总") {
+				t.Fatal(name, stage)
+			}
+		}
+	}
+	q.Write = false
+	if q.canWrite("Codex", "汇总") {
+		t.Fatal("意外开启写入")
+	}
+}
+
+// TestUsageRoundTrip 验证恢复会话后的去重基准与最近一次计数。
+func TestUsageRoundTrip(t *testing.T) {
+	store := &chatStore{file: t.TempDir() + "/history", items: []*chatSession{{ID: 2, Project: "p", Dir: "d", Thread: "local", Lead: "Codex", Status: "已完成"}}}
+	for i := 1; i <= 260; i++ {
+		store.update(agentEvent{ID: 2, Agent: "Codex", Stat: &callStat{Agent: "Codex", Tokens: &tokenCount{Total: 10}}, Meter: &codexTokens{Total: &tokenCount{Total: int64(i * 10)}}})
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := next.find(2)
+	if len(s.Stats) != 256 || s.Baseline.Total != 2600 || s.Stats[0].Tokens.Total != 10 {
+		t.Fatal("统计恢复失败")
+	}
+	visible := next.snapshot(map[string]string{"p": "d"}, 2)
+	if len(visible[0].Stats) != 1 || visible[0].Baseline != nil || visible[0].Thread != "" {
+		t.Fatal("日常快照泄露无关元数据")
+	}
+}
+
+// TestProviderResume 验证只以准确会话编号续接，切模型不重复拼接聊天记录。
+func TestProviderResume(t *testing.T) {
+	const sid = "c3b66b04-872b-4fbe-a3a4-058a026ef20a"
+	dir := t.TempDir()
+	for name, flag := range map[string]string{"Claude Code": "--resume", "Antigravity": "--conversation"} {
+		s := &chatSession{ID: 7, Project: "p", Dir: dir, Lead: name, Thread: sid, Messages: []chatMessage{{Body: "old", Context: true}}}
+		st := &chatStore{items: []*chatSession{s}}
+		cmd := chatCommand{ID: 7, Action: "send", Request: agentRequest{Lead: name, Project: "p", Prompt: "next", Thread: "forged", ClaudeModel: "opus", AgyModel: "m"}}
+		if err := st.handle(cmd, map[string]string{"p": dir}); err != nil {
+			t.Fatal(err)
+		}
+		q := st.queue[0]
+		args, err := sessionArgs(name, q)
+		if err != nil || q.Prompt != "next" || !strings.Contains(strings.Join(args, " "), flag+" "+sid) {
+			t.Fatal(err, args, q.Prompt)
+		}
+		q.Thread = "--continue"
+		if _, err = sessionArgs(name, q); err == nil {
+			t.Fatal("非法会话编号")
+		}
+		q.Helper = "Codex"
+		args, err = sessionArgs(name, q)
+		if err != nil || strings.Contains(strings.Join(args, " "), flag) {
+			t.Fatal("协作任务复用了历史")
+		}
+	}
+}
+
+// TestNativeIdentityAndCost 验证原生编号读取和续接费用去重。
+func TestNativeIdentityAndCost(t *testing.T) {
+	const sid = "c3b66b04-872b-4fbe-a3a4-058a026ef20a"
+	var stat callStat
+	if _, err := parseClaude(`{"result":"ok","session_id":"`+sid+`"}`, &stat); err != nil || stat.nativeID != sid {
+		t.Fatal(err)
+	}
+	var pipe promptPipe
+	stat = callStat{}
+	if _, err := agyTurn(strings.NewReader(`{"event":"init","conversation_id":"`+sid+`"}
+{"event":"result","result":{"status":"SUCCESS","response":"ok"}}`), &pipe, agentRequest{}, "x", &stat, func(agentEvent) {}); err != nil || stat.nativeID != sid {
+		t.Fatal(err)
+	}
+	s := &chatSession{ID: 1, Lead: "Claude Code"}
+	st := &chatStore{items: []*chatSession{s}}
+	for i, total := range []float64{1, 3, 1} {
+		st.update(agentEvent{ID: 1, Stat: &callStat{Agent: s.Lead, USD: &total, resumed: i > 0}})
+	}
+	if *s.Stats[1].USD != 2 || s.Stats[2].USD != nil {
+		t.Fatal(s.Stats)
+	}
+}
+
+// TestUsageGuard 拒绝负值并确保各家思考等级不会串用。
+func TestUsageGuard(t *testing.T) {
+	if (cliTokens{Input: -1, Output: 5, Read: 2}).counts(true) != nil || (tokenCount{Total: 9}).difference(tokenCount{Total: -1}) != nil {
+		t.Fatal("负值被计入统计")
+	}
+	q := agentRequest{ClaudeEffort: "low", AgyEffort: "high"}
+	for name, want := range map[string]string{"Claude Code": "low", "Antigravity": "high"} {
+		args, err := sessionArgs(name, q)
+		if err != nil || !strings.Contains(strings.Join(args, " "), "--effort "+want) {
+			t.Fatal(args)
+		}
+	}
+}

@@ -14,6 +14,9 @@ func TestCodexTurn(t *testing.T) {
 	frames := `{"id":1,"result":{}}
 {"id":2,"result":{"thread":{"id":"thread"},"model":"model-a","sandbox":{"type":"workspaceWrite"}}}
 {"id":3,"result":{"turn":{"id":"turn"}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"old","item":{"type":"fileChange","status":"completed","changes":[{"path":"bad"}]}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"failed","changes":[{"path":"bad"}]}}}
+{"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"fileChange","status":"completed","changes":[{"path":"a","kind":{"type":"add"},"diff":"ok"}]}}}
 {"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":"正在分析"}}
 {"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"thread","turnId":"turn","command":"go test ."}}
 {"method":"item/completed","params":{"threadId":"other","turnId":"turn","item":{"type":"agentMessage","text":"别的会话"}}}
@@ -22,6 +25,8 @@ func TestCodexTurn(t *testing.T) {
 `
 	var out strings.Builder
 	q := agentRequest{ID: 1, Lead: "Codex", Model: "model-a", Effort: "high", Thread: "thread", Write: true}
+	var got []reportedChange
+	q.report = func(items []reportedChange) { got = append(got, items...) }
 	choices := make(chan string, 1)
 	var delta, approval string
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -35,6 +40,9 @@ func TestCodexTurn(t *testing.T) {
 	})
 	if err != nil || body != "完成" || delta != "正在分析" || !strings.Contains(approval, "go test .") {
 		t.Fatal(err, body, delta, approval)
+	}
+	if len(got) != 1 || got[0].Path != "a" || got[0].Kind.Type != "add" {
+		t.Fatal(got)
 	}
 	for _, word := range []string{"thread/resume", `"decision":"accept"`, `"effort":"high"`, `"model":"model-a"`} {
 		if !strings.Contains(out.String(), word) {
@@ -75,7 +83,7 @@ func TestChatHistory(t *testing.T) {
 		t.Fatal("会话加载错误")
 	}
 	for _, op := range []string{"archive", "restore", "archive", "delete"} {
-		if err := store.handle(chatCommand{ID: 3, Action: op}, dirs, nil, nil); err != nil {
+		if err := store.handle(chatCommand{ID: 3, Action: op}, dirs); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,7 +135,7 @@ func TestApprovalOwnership(t *testing.T) {
 		t.Fatal("审批编号未隔离")
 	}
 	decide := func(n int, key, action string) error {
-		return store.handle(chatCommand{ID: n, ApprovalID: key, Action: action}, dirs, nil, nil)
+		return store.handle(chatCommand{ID: n, ApprovalID: key, Action: action}, dirs)
 	}
 	key := first[0].ApprovalID
 	if decide(2, key, "accept") == nil || decide(1, "", "accept") == nil {
@@ -148,5 +156,56 @@ func TestApprovalOwnership(t *testing.T) {
 	}
 	if got := <-store.jobs[1].decisions; got != "decline" || len(store.jobs[2].decisions) != 0 {
 		t.Fatal("决策串流")
+	}
+}
+
+// TestCompactReceipt 验证压缩使用专用接口，忽略其他线程回执和提前到达的事件。
+func TestCompactReceipt(t *testing.T) {
+	frames := `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"thread"},"model":"m","sandbox":{"type":"readOnly"}}}
+{"method":"turn/started","params":{"threadId":"thread","turn":{"id":"op"}}}
+{"id":3,"result":{}}
+{"method":"turn/completed","params":{"threadId":"other","turn":{"id":"op","status":"failed"}}}
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"op","status":"completed"}}}
+`
+	for _, ok := range []bool{true, false} {
+		input := frames
+		if !ok {
+			input = strings.Replace(input, "completed\"}}}", "failed\"}}}", 1)
+		}
+		var out strings.Builder
+		_, err := codexTurn(t.Context(), strings.NewReader(input), &out, agentRequest{ID: 1, Thread: "thread", Compact: true, Model: "m"}, "dir", "secret", nil, func(agentEvent) {})
+		if (err == nil) != ok || !strings.Contains(out.String(), "thread/compact/start") || strings.Contains(out.String(), "secret") || strings.Contains(out.String(), `"method":"turn/start"`) {
+			t.Fatal(err, out.String())
+		}
+	}
+}
+
+// TestImageTier 验证图片格式和模型能力，Fast 仅用于当前轮次。
+func TestImageTier(t *testing.T) {
+	pic := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
+	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Model: "m", ImageURL: pic, FastTier: "priority", Prompt: "图"}
+	m := codexModel{Model: "m", InputModalities: []string{"image"}, AdditionalSpeedTiers: []string{"fast"}}
+	dir := t.TempDir()
+	if err := q.validate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if checkModelOptions(q, []codexModel{m}) != nil || checkModelOptions(q, nil) == nil || checkAttachment("file:///a.png") == nil {
+		t.Fatal("附件限制异常")
+	}
+	frames := `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"a"},"model":"m","sandbox":{"type":"readOnly"}}}
+{"id":3,"result":{"turn":{"id":"t"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","text":"ok"}}}
+{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}}
+`
+	var out strings.Builder
+	_, err := codexTurn(t.Context(), strings.NewReader(frames), &out, q, dir, q.Prompt, nil, func(agentEvent) {})
+	if err != nil || !strings.Contains(out.String(), `"serviceTierForTurn":"priority"`) || !strings.Contains(out.String(), pic) {
+		t.Fatal("未发送指定选项", err)
+	}
+	q.Helper = "Claude Code"
+	if q.validate(dir) == nil {
+		t.Fatal("图片不应发送给协作组")
 	}
 }

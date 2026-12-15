@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>DevDeck · Agent 工作台</title>
 <style>
 :root{color-scheme:light dark;--bg:#fff;--side:#f6f7f9;--line:#e4e6eb;--ink:#202532;--muted:#697183;--blue:#365bce;--selected:#e6edff;--green:#11795d;--orange:#a45c04}
@@ -54,4 +54,62 @@ button:disabled{opacity:.45;cursor:default}
 .empty{text-align:center;justify-content:center;font-size:14px}
 .history .empty{margin-top:18%;white-space:normal}
 h2{color:var(--ink);margin:0 0 8px}
+.entry{display:flex;align-items:center;gap:3px}
+.entry .row{min-width:0;flex:1;padding-left:8px}
+.entry input{accent-color:var(--blue)}
+.search{margin:0 16px;padding:7px 10px;min-width:0;color:inherit;border:1px solid var(--line);background:var(--bg);border-radius:7px}
+footer{white-space:normal;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+[data-status="等待中"],[data-status="超时"]{color:var(--orange)}
+.usageBtn{margin-left:auto;color:var(--blue);font-size:13px}
+.composer{max-height:52vh;overflow:auto;padding:10px 14px;margin-bottom:14px}
+.composer .agents{margin-bottom:6px}
+.composer .modelGrid{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin-bottom:6px}
+.modelGrid .picker{display:grid;gap:2px;grid-template-columns:minmax(0,1fr) auto}
+.picker small{grid-column:1/-1}.picker select{min-width:0;font-size:12px;padding:4px}
+.picker button{padding:2px 5px;color:var(--orange);font-size:18px}
+.sharing,.report small{white-space:normal;display:block}
+.lastCall{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.meter{position:fixed;inset:0;z-index:5;background:var(--bg);overflow:auto}
+.report{max-width:1050px;padding:0 5% 32px;margin:auto;font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.cards>div{background:var(--side);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.cards strong{font-size:19px;display:block;margin:6px 0;font-variant-numeric:tabular-nums}
+.report p{color:var(--muted);font-size:12px}.report .low{color:var(--orange)}
+.report progress{width:100%;accent-color:var(--blue);display:block}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.filters select{max-width:210px}
+.bars{display:grid;grid-template-columns:110px 1fr 100px;align-items:center;gap:12px;text-align:right}
+.bars i{display:block;background:var(--blue);border-radius:4px;height:8px}
+.report table{width:100%;text-align:left;border-collapse:collapse}
+.report td,.report th{padding:7px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;max-width:230px}
+.changesBtn{margin-left:auto;white-space:nowrap;color:var(--blue)}
+.review{display:flex;flex-direction:column}
+.review header{gap:8px;padding:0 15px;height:58px}
+.review header>span{flex:1}
+.tabs{display:flex;gap:3px}
+.reviewInfo,.limits{display:block;white-space:normal;color:var(--muted);font-size:12px;padding:9px 16px}
+.reviewGrid{display:grid;grid-template-columns:clamp(214px,28vw,350px) minmax(0,1fr);min-height:0;flex:1;border-top:1px solid var(--line)}
+.reviewGrid aside>b{font-size:13px;padding:12px 16px}
+.reviewGrid nav{margin:10px 0;padding:0 7px}
+.fileRow,.patchTitle{display:flex;align-items:center;gap:8px}
+.fileRow{width:100%;text-align:left;padding:9px 7px;font-size:12px}
+.fileRow span:nth-child(2){flex:1;overflow-wrap:anywhere;white-space:normal}
+.tag{font-weight:600;flex:none;color:var(--muted)}
+.kindA{color:var(--green)}.kindD,.rollback{color:var(--orange)}
+.patchTitle{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.patchTitle strong{flex:1}.confirmFile{background:var(--side);padding:10px 16px;font-size:13px;overflow-wrap:anywhere}
+.confirmFile strong{white-space:normal}.confirmFile p{margin:4px 0 8px}
+.patch{overflow:auto;min-height:0;flex:1}
+.patchInner{min-width:100%;width:max-content}
+.codeLine{display:flex;line-height:21px;font:12px/21px Consolas,monospace;white-space:pre}
+.codeLine span{width:44px;flex:none;text-align:right;padding-right:8px;color:var(--muted);user-select:none;border-right:1px solid var(--line)}
+.codeLine code{white-space:pre;tab-size:4;padding:0 12px;font:inherit}
+.codeLine.meta{background:var(--side);color:var(--muted)}
+.codeLine.add{background:rgba(38,180,107,.14)}
+.codeLine.del{background:rgba(230,74,85,.14)}
+.reviewGrid main>.empty{margin:auto}.reviewGrid button{flex-shrink:0}
+.sideTabs{align-items:center;padding:6px 12px;font-size:12px;border-bottom:1px solid var(--line)}
+.ctx{font-size:12px;margin:6px 0;line-height:1.6}.ctx p{font-size:13px;line-height:1.5;margin:6px 0}.ctx textarea{min-height:96px}.ctx small{margin-left:4px}
+.extras img{max-width:92px;max-height:60px;border-radius:6px}.extras button{font-size:12px;max-width:100%;overflow-wrap:anywhere}.extras label{padding:2px 6px}.extras small{white-space:normal}
+.veil{position:fixed;inset:0;background:#08112c66;z-index:10;padding:10vh 12vw}.palette{background:var(--bg);padding:12px;border-radius:12px;max-width:600px;margin:auto;max-height:78vh;overflow:auto;box-shadow:0 14px 50px #0002}.palette input,.palette button{display:block;width:100%;text-align:left;padding:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.palette input{font:inherit;background:var(--side);color:inherit;border:1px solid var(--line);border-radius:6px;margin-bottom:6px}.lineRef:hover{cursor:pointer;background:var(--selected);color:var(--blue)}.follow small{overflow:hidden;text-overflow:ellipsis;min-width:0}.follow button{white-space:nowrap;font-size:12px}.brand{padding:0 10px;gap:4px}.brand button{padding:4px;font-size:12px}
+.tasklist{margin:4px 6%;padding:6px 12px;border:1px solid var(--line);border-radius:10px;max-height:25vh;overflow:auto;flex:none}.tasklist summary{cursor:pointer;font-weight:600}.tasklist progress{accent-color:var(--blue);height:8px}.tasklist div{display:flex;align-items:center;justify-content:space-between;gap:8px}.tasklist label{padding:6px 0;white-space:normal;overflow-wrap:anywhere;color:var(--ink)}.tasklist button,.branch{white-space:nowrap;font-size:12px;color:var(--blue)}.done{text-decoration:line-through;color:var(--muted)}
 </style></head><body><div id="app"></div><script>/*BUNDLE*/</script></body></html>

@@ -1,10 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/json"
 	"fmt"
-
 	"maps"
 	"os"
 	"os/exec"
@@ -18,10 +15,11 @@ import (
 )
 
 type Task struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Command string `json:"command"`
-	Service bool   `json:"service"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Command    string `json:"command"`
+	FollowTree bool   `json:"followTree,omitempty"`
+	Service    bool   `json:"service"`
 }
 type Project struct {
 	Runtime   runtimePrefs    `json:"runtime,omitzero"`
@@ -35,14 +33,12 @@ type Project struct {
 	Tasks     []Task          `json:"tasks"`
 }
 type App struct {
-	mu       sync.Mutex
-	projects []Project
-	runs     map[string]*run
-	file     string
+	mu         sync.Mutex
+	trayNotify func(int)
+	projects   []Project
+	runs       map[string]*run
+	file       string
 }
-
-// id 生成项目或任务的唯一编号。
-func id() string { b := make([]byte, 12); rand.Read(b); return fmt.Sprintf("%x", b) }
 
 // Detect 识别项目中的构建和启动命令。
 func (a *App) Detect(dir string) Project { return detectProject(dir, "") }
@@ -50,7 +46,7 @@ func (a *App) Detect(dir string) Project { return detectProject(dir, "") }
 // detectProject 重新识别时沿用手动选择的包管理器。
 func detectProject(dir, manager string) Project {
 	p := Project{ID: id(), Name: filepath.Base(dir), Dir: dir, Tasks: []Task{}, Runtime: runtimePrefs{Manager: manager}}
-	add := func(n, c string, s bool) { p.Tasks = append(p.Tasks, Task{id(), n, c, s}) }
+	add := func(n, c string, s bool) { p.Tasks = append(p.Tasks, Task{ID: id(), Name: n, Command: c, Service: s}) }
 	has := func(n string) bool { _, e := os.Stat(filepath.Join(dir, n)); return e == nil }
 	if has("pom.xml") {
 		m := "mvn"
@@ -145,14 +141,7 @@ func (a *App) change(k string, p *Project) error {
 			list = append(list, *p)
 		}
 	}
-	b, e := json.MarshalIndent(list, "", "  ")
-	if e != nil {
-		return e
-	}
-	if e = os.WriteFile(a.file+".tmp", b, 0600); e != nil {
-		return e
-	}
-	if e = os.Rename(a.file+".tmp", a.file); e != nil {
+	if e := persistProjects(a.file, list); e != nil {
 		return e
 	}
 	a.projects = list

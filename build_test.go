@@ -21,7 +21,7 @@ func TestJavaBuild(t *testing.T) {
 		t.Fatal(p)
 	}
 	k := id()
-	p.Tasks = append(p.Tasks, Task{k, "Java build", "javac Sample.java", false})
+	p.Tasks = append(p.Tasks, Task{ID: k, Name: "Java build", Command: "javac Sample.java"})
 	if err := a.SaveProject(p); err != nil {
 		t.Fatal(err)
 	}

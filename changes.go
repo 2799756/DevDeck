@@ -1,0 +1,574 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxReviewFile  = 1 << 20
+	maxRoundBytes  = 32 << 20
+	maxReviewPaths = 30000
+)
+
+type fileImage struct {
+	data    []byte
+	mode    fs.FileMode
+	present bool
+}
+type treeImage struct {
+	files          map[string]fileImage
+	skipped        map[string]bool
+	bytes, limited int
+	excluded       map[string]bool
+	problem        string
+	root           fs.FileInfo
+}
+type filePair struct {
+	before, after    fileImage
+	undone, verified bool
+}
+type roundChanges struct {
+	dir, project  string
+	session       int
+	at            int64
+	files         map[string]*filePair
+	root          fs.FileInfo
+	size, skipped int
+	notice        string
+}
+
+// reviewable 只接受项目相对路径，排除元数据、密钥和常见本地凭证。
+func reviewable(name string) bool {
+	if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\:\x00\r\n") {
+		return false
+	}
+	for _, part := range strings.Split(strings.ToLower(name), "/") {
+		switch part {
+		case ".git", ".svn", ".hg", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", "id_rsa", "id_ed25519", "credentials.json", "auth.json", "node_modules", ".venv", ".tools":
+			return false
+		}
+		if strings.TrimRight(part, " .") != part || strings.HasPrefix(part, ".env") || strings.HasSuffix(part, ".env") {
+			return false
+		}
+		switch filepath.Ext(part) {
+		case ".key", ".pem", ".pfx", ".p12", ".jks":
+			return false
+		}
+	}
+	return true
+}
+
+// readImage 逐层拒绝链接及特殊文件，读取后再次核对文件身份与修改时间。
+func readImage(root *os.Root, name string) (fileImage, error) {
+	var zero fileImage
+	if !reviewable(name) {
+		return zero, fmt.Errorf("路径不在可预览范围")
+	}
+	path := ""
+	for _, part := range strings.Split(name, "/") {
+		path = filepath.Join(path, part)
+		info, err := root.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return zero, nil
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return zero, fmt.Errorf("跳过链接或特殊文件")
+		}
+		if info.IsDir() {
+			continue
+		}
+		if info.Size() > maxReviewFile {
+			return zero, fmt.Errorf("文件超过 1 MiB")
+		}
+	}
+	f, err := root.Open(path)
+	if err != nil {
+		return zero, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return zero, fmt.Errorf("不是普通文件")
+	}
+	if info.Size() > maxReviewFile {
+		return zero, fmt.Errorf("文件超过 1 MiB")
+	}
+	data := make([]byte, int(info.Size()))
+	_, err = io.ReadFull(f, data)
+	if err != nil {
+		return zero, err
+	}
+	end, err := root.Lstat(path)
+	if err != nil || !os.SameFile(info, end) || !info.ModTime().Equal(end.ModTime()) || int64(len(data)) != end.Size() || len(data) > maxReviewFile {
+		return zero, fmt.Errorf("文件读取期间已变化")
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return zero, fmt.Errorf("二进制或非 UTF-8 文件")
+	}
+	return fileImage{data, info.Mode().Perm(), true}, nil
+}
+
+// captureTree 仅缓存普通文本，Git 项目按索引和未忽略路径选取，记录被排除的路径以防误判为新增。
+func captureTree(ctx context.Context, dir string) treeImage {
+	t := treeImage{excluded: map[string]bool{}, files: map[string]fileImage{}, skipped: map[string]bool{}}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.problem = "无法打开项目目录"
+		return t
+	}
+	defer root.Close()
+	t.root, err = root.Stat(".")
+	if err != nil {
+		t.problem = "无法确认项目目录"
+		return t
+	}
+	var eligible map[string]bool
+	dirs := map[string]bool{}
+	ignored := map[string]bool{}
+	if _, e := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree"); e == nil {
+		raw, e := runGit(ctx, dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+		if e != nil {
+			t.problem = "无法取得 Git 文件清单"
+			return t
+		}
+		if ignoredRaw, e := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--directory", "--exclude-standard", "-z", "--", "."); e == nil {
+			for _, name := range strings.Split(string(ignoredRaw), "\x00") {
+				if strings.HasSuffix(name, "/") {
+					ignored[strings.TrimSuffix(name, "/")] = true
+				}
+			}
+		}
+		eligible = map[string]bool{}
+		for _, p := range bytes.Split(raw, []byte{0}) {
+			if len(p) > 0 {
+				name := string(p)
+				eligible[name] = true
+				for i := strings.LastIndexByte(name, '/'); i >= 0; i = strings.LastIndexByte(name, '/') {
+					name = name[:i]
+					if dirs[name] {
+						break
+					}
+					dirs[name] = true
+				}
+			}
+		}
+	}
+	n := 0
+	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, e error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if e != nil {
+			return e
+		}
+		if path == "." {
+			return nil
+		}
+		if !reviewable(path) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		n++
+		if n > maxReviewPaths {
+			return fmt.Errorf("文件数量过多")
+		}
+		if d.IsDir() {
+			if ignored[path] && !dirs[path] {
+				t.excluded[path] = true
+				return fs.SkipDir
+			}
+			t.skipped[path] = true
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			t.excluded[path] = true
+			return nil
+		}
+		if eligible != nil && !eligible[path] {
+			t.skipped[path] = true
+			return nil
+		}
+		img, e := readImage(root, path)
+		if e != nil || !img.present || t.bytes+cap(img.data) > maxRoundBytes {
+			t.limited++
+			t.skipped[path] = true
+			return nil
+		}
+		t.bytes += cap(img.data)
+		t.files[path] = img
+		return nil
+	})
+	if err != nil {
+		t.problem = "快照不完整（目录不可读、超时或超过 3 万项），已停用本轮撤销"
+	}
+	return t
+}
+
+// sameImage 同时比较内容、权限和存在状态，区分空文件和文件缺失。
+func sameImage(a, b fileImage) bool {
+	return a.present == b.present && a.mode == b.mode && bytes.Equal(a.data, b.data)
+}
+
+// compareRound 仅保留变化的文件，任何一端无法读取的文件均不可撤销。
+func compareRound(dir string, q agentRequest, a, b treeImage) *roundChanges {
+	v := &roundChanges{dir: dir, session: q.ID, project: q.Project, at: time.Now().UnixMilli(), files: map[string]*filePair{}, root: a.root}
+	v.skipped = max(a.limited, b.limited)
+	if a.problem != "" {
+		v.notice = a.problem
+		return v
+	}
+	if b.problem != "" {
+		v.notice = b.problem
+		return v
+	}
+	if !os.SameFile(a.root, b.root) {
+		v.notice = "项目目录已替换，无法撤销"
+		return v
+	}
+	add := func(path string) {
+		x, y := a.files[path], b.files[path]
+		for parent := path; parent != ""; {
+			if a.excluded[parent] || b.excluded[parent] {
+				return
+			}
+			i := strings.LastIndexByte(parent, '/')
+			if i < 0 {
+				break
+			}
+			parent = parent[:i]
+		}
+		if a.skipped[path] || b.skipped[path] || sameImage(x, y) {
+			return
+		}
+		v.files[path] = &filePair{before: x, after: y}
+		v.size += cap(x.data) + cap(y.data)
+	}
+	for k := range a.files {
+		add(k)
+	}
+	for k := range b.files {
+		if _, ok := a.files[k]; !ok {
+			add(k)
+		}
+	}
+	return v
+}
+
+// checkCurrent 重新验证项目身份及磁盘内容，禁止覆盖本轮以后的编辑。
+func (v *roundChanges) checkCurrent(path string) (*os.Root, error) {
+	pair := v.files[path]
+	if pair == nil || !reviewable(path) {
+		return nil, fmt.Errorf("文件不在本轮清单中")
+	}
+	if !pair.verified {
+		return nil, fmt.Errorf("无法核实全部改动来自 Agent，可能包含手动编辑，仅供预览")
+	}
+	root, e := os.OpenRoot(v.dir)
+	if e != nil {
+		return nil, e
+	}
+	info, e := root.Stat(".")
+	if e != nil || !os.SameFile(v.root, info) {
+		root.Close()
+		return nil, fmt.Errorf("项目目录已变化")
+	}
+	now, e := readImage(root, path)
+	expected := pair.after
+	if pair.undone {
+		expected = pair.before
+	}
+	if e != nil || !sameImage(now, expected) {
+		root.Close()
+		return nil, fmt.Errorf("文件已在本轮之后变化，已阻止覆盖。请检查工作区 Diff")
+	}
+	return root, nil
+}
+
+// restoreFile 只替换指定工作区文件，保留暂存区；先隔离并复核旧内容，再以独占方式创建。
+func (v *roundChanges) restoreFile(path string) error {
+	root, err := v.checkCurrent(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	p := v.files[path]
+	from, to := p.after, p.before
+	if p.undone {
+		from, to = to, from
+	}
+	name := filepath.FromSlash(path)
+	backup := filepath.Join(filepath.Dir(name), ".devdeck-"+id()+".tmp")
+	if from.present {
+		if err = root.Rename(name, backup); err != nil {
+			return err
+		}
+		held, e := readImage(root, filepath.ToSlash(backup))
+		if e != nil || !sameImage(held, from) {
+			return rollbackFile(root, name, backup, fmt.Errorf("文件刚被修改，已停止撤销"))
+		}
+	}
+	if to.present {
+		if !from.present {
+			if err = root.MkdirAll(filepath.Dir(name), 0755); err != nil {
+				return err
+			}
+		}
+		err = createImage(root, name, to)
+		if err != nil {
+			if from.present {
+				return rollbackFile(root, name, backup, err)
+			}
+			return err
+		}
+	}
+	p.undone = !p.undone
+	if from.present {
+		if err = root.Remove(backup); err != nil {
+			return fmt.Errorf("已恢复，临时副本未删除：%s", backup)
+		}
+	}
+	return nil
+}
+
+// createImage 独占创建，避免覆盖并发写入者；失败时只清理本次创建的文件。
+func createImage(root *os.Root, name string, img fileImage) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, img.mode)
+	if err != nil {
+		return err
+	}
+	info, _ := f.Stat()
+	_, err = f.Write(img.data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if now, e := root.Lstat(name); e == nil && os.SameFile(info, now) {
+			_ = root.Remove(name)
+		}
+	}
+	return err
+}
+
+// rollbackFile 不覆盖并发生成的新文件，无法复位时明确告知保留的副本。
+func rollbackFile(root *os.Root, name, backup string, cause error) error {
+	if err := root.Link(backup, name); err == nil {
+		_ = root.Remove(backup)
+		return cause
+	}
+	return fmt.Errorf("%w；原内容已保留在 %s", cause, backup)
+}
+
+// keepRound 每个会话保留最近一次写入快照，按总容量淘汰旧记录。
+func keepRound(rounds []*roundChanges, v *roundChanges) []*roundChanges {
+	out := []*roundChanges{v}
+	size := v.size
+	for _, old := range rounds {
+		if old.session == v.session || old.size+size > 64<<20 || len(out) >= 8 {
+			continue
+		}
+		out = append(out, old)
+		size += old.size
+	}
+	return out
+}
+
+// roundPaths 固定展示顺序，避免刷新时选择漂移。
+func (v *roundChanges) roundPaths() []string {
+	names := make([]string, 0, len(v.files))
+	for name := range v.files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// boundedTree 约束每次快照的耗时，不因采集失败改变 Agent 的回复。
+func boundedTree(ctx context.Context, dir string) treeImage {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return captureTree(ctx, dir)
+}
+
+// pruneRounds 项目变更、重关联、删除会话后释放旧目录快照。
+func (s *chatStore) pruneRounds(dirs map[string]string) {
+	s.rounds = slices.DeleteFunc(s.rounds, func(r *roundChanges) bool {
+		c := s.find(r.session)
+		return c == nil || c.Project != r.project || c.Dir != r.dir || dirs[r.project] != r.dir
+	})
+}
+
+// findRound 以会话、项目和目录三者核实快照归属。
+func (s *chatStore) findRound(session int, project, dir string) *roundChanges {
+	for _, r := range s.rounds {
+		if r.session == session && r.project == project && r.dir == dir {
+			return r
+		}
+	}
+	return nil
+}
+
+// reportedChange 仅接受当前轮次已完成的文件操作。
+type reportedChange struct {
+	Path, Diff string
+	Kind       struct {
+		Type     string
+		MovePath *string
+	}
+}
+
+// matches 只允许上报内容完整覆盖快照差异的文件撤销。
+func (c reportedChange) matches(p *filePair) bool {
+	a, b := p.before, p.after
+	switch c.Kind.Type {
+	case "add":
+		return !a.present && b.present && string(b.data) == c.Diff
+	case "delete":
+		return a.present && !b.present && string(a.data) == c.Diff
+	case "update":
+		return c.Kind.MovePath == nil && a.present && b.present && a.mode == b.mode && matchesPatch(string(a.data), string(b.data), c.Diff)
+	}
+	return false
+}
+
+var patchHeader = regexp.MustCompile(`^@@ -([0-9]+)(,[0-9]+)? \+([0-9]+)(,[0-9]+)? @@`)
+
+// matchesPatch 同时核对补丁前后行、上下文和未修改区域，不执行外部补丁命令。
+func matchesPatch(before, after, diff string) bool {
+	if !strings.HasSuffix(diff, "\n") {
+		return false
+	}
+	oldPos, newPos := 0, 0
+	oldLeft, newLeft := 0, 0
+	seen := false
+	take := func(src *string, line string) bool {
+		if !strings.HasPrefix(*src, line) {
+			return false
+		}
+		*src = (*src)[len(line):]
+		return true
+	}
+	for line := range strings.SplitAfterSeq(diff, "\n") {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "@@") {
+			if oldLeft != 0 || newLeft != 0 {
+				return false
+			}
+			m := patchHeader.FindStringSubmatch(line)
+			if m == nil {
+				return false
+			}
+			parse := func(start, count string) (int, int) {
+				n, e := strconv.Atoi(start)
+				if e != nil {
+					return -1, -1
+				}
+				k := 1
+				if count != "" {
+					k, e = strconv.Atoi(count[1:])
+					if e != nil {
+						return -1, -1
+					}
+				}
+				if k > 0 {
+					n--
+				}
+				return n, k
+			}
+			i, n := parse(m[1], m[2])
+			j, k := parse(m[3], m[4])
+			if i < oldPos || j < newPos || i-oldPos != j-newPos {
+				return false
+			}
+			for oldPos < i {
+				end := strings.IndexByte(before, '\n') + 1
+				if end == 0 || !take(&after, before[:end]) {
+					return false
+				}
+				before = before[end:]
+				oldPos++
+				newPos++
+			}
+			oldLeft, newLeft = n, k
+			seen = true
+			continue
+		}
+		if !seen && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ")) {
+			continue
+		}
+		if !seen || !strings.ContainsAny(line[:1], " +-") {
+			return false
+		}
+		if line[0] != '+' {
+			if oldLeft <= 0 || !take(&before, line[1:]) {
+				return false
+			}
+			oldPos++
+			oldLeft--
+		}
+		if line[0] != '-' {
+			if newLeft <= 0 || !take(&after, line[1:]) {
+				return false
+			}
+			newPos++
+			newLeft--
+		}
+	}
+	return seen && oldLeft == 0 && newLeft == 0 && before == after
+}
+
+// changeReports 限制补丁缓存，重复编辑和超限时保守地禁用撤销。
+func changeReports(dir string) (func(string, *filePair) bool, func([]reportedChange)) {
+	reports := map[string]reportedChange{}
+	budget := maxRoundBytes
+	record := func(items []reportedChange) {
+		if reports == nil {
+			return
+		}
+		for _, c := range items {
+			path := c.Path
+			if filepath.IsAbs(path) {
+				var err error
+				path, err = filepath.Rel(dir, path)
+				if err != nil {
+					continue
+				}
+			}
+			path = filepath.ToSlash(filepath.Clean(path))
+			if !reviewable(path) {
+				continue
+			}
+			if _, duplicate := reports[path]; duplicate {
+				reports[path] = reportedChange{}
+				continue
+			}
+			if len(reports) >= maxReviewPaths || len(c.Diff) > budget {
+				reports = nil
+				return
+			}
+			budget -= len(c.Diff)
+			reports[path] = c
+		}
+	}
+	return func(path string, p *filePair) bool { return reports[path].matches(p) }, record
+}

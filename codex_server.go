@@ -2,11 +2,17 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,6 +29,9 @@ type codexFrame struct {
 	Error          *struct{ Message string }
 }
 type codexModel struct {
+	InputModalities, AdditionalSpeedTiers []string
+	ServiceTiers                          []struct{ ID string }
+
 	Model                     string
 	SupportedReasoningEfforts []struct{ ReasoningEffort string }
 }
@@ -128,17 +137,19 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		if q.Thread != "" {
 			method = "thread/resume"
 			params["threadId"] = q.Thread
+			params["excludeTurns"] = true
 		}
-		if q.Write {
-			params["sandbox"] = "workspace-write"
-			params["approvalPolicy"] = "on-request"
-		}
+
+	}
+	if q.Write {
+		params["sandbox"] = "workspace-write"
+		params["approvalPolicy"] = "on-request"
 	}
 	if q.Model != "" {
 		params["model"] = q.Model
 	}
 	var started struct {
-		Thread                 struct{ ID string }
+		Thread                 struct{ ID, Cwd string }
 		Model, ReasoningEffort string
 		Sandbox                struct{ Type string }
 	}
@@ -146,11 +157,14 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		return "", err
 	}
 	expected := "readOnly"
-	if q.Write && q.Helper == "" {
+	if q.Write {
 		expected = "workspaceWrite"
 	}
 	if started.Sandbox.Type != expected {
 		return "", fmt.Errorf("Codex 实际沙箱 %q 与请求不符，已停止", started.Sandbox.Type)
+	}
+	if started.Thread.Cwd != "" && writeRoot(started.Thread.Cwd) != writeRoot(dir) {
+		return "", fmt.Errorf("Codex 会话目录与项目不符，请新建会话")
 	}
 	thread := started.Thread.ID
 	if thread == "" || q.Thread != "" && q.Thread != thread {
@@ -163,7 +177,21 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	if q.Helper == "" {
 		meta.Thread = thread
 	}
-	turn := rpcFields{"threadId": thread, "input": []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}}
+	if q.Compact {
+		if q.Thread == "" || q.Write || q.Helper != "" {
+			return "", fmt.Errorf("压缩需要独立只读原生会话")
+		}
+		emit(meta)
+		return c.compact(thread, q.ID, emit)
+	}
+	input := []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
+	if q.ImageURL != "" {
+		input = append(input, rpcFields{"type": "image", "url": q.ImageURL})
+	}
+	turn := rpcFields{"threadId": thread, "input": input, "serviceTierForTurn": "default"}
+	if q.FastTier != "" {
+		turn["serviceTierForTurn"] = q.FastTier
+	}
 	if q.Effort != "" {
 		turn["effort"] = q.Effort
 		meta.Effort = q.Effort
@@ -185,8 +213,12 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		}
 		var p struct {
 			ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string
-			Item                                                     struct{ Type, Text, Phase string }
-			Turn                                                     struct {
+			TokenUsage                                               *codexTokens
+			Item                                                     struct {
+				Type, Text, Phase, Status string
+				Changes                   []reportedChange
+			}
+			Turn struct {
 				ID, Status string
 				Error      *struct{ Message string }
 			}
@@ -195,7 +227,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		if len(f.ID) > 0 {
-			allowed := q.Write && q.Helper == "" && p.ThreadID == thread && p.TurnID == response.Turn.ID
+			allowed := q.Write && p.ThreadID == thread && p.TurnID == response.Turn.ID
 			if !allowed || (f.Method != "item/commandExecution/requestApproval" && f.Method != "item/fileChange/requestApproval") {
 				if err = c.reject(f.ID); err != nil {
 					return "", err
@@ -226,6 +258,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		switch f.Method {
+		case "thread/tokenUsage/updated":
+			if p.TurnID == response.Turn.ID && p.TokenUsage != nil {
+				emit(agentEvent{ID: q.ID, Agent: "Codex", Meter: p.TokenUsage})
+			}
 		case "item/agentMessage/delta":
 			partial.WriteString(p.Delta)
 			if partial.Len() > maxLogBytes {
@@ -237,6 +273,9 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				last = time.Now()
 			}
 		case "item/completed":
+			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
+				q.report(p.Item.Changes)
+			}
 			if p.Item.Type == "agentMessage" {
 				if p.Item.Phase == "final_answer" {
 					answer.Reset()
@@ -262,4 +301,99 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			return answer.String(), nil
 		}
 	}
+}
+
+// compact 只在当前线程的压缩轮次明确结束后报告成功，拒绝额外工具请求。
+func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string, error) {
+	if err := c.out.Encode(rpcFields{"id": 3, "method": "thread/compact/start", "params": rpcFields{"threadId": thread}}); err != nil {
+		return "", err
+	}
+	accepted, done := false, false
+	var turn string
+	for !accepted || !done {
+		f, err := c.read()
+		if err != nil {
+			return "", fmt.Errorf("未确认压缩结果：%w", err)
+		}
+		if len(f.ID) > 0 {
+			if f.Method != "" {
+				if err = c.reject(f.ID); err != nil {
+					return "", err
+				}
+				continue
+			}
+			if string(f.ID) == "3" {
+				if f.Error != nil {
+					return "", fmt.Errorf("Codex 压缩失败：%s", f.Error.Message)
+				}
+				accepted = true
+			}
+			continue
+		}
+		var p struct {
+			ThreadID, TurnID string
+			Turn             struct{ ID, Status string }
+			TokenUsage       *codexTokens
+		}
+		if json.Unmarshal(f.Params, &p) != nil || p.ThreadID != thread {
+			continue
+		}
+		switch f.Method {
+		case "turn/started":
+			turn = p.Turn.ID
+		case "thread/tokenUsage/updated":
+			if p.TokenUsage != nil && turn != "" && p.TurnID == turn {
+				emit(agentEvent{ID: id, Agent: "Codex", Meter: p.TokenUsage})
+			}
+		case "turn/completed":
+			if turn == "" || p.Turn.ID != turn {
+				continue
+			}
+			if p.Turn.Status != "completed" {
+				return "", fmt.Errorf("Codex 压缩未完成")
+			}
+			done = true
+		}
+	}
+	return "Codex 已压缩原生上下文，本地聊天记录保留。", nil
+}
+
+// checkAttachment 仅接受有界的本地图片数据，禁止外部地址和本机路径。
+func checkAttachment(url string) error {
+	head, data, ok := strings.Cut(url, ",")
+	if !ok || len(data) > 3<<20 || (head != "data:image/png;base64" && head != "data:image/jpeg;base64") {
+		return fmt.Errorf("仅支持 2 MiB 内的 PNG 或 JPEG")
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil || len(raw) > 2<<20 {
+		return fmt.Errorf("图片过大或编码无效")
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || head != "data:image/"+kind+";base64" || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 4096 || cfg.Height > 4096 {
+		return fmt.Errorf("图片格式或尺寸无效")
+	}
+	return nil
+}
+
+// checkModelOptions 仅使用当前 CLI 报告的能力，避免在不支持的模型上提交高成本请求。
+func checkModelOptions(q agentRequest, models []codexModel) error {
+	if q.FastTier == "" && q.ImageURL == "" && q.Effort == "" {
+		return nil
+	}
+	for _, m := range models {
+		if m.Model != q.Model {
+			continue
+		}
+		if q.ImageURL != "" && !slices.Contains(m.InputModalities, "image") {
+			return fmt.Errorf("此模型未声明图片支持")
+		}
+		if q.Effort != "" && !slices.ContainsFunc(m.SupportedReasoningEfforts, func(v struct{ ReasoningEffort string }) bool { return v.ReasoningEffort == q.Effort }) {
+			return fmt.Errorf("请重新选择思考等级")
+		}
+		if q.FastTier != "" && !slices.ContainsFunc(m.ServiceTiers, func(v struct{ ID string }) bool { return v.ID == q.FastTier }) && !(q.FastTier == "priority" && slices.Contains(m.AdditionalSpeedTiers, "fast")) {
+			return fmt.Errorf("此模型未声明 Fast 支持")
+		}
+		return nil
+	}
+	return fmt.Errorf("请刷新并选择支持该选项的 Codex 模型")
 }
