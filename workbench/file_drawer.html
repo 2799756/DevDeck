@@ -25,6 +25,7 @@
       v-for="row in visibleFileRows"
       :key="row.Path"
       class="fileTreeRow"
+      :data-tone="row.iconTone"
       :class="{ active: filePreviewData?.Path === row.Path }"
       :style="{ paddingLeft: (8 + row.depth * 14) + 'px' }"
       type="button"
