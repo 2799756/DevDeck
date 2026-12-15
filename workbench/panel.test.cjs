@@ -1541,3 +1541,39 @@ test('顶栏切换终端与日志保留会话草稿，重复点击收起',()=>{
   assert.equal(vm.dock,false)
   assert.equal(vm.draft.text,'继续开发')
 })
+
+test('归档入口可检索和恢复旧对话，返回时保留原草稿', () => {
+  const {vm,push}=panel()
+  const initial=vm.current
+  const row={ID:9,Project:'p',Title:'历史记录',Status:'已归档',Lead:'Codex'}
+  push([row])
+  assert.equal(vm.archiveCount,1)
+  assert.equal(vm.visible('p').some(s=>s.ID===9),false)
+  vm.toggleArchive()
+  assert.equal(vm.current,9)
+  vm.query='无匹配'
+  vm.reconcile()
+  assert.equal(vm.filteredProjects.length,0)
+  vm.toggleArchive()
+  assert.equal(vm.current,initial)
+  vm.toggleArchive()
+  push([{...row,Status:'已完成'}])
+  assert.equal(vm.filter,'全部')
+  assert.equal(vm.current,9)
+  assert.equal(vm.archiveCount,0)
+})
+
+test('项目内置顶会话优先，菜单操作使用目标会话编号', () => {
+  const {vm,push,actions}=panel()
+  const row={ID:9,Project:'p',Title:'历史记录',Status:'已完成',Lead:'Codex',Pinned:true}
+  push([{...row,ID:10,Pinned:false},row])
+  assert.equal(vm.visible('p')[0].ID,9)
+  vm.openSessionContextMenu({clientX:30,clientY:40},row)
+  vm.ctxMenu.items.find(item=>item.label==='取消置顶').run()
+  assert.equal(actions.at(-1).Action,'unpin')
+  assert.equal(actions.at(-1).ID,9)
+  vm.editingSession=9
+  vm.sessionName=' 新标题 '
+  vm.finishRename(row)
+  assert.equal(actions.at(-1).Request.Prompt,'新标题')
+})

@@ -70,6 +70,26 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     root.style.setProperty('--side-w',s.workbench.sidebarWidth+'px')
     root.style.setProperty('--fs-term',s.terminal.fontSize+'px')
   }
+  // 拖动时仅预览宽度，松手后按布局偏好保存一次。
+  function resizeSidebar(e: PointerEvent) {
+    if (e.button !== 0) return
+    const handle = e.currentTarget as HTMLElement
+    const left = handle.parentElement!.getBoundingClientRect().left
+    const layout = globalSettings.value.workbench
+    let width = layout.sidebarWidth
+    handle.setPointerCapture(e.pointerId)
+    handle.onpointermove = ev => {
+      width = Math.max(180, Math.min(420, Math.round(ev.clientX-left)))
+      document.documentElement.style.setProperty('--side-w', width+'px')
+    }
+    handle.onlostpointercapture = () => {
+      handle.onpointermove = handle.onlostpointercapture = null
+      if (layout.rememberLayout && width !== layout.sidebarWidth) {
+        layout.sidebarWidth = width
+        void persistSettings()
+      }
+    }
+  }
   // 关闭预览后恢复已保存的配置。
   function refreshAppearance() { applyAppearance(globalSettingsOpen.value ? globalDraft.value : globalSettings.value) }
   media?.addEventListener?.('change',refreshAppearance)
@@ -224,7 +244,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories,
+  return { resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

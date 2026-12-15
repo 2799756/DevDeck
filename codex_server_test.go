@@ -98,6 +98,43 @@ func TestChatHistory(t *testing.T) {
 	}
 }
 
+// TestSessionSidebar 验证置顶、重命名和归档在重载后保留正文。
+func TestSessionSidebar(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	file := filepath.Join(dir, "history.json")
+	s := &chatSession{ID: 7, Project: "p", Dir: dir, Status: "已完成"}
+	s.append(chatMessage{Body: "原文", At: 1234})
+	store := &chatStore{file: file, items: []*chatSession{s}}
+	for _, action := range []string{"pin", "rename", "archive"} {
+		if err := store.handle(chatCommand{ID: 7, Action: action, Request: agentRequest{Prompt: " 新标题 "}}, dirs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadChats(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.workspaceChats(dirs, 7)
+	if err != nil || len(rows) != 1 || rows[0].Status != "已归档" || rows[0].Title != "新标题" || !rows[0].Pinned || rows[0].LastMessageAt != 1234 || len(rows[0].Messages) != 1 || rows[0].Messages[0].Body != "原文" {
+		t.Fatal(rows, err)
+	}
+	if store.handle(chatCommand{ID: 7, Action: "unpin"}, dirs) == nil {
+		t.Fatal("归档应只读")
+	}
+	for _, action := range []string{"restore", "unpin"} {
+		if err := store.handle(chatCommand{ID: 7, Action: action}, dirs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.find(7).Pinned || store.find(7).Status != "已完成" {
+		t.Fatal("恢复状态错误")
+	}
+}
+
 // TestCodexLocalThread 验证真实临时线程的沙箱协商，不发送用户消息。
 func TestCodexLocalThread(t *testing.T) {
 	if os.Getenv("DEVDECK_TEST_CODEX") != "1" {

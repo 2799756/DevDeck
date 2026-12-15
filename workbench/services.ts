@@ -541,6 +541,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 点击项目名时切换项目会话并复用空白草稿，不强行撑开底部日志面板。
   function focusProject(id: string) {
+    if (filter.value === '已归档') {
+      const archived = visible(id)[0]
+      collapsed.value[id] = false
+      if (archived) select(archived)
+      return
+    }
     touchProject(id)
     servicesOpen.value = false
     projectMenuId.value = ''
@@ -694,6 +700,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items, projName ? `${projName} · ${t.Name}` : t.Name)
   }
 
+  const editingSession = ref(0)
+  const sessionName = ref('')
+  // 仅提交当前输入框的有效修改，避免回车和失焦重复发送。
+  function finishRename(s: Session) {
+    if (editingSession.value !== s.ID) return
+    editingSession.value = 0
+    const title = sessionName.value.trim()
+    if (title && title !== s.Title) void command('rename', s.ID, {Prompt: title})
+  }
+
   // 会话右键菜单（侧栏会话项）。
   function openSessionContextMenu(e: MouseEvent, s: Session) {
     const isSaved = providers.value.has(s.ID)
@@ -714,6 +730,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       )
     }
     if (isSaved && !s.Detached && !isBusy && s.Status !== '已归档') {
+      items.push(
+        { label: s.Pinned ? '取消置顶' : '置顶会话', run: () => void command(s.Pinned ? 'unpin' : 'pin', s.ID) },
+        { label: '重命名', run: () => {
+          sessionName.value = s.Title
+          editingSession.value = s.ID
+          nextTick(() => document.querySelector<HTMLInputElement>('.sessionRename')?.select())
+        } },
+      )
       items.push({
         label: '上下文压缩与交接…',
         run: () => {
@@ -1542,7 +1566,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     favoriteCommands, favoriteInput, runFavorite, explainShell, openShellMenu,
     slot, shellKey, switchSlot, jumpLog, submitLine, shellKeydown,
     toggleLogSplit, selectSecondTask, timer, desktop, focusProject, closePopovers,
-    showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
+    editingSession, sessionName, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
     openLogContextMenu, openGlobalContextMenu, toggleProjectMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,

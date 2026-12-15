@@ -64,6 +64,8 @@ type chatSession struct {
 	SendID                              int64
 	ID                                  int
 	Project, Title, Status              string
+	Pinned                              bool  `json:",omitempty"`
+	LastMessageAt                       int64 `json:",omitempty"`
 	Lead, Helper, Model, Effort         string
 	Actual, Progress, Approval, Partial string
 	Write                               bool
@@ -154,6 +156,7 @@ func (s *chatSession) append(m chatMessage) {
 	if m.At == 0 {
 		m.At = time.Now().UnixMilli()
 	}
+	s.LastMessageAt = m.At
 	// 恢复中断会话时将未完成活动归入中断消息。
 	if s.Status == "失败" && !m.User && m.Label == "DevDeck" && len(s.Activities) > 0 {
 		m.Activities = slices.Clone(s.Activities)
@@ -537,6 +540,19 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					store.items = slices.Delete(store.items, i, i+1)
 					break
 				}
+			}
+		case "rename", "pin", "unpin":
+			if job != nil || s.interrupted() || s.Status == "已归档" {
+				return fmt.Errorf("请先停止任务或恢复会话")
+			}
+			if cmd.Action == "rename" {
+				title := strings.Join(strings.Fields(cmd.Request.Prompt), " ")
+				if title == "" || len([]rune(title)) > 80 {
+					return fmt.Errorf("会话名称应为 1 到 80 个字符")
+				}
+				s.Title = title
+			} else {
+				s.Pinned = cmd.Action == "pin"
 			}
 		case "archive", "restore":
 			if job != nil || s.interrupted() {

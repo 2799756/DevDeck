@@ -88,6 +88,7 @@ export type Review = ReviewRound & {
   At: number
 }
 export type Session = {
+  Pinned?: boolean; LastMessageAt?: number
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
   Follows?: FollowItem[] | null

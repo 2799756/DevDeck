@@ -118,10 +118,42 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   const queued = computed(() => saved.value.filter(s => s.Status === '等待中').length)
   const picked = computed(() => saved.value.filter(s => selectedIDs.value.includes(s.ID)))
+  const archiveCount = computed(() => saved.value.filter(s => s.Status === '已归档').length)
+  let beforeArchive = 0
+  // 切换归档时清空旧筛选，返回时优先回到原会话。
+  function toggleArchive() {
+    const entering = filter.value !== '已归档'
+    if (entering) beforeArchive = current.value
+    filter.value = entering ? '已归档' : '全部'
+    servicesOpen.value = false
+    query.value = ''
+    selectedIDs.value = []
+    closePopovers()
+    const previous = !entering && sessions.value.find(s => s.ID === beforeArchive && s.Status !== '已归档')
+    if (previous) select(previous)
+    else reconcile()
+    if (active.value) collapsed.value[active.value.Project] = false
+  }
+
+  // 旧版会话缺少消息时间时使用创建时的毫秒编号。
+  function sessionTime(s: Session) {
+    const at = s.LastMessageAt || (s.ID > 1e12 ? s.ID : 0)
+    if (!at) return ''
+    const date = new Date(at), now = new Date()
+    const minutes = Math.floor((now.getTime()-at)/60000)
+    if (minutes < 1) return '刚刚'
+    if (minutes < 60) return minutes + '分钟前'
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    if (date >= day) return Math.floor(minutes/60) + '小时前'
+    day.setDate(day.getDate()-1)
+    if (date >= day) return '昨天'
+    return (date.getFullYear() === now.getFullYear() ? '' : date.getFullYear() + '/') + (date.getMonth()+1) + '/' + date.getDate()
+  }
+
   const filteredProjects = computed(() => {
     const q = query.value.trim().toLowerCase()
     const list = projects.value.filter(
-      p => !q || p.Name.toLowerCase().includes(q) || visible(p.ID).length > 0,
+      p => (filter.value === '全部' && (!q || p.Name.toLowerCase().includes(q))) || visible(p.ID).length > 0,
     )
     return detached.value.length ? [...list, { ID: '', Name: '未关联项目' }] : list
   })
@@ -274,8 +306,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
+  // 项目内先列出置顶会话，归档保留原顺序。
   function visible(id: string) {
-    return sessions.value.filter(
+    const rows = sessions.value.filter(
       s =>
         (id ? s.Project === id && !s.Detached : s.Detached) &&
         [
@@ -300,6 +333,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
               ? !providers.value.has(s.ID)
               : providers.value.has(s.ID) && s.Status === filter.value),
     )
+    return filter.value === '已归档' ? rows : rows.sort((a,b) => Number(!!b.Pinned) - Number(!!a.Pinned))
   }
 
   const backups = ref<Backup[]>([])
@@ -723,6 +757,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         showToast('Agent 任务 · '+s.Status)
         settings.playNotificationTone(s.Status==='待确认'?'approval':s.Status==='已完成'?'complete':'failure')
       }
+    }
+    const restored = Chats.find(s => s.ID === current.value && previous.get(s.ID) === '已归档' && s.Status !== '已归档')
+    if (restored && filter.value === '已归档') {
+      filter.value = '全部'
+      query.value = ''
+      selectedIDs.value = []
+      collapsed.value[restored.Project] = false
+      showToast('会话已恢复，可继续对话')
+    } else if (Chats.some(s => s.Status === '已归档' && previous.has(s.ID) && previous.get(s.ID) !== '已归档')) {
+      showToast('会话已归档，可从左侧「已归档」查看')
     }
     saved.value = Chats
     for (const s of Chats) {
@@ -1613,7 +1657,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   return {
-    controls: {...controls, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, modelKeysDown},
+    controls: {...controls, archiveCount, toggleArchive, sessionTime, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, modelKeysDown},
     detached, running, centerTasks, gotoTask, queued, picked, worktreeLabel, taskCenter,
     filteredProjects, batch, relink, agents, team,
     toggleAgentPopover, visible, backups, backupProject, flushBackup, scheduleBackup,
