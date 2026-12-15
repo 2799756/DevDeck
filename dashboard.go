@@ -595,34 +595,15 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	return nil, fmt.Errorf("不支持的项目操作")
 }
 
-// publishTray 汇总会话变化，运行时已通知时避免重复弹窗。
+// publishTray 仅同步任务计数，会话状态由工作台展示。
 func (d *dashboard) publishTray(p workspacePacket) {
-	// 实时通知由工作台发送，快照仅补充其他状态变化。
 	active, approvals := 0, 0
-	previous := map[int]string{}
-	if !p.Alerts && currentSettings().Notifications.TrayEnabled {
-		for _, c := range d.latest.Chats {
-			previous[c.ID] = c.Status
-		}
-	}
 	for _, c := range p.Chats {
 		switch c.Status {
 		case "进行中", "等待中":
 			active++
 		case "待确认":
 			approvals++
-		}
-		old := previous[c.ID]
-		if old == c.Status || (old != "进行中" && old != "等待中" && old != "待确认") {
-			continue
-		}
-		switch c.Status {
-		case "待确认":
-			alertAgent(0)
-		case "已完成":
-			alertAgent(1)
-		case "失败", "超时":
-			alertAgent(2)
 		}
 	}
 	w.PostMessage(wnd, agentCountMsg, uintptr(active), uintptr(approvals))

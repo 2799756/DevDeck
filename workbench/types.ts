@@ -160,7 +160,6 @@ export type Packet = {
   DailyBuckets?: DailyBucket[] | null
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
-  Alerts?:boolean
   Dark?: boolean
   Openers?: OpenerInfo[]
   HasFork?: boolean

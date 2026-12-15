@@ -50,7 +50,7 @@ const (
 	agentCountMsg     = 0x8015
 	folderMsg         = 0x8013
 	profileDialogMsg  = 0x8017
-	agentAlertMsg     = 0x8014
+	serviceAlertMsg   = 0x8014
 	trayCountMsg      = 0x8012
 	wakeMsg           = 0x8005
 	trayMsg           = 0x8002
@@ -422,16 +422,12 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		} else if b == w.WM_RBUTTONUP {
 			showTrayMenu(h)
 		}
-	case agentAlertMsg:
-		// 通知只使用固定状态文本，避免泄露项目和提示词。
-		titles := [...]string{"任务等待审批", "任务已完成", "任务失败或超时", "本地服务异常退出"}
-		if a < uintptr(len(titles)) {
-			n := tray
-			n.UFlags = w.NIF_INFO
-			setTrayText(n.SzInfoTitle[:], "DevDeck")
-			setTrayText(n.SzInfo[:], titles[a])
-			w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
-		}
+	case serviceAlertMsg:
+		n := tray
+		n.UFlags = w.NIF_INFO
+		setTrayText(n.SzInfoTitle[:], "DevDeck")
+		setTrayText(n.SzInfo[:], "本地服务异常退出")
+		w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
 	case agentCountMsg:
 		updateTrayStatus(lastTrayCnt, int(a), int(b))
 	case trayCountMsg:
@@ -481,12 +477,11 @@ func openURL(url string) error {
 	return startExternal(filepath.Join(root, "explorer.exe"), url)
 }
 
-// alertAgent 交由托盘所属线程显示通知。
-func alertAgent(code uintptr) {
+// alertServiceExit 在启用服务异常通知时交由托盘线程提示。
+func alertServiceExit() {
 	n := currentSettings().Notifications
-	enabled := [...]bool{n.OnApproval, n.OnComplete, n.OnFailure, n.OnServiceExit}
-	if wnd != 0 && code < uintptr(len(enabled)) && enabled[code] && n.TrayEnabled {
-		w.PostMessage(wnd, agentAlertMsg, code, 0)
+	if wnd != 0 && n.TrayEnabled && n.OnServiceExit {
+		w.PostMessage(wnd, serviceAlertMsg, 0, 0)
 	}
 }
 

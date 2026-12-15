@@ -30,7 +30,6 @@
       <details>
         <summary>本窗口偏好</summary>
         <div class="rowGap">
-          <label><input type="checkbox" :checked="alerts" @change="command('alerts', alerts ? 0 : 1)"> Windows 托盘提醒（本次运行，仅状态）</label>
           <label><input type="checkbox" v-model="shortcuts"> 本窗口快捷键</label>
           <button class="textBtn" type="button" @click="clearCommands">清除命令历史</button>
         </div>

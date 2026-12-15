@@ -1087,7 +1087,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (isBrowser && !mockHost) {
       try {
         await apiRequest('/api/open-url', 'POST', { url })
-        showToast(`已打开 ${url}`)
       } catch (e: any) {
         serviceError.value = String(e?.message || e)
       }
@@ -1293,7 +1292,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       else d.runtime.node = valid.home
       settingsError.value = ''
       await refreshSettingsRuntime()
-      showToast(`已选用 ${kind === 'java' ? 'JDK' : 'Node'} ${valid.version || valid.home}`)
     } catch (e: any) {
       settingsError.value = String(e?.message || e)
     }
@@ -1366,9 +1364,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     settingsError.value = ''
     try {
       await apiRequest('/api/projects/save', 'POST', { project: d })
-      const savedName = d.name
       closeProjectSettings()
-      showToast(`已保存项目：${savedName}`)
       desktop()
     } catch (e: any) {
       settingsError.value = String(e?.message || e)

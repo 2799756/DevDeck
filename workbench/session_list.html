@@ -11,7 +11,7 @@
     <span class="sessionTitle" :title="s.Progress || s.Title">{{ s.Title }}</span>
     <span v-if="!providers.has(s.ID)" class="sessionSubTag">草稿</span>
     <span v-else-if="!['已完成','已归档'].includes(s.Status)" class="sessionSubTag" :data-status="s.Status">
-      {{ s.Status }} <component v-if="s.Status === '进行中' && s.Started" :is="RunTime" :started="s.Started" />
+      {{ s.Status === '待确认' ? (s.AwaitingInput ? '待回答' : '待审批') : s.Status }} <component v-if="s.Status === '进行中' && s.Started" :is="RunTime" :started="s.Started" />
     </span>
     <span v-else class="sessionSubTag">{{ sessionTime(s) }}</span>
   </button>

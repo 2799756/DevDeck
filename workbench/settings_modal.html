@@ -383,28 +383,28 @@
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>启用 Windows 系统托盘通知</strong>
-                <small>窗口隐藏或在后台运行时通过系统通知气泡提醒</small>
+                <small>仅用于本地服务异常退出，会话状态显示在对应会话中</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.trayEnabled"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>等待审批强提醒</strong>
-                <small>Agent 请求写入或需要人工确认时立即提醒</small>
+                <strong>等待审批提示音</strong>
+                <small>开启轻提示音后，等待审批或回答时播放</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onApproval"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>任务完成提醒</strong>
-                <small>Agent 运行完成时发送状态通知</small>
+                <strong>任务完成提示音</strong>
+                <small>开启轻提示音后，任务完成时播放</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onComplete"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>任务失败与超时提醒</strong>
-                <small>Agent 运行出错或超时中断时发出提醒</small>
+                <strong>任务失败与超时提示音</strong>
+                <small>开启轻提示音后，任务失败或超时时播放</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onFailure"><span class="toggleTrack"></span></label>
             </div>

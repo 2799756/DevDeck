@@ -56,12 +56,10 @@ export function createApi(state: PanelState) {
   } = state
 
   const toast = ref('')
-  const chatToast = ref(false)
   let toastTimer = 0
 
-  // 对话复制提示跟随输入框，其余通知沿用全局位置。
+  // 统一清除过期提示，对话复制反馈缩短停留时间。
   function showToast(msg: string, inChat = false) {
-    chatToast.value = inChat
     toast.value = msg
     if (typeof window.clearTimeout === 'function') window.clearTimeout(toastTimer)
     if (typeof window.setTimeout === 'function') {
@@ -110,6 +108,6 @@ export function createApi(state: PanelState) {
   }
 
   return {
-    toast, chatToast, showToast, apiRequest, copyPlainText,
+    toast, showToast, apiRequest, copyPlainText,
   }
 }

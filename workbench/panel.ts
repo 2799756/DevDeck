@@ -47,7 +47,6 @@ function createState() {
   const targetProject = ref('')
   const query = ref('')
   const center=ref(false)
-  const alerts=ref(false)
   const shortcuts=ref(true)
   const stars = ref<string[]>([])
   const agy = ref<string[]>([])
@@ -84,7 +83,7 @@ function createState() {
     sessions, drafts, current, filter, statuses, active,
     project, draft, models, efforts, history, editor,
     notice, modelError, pending, deleting, limit, targetProject,
-    query, center, alerts, shortcuts, stars,
+    query, center, shortcuts, stars,
     agy, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
 }
@@ -209,9 +208,14 @@ function setup() {
     (m.id+' '+m.label).toLowerCase().includes(hubSearch.value.trim().toLowerCase()))||[])
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
   const { controls, taskCenter, ...chatBindings } = chat
+  // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
+  const chatToast=computed(()=>state.active.value && state.draft.value && !state.active.value.Detached &&
+    !services.servicesOpen.value && !services.expanded.value && !services.filePreviewOpen.value &&
+    !settings.globalSettingsOpen.value && !usage.agentHubOpen.value && !state.center.value &&
+    !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value && !state.contextOpen.value)
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
-    toast: api.toast, chatToast: api.chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
+    toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
     workGroups, workLabel, liveGroups, liveStep, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,

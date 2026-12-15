@@ -355,6 +355,25 @@ svg { display: block; flex: none; }
 .brandLogo { width: 24px; height: 24px; color: var(--ink); }
 .brandText { font-weight: 700; font-size: 15.5px; letter-spacing: -.015em; }
 
+.sideTools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.sideTools .iconBtn { position: relative; }
+.sideTools .badgeDot { position: absolute; top: 2px; right: 2px; box-shadow: 0 0 0 1px var(--side); }
+.sideDivider { width: 1px; height: 16px; background: var(--line); margin-inline: 3px; }
+@container sidebar (max-width: 320px) {
+  .sideTools { gap: 0; }
+  .sideTools .iconBtn.sm { width: 24px; }
+  .sideTop { padding-inline: 10px 6px; }
+}
+@container sidebar (max-width: 275px) {
+  .brandText { display: none; }
+}
+@container sidebar (min-width: 221px) and (max-width: 275px) {
+  .sideTools .iconBtn.sm { width: 28px; }
+}
+@container sidebar (max-width: 195px) {
+  .sideTop .brandMark { display: none; }
+}
+
 .sideResize { position: absolute; inset: 0 -3px 0 auto; width: 6px; cursor: col-resize; touch-action: none; z-index: 5; }
 .sideResize:hover, .sideResize:active { background: linear-gradient(90deg, transparent 2px, var(--side-accent) 2px 4px, transparent 4px); }
 .sideFooter { padding: 6px 8px 0; border-top: 1px solid var(--line); }
@@ -372,8 +391,6 @@ svg { display: block; flex: none; }
 .navItem:hover { background: var(--surface-hover); color: var(--ink); }
 .navItem.active { background: var(--side-active); color: var(--side-accent); font-weight: 600; }
 .navBadge { font-size: 11px; color: var(--muted); padding: 1px 6px; border-radius: 99px; background: var(--surface-2); }
-.navBadge.on { background: var(--green-soft); color: var(--green); font-weight: 600; }
-.navBadge.warn { background: var(--amber-soft); color: var(--amber); font-weight: 600; }
 
 .sideSectionHead {
   display: flex; align-items: center; justify-content: space-between;
@@ -469,7 +486,7 @@ svg { display: block; flex: none; }
 .chatMain, .servicesPage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* 单层极简顶栏（46px） */
-.framed .mainTop, .framed .overlayHead, .framed .approvalBanner { padding-right: 138px; }
+.framed .mainTop, .framed .overlayHead { padding-right: 138px; }
 .framed .layoutSplit:has(.fileDrawer) .mainTop { padding-right: 14px; }
 .framed .fileDrawerHead { padding-right: 132px; }
 .framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead { user-select: none; }
@@ -1252,14 +1269,15 @@ svg { display: block; flex: none; }
 }
 
 .toastBubble {
-  position: fixed; right: 16px; bottom: 18px; z-index: 140;
+  position: fixed; left: 50%; translate: -50% 0; bottom: 48px; z-index: 140;
+  pointer-events: none; max-width: min(90vw, 600px); overflow-wrap: anywhere;
   padding: 8px 14px; border-radius: 10px;
   background: var(--accent); color: var(--accent-fg);
   font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-pop);
   animation: toastIn .15s cubic-bezier(.16, 1, .3, 1);
 }
 .toastBubble.chatToast {
-  position: absolute; right: auto; bottom: calc(100% + 10px); left: 50%; translate: -50% 0;
+  position: absolute; bottom: calc(100% + 10px);
   pointer-events: none; width: max-content; max-width: 95%; border-radius: 18px; background: var(--ink); color: var(--surface);
 }
 @keyframes toastIn {
@@ -1288,15 +1306,14 @@ svg { display: block; flex: none; }
 /* ============ 统一美观增强组件样式（对话、活动轨迹、模型中心、文件、Git、任务与设置） ============ */
 
 /* 顶部全局等待审批提醒横幅 */
-.approvalBanner {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 7px 16px; background: linear-gradient(90deg, var(--amber-soft), color-mix(in srgb, var(--red-soft) 55%, var(--amber-soft)));
-  border-bottom: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
-  font-size: 12.5px; color: var(--ink);
-}
-.approvalBannerLead span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.approvalBanner .rowGapSm { flex: none; }
-.approvalBannerLead { min-width: 0; display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--amber); }
+.approvalHistory { font-size: 12px; color: var(--muted); }
+.approvalHistory summary { cursor: pointer; width: fit-content; padding-block: 3px; }
+.approvalHistory summary:hover { color: var(--ink); }
+.approvalHistory summary span { color: var(--amber); margin-left: 8px; }
+.approvalHistory > div { padding: 8px 12px; border-left: 2px solid var(--line); }
+.approvalHistory pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.approvalHistory button { float: right; }
+.approvalHistory .highlightJump { background: var(--amber-soft); }
 .navBadge.danger { background: var(--red-soft); color: var(--red); font-weight: 650; }
 
 /* 会话内搜索条与定位高亮 */
@@ -1955,7 +1972,6 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 .dockTools > * { flex: none; }
 @container sidebar (max-width: 220px) {
   .sideQuickNav .navItem, .sideFooter .navItem { gap: 6px; padding-inline: 4px; white-space: nowrap; }
-  .sideQuickNav .navBadge { padding-inline: 4px; }
   .sideTop { padding-inline: 9px 6px; }
   .brandMark { gap: 5px; }
   .sideQuickNav { padding-inline: 7px; }

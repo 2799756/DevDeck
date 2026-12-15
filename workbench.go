@@ -60,7 +60,6 @@ type workspacePacket struct {
 	DailyBuckets            []dailyBucket `json:",omitempty"`
 	Diagnostics             []cliDiagnostic
 	Diagnosing              bool
-	Alerts                  bool
 	Dark, HasFork           bool
 	Openers                 []openerInfo
 	Desktop                 *desktopSnapshot `json:",omitempty"`
@@ -422,17 +421,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 		store.update(e)
-		if packet.Alerts {
-			switch {
-			case e.Approval != "":
-				alertAgent(0)
-			case e.Done && e.Stage == "已停止":
-			case e.Done && (e.Failed || e.Stage == "超时"):
-				alertAgent(2)
-			case e.Done:
-				alertAgent(1)
-			}
-		}
 		if e.Done || e.Thread != "" || e.Approval != "" {
 			save()
 		}
@@ -666,8 +654,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				reporting = false
 				packet.Rows = nil
 				packet.DailyBuckets = nil
-			case "alerts":
-				packet.Alerts = cmd.ID == 1
 			case "usage":
 				reporting = true
 				// 打开面板仅汇总本地数据，外部查询由刷新按钮显式触发。

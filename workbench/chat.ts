@@ -22,7 +22,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     projects, saved, empty, sessions, drafts, current,
     filter, active, project, draft, models, history,
     editor, notice, modelError, pending, deleting, limit,
-    targetProject, query, center, alerts, shortcuts,
+    targetProject, query, center, shortcuts,
     stars, agy, agyError, contextOpen, busy, command,
     scroll, atBottom, scrollLocked,
   } = state
@@ -550,7 +550,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const prevLead = active.value?.Lead || agents[0]
     create(p.ID)
     if (active.value) active.value.Lead = prevLead
-    showToast('已重置为全新空白会话')
   }
 
   // 欢迎页快捷起步提示。
@@ -563,7 +562,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         void explainLog(1)
       } else if (project.value) {
         inspectProject(project.value.ID)
-        showToast('已打开项目日志面板，可点击「交给 Agent」分析')
       }
       return
     }
@@ -709,7 +707,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     Dark,
     Openers,
     HasFork,
-    Alerts,
     MissingCLI,
     MentionFiles, MentionDirs,
     MentionProject, MentionQuery,
@@ -772,14 +769,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       paths.value = MentionFiles ?? []
       directories.value = (MentionDirs ?? []).map(p => p.endsWith('/') ? p : p + '/')
     }
-    alerts.value=!!Alerts
     const previous=new Map(saved.value.map(s=>[s.ID,s.Status]))
     for(const s of Chats){
       const before=previous.get(s.ID)
       if(before && before!==s.Status && ['等待中','进行中','待确认'].includes(before) &&
         ['待确认','已完成','失败','超时'].includes(s.Status)){
-        // 成功状态由对应会话行展示，保留需要处理的提示。
-        if(s.Status!=='已完成') showToast('Agent 任务 · '+s.Status)
         settings.playNotificationTone(s.Status==='待确认'?'approval':s.Status==='已完成'?'complete':'failure')
       }
     }
@@ -788,9 +782,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       filter.value = '全部'
       query.value = ''
       collapsed.value[restored.Project] = false
-      showToast('会话已恢复，可继续对话')
-    } else if (Chats.some(s => s.Status === '已归档' && previous.has(s.ID) && previous.get(s.ID) !== '已归档')) {
-      showToast('会话已归档，可从左侧「已归档」查看')
     }
     saved.value = Chats
     for (const s of Chats) {
@@ -1050,12 +1041,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const visibleMessages=computed(()=>{
     let previous=''
     const rows=onlyMatches.value?matchingMessages.value:(active.value?.Messages||[]).map((m,i)=>({m,i}))
-    return rows.map(({m,i})=>{
+    // 合并相邻审批历史，保留原始索引供搜索和右键操作使用。
+    const result: {m: typeof rows[number]['m']; i:number; showHead:boolean; approvals?:typeof rows}[]=[]
+    for(const {m,i} of rows){
+      if(!m.User && m.Label==='权限审批'){
+        const group=result[result.length-1]?.approvals
+        if(group && group[group.length-1].i===i-1) group.push({m,i})
+        else result.push({m,i,showHead:false,approvals:[{m,i}]})
+        continue
+      }
       const label=(m.Label || active.value?.Lead || '').replace(/ · 回答$/, '')
       const showHead=!m.User && (label!==previous || label.includes(' · ') || !agents.includes(label))
       if(!m.User) previous=label
-      return {m,i,showHead}
-    })
+      result.push({m,i,showHead})
+    }
+    return result
   })
   const showLiveHead=computed(()=>{
     const rows=visibleMessages.value

@@ -270,7 +270,7 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			r.Error = runErr.Error()
 			if t.Service {
 				r.PortConflict, r.ConflictPID = port, owner
-				alertAgent(3)
+				alertServiceExit()
 				if t.AutoRestart && r.RestartCount < restartLimit(t) {
 					time.AfterFunc(time.Second<<(1+min(2, r.RestartCount)), func() {
 						if err := a.runTask(p.ID, t.ID, r); err != nil {

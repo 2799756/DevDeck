@@ -202,7 +202,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     globalSaving.value=true
     const ok=await persistSettings(globalDraft.value)
     globalSaving.value=false
-    if(ok){ closeGlobalSettings(); applySettings(); showToast('设置已保存') }
+    if(ok){ closeGlobalSettings(); applySettings() }
   }
   // 仅重置草稿，允许取消。
   function resetGlobalSettingsToDefault(){ globalDraft.value=defaultGlobalSettings() }

@@ -820,7 +820,9 @@ test('编译后的共享输入框、历史消息与任务中心均可渲染',asy
  push([{...vm.active,Messages:[{Body:'用户',User:true,Label:'提问'},{Body:'收到',Label:'Codex'}]}])
  assert.match(await render(),/编辑重发/)
  vm.center=true
- assert.match(await render(),/Windows 托盘提醒/)
+ const centerHTML = await render()
+ assert.match(centerHTML,/任务与通知中心/)
+ assert.doesNotMatch(centerHTML,/Windows 托盘提醒/)
 })
 
 test('日志脱敏失败保留原草稿，成功时前缀与正文共不超过 4000 字符',async()=>{
@@ -1500,15 +1502,26 @@ test('任务中心分类、统计和审批跳转不触发授权', () => {
   assert.ok(!actions.some(a=>/approv|allow/i.test(a.Action)))
 })
 
-test('全局审批横幅和侧栏红标只展示待确认会话', async () => {
+test('待审批只在会话上提示，任务入口不重复提醒', async () => {
   const {vm,push} = panel()
-  push([{...vm.active,Status:'待确认',Title:'检查依赖'}, {...vm.active,ID:22,Status:'进行中'}])
+  push([{...vm.active,Status:'进行中'}])
+  push([{...vm.active,Status:'待确认',Title:'检查依赖'}])
   const html = await renderPanel(vm)
-  assert.match(html,/class="approvalBanner" role="alert"/)
-  assert.match(html,/1 个 Agent 任务等待权限审批：检查依赖/)
-  assert.match(html,/class="navBadge danger">1 待审批/)
-  push([{...vm.active,Status:'已完成'}])
-  assert.doesNotMatch(await renderPanel(vm),/class="approvalBanner"/)
+  assert.doesNotMatch(html,/approvalBanner|toastBubble/)
+  assert.match(html,/待审批/)
+  const tools = html.match(/class="sideTools"([\s\S]*?)<\/div>/)[1]
+  assert.equal(tools.match(/<button/g).length, 6)
+  assert.doesNotMatch(tools,/badgeDot err|待审批/)
+})
+
+test('连续审批折叠并保留原始消息定位', async () => {
+  const {vm,push} = panel()
+  const a={Label:'权限审批',Body:'已允许一次 · 命令'}
+  push([{...vm.active,Messages:[a,{...a,Body:'已拒绝 · 修改'},{Label:'Codex',Body:'回复'},a]}])
+  assert.equal(vm.visibleMessages.length,3)
+  assert.match(await renderPanel(vm),/权限审批 · 2 条/)
+  vm.highlightJump=1
+  assert.match(await renderPanel(vm),/<details class="approvalHistory" open[^>]*>[\s\S]*?data-message="1"/)
 })
 
 test('Escape 优先关闭文件预览', () => {

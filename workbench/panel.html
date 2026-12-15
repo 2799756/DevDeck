@@ -11,17 +11,6 @@
   </div>
 
   <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''"><img class="lightboxImg" :src="lightbox" alt="点击关闭图片预览"></div>
-  <div v-if="pendingApprovalCount > 0" class="approvalBanner" role="alert">
-    <div class="approvalBannerLead">
-      <span class="badgeDot warn"></span>
-      <span :title="pendingApprovalSessions[0]?.Title">有 {{ pendingApprovalCount }} 个 Agent 任务{{pendingApprovalSessions.some(s=>s.AwaitingInput)?'等待处理':'等待权限审批'}}：{{ pendingApprovalSessions[0]?.Title }}</span>
-    </div>
-    <div class="rowGapSm">
-      <button class="primaryBtn xs" type="button" @click="jumpToTaskSession(pendingApprovalSessions[0].ID)">立即处理</button>
-      <button class="ghostBtn xs" type="button" @click="taskCenterTab = 'approval'; center = true">查看全部</button>
-    </div>
-  </div>
-
   <div class="layoutSplit" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || center || palette || dashboard || !!review || settingsOpen || contextOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
     <aside v-show="sidebarOpen" class="sidebar">
@@ -32,7 +21,22 @@
           </span>
           <span class="brandText">DevDeck</span>
         </div>
-        <div class="rowGapSm">
+        <div class="sideTools">
+          <button class="iconBtn sm" :class="{ on: agentHubOpen }" @click="openAgentHub()" title="Agent 管理" aria-label="Agent 管理">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6m-3 0v4M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm3 5v3m8-3v3"/></svg>
+          </button>
+          <button class="iconBtn sm" :class="{ on: servicesOpen }" @click="servicesOpen = !servicesOpen" aria-label="服务总览"
+                  :title="'服务总览 · ' + projects.length + ' 项目 · ' + live.length + ' 运行中'">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="3" width="11.6" height="4" rx="1.2"/><rect x="2.2" y="9" width="11.6" height="4" rx="1.2"/><circle cx="4.8" cy="5" r=".7" fill="currentColor"/><circle cx="4.8" cy="11" r=".7" fill="currentColor"/></svg>
+            <span v-if="live.length" class="badgeDot"></span>
+          </button>
+          <button class="iconBtn sm" :class="{ on: center }" @click="center=true" aria-label="任务中心" title="任务中心 (Ctrl+Shift+J)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.8 4.5h10.4M2.8 8h7.2M2.8 11.5h5.2"/><circle cx="12.2" cy="10.8" r="1.8"/></svg>
+          </button>
+          <button class="iconBtn sm" :class="{ on: filter === '已归档' && !servicesOpen }" @click="toggleArchive()" :title="'已归档 · ' + archiveCount" aria-label="已归档">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5h13V6h-13zM3 6v7.5h10V6M6.5 9h3"/></svg>
+          </button>
+          <span class="sideDivider" aria-hidden="true"></span>
           <button class="iconBtn sm" @click.stop="togglePalette" title="搜索历史对话 (Ctrl+K)" aria-label="搜索历史对话">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7.2" cy="7.2" r="4.6"/><line x1="10.8" y1="10.8" x2="13.8" y2="13.8"/></svg>
           </button>
@@ -42,28 +46,11 @@
         </div>
       </div>
 
-      <!-- 常用工具固定在项目树上方 -->
+      <!-- 新建对话固定在项目树上方 -->
       <div class="sideQuickNav">
         <button class="navItem newChat" @click="create(standaloneChat)" title="新建独立对话，无需选择项目">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
           <span class="flex1 textLeft">新建对话</span><small v-if="globalSettings.shortcuts.enabled">{{ globalSettings.shortcuts.bindings.newSession }}</small>
-        </button>
-        <button class="navItem" @click="openAgentHub()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6m-3 0v4M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm3 5v3m8-3v3"/></svg><span class="flex1 textLeft">Agent 管理</span></button>
-        <button class="navItem" :class="{ active: servicesOpen }" @click="servicesOpen = !servicesOpen">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="3" width="11.6" height="4" rx="1.2"/><rect x="2.2" y="9" width="11.6" height="4" rx="1.2"/><circle cx="4.8" cy="5" r=".7" fill="currentColor"/><circle cx="4.8" cy="11" r=".7" fill="currentColor"/></svg>
-          <span class="flex1 textLeft">服务总览</span>
-          <span v-if="live.length" class="navBadge on">{{ live.length }} 运行中</span>
-          <span v-else class="navBadge">{{ projects.length }} 项目</span>
-        </button>
-        <button class="navItem" :class="{ active: center }" @click="center=true" title="Ctrl+Shift+J">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.8 4.5h10.4M2.8 8h7.2M2.8 11.5h5.2"/><circle cx="12.2" cy="10.8" r="1.8"/></svg>
-          <span class="flex1 textLeft">任务中心</span>
-          <span v-if="pendingApprovalCount" class="navBadge danger">{{ pendingApprovalCount }} {{pendingApprovalSessions.some(s=>s.AwaitingInput)?'待处理':'待审批'}}</span>
-          <span v-else-if="running" class="navBadge warn">{{ running }} 执行中</span>
-        </button>
-        <button class="navItem" :class="{active: filter === '已归档' && !servicesOpen}" @click="toggleArchive()">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5h13V6h-13zM3 6v7.5h10V6M6.5 9h3"/></svg>
-          <span class="flex1 textLeft">已归档</span><span class="navBadge">{{ archiveCount }}</span>
         </button>
       </div>
 
@@ -457,6 +444,7 @@
 
           <!-- 居中悬浮 Composer -->
           <div class="composerWrap centered" @click.stop>
+              <div v-if="toast && chatToast" class="toastBubble chatToast" role="status">{{ toast }}</div>
               <!-- shared-composer -->
           </div>
           <div v-if="project" class="startActions" :class="{inactive:draft.text || draft.image || draft.files.length || draft.loading || fullscreen}">
@@ -504,7 +492,16 @@
                 </div>
               </details>
 
-              <article v-for="{m, i, showHead} in visibleMessages" :key="i" :data-message="i" class="msgItem" :class="[m.User ? 'isUser' : 'isAgent',{highlightJump:highlightJump===i}]" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
+              <template v-for="{m, i, showHead, approvals} in visibleMessages" :key="active.ID+'-'+i">
+              <details v-if="approvals" class="approvalHistory" :open="approvals.some(row=>row.i===highlightJump)">
+                <summary>权限审批 · {{ approvals.length }} 条<span v-if="approvals.some(row=>row.m.Body.startsWith('已拒绝'))">含拒绝</span></summary>
+                <div v-for="row in approvals" :key="row.i" :data-message="row.i" :class="{highlightJump:highlightJump===row.i}"
+                     @contextmenu.prevent.stop="openMessageContextMenu($event, row.m, row.i)">
+                  <button class="textBtn" @click="copyPlainText(row.m.Body,'已复制',true)">复制</button>
+                  <pre>{{ row.m.Body }}</pre>
+                </div>
+              </details>
+              <article v-else :data-message="i" class="msgItem" :class="[m.User ? 'isUser' : 'isAgent',{highlightJump:highlightJump===i}]" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
 
                 <div v-if="m.User" class="userBubble">
                   <div class="userText">{{ m.Body }}</div>
@@ -539,6 +536,8 @@
                   <div class="mdBody" v-html="historyHTML(m)"></div>
                 </template>
               </article>
+
+              </template>
 
               <!-- 流式生成态 -->
               <article v-if="busy(active) || liveGroups.length" class="msgItem isAgent">
