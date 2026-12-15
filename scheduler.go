@@ -68,7 +68,7 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 		if s == nil {
 			continue
 		}
-		if dirs[q.Project] != s.Dir {
+		if !s.belongsTo(dirs) || q.Project != s.Project {
 			store.update(agentEvent{ID: q.ID, Stage: "已停止", Done: true})
 			changed = true
 			continue
@@ -91,7 +91,7 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 		}
 		changed = true
 		s.saved = false
-		if err := start(q, s.Dir); err != nil {
+		if err := s.startChecked(q, dirs, start); err != nil {
 			store.update(agentEvent{ID: q.ID, Stage: "启动", Body: err.Error(), Done: true, Failed: true})
 			continue
 		}
@@ -109,7 +109,7 @@ func (store *chatStore) workspaceChats(dirs map[string]string, selected int) ([]
 	}
 	list := store.snapshot(dirs, selected)
 	for _, s := range store.items {
-		if s.Dir != "" && dirs[s.Project] == s.Dir {
+		if s.belongsTo(dirs) {
 			continue
 		}
 		item := chatSession{ID: s.ID, Title: s.Title, Lead: s.Lead, Helper: s.Helper, Status: s.Status, Detached: true}

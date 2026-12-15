@@ -1,0 +1,510 @@
+<!-- ========== 弹窗：统一全局设置中心（12 分类） ========== -->
+<div class="modalVeil" v-if="globalSettingsOpen" @click.self="closeGlobalSettings()">
+  <section class="modalCard globalSettingsModal" role="dialog" aria-modal="true" aria-label="全局设置中心">
+    <header class="modalHead">
+      <div>
+        <h3>全局设置中心</h3>
+        <p class="modalSub">集中管理外观、工作台、Agent、上下文、用量、Git、终端、通知与隐私策略</p>
+      </div>
+      <div class="rowGap">
+        <span class="mutedText" v-if="settingsDirty" style="font-size:11.5px;color:var(--amber)">有未保存改动</span>
+        <button class="iconBtn" type="button" @click="closeGlobalSettings()">✕</button>
+      </div>
+    </header>
+
+    <div class="globalSettingsLayout">
+      <nav class="settingsNav">
+        <button
+          v-for="cat in settingsCategories"
+          :key="cat.key"
+          class="settingsTabBtn"
+          :class="{ active: globalTab === cat.key }"
+          type="button"
+          @click="globalTab = cat.key"
+        >
+          {{ cat.label }}
+        </button>
+      </nav>
+
+      <div class="settingsBody">
+        <!-- 1. 通用 -->
+        <div class="formStack" v-if="globalTab === 'general'">
+          <div><h4 class="settingsSecTitle">通用与系统集成</h4><p class="settingsSecDesc">控制 Windows 开机自启、托盘驻留及窗口关闭方式</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>开机自启动</strong>
+                <small>登录 Windows 后自动在后台启动 DevDeck（写入当前用户启动项）</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>托盘常驻</strong>
+                <small>在系统托盘保留图标与运行/待审批状态提示</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.general.trayResident"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>关闭窗口行为</strong>
+                <small>选择点击窗口关闭按钮时隐藏到托盘还是直接退出应用</small>
+              </div>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.general.closeBehavior">
+                <option value="tray">最小化到托盘</option>
+                <option value="exit">直接退出 DevDeck</option>
+              </select>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认启动视图</strong>
+                <small>打开工作台时优先显示的页面</small>
+              </div>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.general.startView">
+                <option value="chat">Agent 对话工作台</option>
+                <option value="services">本地服务总览</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 外观 -->
+        <div class="formStack" v-if="globalTab === 'appearance'">
+          <div><h4 class="settingsSecTitle">主题与排版</h4><p class="settingsSecDesc">调节深浅主题、字号、界面密度与正文字体/等宽字体</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>主题模式</strong>
+                <small>支持跟随 Windows 系统深浅色或手动固定</small>
+              </div>
+              <div class="segTabs">
+                <button type="button" :class="{ active: globalDraft.appearance.theme === 'system' }" @click="globalDraft.appearance.theme = 'system'">跟随系统</button>
+                <button type="button" :class="{ active: globalDraft.appearance.theme === 'light' }" @click="globalDraft.appearance.theme = 'light'">浅色</button>
+                <button type="button" :class="{ active: globalDraft.appearance.theme === 'dark' }" @click="globalDraft.appearance.theme = 'dark'">深色</button>
+              </div>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>界面字号</strong>
+                <small>统一调节对话正文、代码与侧栏文本比例</small>
+              </div>
+              <div class="segTabs">
+                <button type="button" :class="{ active: globalDraft.appearance.fontSize === 'sm' }" @click="globalDraft.appearance.fontSize = 'sm'">紧凑</button>
+                <button type="button" :class="{ active: globalDraft.appearance.fontSize === 'md' }" @click="globalDraft.appearance.fontSize = 'md'">标准</button>
+                <button type="button" :class="{ active: globalDraft.appearance.fontSize === 'lg' }" @click="globalDraft.appearance.fontSize = 'lg'">大号</button>
+              </div>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>界面密度</strong>
+                <small>控制列表行高、按钮高度与卡片留白</small>
+              </div>
+              <div class="segTabs">
+                <button type="button" :class="{ active: globalDraft.appearance.density === 'compact' }" @click="globalDraft.appearance.density = 'compact'">紧凑</button>
+                <button type="button" :class="{ active: globalDraft.appearance.density === 'normal' }" @click="globalDraft.appearance.density = 'normal'">适中</button>
+                <button type="button" :class="{ active: globalDraft.appearance.density === 'comfortable' }" @click="globalDraft.appearance.density = 'comfortable'">舒展</button>
+              </div>
+            </div>
+            <div class="twoCol" style="padding-top:6px">
+              <label class="fieldGroup">
+                <span>正文字体（可选）</span>
+                <input class="textField xs" v-model="globalDraft.appearance.fontSans" placeholder="留空使用 Segoe UI Variable">
+              </label>
+              <label class="fieldGroup">
+                <span>等宽代码字体（可选）</span>
+                <input class="textField xs" v-model="globalDraft.appearance.fontMono" placeholder="留空使用 Cascadia Code">
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 工作台 -->
+        <div class="formStack" v-if="globalTab === 'workbench'">
+          <div><h4 class="settingsSecTitle">工作台布局与记忆</h4><p class="settingsSecDesc">自定义侧栏、底部面板及文件树默认展开状态与尺寸</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>记忆面板与窗口布局</strong>
+                <small>重新打开 DevDeck 时恢复侧栏、抽屉和文件栏状态</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.workbench.rememberLayout"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认展开左侧边栏</strong>
+                <small>显示项目与会话导航列表</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.workbench.sidebarOpen"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认展开右侧文件树</strong>
+                <small>按需显示当前项目目录结构</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.workbench.fileDrawerOpen"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认展开底部日志/终端抽屉</strong>
+                <small>启动时自动展示底部面板</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.workbench.dockOpen"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="twoCol" style="padding-top:6px">
+              <label class="fieldGroup">
+                <span>侧栏宽度（180–420 px）</span>
+                <input class="textField xs" type="number" min="180" max="420" v-model.number="globalDraft.workbench.sidebarWidth">
+              </label>
+              <label class="fieldGroup">
+                <span>底部抽屉高度（140–600 px）</span>
+                <input class="textField xs" type="number" min="140" max="600" v-model.number="globalDraft.workbench.dockHeight">
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Agent -->
+        <div class="formStack" v-if="globalTab === 'agent'">
+          <div><h4 class="settingsSecTitle">Agent 偏好与快捷提示词</h4><p class="settingsSecDesc">设置默认主 Agent、只读/写入策略及常用提示词模板</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认主 Agent</strong>
+                <small>新建会话时默认选中的主执行 Agent</small>
+              </div>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.defaultLead">
+                <option value="Codex">Codex</option>
+                <option value="Claude Code">Claude Code</option>
+                <option value="Antigravity">Antigravity</option>
+              </select>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认允许 Codex 写入</strong>
+                <small>关闭时所有新会话均以安全只读模式启动</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.agent.defaultWrite"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>并行任务上限（1–8）</strong>
+                <small>同时允许并发执行的 Agent 任务数量参考上限</small>
+              </div>
+              <input class="textField xs" style="width:90px" type="number" min="1" max="8" v-model.number="globalDraft.agent.parallelLimit">
+            </div>
+          </div>
+
+          <div class="settingGroupCard">
+            <div class="rowBetween">
+              <div class="settingLabel">
+                <strong>自定义快捷提示词</strong>
+                <small>在对话输入框输入 <code>/</code> 或快捷入口一键插入</small>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">+ 新增提示词</button>
+            </div>
+            <div class="emptyBox" v-if="!globalDraft.agent.customPrompts.length" style="padding:14px">暂无自定义快捷提示词</div>
+            <div class="taskEditCard" v-for="(p, idx) in globalDraft.agent.customPrompts" :key="p.id || idx" style="padding:9px 11px">
+              <div class="rowGap" style="margin-bottom:6px">
+                <input class="textField xs" style="flex:1" v-model="p.name" placeholder="快捷名称（如：代码审查）">
+                <button class="tinyBtn danger" type="button" @click="removeCustomPrompt(idx)">删除</button>
+              </div>
+              <textarea class="textField xs" style="width:100%" rows="2" v-model="p.content" placeholder="提示词正文…"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. 上下文 -->
+        <div class="formStack" v-if="globalTab === 'context'">
+          <div><h4 class="settingsSecTitle">上下文容量与规则检测</h4><p class="settingsSecDesc">配置 70% / 85% / 95% 三级预警与 AGENTS.md / CLAUDE.md 自动识别</p></div>
+          <div class="settingGroupCard">
+            <div class="twoCol">
+              <label class="fieldGroup">
+                <span>关注提醒阈值（%）</span>
+                <input class="textField xs" type="number" min="1" max="100" v-model.number="globalDraft.context.warn70">
+              </label>
+              <label class="fieldGroup">
+                <span>高占用预警阈值（%）</span>
+                <input class="textField xs" type="number" min="1" max="100" v-model.number="globalDraft.context.warn85">
+              </label>
+            </div>
+            <label class="fieldGroup" style="max-width:240px">
+              <span>临近上限警告阈值（%）</span>
+              <input class="textField xs" type="number" min="1" max="100" v-model.number="globalDraft.context.warn95">
+            </label>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>自动压缩建议提醒</strong>
+                <small>达到高占用阈值时提示使用官方原生压缩或新建交接会话</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.context.autoCompactHint"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>自动识别项目规则文件</strong>
+                <small>检测 AGENTS.md、CLAUDE.md、GEMINI.md 等并在上下文面板展示，避免重复注入</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.context.detectRuleFiles"><span class="toggleTrack"></span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. 用量 -->
+        <div class="formStack" v-if="globalTab === 'usage'">
+          <div><h4 class="settingsSecTitle">Token 用量与消耗预警</h4><p class="settingsSecDesc">设置默认统计范围、自定义消耗阈值与官方低额度提醒</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认统计周期</strong>
+                <small>打开用量中心时默认选中的时间范围</small>
+              </div>
+              <select class="selectCtrl" style="width:140px" v-model="globalDraft.usage.defaultRange">
+                <option value="今日">今日</option>
+                <option value="本周">本周</option>
+                <option value="本月">本月</option>
+                <option value="全部">全部</option>
+              </select>
+            </div>
+            <div class="twoCol">
+              <label class="fieldGroup">
+                <span>每日 Token 预警线（0 为不提醒）</span>
+                <input class="textField xs" type="number" min="0" step="10000" v-model.number="globalDraft.usage.dailyTokenWarn">
+              </label>
+              <label class="fieldGroup">
+                <span>每月费用预警 USD（0 为不提醒）</span>
+                <input class="textField xs" type="number" min="0" step="1" v-model.number="globalDraft.usage.monthlyUSDWarn">
+              </label>
+            </div>
+            <label class="fieldGroup" style="max-width:240px">
+              <span>官方额度低余量提醒（0–100%）</span>
+              <input class="textField xs" type="number" min="0" max="100" v-model.number="globalDraft.usage.quotaLowPercent">
+            </label>
+          </div>
+        </div>
+
+        <!-- 7. Git -->
+        <div class="formStack" v-if="globalTab === 'git'">
+          <div><h4 class="settingsSecTitle">Git 与 Worktree 约定</h4><p class="settingsSecDesc">配置新建分支前缀、AI 提交信息参考规范及 Worktree 目录</p></div>
+          <div class="settingGroupCard">
+            <label class="fieldGroup">
+              <span>新建分支默认前缀</span>
+              <input class="textField xs" v-model="globalDraft.git.branchPrefix" placeholder="例如 feat/ 或 fix/">
+            </label>
+            <label class="fieldGroup">
+              <span>提交信息规范提示 / 模板（用于 AI 生成提交信息参考）</span>
+              <textarea class="textField xs" rows="3" v-model="globalDraft.git.commitTemplate" placeholder="例如：Conventional Commits（feat/fix/refactor + 简短中文标题）"></textarea>
+            </label>
+            <label class="fieldGroup">
+              <span>Git Worktree 默认父目录（可选）</span>
+              <input class="textField xs monoText" v-model="globalDraft.git.worktreeDir" placeholder="留空则默认在项目同级目录创建 <项目名>-wt-<分支>">
+            </label>
+          </div>
+        </div>
+
+        <!-- 8. 终端 -->
+        <div class="formStack" v-if="globalTab === 'terminal'">
+          <div><h4 class="settingsSecTitle">多终端环境与常用命令</h4><p class="settingsSecDesc">选择默认 Shell（CMD / PowerShell / Git Bash）、字号及收藏命令</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>默认终端 Shell</strong>
+                <small>新建终端标签页时默认使用的命令行环境</small>
+              </div>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.terminal.defaultShell">
+                <option v-for="shell in shells" :key="shell.Key" :value="shell.Key" :disabled="!shell.Available">{{ shell.Label }}{{ shell.Available ? '' : '（未安装）' }}</option>
+                <template v-if="!shells.length"><option value="cmd">CMD</option><option value="powershell">PowerShell</option><option value="gitbash">Git Bash</option></template>
+              </select>
+            </div>
+            <div class="twoCol">
+              <label class="fieldGroup">
+                <span>终端字号（10–18 px）</span>
+                <input class="textField xs" type="number" min="10" max="18" v-model.number="globalDraft.terminal.fontSize">
+              </label>
+              <label class="fieldGroup">
+                <span>命令历史保留条数（10–500）</span>
+                <input class="textField xs" type="number" min="10" max="500" v-model.number="globalDraft.terminal.historyLimit">
+              </label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>持久化命令历史</strong>
+                <small>关闭重启后继续保留项目终端的常用输入历史</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.terminal.persistHistory"><span class="toggleTrack"></span></label>
+            </div>
+          </div>
+
+          <div class="settingGroupCard">
+            <div class="rowBetween">
+              <div class="settingLabel">
+                <strong>常用命令收藏</strong>
+                <small>显示在终端顶部快捷条，一键发送到当前项目终端</small>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="addFavoriteCommand()">+ 收藏命令</button>
+            </div>
+            <div class="emptyBox" v-if="!globalDraft.terminal.favoriteCommands.length" style="padding:14px">暂无收藏命令</div>
+            <div class="envRow" v-for="(cmd, idx) in globalDraft.terminal.favoriteCommands" :key="cmd.id || idx">
+              <input class="textField xs" style="width:130px" v-model="cmd.label" placeholder="名称">
+              <input class="textField xs monoText" style="flex:1" v-model="cmd.command" placeholder="要执行的命令，如 git status">
+              <button class="tinyBtn danger" type="button" @click="removeFavoriteCommand(idx)">删除</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 9. 通知 -->
+        <div class="formStack" v-if="globalTab === 'notifications'">
+          <div><h4 class="settingsSecTitle">系统通知与审批提醒</h4><p class="settingsSecDesc">精细控制审批请求、任务完成/失败与服务异常的提醒渠道</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>启用 Windows 系统托盘通知</strong>
+                <small>窗口隐藏或在后台运行时通过系统通知气泡提醒</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.trayEnabled"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>等待审批强提醒</strong>
+                <small>Agent 请求写入或需要人工确认时立即提醒</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onApproval"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>任务完成提醒</strong>
+                <small>Agent 运行完成时发送状态通知</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onComplete"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>任务失败与超时提醒</strong>
+                <small>Agent 运行出错或超时中断时发出提醒</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onFailure"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>本地服务异常退出提醒</strong>
+                <small>监控中的开发服务非正常退出或端口冲突时提醒</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onServiceExit"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>可选轻提示音</strong>
+                <small>待审批或任务结束时播放短促柔和提示音</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.soundEnabled"><span class="toggleTrack"></span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 10. 快捷键 -->
+        <div class="formStack" v-if="globalTab === 'shortcuts'">
+          <div><h4 class="settingsSecTitle">工作台快捷键</h4><p class="settingsSecDesc">点击按钮录制新按键组合，自动检测冲突</p></div>
+          <div class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>启用全局工作台快捷键</strong>
+                <small>关闭后仅保留输入框基础按键行为</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.shortcuts.enabled"><span class="toggleTrack"></span></label>
+            </div>
+            <div class="settingRow" v-for="item in shortcutDefs" :key="item.key">
+              <div class="settingLabel">
+                <strong>{{ item.label }}</strong>
+                <small>{{ item.desc }}</small>
+              </div>
+              <button
+                class="kbdCaptureBtn"
+                :class="{ capturing: capturingShortcut === item.key }"
+                type="button"
+                @click="startShortcutCapture(item.key)"
+                @keydown.stop="recordShortcutKey($event, item.key)"
+              >
+                {{ capturingShortcut === item.key ? '请按下组合键… (Esc 取消)' : (globalDraft.shortcuts.bindings[item.key] || '未绑定') }}
+              </button>
+            </div>
+            <div class="rowBetween" style="padding-top:6px">
+              <span class="mutedText" style="font-size:11.5px">点击右侧按钮并按下新组合键即可修改，系统会自动检测冲突。</span>
+              <button class="ghostBtn sm" type="button" @click="resetShortcutBindings()">恢复默认快捷键</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 11. 隐私 -->
+        <div class="formStack" v-if="globalTab === 'privacy'">
+          <div><h4 class="settingsSecTitle">数据保留与本地隐私</h4><p class="settingsSecDesc">控制历史保留策略、本地 DPAPI 加密与一键清理</p></div>
+          <div class="settingGroupCard">
+            <div class="twoCol">
+              <label class="fieldGroup">
+                <span>活跃会话保留上限（20–300）</span>
+                <input class="textField xs" type="number" min="20" max="300" v-model.number="globalDraft.privacy.maxSessions">
+              </label>
+              <label class="fieldGroup">
+                <span>历史归档自动清理天数（0 为永久保留）</span>
+                <input class="textField xs" type="number" min="0" max="365" v-model.number="globalDraft.privacy.historyRetentionDays">
+              </label>
+            </div>
+            <div class="runtimeCard">
+              <strong>本地加密与凭据保护</strong>
+              <span class="mutedText">
+                会话记录、草稿与每日用量统计均仅存储于本机用户目录，并优先通过 Windows DPAPI 保护；DevDeck 不保存任何 Agent 登录凭据或外部环境变量密文。
+              </span>
+            </div>
+            <div class="dangerZone">
+              <div>
+                <strong>清理本地临时数据</strong>
+                <p>按需清理已归档会话、失效草稿或终端输入历史，不影响项目源码。</p>
+              </div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('drafts')">清空草稿备份</button>
+                <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('history')">清空终端历史</button>
+                <button class="dangerBtn sm" type="button" @click="runPrivacyCleanup('archived')">清理归档会话</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 12. 高级 -->
+        <div class="formStack" v-if="globalTab === 'advanced'">
+          <div><h4 class="settingsSecTitle">性能采样与诊断工具</h4><p class="settingsSecDesc">控制前台采样周期（隐藏时自动暂停）并导出脱敏诊断报告</p></div>
+          <div class="settingGroupCard">
+            <div class="twoCol">
+              <label class="fieldGroup">
+                <span>前台状态采样间隔（500–5000 ms）</span>
+                <input class="textField xs" type="number" min="500" max="5000" step="100" v-model.number="globalDraft.advanced.pollIntervalMs">
+              </label>
+              <label class="fieldGroup">
+                <span>诊断日志级别</span>
+                <select class="selectCtrl" v-model="globalDraft.advanced.diagnosticLevel">
+                  <option value="normal">常规（normal）</option>
+                  <option value="verbose">详细（verbose）</option>
+                </select>
+              </label>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>导出脱敏诊断报告</strong>
+                <small>仅包含系统环境、配置结构与服务/CLI 状态摘要，自动剔除路径隐私与所有凭据</small>
+              </div>
+              <button class="ghostBtn sm" type="button" :disabled="diagExportBusy" @click="exportDiagnosticReport()">
+                {{ diagExportBusy ? '生成中…' : '复制脱敏诊断报告' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="modalFoot">
+      <button class="ghostBtn sm" type="button" @click="resetGlobalSettingsToDefault()">恢复默认设置</button>
+      <div class="rowGap">
+        <button class="ghostBtn sm" type="button" @click="closeGlobalSettings()">取消</button>
+        <button class="primaryBtn sm" type="button" :disabled="globalSaving" @click="saveGlobalSettings()">
+          {{ globalSaving ? '保存中…' : '保存设置' }}
+        </button>
+      </div>
+    </footer>
+  </section>
+</div>

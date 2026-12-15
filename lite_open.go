@@ -225,3 +225,36 @@ func availableOpeners() ([]openerInfo, bool) {
 	}
 	return list, fork
 }
+
+// openFileAtLine 校验项目内普通文件，使用配置的编辑器定位行号。
+func openFileAtLine(p Project, rel string, line int) error {
+	root, err := openProjectRoot(p.Dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, rel)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("请选择普通文件")
+	}
+	path := filepath.Join(p.Dir, rel)
+	line = max(1, line)
+	preferred := defaultOpener(p)
+	for _, key := range []string{preferred, "code", "idea"} {
+		for _, o := range openers {
+			if o.key != key || o.path == "" {
+				continue
+			}
+			switch o.key {
+			case "code":
+				return startExternal(o.path, "-g", fmt.Sprintf("%s:%d", path, line))
+			case "idea":
+				return startExternal(o.path, "--line", fmt.Sprint(line), path)
+			}
+		}
+	}
+	return openWithTool(p)
+}

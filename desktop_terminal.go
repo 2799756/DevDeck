@@ -7,9 +7,10 @@ import (
 )
 
 type projectShell struct {
-	app   *App
-	dir   string
-	input chan string
+	shellKind string
+	app       *App
+	dir       string
+	input     chan string
 }
 type terminalSet map[string]*projectShell
 
@@ -24,6 +25,12 @@ func (shells terminalSet) closeAll() {
 func (shells terminalSet) command(a *App, q desktopRequest) error {
 	id := q.Project
 	s := shells[id]
+	if q.Op == "clearShell" {
+		if s != nil {
+			s.app.Clear(id)
+		}
+		return nil
+	}
 	if q.Op == "endShell" {
 		if s != nil {
 			if err := s.app.Stop(id); err != nil {
@@ -46,9 +53,12 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 		if s != nil && s.dir != p.Dir {
 			return fmt.Errorf("项目路径已更改，请重新打开终端")
 		}
+		if s != nil && s.running(id) && q.Shell != "" && q.Shell != s.shellKind {
+			return fmt.Errorf("请先关闭当前终端")
+		}
 		if s == nil || !s.running(id) {
 			var err error
-			s, err = newProjectShell(p)
+			s, err = newProjectShell(p, q.Shell)
 			if err != nil {
 				return err
 			}
@@ -65,7 +75,10 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 }
 
 // newProjectShell 为项目建立独立的标准输入管道，避免等待命令时阻塞工作台。
-func newProjectShell(p Project) (*projectShell, error) {
+func newProjectShell(p Project, kind string) (*projectShell, error) {
+	if kind == "" {
+		kind = "cmd"
+	}
 	env, err := childEnvironment(os.Environ(), p, projectRuntime(p, installedRuntimes()))
 	if err != nil {
 		return nil, err
@@ -77,22 +90,26 @@ func newProjectShell(p Project) (*projectShell, error) {
 	defer reader.Close()
 	app := &App{runs: map[string]*run{}}
 	app.mu.Lock()
-	err = app.startWithInput(p, Task{ID: p.ID, Name: "项目终端"}, env, reader, true)
+	err = app.startWithInput(p, Task{ID: p.ID, Name: "项目终端"}, env, reader, kind)
 	r := app.runs[p.ID]
 	app.mu.Unlock()
 	if err != nil {
 		writer.Close()
 		return nil, err
 	}
-	s := &projectShell{app, p.Dir, make(chan string, 4)}
+	s := &projectShell{kind, app, p.Dir, make(chan string, 4)}
 	go func() {
 		defer writer.Close()
+		ending := "\r\n"
+		if kind == "gitbash" {
+			ending = "\n"
+		}
 		for {
 			select {
 			case <-r.done:
 				return
 			case line := <-s.input:
-				if _, e := writer.WriteString(line + "\r\n"); e != nil {
+				if _, e := writer.WriteString(line + ending); e != nil {
 					return
 				}
 			}
@@ -114,6 +131,7 @@ func (s *projectShell) running(id string) bool {
 // snapshot 回收已移除项目的终端，只传输正在查看的有限输出。
 func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
 	s.Console = id
+	s.ShellKind = "cmd"
 	if len(shells) == 0 {
 		return
 	}
@@ -130,6 +148,7 @@ func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
 			continue
 		}
 		if key == id {
+			s.ShellKind = term.shellKind
 			s.ShellRunning = term.running(key)
 			s.Output = term.app.Logs(key)
 			if len(s.Output) > 65536 {

@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"path/filepath"
 
 	"slices"
 	"strings"
@@ -190,8 +191,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		return c.compact(thread, q.ID, emit)
 	}
 	input := []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
-	if q.ImageURL != "" {
-		input = append(input, rpcFields{"type": "image", "url": q.ImageURL})
+	for _, url := range q.images() {
+		input = append(input, rpcFields{"type": "image", "url": url})
 	}
 	turn := rpcFields{"threadId": thread, "input": input, "serviceTierForTurn": "default"}
 	if q.FastTier != "" {
@@ -209,6 +210,12 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	if response.Turn.ID == "" {
 		return "", fmt.Errorf("Codex 未返回轮次编号")
 	}
+	// 仅缓存当前轮未结束的项目，输出增量按项目合并。
+	pendingItems := map[string]agentActivity{}
+	// 分片可能把凭证标记和值拆开，保留有界原始行供下一次脱敏。
+	tails := map[string]string{}
+	discardLine := map[string]bool{}
+	var outputAt time.Time
 	var answer, partial strings.Builder
 	var last time.Time
 	for {
@@ -226,11 +233,13 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		var p struct {
-			ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string
-			TokenUsage                                               *codexTokens
-			Item                                                     struct {
-				Type, Text, Phase, Status string
-				Changes                   []reportedChange
+			ItemID, ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string
+			TokenUsage                                                       *codexTokens
+			Item                                                             struct {
+				ID, Type, Text, Phase, Status, Command, AggregatedOutput, Tool, Server, Query string
+				ExitCode                                                                      *int
+				DurationMs                                                                    *int64
+				Changes                                                                       []reportedChange
 			}
 			Turn struct {
 				ID, Status string
@@ -253,7 +262,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				action = "修改文件"
 			}
 			detail := strings.Join([]string{action, p.Command, p.Cwd, p.GrantRoot, p.Reason}, "\n")
-			emit(agentEvent{ID: q.ID, Agent: "Codex", Approval: detail})
+			approval := beginActivity("approval:"+string(f.ID), "approval", action)
+			approval.Status = "waiting"
+			approval.Detail = activityText(detail, 2048)
+			emit(agentEvent{ID: q.ID, Agent: "Codex", Approval: detail, ActivityItem: &approval})
 			var decision string
 			select {
 			case <-ctx.Done():
@@ -266,6 +278,11 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			if err = c.out.Encode(rpcFields{"id": f.ID, "result": rpcFields{"decision": decision}}); err != nil {
 				return "", err
 			}
+			result := approval.finish(nil)
+			if decision != "accept" {
+				result.Status = "failed"
+			}
+			emit(agentEvent{ID: q.ID, Agent: "Codex", ActivityItem: result})
 			continue
 		}
 		if p.ThreadID != thread || p.TurnID != "" && p.TurnID != response.Turn.ID {
@@ -286,15 +303,118 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				partial.Reset()
 				last = time.Now()
 			}
-		case "item/started":
-			// 只展示当前轮的活动类别，不记录工具参数和命令内容。
-			if p.TurnID == response.Turn.ID {
-				label := map[string]string{"commandExecution": "执行命令", "fileChange": "处理文件变更", "mcpToolCall": "调用工具", "webSearch": "搜索资料", "reasoning": "思考中", "agentMessage": "生成回复"}[p.Item.Type]
-				if label != "" {
-					emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: label})
-				}
+		case "item/commandExecution/outputDelta":
+			a, ok := pendingItems[p.ItemID]
+			if !ok || a.Kind != "command" || p.TurnID != response.Turn.ID {
+				continue
 			}
-		case "item/completed":
+			raw := tails[p.ItemID] + p.Delta
+			if len(raw) > 8192 || discardLine[p.ItemID] {
+				raw = raw[max(0, len(raw)-8192):]
+				_, after, ok := strings.Cut(raw, "\n")
+				discardLine[p.ItemID] = !ok
+				raw = after
+			}
+			tails[p.ItemID] = raw
+			a.Detail = commandTail(raw)
+			pendingItems[p.ItemID] = a
+			if time.Since(outputAt) >= 150*time.Millisecond {
+				outputAt = time.Now()
+				emit(agentEvent{ID: q.ID, Agent: "Codex", ActivityItem: &a})
+			}
+		case "item/started", "item/completed":
+			if p.TurnID != response.Turn.ID {
+				continue
+			}
+			it := p.Item
+			kind, title := "", ""
+			switch it.Type {
+			case "commandExecution":
+				kind, title = "command", "执行命令"
+			case "fileChange":
+				kind, title = "edit", "处理文件变更"
+			case "mcpToolCall":
+				kind, title = "tool", "调用工具"
+			case "webSearch":
+				kind, title = "search", "搜索资料"
+			case "agentMessage":
+				kind, title = "reply", "生成回复"
+			case "reasoning":
+				kind, title = "stage", "模型推理处理"
+			}
+			if kind != "" {
+				key := it.ID
+				if key == "" {
+					key = it.Type
+				}
+				a, ok := pendingItems[key]
+				if !ok {
+					activityID := it.ID
+					if activityID == "" || len(activityID) > 128 {
+						activityID = id()
+					}
+					a = beginActivity(activityID, kind, title)
+				}
+				switch kind {
+				case "command":
+					if it.Command != "" {
+						a.Title = activityText("执行命令 · "+it.Command, 256)
+					}
+					if it.AggregatedOutput != "" {
+						a.Detail = commandTail(it.AggregatedOutput)
+					}
+					if it.ExitCode != nil {
+						a.Detail = activityText(fmt.Sprintf("退出码 %d\n%s", *it.ExitCode, a.Detail), 2048)
+					}
+				case "edit":
+					var names []string
+					for _, c := range it.Changes {
+						path := c.Path
+						if filepath.IsAbs(path) {
+							rel, err := filepath.Rel(dir, path)
+							if err != nil {
+								continue
+							}
+							path = rel
+						}
+						path = filepath.ToSlash(path)
+						if reviewable(path) {
+							names = append(names, path)
+						}
+					}
+					if len(names) > 0 {
+						a.Detail = activityText(strings.Join(names, "\n"), 2048)
+					}
+				case "tool":
+					if it.Tool != "" {
+						a.Detail = activityText(it.Server+" · "+it.Tool, 2048)
+					}
+				case "search":
+					if it.Query != "" {
+						a.Detail = activityText(it.Query, 2048)
+					}
+				}
+				if f.Method == "item/started" {
+					if len(pendingItems) < 60 {
+						pendingItems[key] = a
+					}
+				} else {
+					delete(pendingItems, key)
+					delete(tails, key)
+					delete(discardLine, key)
+					a = *a.finish(nil)
+					if it.DurationMs != nil {
+						a.Millis = max(0, *it.DurationMs)
+					}
+					if it.Status == "failed" || it.Status == "declined" || it.Status == "cancelled" || it.ExitCode != nil && *it.ExitCode != 0 {
+						a.Status = "failed"
+					}
+				}
+				emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a})
+			}
+			if f.Method == "item/started" {
+				continue
+			}
 			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
 				q.report(p.Item.Changes)
 			}
@@ -399,14 +519,14 @@ func checkAttachment(url string) error {
 
 // checkModelOptions 仅使用当前 CLI 报告的能力，避免在不支持的模型上提交高成本请求。
 func checkModelOptions(q agentRequest, models []codexModel) error {
-	if q.FastTier == "" && q.ImageURL == "" && q.Effort == "" {
+	if q.FastTier == "" && len(q.images()) == 0 && q.Effort == "" {
 		return nil
 	}
 	for _, m := range models {
 		if m.Model != q.Model {
 			continue
 		}
-		if q.ImageURL != "" && !slices.Contains(m.InputModalities, "image") {
+		if len(q.images()) > 0 && !slices.Contains(m.InputModalities, "image") {
 			return fmt.Errorf("此模型未声明图片支持")
 		}
 		if q.Effort != "" && !slices.ContainsFunc(m.SupportedReasoningEfforts, func(v struct{ ReasoningEffort string }) bool { return v.ReasoningEffort == q.Effort }) {
@@ -418,4 +538,16 @@ func checkModelOptions(q agentRequest, models []codexModel) error {
 		return nil
 	}
 	return fmt.Errorf("请刷新并选择支持该选项的 Codex 模型")
+}
+
+// commandTail 对命令输出脱敏，仅保留末尾完整字符。
+func commandTail(raw string) string {
+	s := redactExcerpt(raw)
+	if len(s) > 1500 {
+		s = s[len(s)-1500:]
+		for len(s) > 0 && s[0]&0xc0 == 0x80 {
+			s = s[1:]
+		}
+	}
+	return s
 }

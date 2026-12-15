@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+// TestTurnHelpers 验证同一会话可按消息切换协作者，且不会续接过期线程。
+func TestTurnHelpers(t *testing.T) {
+	dir := t.TempDir()
+	s := &chatSession{ID: 1, Lead: "Codex", Thread: "old", Project: "p", Dir: dir, Messages: []chatMessage{{Body: "第一轮", Context: true}}}
+	store := &chatStore{items: []*chatSession{s}}
+	cmd := chatCommand{Action: "send", ID: 1, Request: agentRequest{Project: "p", Lead: "Codex", Helper: "Claude Code", Prompt: "@Claude 检查接口"}}
+	for _, helper := range []string{"Claude Code", ""} {
+		cmd.Request.Helper = helper
+		if err := store.handle(cmd, map[string]string{"p": dir}); err != nil {
+			t.Fatal(err)
+		}
+		q := store.queue[0]
+		if s.Helper != helper || q.Helper != helper || s.Thread != "" || q.Thread != "" || !strings.Contains(q.Prompt, "第一轮") {
+			t.Fatal("协作切换后会话或历史异常")
+		}
+		store.queue = nil
+		s.Status = "已完成"
+		cmd.Request.Prompt = "继续"
+	}
+}
+
 // TestHistoryMigration 验证旧文件迁移、按需读取和删除后不重复导入。
 func TestHistoryMigration(t *testing.T) {
 	dir := t.TempDir()

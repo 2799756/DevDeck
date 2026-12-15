@@ -46,6 +46,7 @@ type filePair struct {
 	undone, verified bool
 }
 type roundChanges struct {
+	id            string
 	cache         string
 	dir, project  string
 	session       int
@@ -230,9 +231,15 @@ func sameImage(a, b fileImage) bool {
 	return a.present == b.present && a.mode == b.mode && bytes.Equal(a.data, b.data)
 }
 
-// compareRound 仅保留变化的文件，任何一端无法读取的文件均不可撤销。
+type checkpointSummary struct {
+	ID            string
+	At            int64
+	Files, Undone int
+}
+
+// compareRound 为每轮分配独立标识，仅保留两端可核实的变更。
 func compareRound(dir string, q agentRequest, a, b treeImage) *roundChanges {
-	v := &roundChanges{dir: dir, session: q.ID, project: q.Project, at: time.Now().UnixMilli(), files: map[string]*filePair{}, root: a.root}
+	v := &roundChanges{id: id(), dir: dir, session: q.ID, project: q.Project, at: time.Now().UnixMilli(), files: map[string]*filePair{}, root: a.root}
 	v.skipped = max(a.limited, b.limited)
 	if a.problem != "" {
 		v.notice = a.problem
@@ -390,20 +397,34 @@ func rollbackFile(root *os.Root, name, backup string, cause error) error {
 	return fmt.Errorf("%w；原内容已保留在 %s", cause, backup)
 }
 
-// keepRound 每个会话保留最近一次写入快照，按总容量淘汰旧记录。
+// keepRound 每会话保留最近八轮，再按全局数量和容量从最旧轮次淘汰。
 func keepRound(rounds []*roundChanges, v *roundChanges) []*roundChanges {
-	v.archiveFiles()
 	out := []*roundChanges{v}
 	size := v.size
+	count := 1
 	for _, old := range rounds {
-		if old.session == v.session || old.size+size > 64<<20 || len(out) >= 8 {
-			if old != v {
-				old.discard()
-			}
+		if old == v {
 			continue
+		}
+		if old.session == v.session {
+			count++
+			if count > 8 {
+				old.discard()
+				continue
+			}
 		}
 		out = append(out, old)
 		size += old.size
+	}
+	for len(out) > 24 || size > 64<<20 {
+		last := len(out) - 1
+		size -= out[last].size
+		out[last].discard()
+		out[last] = nil
+		out = out[:last]
+	}
+	if len(out) > 0 {
+		v.archiveFiles()
 	}
 	return out
 }
@@ -429,7 +450,7 @@ func boundedTree(ctx context.Context, dir string) treeImage {
 func (s *chatStore) pruneRounds(dirs map[string]string) {
 	s.rounds = slices.DeleteFunc(s.rounds, func(r *roundChanges) bool {
 		c := s.find(r.session)
-		remove := c == nil || c.Project != r.project || c.Dir != r.dir || dirs[r.project] != r.dir
+		remove := c == nil || c.Project != r.project || c.Dir != r.dir || !c.belongsTo(dirs)
 		if remove {
 			r.discard()
 		}
@@ -445,6 +466,37 @@ func (s *chatStore) findRound(session int, project, dir string) *roundChanges {
 		}
 	}
 	return nil
+}
+
+// findRoundByID 仅在指定会话和项目目录内查找，未指定标识时取最新轮。
+func (s *chatStore) findRoundByID(session int, project, dir, roundID string) *roundChanges {
+	if roundID == "" {
+		return s.findRound(session, project, dir)
+	}
+	for _, r := range s.rounds {
+		if r.id == roundID && r.session == session && r.project == project && r.dir == dir {
+			return r
+		}
+	}
+	return nil
+}
+
+// listCheckpoints 按新到旧列出当前会话的检查点和已撤销文件数。
+func (s *chatStore) listCheckpoints(session int, project, dir string) []checkpointSummary {
+	var items []checkpointSummary
+	for _, r := range s.rounds {
+		if r.session != session || r.project != project || r.dir != dir {
+			continue
+		}
+		item := checkpointSummary{ID: r.id, At: r.at, Files: len(r.files)}
+		for _, p := range r.files {
+			if p.undone {
+				item.Undone++
+			}
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 // reportedChange 仅接受当前轮次已完成的文件操作。

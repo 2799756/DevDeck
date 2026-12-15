@@ -77,7 +77,7 @@ func loadChats(file string) (*chatStore, error) {
 			continue
 		}
 		s.lazy, s.saved = true, true
-		if s.interrupted() {
+		if s.interrupted() || len(s.Follows) > 0 {
 			if err := store.ensureBody(s); err != nil {
 				store.skippedSessions++
 				continue
@@ -86,6 +86,7 @@ func loadChats(file string) (*chatStore, error) {
 		}
 		store.items = append(store.items, s)
 	}
+	store.initUsage()
 	sort.Slice(store.items, func(i, j int) bool { return store.items[i].ID > store.items[j].ID })
 	return store, nil
 }
@@ -97,6 +98,11 @@ func (s *chatSession) interrupted() bool {
 
 // recoverInterrupted 保留中断记录，防止后续把未完成的问题当作有效上下文。
 func (s *chatSession) recoverInterrupted() {
+	if len(s.Follows) > 0 {
+		s.Follows = s.Follows[:min(3, len(s.Follows))]
+		s.Follows[0].Paused = true
+		s.saved = false
+	}
 	if !s.interrupted() {
 		return
 	}
@@ -176,6 +182,9 @@ func (store *chatStore) save() error {
 			return err
 		}
 		store.storedLimit = store.limit
+	}
+	if err := store.saveUsage(); err != nil {
+		return err
 	}
 	marker := filepath.Join(dir, "version")
 	if _, err := os.Stat(marker); os.IsNotExist(err) {

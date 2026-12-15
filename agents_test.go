@@ -133,7 +133,7 @@ func TestAgentCLIHelp(t *testing.T) {
 	for _, name := range []string{"Codex", "Claude Code"} {
 		t.Run(name, func(t *testing.T) {
 			args := agentArgs(name)
-			exe, err := exec.LookPath(args[0])
+			exe, err := resolveAgentCLI(args[0])
 			if err != nil {
 				t.Skip(err)
 			}
@@ -160,4 +160,27 @@ func TestLocalCodexHandshake(t *testing.T) {
 		t.Fatal(err, len(models))
 	}
 	t.Logf("官方服务返回 %d 个模型", len(models))
+}
+
+// TestClaudeNpmPath 验证只识别官方包内程序，原生安装优先。
+func TestClaudeNpmPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	npm := filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+	if err := os.MkdirAll(filepath.Dir(npm), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "claude.cmd"), npm, filepath.Join(dir, "claude.exe")} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := resolveAgentCLI("claude.exe")
+		if filepath.Ext(path) == ".cmd" {
+			if err == nil {
+				t.Fatal("不能直接运行 cmd")
+			}
+		} else if err != nil || got != path {
+			t.Fatalf("%q %v", got, err)
+		}
+	}
 }

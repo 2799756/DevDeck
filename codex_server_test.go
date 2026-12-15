@@ -196,6 +196,14 @@ func TestImageTier(t *testing.T) {
 	if err := q.validate(dir); err != nil {
 		t.Fatal(err)
 	}
+	q.ImageURLs = []string{pic, pic, pic, pic, pic}
+	if q.validate(dir) == nil {
+		t.Fatal("图片数量超限")
+	}
+	q.ImageURLs = []string{pic, pic}
+	if q.validate(dir) != nil || len(q.images()) != 2 {
+		t.Fatal("首图合并失败")
+	}
 	if checkModelOptions(q, []codexModel{m}) != nil || checkModelOptions(q, nil) == nil || checkAttachment("file:///a.png") == nil {
 		t.Fatal("附件限制异常")
 	}
@@ -207,11 +215,77 @@ func TestImageTier(t *testing.T) {
 `
 	var out strings.Builder
 	_, err := codexTurn(t.Context(), strings.NewReader(frames), &out, q, dir, q.Prompt, nil, func(agentEvent) {})
-	if err != nil || !strings.Contains(out.String(), `"serviceTierForTurn":"priority"`) || !strings.Contains(out.String(), pic) {
+	if err != nil || !strings.Contains(out.String(), `"serviceTierForTurn":"priority"`) || strings.Count(out.String(), pic) != 2 {
 		t.Fatal("未发送指定选项", err)
 	}
 	q.Helper = "Claude Code"
 	if q.validate(dir) == nil {
 		t.Fatal("图片不应发送给协作组")
+	}
+}
+
+// TestStage2Activity 验证官方命令输出、推理标签及会话持久化。
+func TestStage2Activity(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "history.json")
+	store, err := loadChats(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &chatSession{ID: 1, Project: "p", Dir: dir, Lead: "Codex"}
+	store.items = []*chatSession{s}
+	frames := `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"a"},"model":"m","sandbox":{"type":"readOnly"}}}
+{"id":3,"result":{"turn":{"id":"t"}}}
+{"method":"item/started","params":{"threadId":"a","turnId":"t","item":{"id":"c","type":"commandExecution","command":"go test"}}}
+{"method":"item/commandExecution/outputDelta","params":{"threadId":"a","turnId":"t","itemId":"c","delta":"password=hidden\nok"}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"c","type":"commandExecution","exitCode":1,"durationMs":35}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"r","type":"reasoning","text":"hidden"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","text":"ok"}}}
+{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}}
+`
+	var out strings.Builder
+	_, err = codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1, Model: "m"}, dir, "test", nil, store.update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.update(agentEvent{ID: 1, Stat: &callStat{Agent: "Codex", Millis: 99}})
+	store.update(agentEvent{ID: 1, Done: true, Body: "ok"})
+	if err = store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = loadChats(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := store.snapshot(map[string]string{"p": dir}, 1)[0].Messages[0]
+	if m.At == 0 || m.Millis != 99 || len(m.Activities) != 3 {
+		t.Fatal(m)
+	}
+	a := m.Activities[0]
+	if a.Millis != 35 || a.Status != "failed" || strings.Contains(a.Detail, "hidden") || !strings.Contains(a.Detail, "ok") || m.Activities[1].Title != "模型推理处理" || m.Activities[1].Detail != "" {
+		t.Fatal(m)
+	}
+}
+
+// TestStage2Attachments 验证附件的项目边界与用户消息隔离。
+func TestStage2Attachments(t *testing.T) {
+	dir := t.TempDir()
+	for path, data := range map[string]string{"a.txt": "正文", ".env": "不可读", "big.txt": strings.Repeat("x", 32769), "binary": "a\x00b"} {
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := &chatStore{}
+	for _, path := range []string{".env", "../a.txt", "big.txt", "binary", "a.txt"} {
+		q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", AttachedFiles: []string{path}}
+		err := store.handle(chatCommand{ID: 1, Action: "send", Request: q}, map[string]string{"p": dir})
+		if (err == nil) != (path == "a.txt") {
+			t.Fatal(path, err)
+		}
+	}
+	m := store.items[0].Messages[0]
+	if m.Body != "问题" || !strings.Contains(m.Label, "a.txt") || !strings.Contains(store.queue[0].Prompt, "正文") {
+		t.Fatal(m)
 	}
 }

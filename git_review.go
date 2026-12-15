@@ -21,6 +21,8 @@ type reviewFile struct {
 	Counted, Undone, Binary bool
 }
 type reviewView struct {
+	RoundID                                    string              `json:",omitempty"`
+	Checkpoints                                []checkpointSummary `json:",omitempty"`
 	Git                                        *gitSummary
 	Skipped                                    int
 	Before, After                              *string
@@ -31,6 +33,7 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	RoundID                    string `json:",omitempty"`
 	Stamp, Op, Subject         string
 	Project, Mode, Path, Token string
 }
@@ -77,9 +80,31 @@ func diffArgs(mode string) []string {
 	return args
 }
 
-// gitFiles 使用 NUL 分隔的 Git 输出，保留中文、空格和特殊路径。
+// startGitRead 并行执行独立的只读查询，返回等待结果的函数。
+func startGitRead(ctx context.Context, dir string, args ...string) func() ([]byte, error) {
+	done := make(chan struct{})
+	var data []byte
+	var err error
+	go func() {
+		defer close(done)
+		data, err = runGit(ctx, dir, args...)
+	}()
+	return func() ([]byte, error) {
+		<-done
+		return data, err
+	}
+}
+
+// gitFiles 并行读取文件清单和行数，使用 NUL 分隔保留特殊路径。
 func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
 	args := diffArgs(mode)
+	statsResult := startGitRead(ctx, dir, append(diffArgs(mode), "--numstat", "-z", "--", ".")...)
+	defer statsResult()
+	var others func() ([]byte, error)
+	if mode == "work" {
+		others = startGitRead(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+		defer others()
+	}
 	raw, err := runGit(ctx, dir, append(args, "--name-status", "-z", "--", ".")...)
 	if err != nil {
 		return nil, err
@@ -92,7 +117,7 @@ func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
 		}
 	}
 	if mode == "work" {
-		raw, err = runGit(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+		raw, err = others()
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +130,7 @@ func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
 	if len(files) > 5000 {
 		return nil, fmt.Errorf("变更超过 5000 项，请在更小的项目中查看")
 	}
-	stats, err := runGit(ctx, dir, append(args, "--numstat", "-z", "--", ".")...)
+	stats, err := statsResult()
 	if err != nil {
 		return nil, err
 	}
@@ -168,18 +193,22 @@ func pairDiff(ctx context.Context, a, b fileImage) (string, error) {
 
 // inspectReview 路径必须先在服务端清单中出现，前端不能指定任意文件读取。
 func inspectReview(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges) (v reviewView) {
-	defer func() {
-		if req.Mode == "work" || req.Mode == "index" {
-			v.Git = gitOverview(ctx, dir, v)
-		}
-	}()
+	if req.Mode == "work" || req.Mode == "index" {
+		overview := startGitOverview(ctx, dir)
+		defer func() { v.Git = overview(v) }()
+	}
 	v = reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: []reviewFile{}}
 	var err error
 	if req.Mode == "round" {
 		if round == nil {
+			if req.RoundID != "" {
+				v.Message = "检查点已失效，请重新选择。"
+				return v
+			}
 			v.Message = "还没有可用的写入快照。完成一次项目可写任务后再查看。"
 			return v
 		}
+		v.RoundID = round.id
 		v.At = round.at
 		v.Skipped = round.skipped
 		if round.notice != "" {

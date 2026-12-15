@@ -1,0 +1,130 @@
+<!-- ========== 全屏覆盖：Agent 与模型管理中心 ========== -->
+<section class="fullOverlay" v-if="agentHubOpen" role="dialog" aria-modal="true" aria-label="Agent 与模型管理中心">
+  <header class="overlayHead">
+    <div class="topLeft">
+      <button class="ghostBtn sm" type="button" @click="agentHubOpen = false">← 返回工作台</button>
+      <h3>Agent 与模型管理中心</h3>
+      <span class="subtlePill">官方 CLI 只读检测 · 不存储登录凭据</span>
+    </div>
+    <div class="topRight">
+      <button class="ghostBtn sm" type="button" :disabled="diagnosing" @click="diagnoseCLI()">
+        {{ diagnosing ? '诊断中…' : '一键连接诊断' }}
+      </button>
+      <button class="ghostBtn sm" type="button" :disabled="checking" @click="refreshAgentHub()">
+        {{ checking ? '刷新中…' : '刷新模型与额度' }}
+      </button>
+    </div>
+  </header>
+
+  <div class="reportBody">
+    <div class="agentHubGrid">
+      <section class="agentHubCard" v-for="card in agentHubCards" :key="card.name">
+        <div class="agentHubCardHead">
+          <div class="rowGap">
+            <span class="agentIcon md" :data-agent="card.name" v-html="agentIconSvg(card.name)"></span>
+            <div style="display:flex;flex-direction:column;line-height:1.25">
+              <strong style="font-size:14px">{{ card.name }}</strong>
+              <span class="mutedText" style="font-size:11px">{{ card.vendor }}</span>
+            </div>
+          </div>
+          <span class="diagBadge" :class="card.badgeClass">{{ card.statusLabel }}</span>
+        </div>
+
+        <dl class="diagMetaGrid">
+          <dt>安装状态</dt>
+          <dd>{{ card.installedLabel }}</dd>
+          <dt>CLI 版本</dt>
+          <dd>{{ card.versionLabel }}</dd>
+          <dt>登录状态</dt>
+          <dd>{{ card.loginLabel }}</dd>
+          <template v-if="card.name === 'Codex'">
+            <dt>服务主机</dt>
+            <dd title="当前 CLI 配置，切换启动环境后请重新诊断">{{ card.serviceHost || '未确认' }}</dd>
+          </template>
+          <dt v-else>账号信息</dt>
+          <dd v-if="card.name !== 'Codex'">{{ card.accountHint || '未知（官方 CLI 未提供）' }}</dd>
+          <dt>CLI 路径</dt>
+          <dd :title="card.path">{{ card.path || '—' }}</dd>
+          <dt>官方额度</dt>
+          <dd>
+            <div>{{ card.quotaText || '未知' }}</div>
+            <div class="quotaMiniTrack" v-if="card.quotaPercent !== null">
+              <div class="quotaMiniFill" :class="{ low: card.quotaPercent <= globalSettings.usage.quotaLowPercent }" :style="{ width: Math.max(0, Math.min(100, card.quotaPercent)) + '%' }"></div>
+            </div>
+          </dd>
+        </dl>
+
+        <div class="diagAdvice" v-if="card.advice">
+          <strong>{{ card.error ? '诊断提示：' + card.error : '状态说明' }}</strong>
+          <div>{{ card.advice }}</div>
+        </div>
+
+        <div class="fieldGroup">
+          <div class="rowBetween">
+            <span>可用模型（{{ card.models.length }}）</span>
+            <span class="mutedText" style="font-size:11px">★ 点击收藏置顶</span>
+          </div>
+          <div class="modelOptionList agentHubModelBox">
+            <div class="modelOption" v-for="m in card.models" :key="m.id">
+              <div class="modelOptionMain">
+                <button class="tinyBtn" type="button" :title="favorite(card.name, m.id) ? '取消收藏' : '收藏置顶'" @click="command('favorite', 0, { Lead: card.name, Model: m.id })">
+                  {{ favorite(card.name, m.id) ? '★' : '☆' }}
+                </button>
+                <span class="modelOptionName monoText" :title="m.id">{{ m.label || m.id }}</span>
+              </div>
+              <span class="capRow">
+                <span class="capBadge img" v-if="m.image">图片</span>
+                <span class="capBadge fast" v-if="m.fast">Fast</span>
+                <span class="capBadge ctx" v-if="m.context">{{ m.context }}</span>
+              </span>
+            </div>
+            <div class="mutedText" v-if="!card.models.length" style="padding:10px;font-size:11.5px;text-align:center">
+              暂未获取到可用模型列表
+            </div>
+          </div>
+        </div>
+
+        <div class="twoCol">
+          <label class="fieldGroup">
+            <span>全局默认模型</span>
+            <select class="selectCtrl" :value="globalSettings.agent.defaultModels[card.name] || ''" @change="setGlobalDefaultModel(card.name, $event.target.value)">
+              <option value="">跟随官方默认</option>
+              <option v-for="m in card.models" :key="m.id" :value="m.id">{{ m.id }}</option>
+            </select>
+          </label>
+          <label class="fieldGroup" v-if="project">
+            <span>当前项目默认</span>
+            <select class="selectCtrl" :value="projectDefaultModel(card.name)" @change="setProjectDefaultModel(card.name, $event.target.value)">
+              <option value="">继承全局默认</option>
+              <option v-for="m in card.models" :key="m.id" :value="m.id">{{ m.id }}</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="twoCol" v-if="card.efforts.length || card.projectEfforts.length">
+          <label class="fieldGroup">
+            <span>全局默认思考等级</span>
+            <select class="selectCtrl" :disabled="!card.efforts.length" :value="globalSettings.agent.defaultEfforts[card.name] || ''" @change="setGlobalDefaultEffort(card.name, $event.target.value)">
+              <option value="">跟随默认</option>
+              <option v-for="e in card.efforts" :key="e" :value="e">{{ formatEffortLabel(e) }}</option>
+            </select>
+          </label>
+          <label class="fieldGroup" v-if="project">
+            <span>当前项目思考等级</span>
+            <select class="selectCtrl" :disabled="!card.projectEfforts.length" :value="projectDefaultEffort(card.name)" @change="setProjectDefaultEffort(card.name, $event.target.value)">
+              <option value="">继承全局默认</option>
+              <option v-for="e in card.projectEfforts" :key="e" :value="e">{{ formatEffortLabel(e) }}</option>
+            </select>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <div class="emptyBox" style="margin-top:16px;text-align:left">
+      <strong style="color:var(--ink)">安全与权限说明</strong>
+      <p class="mutedText" style="margin:6px 0 0;line-height:1.6">
+        DevDeck 仅通过官方 CLI 查询版本、服务主机、可用模型与账号状态，从不读取、保存或刷新用户的登录凭据。如需登录或切换账号，请在系统终端或项目终端运行对应官方登录命令（如 <code>codex login</code>、<code>claude login</code>），再点击右上角“一键连接诊断”。
+      </p>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,486 @@
+import { computed, nextTick, ref, watch } from 'vue'
+import type { GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
+import type { createSettings } from './settings'
+import type { PanelState } from './panel'
+import type { createApi } from './api'
+
+// 管理变更预览与用户确认的 Git 操作。
+export function createGit(state: PanelState, api: ReturnType<typeof createApi>, settings?: ReturnType<typeof createSettings>) {
+  const {
+    current, active, draft, editor, notice,
+    contextOpen, command,
+  } = state
+  const {
+    showToast, apiRequest,
+  } = api
+
+  // ============ 变更审查（Diff） ============
+  const review = ref<Review | null>(null)
+  const side = ref<'Patch' | 'Before' | 'After'>('Patch')
+  const findPath = ref('')
+  const confirming = ref('')
+  const waiting = ref(false)
+  const tabs = [
+    ['round', '最近写入'],
+    ['work', '工作区'],
+    ['index', '暂存区'],
+  ]
+  const changeNames: Record<string, string> = { A: '新增', M: '修改', D: '删除', '?': '未跟踪', T: '类型', U: '冲突' }
+  const fileList = computed(() => review.value?.Files ?? [])
+  const visibleFiles = computed(() => fileList.value.filter(f => f.Path.toLowerCase().includes(findPath.value.toLowerCase())))
+  const selectedFile = computed(() => fileList.value.find(f => f.Path === review.value?.Path))
+  const fileSummary = computed(() => {
+    const counts = new Map<string, number>()
+    for (const f of fileList.value) {
+      const label = f.Undone ? '已撤销' : changeNames[f.Kind] || f.Kind
+      counts.set(label, (counts.get(label) || 0) + 1)
+    }
+    return [...counts].map(([label, count]) => label + ' ' + count).join(' · ')
+  })
+  const diffTotals = computed(() =>
+    fileList.value.reduce(
+      (v, f) => ({ add: v.add + f.Added, remove: v.remove + f.Removed, known: v.known + Number(f.Counted) }),
+      { add: 0, remove: 0, known: 0 },
+    ),
+  )
+
+  const diffLines = computed(() => {
+    let old = 0
+    let now = 0
+    let inside = false
+    const lines = (review.value?.[side.value] || '').split('\n')
+    if (side.value !== 'Patch') {
+      if (lines.at(-1) === '') lines.pop()
+      if (!lines.length) return [{ text: '空文件', kind: 'meta', left: '', right: '' }]
+      return lines.map((text, i) => ({
+        text,
+        kind: 'context',
+        left: side.value === 'Before' ? i + 1 : '',
+        right: side.value === 'After' ? i + 1 : '',
+      }))
+    }
+    if (lines.at(-1) === '') lines.pop()
+    return lines.map(text => {
+      const m = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+      if (m) {
+        old = Number(m[1])
+        now = Number(m[2])
+        inside = true
+      }
+      const kind = !inside || m ? 'meta' : text[0] === '+' ? 'add' : text[0] === '-' ? 'del' : text[0] === ' ' ? 'context' : 'meta'
+      return {
+        text,
+        kind,
+        left: kind === 'context' || kind === 'del' ? old++ : '',
+        right: kind === 'context' || kind === 'add' ? now++ : '',
+      }
+    })
+  })
+
+  const branchName=ref('')
+  const commitSubjects=ref<Record<string,string>>({})
+  // 写入需明确确认，绑定当前项目、文件和预览版本，不自动重试。
+  async function gitAction(op:'stage'|'unstage'|'commit'|'branch'|'switch',name=''){
+    const r=review.value
+    if(!r?.Git?.Stamp||r.Busy||waiting.value||gitRemoteBusy.value||r.Session!==current.value||r.Project!==active.value?.Project)return
+    const subject=commitSubjects.value[r.Project]?.trim()||''
+    if(op==='commit'&&(!subject||!r.Git.CanCommit))return
+    const branch=op==='branch'||op==='switch'
+    if(branch&&(!name.trim()||!r.Git.Clean))return
+    const label=branch?(op==='branch'?'新建并切换到 ':'切换到 ')+name+'？将更新工作区。':op==='commit'?'提交全部 '+r.Files?.length+' 个暂存文件到本地分支 '+r.Git.Branch+'？\n'+subject+'\n将执行仓库配置的 Git 钩子，不推送。':(op==='stage'?'暂存整个文件（包括尚未暂存的改动）':'取消整个文件的暂存，保留工作区')+'？\n'+r.Path
+    if(!window.confirm(label))return
+    waiting.value=true
+    try{
+      await window.workbenchCommand({Action:'gitAction',ID:r.Session,Review:{Project:r.Project,Path:r.Path,Mode:r.Mode,Token:'',Stamp:r.Git.Stamp,Op:op,Subject:branch?name:op==='commit'?subject:''}})
+    }catch(e){waiting.value=false;showToast(String(e))}
+  }
+
+  // 打开变更，撤销操作只使用已预览的检查点。
+  async function openChanges(mode: string, path = '', action = 'review', roundID = '') {
+    const s = active.value
+    const r = review.value
+    if (!s || s.Detached || (waiting.value && action === 'undoFile')) return
+    if (
+      action === 'undoFile' &&
+      (!r?.Token ||
+        r.Token !== confirming.value ||
+        mode !== 'round' || r.Mode !== 'round' ||
+        r.Path !== path ||
+        r.Session !== s.ID ||
+        r.Project !== s.Project)
+    ) {
+      return
+    }
+    const previous = r?.Session === s.ID && r.Project === s.Project ? r.RoundID : ''
+    const round = mode === 'round' && (action === 'undoFile' ? previous : roundID || previous)
+    side.value = 'Patch'
+    if (r?.Mode !== mode) findPath.value = ''
+    confirming.value = ''
+    waiting.value = true
+    try {
+      await window.workbenchCommand({
+        Action: action,
+        ID: s.ID,
+        Review: { Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '', ...(round && { RoundID: round }) },
+      })
+    } catch (err) {
+      notice.value = String(err)
+      waiting.value = false
+    }
+  }
+
+  // 关闭审查并清除撤销确认。
+  function closeChanges() {
+    confirming.value = ''
+    review.value = null
+    waiting.value = false
+    void command('closeReview')
+  }
+  function quoteLine(n: number) {
+    const r = review.value
+    const s = active.value
+    const d = draft.value
+    const l = diffLines.value[n]
+    if (!s || !r || !d || r.Session !== s.ID || r.Project !== s.Project || s.Detached || s.Status === '已归档' || !l || l.kind === 'meta' || r.Busy || waiting.value) {
+      return
+    }
+    const text = [
+      d.text,
+      '请检查以下代码（仅供参考）：',
+      JSON.stringify(r.Path) + ' · ' + (l.right ? '新' : '旧') + '第 ' + (l.right || l.left) + ' 行',
+      l.text,
+    ]
+      .filter(Boolean)
+      .join('\n')
+    if (text.length > 4000) {
+      r.Message = '引用后超过 4000 字，请先缩短草稿或手动复制。'
+      return
+    }
+    d.text = text
+    d.write = false
+    contextOpen.value = false
+    closeChanges()
+    nextTick(() => editor.value?.focus())
+  }
+
+
+  const gitQuickStatus = ref<GitRemoteStatus | null>(null)
+  const gitRemoteBusy = ref(false)
+  const aiCommitBusy = ref(false)
+  const prInfo = ref<PRInfo | null>(null)
+  const prLoading = ref(false)
+  const prCreating = ref(false)
+  const emptyPR = { title: '', body: '', base: '', draft: false }
+  const prForm = ref({ ...emptyPR })
+  const worktrees = ref<GitWorktree[]>([])
+  const worktreeLoading = ref(false)
+  const emptyTree = { branch: '', targetDir: '', newBranch: true }
+  const worktreeForm = ref({ ...emptyTree })
+  const selectedRoundID = ref('')
+  const diffComments = ref<{ id: string; path: string; line: number | string; code: string; body: string }[]>([])
+  const activeCommentIdx = ref(-1)
+  const diffCommentDraft = ref('')
+  const projectID = computed(() => active.value?.Project)
+  let statusVersion = 0
+  let scope = 0
+  let commentID = 0
+  let treesLoaded = false
+
+  // 只允许操作当前会话所属的项目。
+  function reviewProject() {
+    const r = review.value
+    return r && r.Session === current.value && r.Project === projectID.value && !active.value?.Detached ? r.Project : ''
+  }
+
+  // 切换会话或分支时隔离表单和异步响应。
+  watch([current, projectID, () => review.value?.Git?.Branch], () => {
+    scope++
+    prInfo.value = null
+    prForm.value = { ...emptyPR }
+    worktreeForm.value = { ...emptyTree }
+    worktrees.value = []
+    treesLoaded = false
+    prLoading.value = prCreating.value = worktreeLoading.value = aiCommitBusy.value = false
+  }, { flush: 'sync' })
+  watch([current, projectID], clearDiffComments, { flush: 'sync' })
+  watch([side, () => review.value?.Path, () => review.value?.Mode, () => review.value?.RoundID, () => review.value?.Patch], () => {
+    selectedRoundID.value = review.value?.RoundID || ''
+    activeCommentIdx.value = -1
+    diffCommentDraft.value = ''
+  }, { flush: 'sync' })
+  watch(projectID, () => {
+    statusVersion++
+    gitQuickStatus.value = null
+    void refreshGitQuickStatus()
+  }, { immediate: true, flush: 'sync' })
+  // 宿主回传新的预览版本时同步本地 Git 写入结果。
+  watch(() => review.value?.Git?.Stamp, stamp => {
+    if (stamp && reviewProject() && !gitRemoteBusy.value) void refreshGitQuickStatus()
+  })
+
+  // 只接收当前项目最后一次查询结果。
+  async function refreshGitQuickStatus(project = projectID.value) {
+    if (!project || project !== projectID.value || state.mockHost) return
+    const version = ++statusVersion
+    try {
+      const result = await apiRequest<GitRemoteStatus>('/api/git/status?project=' + encodeURIComponent(project))
+      if (version === statusVersion) gitQuickStatus.value = result
+    } catch (err) {
+      if (version === statusVersion) {
+        gitQuickStatus.value = null
+        showToast(String(err))
+      }
+    }
+  }
+
+  // 同步刷新当前文件和仓库状态。
+  async function refreshReviewAndGit() {
+    const r = review.value
+    await Promise.all([refreshGitQuickStatus(), r && openChanges(r.Mode, r.Path)])
+  }
+
+  // 确认批量修改或远端同步后刷新当前预览。
+  async function runGitRemoteOp(op: 'stageAll' | 'unstageAll' | 'discardFile' | 'resolveConflict' | 'fetch' | 'pull' | 'push', path = '') {
+    const project = review.value ? reviewProject() : projectID.value
+    if (!project || state.mockHost || gitRemoteBusy.value || waiting.value || review.value?.Busy) return
+    if ((op === 'discardFile' || op === 'resolveConflict') && !path) return
+    const prompts = {
+      stageAll: '暂存全部修改？', unstageAll: '取消全部暂存？',
+      discardFile: '将永久丢弃该文件未提交的修改，确认继续？\n' + path,
+      resolveConflict: '确认已解决冲突并暂存此文件？\n' + path,
+      pull: '从远端拉取并更新工作区？', push: '将本地提交推送到远端？',
+    }
+    if (op !== 'fetch' && !window.confirm(prompts[op])) return
+    gitRemoteBusy.value = true
+    try {
+      const result = await apiRequest<{ status: GitRemoteStatus; output: string }>('/api/git/op', 'POST', { project, op, path })
+      if (project !== projectID.value) return
+      statusVersion++
+      gitQuickStatus.value = result.status
+      showToast(result.output?.trim().slice(0, 180) || 'Git 操作完成')
+      const r = review.value
+      if (r && reviewProject()) await openChanges(r.Mode, op === 'discardFile' ? '' : r.Path)
+    } catch (err) {
+      showToast(String(err))
+      await refreshGitQuickStatus(project)
+    } finally {
+      gitRemoteBusy.value = false
+    }
+  }
+
+  // 统一处理面板请求的忙碌状态和过期结果。
+  async function requestSection<T>(busy: typeof prLoading, request: () => Promise<T>, apply: (result: T) => void) {
+    if (busy.value || state.mockHost || !reviewProject()) return
+    const version = scope
+    busy.value = true
+    try {
+      const result = await request()
+      if (version === scope) apply(result)
+    } catch (err) {
+      if (version === scope) showToast(String(err))
+    } finally {
+      if (version === scope) busy.value = false
+    }
+  }
+
+  // 仅填充标题，不触发提交。
+  function generateCommitMessage() {
+    const project = reviewProject()
+    const original = commitSubjects.value[project]
+    return requestSection(aiCommitBusy, () => apiRequest<{ subject: string }>('/api/git/commit-suggest', 'POST', { project }), result => {
+      if (original !== commitSubjects.value[project]) return showToast('标题已编辑，保留当前输入')
+      commitSubjects.value[project] = result.subject
+      showToast('已生成提交标题，请核对后提交')
+    })
+  }
+
+  // 查询当前分支的 PR 和检查结果。
+  function loadGitPR() {
+    if (prCreating.value) return
+    return requestSection(prLoading, () => apiRequest<PRInfo>('/api/git/pr?project=' + encodeURIComponent(reviewProject())), result => {
+      prInfo.value = result
+    })
+  }
+
+  // 首次展开时查询 PR。
+  function onPRSectionToggle(e: Event) {
+    if ((e.target as HTMLDetailsElement).open && !prInfo.value) return loadGitPR()
+  }
+
+  // 确认后向远端创建 PR。
+  function submitCreatePR() {
+    const project = reviewProject()
+    const form = { ...prForm.value, title: prForm.value.title.trim(), base: prForm.value.base.trim() }
+    if (!project || !form.title || prLoading.value || prCreating.value || prInfo.value?.GHAvailable === false) return
+    if (!window.confirm('确认向远端创建' + (form.draft ? '草稿' : '') + ' PR？\n' + form.title + '\n目标：' + (form.base || '默认分支'))) return
+    return requestSection(prCreating, () => apiRequest<PRInfo>('/api/git/pr', 'POST', { project, ...form }), result => {
+      prInfo.value = result
+      if (!result.GHAvailable || result.Error) return showToast(result.Error || 'GitHub CLI 不可用')
+      prForm.value = { ...emptyPR }
+      showToast('已创建 PR')
+    })
+  }
+
+  // 兼容检查结论和提交状态两种字段。
+  function prCheckClass(c: PRCheck) {
+    const status = (c.Conclusion || c.State || '').toUpperCase()
+    if (['SUCCESS', 'PASS', 'PASSED'].includes(status)) return 'pass'
+    if (['FAILURE', 'FAILED', 'FAIL', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(status)) return 'fail'
+    return 'pending'
+  }
+
+  // 合并只读提示，超过输入上限时保留原草稿和评注。
+  function appendAnalysis(prompt: string) {
+    const d = draft.value
+    const r = review.value
+    if (!reviewProject() || !d || !r || active.value?.Status === '已归档' || r.Busy || waiting.value) return false
+    const text = [d.text, prompt].filter(Boolean).join('\n\n')
+    if (text.length > 4000) {
+      r.Message = '合并后超过 4000 字，请先缩短草稿或评注。'
+      showToast(r.Message)
+      return false
+    }
+    d.text = text
+    d.write = false
+    contextOpen.value = false
+    closeChanges()
+    nextTick(() => editor.value?.focus())
+    return true
+  }
+
+  // 将冲突路径作为只读分析材料放入草稿。
+  function sendConflictsToAgent() {
+    const paths = gitQuickStatus.value?.Conflicts
+    if (paths?.length) appendAnalysis('请只读分析以下合并冲突，逐文件给出解决建议，不要修改文件或执行写操作。\n' + paths.map(p => '- ' + JSON.stringify(p)).join('\n'))
+  }
+
+  // 区分替换前后相同行号的代码。
+  function commentLine(line: typeof diffLines.value[number]) {
+    return line.right || (line.left ? '旧' + line.left : '')
+  }
+
+  // 仅在有效代码行打开评注框。
+  function openDiffCommentBox(idx: number) {
+    const line = diffLines.value[idx]
+    if (!reviewProject() || !review.value?.Path || !line || line.kind === 'meta') return
+    activeCommentIdx.value = idx
+    diffCommentDraft.value = ''
+  }
+
+  // 保存行号、原文及评注。
+  function submitDiffComment(idx: number) {
+    const line = diffLines.value[idx]
+    const body = diffCommentDraft.value.trim()
+    const path = review.value?.Path
+    if (!reviewProject() || !path || !body || idx !== activeCommentIdx.value || !line || line.kind === 'meta') return
+    diffComments.value.push({ id: String(++commentID), path, line: commentLine(line), code: line.text, body })
+    activeCommentIdx.value = -1
+    diffCommentDraft.value = ''
+  }
+
+  // 按路径与行号查找评注。
+  function commentsAtLine(path: string, line: number | string) {
+    return diffComments.value.filter(c => c.path === path && c.line === line)
+  }
+
+  // 删除单条评注。
+  function removeDiffComment(id: string) {
+    diffComments.value = diffComments.value.filter(c => c.id !== id)
+  }
+
+  // 重置当前会话的评注。
+  function clearDiffComments() {
+    diffComments.value = []
+    activeCommentIdx.value = -1
+    diffCommentDraft.value = ''
+  }
+
+  // 仅在成功写入草稿后清空已转交的评注。
+  function sendDiffCommentsToAgent() {
+    const items = diffComments.value.map((c, i) => (i + 1) + '. ' + JSON.stringify(c.path) + ':' + c.line + '\n代码：' + c.code + '\n评注：' + c.body)
+    if (items.length && appendAnalysis('请只读审查以下代码和评注，逐项给出修改建议，不要修改文件。\n' + items.join('\n\n'))) clearDiffComments()
+  }
+
+  // 查询项目工作树列表。
+  function loadWorktrees() {
+    return requestSection(worktreeLoading, () => apiRequest<GitWorktree[]>('/api/git/worktrees?project=' + encodeURIComponent(reviewProject())), result => {
+      worktrees.value = result || []
+      treesLoaded = true
+    })
+  }
+
+  // 首次展开时查询工作树。
+  function onWorktreeSectionToggle(e: Event) {
+    if ((e.target as HTMLDetailsElement).open && !treesLoaded) return loadWorktrees()
+  }
+
+  // 使用绝对目录和单段安全文件名生成目标路径。
+  function defaultTreePath(branch: string) {
+    const main = worktrees.value.find(w => w.IsMain)?.Path.replace(/[\\/]+$/, '') || ''
+    const root = settings?.globalSettings.value.git.worktreeDir.trim() || main.slice(0, Math.max(main.lastIndexOf('/'), main.lastIndexOf('\\')) + 1)
+    const name = branch.replace(/[\\/]+/g, '-')
+    if (!/^(?:[a-z]:[\\/]|\/|\\\\[^\\]+\\[^\\]+)/i.test(root) || /[<>:"|?*\x00-\x1f]|[. ]$|^\.git$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) return ''
+    return root.replace(/[\\/]+$/, '') + (root.includes('\\') ? '\\' : '/') + name
+  }
+
+  // 工作树变更完成后重新读取列表。
+  async function changeTree(body: { op: 'create' | 'remove'; targetDir: string; branch?: string; newBranch?: boolean }) {
+    const project = reviewProject()
+    let changed = false
+    await requestSection(worktreeLoading, () => apiRequest('/api/git/worktrees', 'POST', { project, ...body }), () => {
+      if (body.op === 'create') worktreeForm.value = { ...emptyTree }
+      changed = true
+      treesLoaded = false
+      showToast(body.op === 'create' ? '已创建工作树' : '已移除工作树')
+    })
+    if (changed && project === reviewProject()) await loadWorktrees()
+  }
+
+  // 核对分支与目标目录后创建工作树。
+  function submitCreateWorktree() {
+    const branch = worktreeForm.value.branch.trim()
+    const newBranch = worktreeForm.value.newBranch
+    if (!branch || worktreeLoading.value || !reviewProject()) return
+    const targetDir = worktreeForm.value.targetDir.trim() || defaultTreePath(branch)
+    if (!targetDir) return showToast('无法推导安全路径，请填写目标目录')
+    if (window.confirm('确认创建工作树？\n' + (newBranch ? '新建分支 ' : '使用分支 ') + branch + '\n' + targetDir)) {
+      return changeTree({ op: 'create', targetDir, branch, newBranch })
+    }
+  }
+
+  // 禁止删除主工作树或当前列表之外的目录。
+  function removeWorktree(wt: GitWorktree) {
+    if (wt.IsMain || worktreeLoading.value || !worktrees.value.some(w => w.Path === wt.Path && !w.IsMain)) return
+    if (window.confirm('确认移除工作树及其目录？\n' + wt.Path)) return changeTree({ op: 'remove', targetDir: wt.Path })
+  }
+
+  // 将工作树交给会话创建入口，缺少接线时不宣称创建成功。
+  function createWorktreeSession(wt: GitWorktree, onCreate?: (projectID: string, worktreeDir: string, branch: string) => void) {
+    const project = reviewProject()
+    if (!project || !wt.Path || wt.Bare) return
+    closeChanges()
+    if (onCreate) onCreate(project, wt.Path, wt.Branch)
+    else showToast('独立会话入口尚未接入，工作树：' + wt.Path)
+  }
+
+  // 切换到指定检查点并重新选择文件。
+  function selectCheckpoint(roundID: string) {
+    if (!roundID || waiting.value || !reviewProject()) return
+    selectedRoundID.value = roundID
+    return openChanges('round', '', 'review', roundID)
+  }
+
+  return {
+    gitQuickStatus, gitRemoteBusy, refreshGitQuickStatus, runGitRemoteOp, refreshReviewAndGit,
+    aiCommitBusy, generateCommitMessage, prInfo, prLoading, prCreating, prForm, loadGitPR,
+    onPRSectionToggle, submitCreatePR, prCheckClass, sendConflictsToAgent,
+    diffComments, activeCommentIdx, diffCommentDraft, commentLine, openDiffCommentBox, submitDiffComment,
+    commentsAtLine, removeDiffComment, clearDiffComments, sendDiffCommentsToAgent,
+    worktrees, worktreeLoading, worktreeForm, loadWorktrees, onWorktreeSectionToggle,
+    submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
+    review, side, findPath, confirming, waiting, tabs,
+    changeNames, fileList, visibleFiles, selectedFile, fileSummary, diffTotals,
+    diffLines, branchName, commitSubjects, gitAction, openChanges, closeChanges,
+    quoteLine,
+  }
+}

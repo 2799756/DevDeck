@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -47,13 +48,17 @@ type processMemoryCounters struct {
 }
 
 type Info struct {
-	Status  string  `json:"status"`
-	PID     int     `json:"pid"`
-	CPU     float64 `json:"cpu"`
-	Memory  float64 `json:"memory"`
-	Seconds int     `json:"seconds"`
-	Ports   []int   `json:"ports"`
-	Error   string  `json:"error"`
+	ReadySeconds int     `json:"readySeconds"`
+	RestartCount int     `json:"restartCount"`
+	PortConflict int     `json:"portConflict"`
+	ConflictPID  uint32  `json:"conflictPID"`
+	Status       string  `json:"status"`
+	PID          int     `json:"pid"`
+	CPU          float64 `json:"cpu"`
+	Memory       float64 `json:"memory"`
+	Seconds      int     `json:"seconds"`
+	Ports        []int   `json:"ports"`
+	Error        string  `json:"error"`
 }
 type run struct {
 	Info
@@ -87,7 +92,10 @@ func (a *App) taskLocked(pid, k string) (Project, Task, error) {
 }
 
 // Run 在锁外读取运行环境，启动前重新检查配置与任务状态。
-func (a *App) Run(pid, k string) error {
+func (a *App) Run(pid, k string) error { return a.runTask(pid, k, nil) }
+
+// runTask 在启动前再次确认自动重启仍指向同一次失败。
+func (a *App) runTask(pid, k string, previous *run) error {
 	a.mu.Lock()
 	p, t, err := a.taskLocked(pid, k)
 	a.mu.Unlock()
@@ -105,10 +113,19 @@ func (a *App) Run(pid, k string) error {
 	if err != nil {
 		return err
 	}
-	if current.Dir != p.Dir || current.Runtime != p.Runtime || current.Env != p.Env || task != t {
+	if current.Dir != p.Dir || current.Runtime != p.Runtime || current.Env != p.Env || !reflect.DeepEqual(task, t) {
 		return fmt.Errorf("项目配置已更改，请重新启动")
 	}
-	return a.start(p, t, env)
+	if previous != nil && (a.runs[k] != previous || previous.stop || !t.Service || !t.AutoRestart || previous.RestartCount >= restartLimit(t)) {
+		return nil
+	}
+	if err := a.start(p, t, env); err != nil {
+		return err
+	}
+	if previous != nil {
+		a.runs[k].RestartCount = previous.RestartCount + 1
+	}
+	return nil
 }
 
 // encodeEnvBlock 将环境变量列表编码为 Windows Unicode 环境块。
@@ -150,11 +167,11 @@ func (a *App) start(p Project, t Task, env []string) (err error) {
 		return e
 	}
 	defer stdinFile.Close()
-	return a.startWithInput(p, t, env, stdinFile, false)
+	return a.startWithInput(p, t, env, stdinFile, "")
 }
 
 // startWithInput 让服务和交互命令行复用同一套进程树托管与输出回收逻辑。
-func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File, interactive bool) (err error) {
+func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File, shellKind string) (err error) {
 	comspec, e := resolveComSpec()
 	if e != nil {
 		return fmt.Errorf("定位命令解释器失败: %w", e)
@@ -171,8 +188,11 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 	}()
 
 	command := `cmd.exe /d /s /c "chcp 65001 >nul 2>nul & ` + t.Command + `"`
-	if interactive {
-		command = "cmd.exe /d /q /k chcp 65001 >nul"
+	if shellKind != "" {
+		comspec, command, e = resolveShellLaunch(shellKind)
+		if e != nil {
+			return e
+		}
 	}
 	job, pi, e := launchManaged(comspec, command, p.Dir, nil, env, stdinFile, wPipe, wPipe)
 	if e != nil {
@@ -227,12 +247,18 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			}
 		}
 		_ = rPipe.Close()
-
+		var port int
+		var owner uint32
+		if runErr != nil && t.Service {
+			port = extractPortConflictHint(a.Logs(t.ID))
+			if port > 0 {
+				_, owner = findListeningPortOwner(port)
+			}
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		windows.CloseHandle(job)
 		r.job = 0
-		a.notifyTrayLocked()
 		r.Seconds = int(time.Since(r.start).Seconds())
 		r.Status = "stopped"
 		r.PID = 0
@@ -242,6 +268,17 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 		if runErr != nil && !r.stop {
 			r.Status = "failed"
 			r.Error = runErr.Error()
+			if t.Service {
+				r.PortConflict, r.ConflictPID = port, owner
+				alertAgent(3)
+				if t.AutoRestart && r.RestartCount < restartLimit(t) {
+					time.AfterFunc(time.Second<<(1+min(2, r.RestartCount)), func() {
+						if err := a.runTask(p.ID, t.ID, r); err != nil {
+							fmt.Fprintf(r, "[DevDeck] 自动重启失败：%s\n", err)
+						}
+					})
+				}
+			}
 			fmt.Fprintf(r, "\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds)
 		} else {
 			fmt.Fprintf(r, "\n[DevDeck] 已结束 · 耗时 %ds\n", r.Seconds)
@@ -251,9 +288,18 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			r.log = bytes.Clone(r.log)
 		}
 		r.mu.Unlock()
+		a.notifyTrayLocked()
 		close(r.done)
 	}()
 	return nil
+}
+
+// restartLimit 限制连续异常退出后的重试次数。
+func restartLimit(t Task) int {
+	if t.MaxRestarts == 0 {
+		return 3
+	}
+	return min(5, max(1, t.MaxRestarts))
 }
 
 // Stop 终止受管进程树并等待退出。
@@ -261,6 +307,9 @@ func (a *App) Stop(k string) error {
 	a.mu.Lock()
 	r := a.runs[k]
 	if r == nil || !r.active() {
+		if r != nil {
+			r.stop = true
+		}
 		a.mu.Unlock()
 		return nil
 	}

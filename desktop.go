@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -11,18 +13,26 @@ import (
 var desktopDark atomic.Bool
 
 type desktopRequest struct {
+	Shell                                                         string
 	Slot                                                          uint8
 	Op, Project, Task, Watch, Line, Console, Watch2, Text, Opener string
 	LogSeq, LogSeq2                                               uint64
 	ForceLog                                                      bool
 }
 type desktopTask struct {
+	DependsOn         []string
+	HealthURL         string
+	AutoRestart       bool
+	MaxRestarts       int
 	ID, Name          string
 	Service, Favorite bool
 	Info              Info
 	HasLog, HasError  bool
 }
 type desktopSnapshot struct {
+	Shells          []shellOption
+	ShellKind       string
+	Projects        map[string]desktopProject
 	Health          string `json:",omitempty"`
 	Slot            uint8
 	Dark            bool
@@ -44,6 +54,17 @@ func (a *App) desktopAction(q desktopRequest) error {
 		return nil
 	}
 	a.mu.Lock()
+	if q.Op == "touchProject" {
+		defer a.mu.Unlock()
+		for i, p := range a.projects {
+			if p.ID == q.Project {
+				a.projects = slices.Clone(a.projects)
+				a.projects[i].LastUsed = time.Now().UnixMilli()
+				return nil
+			}
+		}
+		return fmt.Errorf("项目不存在")
+	}
 	items := a.projects
 	a.mu.Unlock()
 	if q.Op == "startAll" || q.Op == "stopAll" {
@@ -52,22 +73,15 @@ func (a *App) desktopAction(q desktopRequest) error {
 			if q.Project != "" && q.Project != p.ID {
 				continue
 			}
+			if q.Op == "startAll" {
+				if err := a.startFavorites(p); err != nil {
+					errs = append(errs, p.Name+" / "+err.Error())
+				}
+				continue
+			}
 			for _, t := range p.Tasks {
-				a.mu.Lock()
-				active := a.runs[t.ID] != nil && a.runs[t.ID].active()
-				a.mu.Unlock()
-				var err error
-				if q.Op == "startAll" && t.Service && p.favorite(t) && !active {
-					err = a.Run(p.ID, t.ID)
-				}
-				if q.Op == "stopAll" && active {
-					err = a.Stop(t.ID)
-				}
-				if err != nil {
+				if err := a.Stop(t.ID); err != nil {
 					errs = append(errs, p.Name+" / "+t.Name+" · "+err.Error())
-					if q.Project != "" && q.Op == "startAll" {
-						break
-					}
 				}
 			}
 		}
@@ -150,12 +164,14 @@ func (a *App) desktopState(watch string, c *desktopCursor) *desktopSnapshot {
 func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 	state := a.State()
 	runs := state["runs"].(map[string]Info)
-	s := &desktopSnapshot{Dark: desktopDark.Load(), Tasks: map[string][]desktopTask{}}
+	s := &desktopSnapshot{Projects: map[string]desktopProject{}, ShellKind: "cmd", Shells: shellOptions(), Dark: desktopDark.Load(), Tasks: map[string][]desktopTask{}}
 	for _, p := range state["projects"].([]Project) {
+		s.Projects[p.ID] = desktopProject{p.Group, p.LastUsed}
 		for _, t := range p.Tasks {
-			s.Tasks[p.ID] = append(s.Tasks[p.ID], desktopTask{t.ID, t.Name, t.Service, p.favorite(t), runs[t.ID], a.HasLog(t.ID), a.HasLogError(t.ID)})
+			s.Tasks[p.ID] = append(s.Tasks[p.ID], desktopTask{ID: t.ID, Name: t.Name, Service: t.Service, Favorite: p.favorite(t), Info: runs[t.ID], HasLog: a.HasLog(t.ID), HasError: a.HasLogError(t.ID), DependsOn: t.DependsOn, HealthURL: t.HealthURL, AutoRestart: t.AutoRestart, MaxRestarts: t.MaxRestarts})
 			if q.Op == "health" && p.ID == q.Project && t.ID == q.Task {
-				s.Health = t.Name + " · " + checkLocalService(runs[t.ID])
+				_, detail := checkServiceHealth(context.Background(), runs[t.ID], t.HealthURL)
+				s.Health = t.Name + " · " + detail
 			}
 			if t.ID == q.Watch {
 				s.Watch = t.ID
@@ -201,4 +217,74 @@ func checkLocalService(info Info) string {
 	}
 	conn.Close()
 	return address + " TCP 可连接"
+}
+
+type desktopProject struct {
+	Group    string
+	LastUsed int64
+}
+
+// startFavorites 先排除循环依赖，再按顺序启动常用服务。
+func (a *App) startFavorites(p Project) error {
+	tasks := map[string]Task{}
+	needed := map[string]bool{}
+	var nodes []depNode
+	for _, t := range p.Tasks {
+		if !t.Service || !p.favorite(t) {
+			continue
+		}
+		nodes = append(nodes, depNode{t.ID, t.DependsOn})
+		tasks[t.ID] = t
+		for _, dep := range t.DependsOn {
+			needed[dep] = true
+		}
+	}
+	order, err := topoOrderNodes(nodes)
+	if err != nil {
+		return err
+	}
+	for _, id := range order {
+		t := tasks[id]
+		a.mu.Lock()
+		active := a.runs[id] != nil && a.runs[id].active()
+		a.mu.Unlock()
+		if !active {
+			if err := a.Run(p.ID, id); err != nil {
+				return fmt.Errorf("%s · %w", t.Name, err)
+			}
+		}
+		if needed[id] || t.HealthURL != "" {
+			if err := a.waitReady(t); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// waitReady 仅在批量启动期间限时检查依赖服务。
+func (a *App) waitReady(t Task) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		info := a.State()["runs"].(map[string]Info)[t.ID]
+		if info.PID <= 0 {
+			return fmt.Errorf("%s 已退出", t.Name)
+		}
+		if t.HealthURL == "" && len(info.Ports) > 0 {
+			return nil
+		}
+		if t.HealthURL != "" {
+			if ok, _ := checkServiceHealth(ctx, info, t.HealthURL); ok {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s 就绪超时", t.Name)
+		case <-tick.C:
+		}
+	}
 }

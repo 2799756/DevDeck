@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,8 +15,11 @@ import (
 var workbenchFiles embed.FS
 
 type workspaceProject struct {
-	ID   string
-	Name string
+	Group, FixedContext           string
+	LastUsed                      int64
+	DefaultModels, DefaultEfforts map[string]string
+	ID                            string
+	Name                          string
 }
 
 type workspaceState struct {
@@ -30,13 +32,18 @@ type workspaceState struct {
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
+	DailyBuckets       []dailyBucket `json:",omitempty"`
+	Diagnostics        []cliDiagnostic
+	Diagnosing         bool
 	Alerts             bool
 	Dark, HasFork      bool
 	Openers            []openerInfo
 	Desktop            *desktopSnapshot `json:",omitempty"`
 	MissingCLI         []string
 	MentionProject     string
+	MentionQuery       string
 	MentionFiles       []string
+	MentionDirs        []string
 	Review             *reviewView
 	Stars, AgyModels   []string
 	AgyError           string
@@ -75,7 +82,7 @@ func updateWorkbenchLocked(selected string, activate bool, excerpts ...string) {
 	state := workspaceState{dirs: make(map[string]string), Projects: make([]workspaceProject, 0, len(deck.projects)), Select: selected, Activate: activate, LogDraft: excerpt}
 	for _, p := range deck.projects {
 		state.dirs[p.ID] = p.Dir
-		state.Projects = append(state.Projects, workspaceProject{p.ID, p.Name})
+		state.Projects = append(state.Projects, workspaceProject{ID: p.ID, Name: p.Name, Group: p.Group, LastUsed: p.LastUsed, FixedContext: p.FixedContext, DefaultModels: p.DefaultModels, DefaultEfforts: p.DefaultEfforts})
 	}
 	workspaceUpdates <- state
 }
@@ -161,7 +168,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			round.discard()
 		}
 	}()
-	defer store.jobs.reconcile(nil)
+	defer store.reconcile(nil)
 	dispatch := func(f func()) {
 		select {
 		case callbacks <- f:
@@ -200,7 +207,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	checkCLI := func() {
 		packet.MissingCLI = nil
 		for _, agent := range []string{"Codex", "Claude Code", "Antigravity"} {
-			if _, e := exec.LookPath(agentArgs(agent)[0]); e != nil {
+			if _, e := resolveAgentCLI(agentArgs(agent)[0]); e != nil {
 				packet.MissingCLI = append(packet.MissingCLI, agent)
 			}
 		}
@@ -253,7 +260,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				return
 			}
 			store.update(e)
-			if win != nil && e.ID == packet.Selected && packet.State.dirs[s.Project] == s.Dir {
+			if win != nil && e.ID == packet.Selected && s.belongsTo(packet.State.dirs) {
 				win.enqueue(workspacePacket{Selected: e.ID, Delta: e.Delta})
 			}
 			return
@@ -301,7 +308,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			reviewer.close(&packet)
 			packet.State = state
-			store.jobs.reconcile(state.dirs)
+			store.roots = state.dirs
+			store.fixed = make(map[string]string)
+			for _, p := range state.Projects {
+				store.fixed[p.ID] = p.FixedContext
+			}
+			store.reconcile(state.dirs)
 			if state.Activate && win == nil {
 				win, err = open()
 				if err != nil {
@@ -312,6 +324,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.ProcessedSend = 0
 				reporting = false
 				packet.Rows = nil
+				packet.DailyBuckets = nil
 			}
 		case <-done:
 			reviewer.close(&packet)
@@ -332,6 +345,15 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			switch cmd.Action {
 			case "review", "undoFile", "closeReview", "gitAction":
 				reviewer.handle(&packet, store, cmd, dispatch)
+			case "diagnoseCLI":
+				if !packet.Diagnosing {
+					packet.Diagnosing = true
+					checkCLI()
+					go func() {
+						results := diagnoseCLI(loopCtx, dir, helper)
+						dispatch(func() { packet.Diagnostics = results; packet.Diagnosing = false })
+					}()
+				}
 			case "mentions":
 				project := cmd.Request.Project
 				root := packet.State.dirs[project]
@@ -348,26 +370,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				needle := strings.ToLower(cmd.Request.Prompt)
 				go func() {
 					defer cancel()
-					raw, e := runGit(ctx, root, "ls-files", "-z", "--cached", "--", ".")
-					var paths []string
-					if e == nil {
-						for name := range strings.SplitSeq(string(raw), "\x00") {
-							if len(name) <= 240 && reviewable(name) && strings.Contains(strings.ToLower(name), needle) {
-								paths = append(paths, name)
-							}
-							if len(paths) >= 64 {
-								break
-							}
-						}
-					}
+					paths, dirs := listProjectMentionCandidates(ctx, root, needle, 64)
 					dispatch(func() {
 						if seq != mentionSeq {
 							skipSnapshot = true
 							return
 						}
 						if packet.State.dirs[project] == root {
+							packet.MentionQuery = needle
 							packet.MentionProject = project
 							packet.MentionFiles = paths
+							packet.MentionDirs = dirs
 						}
 					})
 				}()
@@ -383,6 +396,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			case "hideUsage":
 				reporting = false
 				packet.Rows = nil
+				packet.DailyBuckets = nil
 			case "alerts":
 				packet.Alerts = cmd.ID == 1
 			case "usage":
@@ -408,14 +422,18 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					stopMentions()
 				}
 				mentionSeq++
+				packet.MentionQuery = ""
 				packet.MentionProject = ""
 				packet.MentionFiles = nil
+				packet.MentionDirs = nil
 				reviewer.close(&packet)
 				packet.Selected = cmd.ID
 			case "ready":
 			default:
 				if cmd.Action == "send" {
 					packet.ProcessedSend = cmd.SendID
+				}
+				if cmd.Action == "send" || cmd.Action == "enqueueFollow" {
 					if e := checkModelOptions(cmd.Request, packet.Models); e != nil {
 						packet.Notice = e.Error()
 						break
@@ -442,6 +460,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Limit = store.capacity()
 		if reporting {
 			packet.Rows = store.usageRows(packet.State.dirs)
+			packet.DailyBuckets = store.dailyBuckets()
 		}
 		if win == nil {
 			store.releaseBodies(0)

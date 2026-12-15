@@ -215,7 +215,10 @@ func TestRoundArchive(t *testing.T) {
 	if v.restoreFile("demo.go") == nil {
 		t.Fatal("接受损坏的归档")
 	}
-	keepRound(rounds, &roundChanges{session: 1})
+	// 每个会话保留八轮，第九轮才会淘汰最早的快照。
+	for range 8 {
+		rounds = keepRound(rounds, &roundChanges{session: 1})
+	}
 	if _, err := os.Stat(v.cache); !os.IsNotExist(err) {
 		t.Fatal("未清理快照")
 	}
@@ -291,5 +294,95 @@ func TestEncryptedDrafts(t *testing.T) {
 	api("save", "p", "new", 400)
 	if after, _ := os.ReadFile(path); string(after) != "broken" {
 		t.Fatal("损坏原件被覆盖")
+	}
+}
+
+// TestDashboardSettings 验证设置持久化、主题和诊断脱敏。
+func TestDashboardSettings(t *testing.T) {
+	d := testDashboard(t)
+	old, dark := currentSettings(), desktopDark.Load()
+	defer func() { storeSettings(old); desktopDark.Store(dark) }()
+	s := defaultGlobalSettings()
+	s.Appearance.Theme = "dark"
+	s.Git.CommitTemplate = "private-marker"
+	callDashboard(t, d, "/api/settings", s, 200)
+	var res struct {
+		Settings           globalSettings
+		AutostartSupported bool
+		Shells             []shellOption
+	}
+	raw := callDashboard(t, d, "/api/settings", nil, 200)
+	if json.Unmarshal(raw, &res) != nil || !res.AutostartSupported || len(res.Shells) != 3 || res.Settings.Appearance.Theme != "dark" || !desktopDark.Load() {
+		t.Fatal(string(raw))
+	}
+	s.Appearance.Theme = "bad"
+	callDashboard(t, d, "/api/settings", s, 400)
+	saved, err := loadGlobalSettings(filepath.Join(filepath.Dir(d.app.file), "settings.json"))
+	if err != nil || saved.Appearance.Theme != "dark" {
+		t.Fatal(err)
+	}
+	if bytes.Contains(callDashboard(t, d, "/api/diagnostic-report", nil, 200), []byte("private-marker")) {
+		t.Fatal("诊断包含自定义内容")
+	}
+}
+
+// TestDashboardFiles 验证预览、目录列表和路径边界。
+func TestDashboardFiles(t *testing.T) {
+	d := testDashboard(t)
+	dir := t.TempDir()
+	d.app.projects = []Project{{ID: "p", Dir: dir}}
+	writePreviewFixture(t, dir, "src/main.go", "package main")
+	for path, expected := range map[string]string{"list?project=p": "src", "read?project=p&path=src/main.go": "package main"} {
+		raw := callDashboard(t, d, "/api/files/"+path, nil, 200)
+		if !bytes.Contains(raw, []byte(expected)) {
+			t.Fatal(string(raw))
+		}
+	}
+	callDashboard(t, d, "/api/files/read?project=p&path=../private", nil, 400)
+	callDashboard(t, d, "/api/projects/p/rules", nil, 200)
+	callDashboard(t, d, "/api/projects/open-file", object{"project": "p", "path": "../private"}, 400)
+}
+
+// TestDashboardGit 仅在临时仓库核验状态和批量暂存。
+func TestDashboardGit(t *testing.T) {
+	d := testDashboard(t)
+	dir := worktreeFixture(t)
+	d.app.projects = []Project{{ID: "p", Dir: dir}}
+	writePreviewFixture(t, dir, "new.go", "package main")
+	var status gitRemoteStatus
+	if json.Unmarshal(callDashboard(t, d, "/api/git/status?project=p", nil, 200), &status) != nil || !status.IsRepo || status.Dirty == 0 {
+		t.Fatal(status)
+	}
+	var res struct{ Status gitRemoteStatus }
+	if json.Unmarshal(callDashboard(t, d, "/api/git/op", object{"project": "p", "op": "stageAll"}, 200), &res) != nil || res.Status.Staged != 1 {
+		t.Fatal(res)
+	}
+	callDashboard(t, d, "/api/git/statuses", nil, 200)
+	callDashboard(t, d, "/api/git/worktrees?project=p", nil, 200)
+	callDashboard(t, d, "/api/git/op", object{"project": "p", "op": "invalid"}, 400)
+}
+
+// TestDashboardShellSlots 检查五个终端的输出隔离和越界拒绝。
+func TestDashboardShellSlots(t *testing.T) {
+	d := testDashboard(t)
+	dir := t.TempDir()
+	d.app.projects = []Project{{ID: "p", Dir: dir}}
+	q := desktopRequest{Project: "p", Console: "p", Op: "sync"}
+	for q.Slot = 0; q.Slot < 5; q.Slot++ {
+		callDashboard(t, d, "/api/desktop", q, 200)
+		group := d.shells
+		if q.Slot > 0 {
+			group = d.extraShells[q.Slot-1]
+		}
+		r := &run{}
+		r.Write([]byte("sample"))
+		group["p"] = &projectShell{app: &App{runs: map[string]*run{"p": r}}, dir: dir, shellKind: "powershell"}
+	}
+	callDashboard(t, d, "/api/desktop", q, 400)
+	q.Op = "clearShell"
+	q.Slot = 4
+	var s desktopSnapshot
+	if json.Unmarshal(callDashboard(t, d, "/api/desktop", q, 200), &s) != nil || s.Output != "" || s.ShellKind != "powershell" || s.Slot != 4 || d.shells["p"].app.Logs("p") != "sample" {
+		t.Fatal(s)
 	}
 }

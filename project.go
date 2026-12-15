@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -15,22 +15,31 @@ import (
 )
 
 type Task struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Command    string `json:"command"`
-	FollowTree bool   `json:"followTree,omitempty"`
-	Service    bool   `json:"service"`
+	DependsOn   []string `json:"dependsOn,omitempty"`
+	HealthURL   string   `json:"healthURL,omitempty"`
+	AutoRestart bool     `json:"autoRestart,omitempty"`
+	MaxRestarts int      `json:"maxRestarts,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Command     string   `json:"command"`
+	FollowTree  bool     `json:"followTree,omitempty"`
+	Service     bool     `json:"service"`
 }
 type Project struct {
-	Runtime   runtimePrefs    `json:"runtime,omitzero"`
-	Opener    string          `json:"opener,omitempty"`
-	Favorites map[string]bool `json:"favorites,omitempty"`
-	Scripts   map[string]Task `json:"scripts,omitempty"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Dir       string          `json:"dir"`
-	Env       string          `json:"env"`
-	Tasks     []Task          `json:"tasks"`
+	Group          string            `json:"group,omitempty"`
+	LastUsed       int64             `json:"lastUsed,omitempty"`
+	FixedContext   string            `json:"fixedContext,omitempty"`
+	DefaultModels  map[string]string `json:"defaultModels,omitempty"`
+	DefaultEfforts map[string]string `json:"defaultEfforts,omitempty"`
+	Runtime        runtimePrefs      `json:"runtime,omitzero"`
+	Opener         string            `json:"opener,omitempty"`
+	Favorites      map[string]bool   `json:"favorites,omitempty"`
+	Scripts        map[string]Task   `json:"scripts,omitempty"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Dir            string            `json:"dir"`
+	Env            string            `json:"env"`
+	Tasks          []Task            `json:"tasks"`
 }
 type App struct {
 	mu         sync.Mutex
@@ -114,7 +123,7 @@ func (a *App) change(k string, p *Project) error {
 	for _, q := range a.projects {
 		if q.ID == k {
 			for _, t := range q.Tasks {
-				if r := a.runs[t.ID]; r != nil && r.active() && (p == nil || p.Dir != q.Dir || p.Name != q.Name || p.Env != q.Env || p.Runtime != q.Runtime || !slices.Equal(p.Tasks, q.Tasks) || !maps.Equal(p.Scripts, q.Scripts)) {
+				if r := a.runs[t.ID]; r != nil && r.active() && (p == nil || p.Dir != q.Dir || p.Name != q.Name || p.Env != q.Env || p.Runtime != q.Runtime || !reflect.DeepEqual(p.Tasks, q.Tasks) || !reflect.DeepEqual(p.Scripts, q.Scripts)) {
 					return fmt.Errorf("请先停止该项目的任务")
 				}
 			}
@@ -145,6 +154,7 @@ func (a *App) change(k string, p *Project) error {
 		return e
 	}
 	a.projects = list
+	a.notifyTrayLocked()
 	if a == deck {
 		updateWorkbenchLocked("", false)
 	}

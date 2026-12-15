@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+// BenchmarkGitOpen 测量有本地修改时从分支入口打开完整预览的耗时。
+func BenchmarkGitOpen(b *testing.B) {
+	dir := b.TempDir()
+	path := filepath.Join(dir, "sample.txt")
+	if err := os.WriteFile(path, []byte("before\n"), 0600); err != nil {
+		b.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "sample.txt"}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial"}} {
+		if _, err := runGit(b.Context(), dir, args...); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("after\n"), 0600); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		v := inspectReview(b.Context(), dir, reviewRequest{Mode: "work"}, 1, nil)
+		if v.Git == nil || v.Git.Stamp == "" || v.Patch == "" {
+			b.Fatal("预览不完整", v.Message)
+		}
+	}
+}
+
 // TestGitActions 使用无远端的临时仓库验证暂存、过期预览、取消暂存和本地提交。
 func TestGitActions(t *testing.T) {
 	if _, e := exec.LookPath("git"); e != nil {

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -78,4 +80,66 @@ func TestLocalService(t *testing.T) {
 	if !strings.Contains(checkLocalService(info), "可连接") {
 		t.Fatal("本地端口检测失败")
 	}
+}
+
+// TestDesktopHealthOrder 验证批量启动先检查依赖，循环时不启动任何任务。
+func TestDesktopHealthOrder(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer server.Close()
+	p := Project{ID: "p", Dir: t.TempDir(), Tasks: []Task{
+		{ID: "child", Service: true, DependsOn: []string{"base"}, Command: "exit /b 0"},
+		{ID: "base", Name: "基础", Service: true, HealthURL: server.URL, DependsOn: []string{"child"}, Command: "exit /b 0"},
+	}}
+	a := &App{projects: []Project{p}, runs: map[string]*run{}}
+	q := desktopRequest{Op: "startAll", Project: "p"}
+	if err := a.desktopAction(q); err == nil || !strings.Contains(err.Error(), "循环") || len(a.runs) != 0 {
+		t.Fatal(err)
+	}
+	p.Tasks[1].DependsOn = nil
+	a.runs["base"] = &run{Info: Info{PID: 1}}
+	if got := a.snapshot(desktopRequest{Op: "health", Project: "p", Task: "base"}).Health; got != "基础 · HTTP 204 正常" {
+		t.Fatal(got)
+	}
+	server.Close()
+	if err := a.desktopAction(q); err == nil || !strings.Contains(err.Error(), "基础") || a.runs["child"] != nil {
+		t.Fatal("未阻止下游启动", err)
+	}
+}
+
+// TestServiceRetry 验证失败重试计数、上限及手动停止的取消效果。
+func TestServiceRetry(t *testing.T) {
+	p := Project{ID: "p", Dir: t.TempDir(), Tasks: []Task{
+		{ID: "retry", Command: "exit /b 1", Service: true, AutoRestart: true, MaxRestarts: 1},
+		{ID: "cancel", Command: "exit /b 1", Service: true, AutoRestart: true},
+	}}
+	a := &App{projects: []Project{p}, runs: map[string]*run{}}
+	defer a.desktopAction(desktopRequest{Op: "stopAll"})
+	for _, task := range p.Tasks {
+		if err := a.Run(p.ID, task.ID); err != nil {
+			t.Fatal(err)
+		}
+		a.mu.Lock()
+		r := a.runs[task.ID]
+		a.mu.Unlock()
+		select {
+		case <-r.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("任务退出超时")
+		}
+	}
+	if err := a.Stop("cancel"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		runs := a.State()["runs"].(map[string]Info)
+		if runs["retry"].RestartCount == 1 && runs["retry"].Status == "failed" {
+			if runs["cancel"].RestartCount != 0 || restartLimit(Task{}) != 3 || restartLimit(Task{MaxRestarts: 10}) != 5 {
+				t.Fatal(runs)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("未按时重启")
 }

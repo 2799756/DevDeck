@@ -1,0 +1,178 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const vue = require('vue')
+const { ref, nextTick } = vue
+const { buildSync } = require('esbuild')
+const { compile } = require('@vue/compiler-dom')
+const { renderToString } = require('vue/server-renderer')
+const code = buildSync({
+  entryPoints: [require.resolve('./git.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
+}).outputFiles[0].text
+
+// 独立运行逻辑层，所有命令与 HTTP 请求均由测试捕获。
+async function fixture(handler = () => ({}), root = '') {
+  const calls = [], commands = [], messages = [], prompts = []
+  const host = {
+    confirm(text) { prompts.push(text); return true },
+    async workbenchCommand(cmd) { commands.push(cmd) },
+  }
+  const mod = { exports: {} }
+  new Function('module', 'require', 'window', code)(mod, require, host)
+  const state = {
+    current: ref('s'), active: ref({ ID: 's', Project: 'p' }), notice: ref(''),
+    draft: ref({ text: '', write: true }), editor: ref(null), contextOpen: ref(true),
+    command: action => commands.push({ Action: action }),
+  }
+  const api = {
+    showToast: msg => messages.push(msg),
+    async apiRequest(path, method = 'GET', body) {
+      calls.push({ path, method, body })
+      return handler(path, method, body)
+    },
+  }
+  const g = mod.exports.createGit(state, api, { globalSettings: ref({ git: { worktreeDir: root } }) })
+  g.review.value = { Project: 'p', Session: 's', Mode: 'work', Git: { Branch: 'main', Branches: [] },
+    Path: 'a.ts', Patch: '@@ -1 +1 @@\n-old\n+new\n', Files: [] }
+  await nextTick()
+  calls.length = 0
+  return { g, state, host, calls, commands, messages, prompts }
+}
+
+test('批量与远端操作确认、状态更新及文件刷新', async () => {
+  const { g, calls, commands, host, prompts } = await fixture((path, method, body) => ({ status: { Branch: body?.op }, output: 'ok' }))
+  const confirm = host.confirm
+  host.confirm = () => false
+  for (const op of ['stageAll', 'unstageAll', 'discardFile', 'push', 'pull', 'resolveConflict']) await g.runGitRemoteOp(op, 'a.ts')
+  assert.equal(calls.length, 0)
+  host.confirm = confirm
+  for (const op of ['stageAll', 'discardFile', 'fetch', 'push']) {
+    g.waiting.value = false
+    const path = op === 'discardFile' ? 'a.ts' : ''
+    await g.runGitRemoteOp(op, path)
+    assert.deepEqual(calls.at(-1), { path: '/api/git/op', method: 'POST', body: { project: 'p', op, path } })
+    assert.equal(g.gitQuickStatus.value.Branch, op)
+    assert.equal(commands.at(-1).Review.Path, path ? '' : 'a.ts')
+  }
+  assert.equal(prompts.length, 3)
+  assert.match(prompts[1], /永久丢弃/)
+})
+
+test('切换项目后忽略旧状态响应，模拟宿主不请求状态', async () => {
+  const pending = []
+  const { g, state, calls } = await fixture(() => new Promise(resolve => pending.push(resolve)))
+  const old = g.refreshGitQuickStatus()
+  state.active.value.Project = 'next'
+  pending.at(-1)({ Branch: 'new' })
+  pending.at(-2)({ Branch: 'old' })
+  await old
+  assert.equal(g.gitQuickStatus.value.Branch, 'new')
+  state.mockHost = true
+  calls.length = 0
+  await g.refreshGitQuickStatus()
+  assert.equal(calls.length, 0)
+})
+
+test('生成标题仅填入项目草稿', async () => {
+  const { g, calls, commands } = await fixture(() => ({ subject: 'feat: 示例' }))
+  await g.generateCommitMessage()
+  assert.deepEqual(calls, [{ path: '/api/git/commit-suggest', method: 'POST', body: { project: 'p' } }])
+  assert.equal(g.commitSubjects.value.p, 'feat: 示例')
+  assert.equal(commands.length, 0)
+})
+
+test('PR 按需加载、无 gh 降级、创建与 CI 状态', async () => {
+  let available = false
+  const { g, calls } = await fixture((_, method) => ({ GHAvailable: available, Number: method === 'POST' ? 42 : 0 }))
+  for (const open of [false, true, true]) await g.onPRSectionToggle({ target: { open } })
+  assert.equal(g.prInfo.value.GHAvailable, false)
+  g.prForm.value = { title: '标题', body: '内容', draft: true, base: 'main' }
+  await g.submitCreatePR()
+  assert.equal(calls.length, 1)
+  available = true
+  await g.loadGitPR()
+  await g.submitCreatePR()
+  assert.deepEqual(calls.at(-1).body, { project: 'p', title: '标题', body: '内容', draft: true, base: 'main' })
+  assert.equal(g.prInfo.value.Number, 42)
+  assert.equal(g.prForm.value.title, '')
+  assert.equal(g.prCheckClass({ Conclusion: 'SUCCESS' }), 'pass')
+  assert.equal(g.prCheckClass({ State: 'failure' }), 'fail')
+  assert.equal(g.prCheckClass({ State: 'IN_PROGRESS' }), 'pending')
+})
+
+test('新旧行评注独立，超长保留草稿，成功仅关闭审查', async () => {
+  const { g, state, commands } = await fixture()
+  g.openDiffCommentBox(0)
+  assert.equal(g.activeCommentIdx.value, -1)
+  for (const idx of [1, 2, 2]) {
+    g.openDiffCommentBox(idx)
+    g.diffCommentDraft.value = '检查' + idx
+    g.submitDiffComment(idx)
+  }
+  assert.equal(g.commentsAtLine('a.ts', 1).length, 2)
+  assert.equal(g.commentsAtLine('b.ts', 1).length, 0)
+  g.removeDiffComment(g.diffComments.value[2].id)
+  state.draft.value.text = '长'.repeat(4000)
+  g.sendDiffCommentsToAgent()
+  assert.equal(state.draft.value.text.length, 4000)
+  assert.equal(g.diffComments.value.length, 2)
+  assert.equal(commands.length, 0)
+  state.draft.value.text = '原文'
+  g.sendDiffCommentsToAgent()
+  assert.match(state.draft.value.text, /原文.*a.ts.*检查1.*检查2/s)
+  assert.equal(state.draft.value.write, false)
+  assert.deepEqual(commands, [{ Action: 'closeReview' }])
+})
+
+test('冲突分析只填写草稿', async () => {
+  const { g, state, commands } = await fixture()
+  g.gitQuickStatus.value = { Conflicts: ['a.ts', 'b.ts'] }
+  g.sendConflictsToAgent()
+  assert.match(state.draft.value.text, /a.ts.*b.ts/s)
+  assert.equal(state.draft.value.write, false)
+  assert.deepEqual(commands, [{ Action: 'closeReview' }])
+})
+
+test('工作树推导、主树保护、移除及独立会话回调', async () => {
+  const main = { IsMain: true, Path: 'D:\\src\\repo' }
+  const wt = { IsMain: false, Path: 'D:\\src\\other', Branch: 'other' }
+  for (const root of ['', 'D:\\trees']) {
+    const { g, calls } = await fixture(() => [main, wt], root)
+    await g.loadWorktrees()
+    await g.removeWorktree(main)
+    assert.equal(calls.length, 1)
+    g.worktreeForm.value.branch = 'feat/demo'
+    await g.submitCreateWorktree()
+    assert.deepEqual(calls[1].body, { project: 'p', op: 'create', targetDir: (root || 'D:\\src') + '\\feat-demo', branch: 'feat/demo', newBranch: true })
+    await g.removeWorktree(wt)
+    assert.deepEqual(calls[3].body, { project: 'p', op: 'remove', targetDir: wt.Path })
+    assert.equal(calls[4].method, 'GET')
+    let created
+    g.createWorktreeSession(wt, (...args) => { created = args })
+    assert.deepEqual(created, ['p', wt.Path, wt.Branch])
+  }
+})
+
+test('切换、文件预览及撤销绑定同一检查点', async () => {
+  const { g, commands } = await fixture()
+  await g.selectCheckpoint('chosen')
+  Object.assign(g.review.value, { Mode: 'round', RoundID: 'chosen', Token: 'token' })
+  await g.openChanges('round', 'a.ts')
+  g.waiting.value = false
+  g.confirming.value = 'token'
+  await g.openChanges('round', 'a.ts', 'undoFile', 'wrong')
+  assert.deepEqual(commands.map(c => c.Review.RoundID), ['chosen', 'chosen', 'chosen'])
+  assert.equal(commands.at(-1).Review.Token, 'token')
+})
+
+test('编译并渲染真实审查模板', async () => {
+  const template = require('node:fs').readFileSync(require.resolve('./review_overlay.html'), 'utf8')
+  const render = new Function('Vue', compile(template, { mode: 'function', prefixIdentifiers: true }).code)(vue)
+  const { g } = await fixture()
+  g.prInfo.value = { GHAvailable: false }
+  const html = await renderToString(vue.createSSRApp({ render, setup: () => ({
+    ...g, project: null, hasFork: false, globalSettings: { git: {} },
+  }) }))
+  assert.match(html, /未检测到 GitHub CLI/)
+  assert.match(html, /新建并切换/)
+  assert.match(html, /\+new/)
+})

@@ -6,7 +6,6 @@ import (
 	"golang.org/x/sys/windows"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -36,7 +35,7 @@ func runAgentCLI(ctx context.Context, args []string, dir, prompt string) (string
 
 // agentTransport 建立独立作业和双向管道，取消时回收整个进程树。
 func agentTransport(ctx context.Context, args []string, dir string, server bool, exchange func(*os.File, *os.File) (string, error)) (string, error) {
-	exe, err := exec.LookPath(args[0])
+	exe, err := resolveAgentCLI(args[0])
 	if err != nil {
 		return "", fmt.Errorf("请安装 %s 并加入 PATH：%w", args[0], err)
 	}
@@ -136,7 +135,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		if name == "" {
 			continue
 		}
-		if _, err := exec.LookPath(agentArgs(name)[0]); err != nil {
+		if _, err := resolveAgentCLI(agentArgs(name)[0]); err != nil {
 			return fmt.Errorf("未找到 %s，请安装官方 %s 并加入 PATH", name, agentArgs(name)[0])
 		}
 	}
@@ -148,7 +147,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		var changes *roundChanges
 		emit := func(event agentEvent) {
 			// 并行协作不混合展示两个提供方的增量文本，完整回复由编排层按角色交付。
-			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "") {
+			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
 				return
 			}
 			if ctx.Err() == context.DeadlineExceeded && event.Done {

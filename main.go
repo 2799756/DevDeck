@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -30,18 +32,27 @@ var (
 	tray    w.NOTIFYICONDATA
 	appIcon w.HICON
 
-	lastTrayCnt  = -1
+	lastTrayCnt               int
+	trayActive, trayApprovals int
+	serviceFailed             atomic.Bool
+
+	badgeIcon    w.HICON
+	lastBadge    uint32
+	settingsMu   sync.RWMutex
+	appSettings  = defaultGlobalSettings()
 	prefFile     string
 	prefs        map[string]json.RawMessage
 	dashboardURL string
 )
 
 const (
-	folderMsg     = 0x8013
-	agentAlertMsg = 0x8014
-	trayCountMsg  = 0x8012
-	wakeMsg       = 0x8005
-	trayMsg       = 0x8002
+	shellUserCloseMsg = 0x8016
+	agentCountMsg     = 0x8015
+	folderMsg         = 0x8013
+	agentAlertMsg     = 0x8014
+	trayCountMsg      = 0x8012
+	wakeMsg           = 0x8005
+	trayMsg           = 0x8002
 )
 
 type folderRequest struct {
@@ -86,30 +97,97 @@ func toggleTheme() error {
 	if err = atomicWrite(prefFile, raw); err != nil {
 		return err
 	}
+	s := currentSettings()
+	if s.Appearance.Theme != "system" {
+		if next {
+			s.Appearance.Theme = "dark"
+		} else {
+			s.Appearance.Theme = "light"
+		}
+		if _, err = saveGlobalSettings(filepath.Join(filepath.Dir(prefFile), "settings.json"), s); err != nil {
+			return err
+		}
+		storeSettings(s)
+	}
 	desktopDark.Store(next)
 	syncShellTheme(next)
 	return nil
 }
 
-// updateTrayTip 根据运行中的任务数更新托盘悬停文案。
-func updateTrayTip(activeCount int) {
-	if wnd == 0 || activeCount == lastTrayCnt {
-		return
-	}
-	lastTrayCnt = activeCount
-	tip := "DevDeck"
-	if activeCount > 0 {
-		tip = fmt.Sprintf("DevDeck · %d 运行中", activeCount)
-	}
-	for i := range tray.SzTip {
-		tray.SzTip[i] = 0
-	}
-	copy(tray.SzTip[:], syscall.StringToUTF16(tip))
-	w.Shell_NotifyIcon(w.NIM_MODIFY, &tray)
+// currentSettings 读取只读配置快照。
+func currentSettings() globalSettings {
+	settingsMu.RLock()
+	defer settingsMu.RUnlock()
+	return appSettings
 }
 
-// buildAppIcon 在内存中生成清晰的 32x32 DevDeck 图标。
-func buildAppIcon() w.HICON {
+// storeSettings 发布完整配置并保留旧版主题偏好。
+func storeSettings(s globalSettings) {
+	settingsMu.Lock()
+	appSettings = s
+	settingsMu.Unlock()
+	switch s.Appearance.Theme {
+	case "dark":
+		desktopDark.Store(true)
+	case "light":
+		desktopDark.Store(false)
+	}
+}
+
+// updateTrayTip 保留最近的会话计数。
+func updateTrayTip(activeCount int) { updateTrayStatus(activeCount, trayActive, trayApprovals) }
+
+// updateTrayStatus 在消息线程替换托盘图标并释放旧徽标。
+func updateTrayStatus(serviceCount, agentActive, agentApprovals int) {
+	if wnd == 0 {
+		return
+	}
+	if lastTrayCnt == serviceCount && trayActive == agentActive && trayApprovals == agentApprovals && (lastBadge == 0xffef4444) == serviceFailed.Load() {
+		return
+	}
+	lastTrayCnt, trayActive, trayApprovals = serviceCount, agentActive, agentApprovals
+	tip := fmt.Sprintf("DevDeck · %d 服务", serviceCount)
+	if agentActive > 0 {
+		tip += fmt.Sprintf(" · %d 任务", agentActive)
+	}
+	if agentApprovals > 0 {
+		tip += fmt.Sprintf(" · %d 待审批", agentApprovals)
+	}
+	var badge uint32
+	switch {
+	case serviceFailed.Load():
+		badge = 0xffef4444
+		tip += " · 服务异常"
+	case agentApprovals > 0:
+		badge = 0xfff59e0b
+	case serviceCount+agentActive > 0:
+		badge = 0xff10b981
+	}
+	old := badgeIcon
+	if badge != lastBadge {
+		badgeIcon = 0
+		if badge != 0 {
+			badgeIcon = buildBadgeAppIcon(badge)
+		}
+		tray.HIcon = badgeIcon
+		if badgeIcon == 0 {
+			tray.HIcon = appIcon
+		}
+		lastBadge = badge
+	}
+	clear(tray.SzTip[:])
+	copy(tray.SzTip[:], syscall.StringToUTF16(tip))
+	w.Shell_NotifyIcon(w.NIM_MODIFY, &tray)
+	if old != 0 && old != badgeIcon {
+		w.DestroyIcon(old)
+	}
+}
+
+// buildAppIcon 生成窗口和托盘共用的基础图标。
+func buildAppIcon() w.HICON { return buildBadgeAppIcon(0) }
+
+// buildBadgeAppIcon 在图标右下角绘制可选状态点。
+func buildBadgeAppIcon(badge uint32) w.HICON {
 	const sz = 32
 	dib := make([]byte, 40+sz*sz*4+sz*4)
 	binary.LittleEndian.PutUint32(dib[0:], 40)
@@ -135,15 +213,16 @@ func buildAppIcon() w.HICON {
 					}
 				}
 			}
+			if badge != 0 && (x-25)*(x-25)+(y-25)*(y-25) <= 36 {
+				col = badge
+			}
 			row := sz - 1 - y
 			off := 40 + (row*sz+x)*4
 			binary.LittleEndian.PutUint32(dib[off:], col)
 		}
 	}
 	h, _, _ := procCreateIconRes.Call(uintptr(unsafe.Pointer(&dib[0])), uintptr(len(dib)), 1, 0x00030000, sz, sz, 0)
-	if h == 0 {
-		return w.LoadIcon(0, w.MAKEINTRESOURCE(32512))
-	}
+
 	return w.HICON(h)
 }
 
@@ -155,6 +234,7 @@ func stopAllManagedJobs() {
 	deck.mu.Lock()
 	defer deck.mu.Unlock()
 	for _, r := range deck.runs {
+		r.stop = true
 		if r.active() {
 			_ = windows.TerminateJobObject(r.job, 1)
 		}
@@ -238,6 +318,11 @@ func main() {
 	}
 	openers = detectOpeners()
 	loadPrefs(filepath.Join(dir, "ui.json"))
+	settings, loadErr := loadGlobalSettings(filepath.Join(dir, "settings.json"))
+	if loadErr != nil {
+		warn(loadErr)
+	}
+	storeSettings(settings)
 
 	deck = &App{trayNotify: func(n int) { w.PostMessage(wnd, trayCountMsg, uintptr(n), 0) }, projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
 	if b, e := os.ReadFile(deck.file); e == nil {
@@ -255,6 +340,11 @@ func main() {
 	}
 	inst := w.GetModuleHandle(nil)
 	appIcon = buildAppIcon()
+	if appIcon != 0 {
+		defer w.DestroyIcon(appIcon)
+	} else {
+		appIcon = w.LoadIcon(0, w.MAKEINTRESOURCE(32512))
+	}
 	cls := w.WNDCLASSEX{
 		HInstance:     inst,
 		LpszClassName: name,
@@ -269,7 +359,6 @@ func main() {
 		return
 	}
 
-	defer w.DestroyIcon(appIcon)
 	wnd = w.CreateWindowEx(0, name, name, 0, 0, 0, 0, 0, 0, 0, inst, nil)
 	if wnd == 0 {
 		warn(syscall.GetLastError())
@@ -286,6 +375,11 @@ func main() {
 	tray.CbSize = uint32(unsafe.Sizeof(tray))
 	copy(tray.SzTip[:], syscall.StringToUTF16("DevDeck"))
 	w.Shell_NotifyIcon(w.NIM_ADD, &tray)
+	defer func() {
+		if badgeIcon != 0 {
+			w.DestroyIcon(badgeIcon)
+		}
+	}()
 	defer w.Shell_NotifyIcon(w.NIM_DELETE, &tray)
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
 	openDashboard(false)
@@ -314,7 +408,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		}
 	case agentAlertMsg:
 		// 通知只使用固定状态文本，避免泄露项目和提示词。
-		titles := [...]string{"任务等待审批", "任务已完成", "任务失败或超时"}
+		titles := [...]string{"任务等待审批", "任务已完成", "任务失败或超时", "本地服务异常退出"}
 		if a < uintptr(len(titles)) {
 			n := tray
 			n.UFlags = w.NIF_INFO
@@ -322,6 +416,8 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 			copy(n.SzInfo[:], syscall.StringToUTF16(titles[a]))
 			w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
 		}
+	case agentCountMsg:
+		updateTrayStatus(lastTrayCnt, int(a), int(b))
 	case trayCountMsg:
 		updateTrayTip(int(a))
 	case folderMsg:
@@ -329,6 +425,10 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		case q := <-folders:
 			q.result <- pickFolders(q.title, q.multi)
 		default:
+		}
+	case shellUserCloseMsg:
+		if currentSettings().General.CloseBehavior == "exit" {
+			w.PostQuitMessage(0)
 		}
 	case w.WM_CLOSE:
 		w.PostQuitMessage(0)
@@ -359,7 +459,13 @@ func openURL(url string) error {
 }
 
 // alertAgent 交由托盘所属线程显示通知。
-func alertAgent(code uintptr) { w.PostMessage(wnd, agentAlertMsg, code, 0) }
+func alertAgent(code uintptr) {
+	n := currentSettings().Notifications
+	enabled := [...]bool{n.OnApproval, n.OnComplete, n.OnFailure, n.OnServiceExit}
+	if wnd != 0 && code < uintptr(len(enabled)) && enabled[code] && n.TrayEnabled {
+		w.PostMessage(wnd, agentAlertMsg, code, 0)
+	}
+}
 
 // notifyTrayLocked 在任务生命周期变化时推送计数，隐藏窗口无需轮询。
 func (a *App) notifyTrayLocked() {
@@ -367,10 +473,18 @@ func (a *App) notifyTrayLocked() {
 		return
 	}
 	n := 0
-	for _, r := range a.runs {
-		if r.active() {
-			n++
+	failed := false
+	for _, p := range a.projects {
+		for _, t := range p.Tasks {
+			if r := a.runs[t.ID]; t.Service && r != nil {
+				if r.active() {
+					n++
+				} else if r.Status == "failed" {
+					failed = true
+				}
+			}
 		}
 	}
+	serviceFailed.Store(failed)
 	a.trayNotify(n)
 }

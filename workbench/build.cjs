@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const { buildSync } = require('esbuild')
 const { compile } = require('@vue/compiler-dom')
-const template = fs.readFileSync('panel.html', 'utf8').replaceAll('<!-- shared-composer -->', () => fs.readFileSync('composer.html', 'utf8'))
+const template = require('./template.cjs')()
 const { code } = compile(template, { mode: 'module', hoistStatic: true })
 const source = fs.readFileSync('panel.ts', 'utf8')
 const result = buildSync({

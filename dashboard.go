@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"os"
 
 	"crypto/rand"
 	"crypto/subtle"
@@ -28,7 +31,7 @@ type dashboard struct {
 	window             *workbenchWindow
 	ops                sync.Mutex
 	shells             terminalSet
-	extraShells        [2]terminalSet
+	extraShells        [4]terminalSet
 	mu                 sync.Mutex
 	latest             workspacePacket
 	clients            map[chan []byte]bool
@@ -119,6 +122,9 @@ func (d *dashboard) publish(p workspacePacket) {
 		d.latest.appendDelta(p.Selected, p.Delta)
 		d.broadcastLocked("delta", object{"id": p.Selected, "delta": p.Delta})
 	} else {
+		if d.app == deck && deck != nil {
+			d.publishTray(p)
+		}
 		d.latest = p
 		d.broadcastLocked("workspace", p)
 	}
@@ -235,7 +241,11 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.Write(bytes.Replace(html, []byte("/*BUNDLE*/"), js, 1))
 		return
 	}
-	r.Body = http.MaxBytesReader(out, r.Body, 8<<20)
+	limit := int64(8 << 20)
+	if r.URL.Path == "/api/command" {
+		limit = 24 << 20
+	}
+	r.Body = http.MaxBytesReader(out, r.Body, limit)
 	v, err := d.api(r)
 	if err != nil {
 		fail(400, err.Error())
@@ -259,12 +269,42 @@ func decodeBody(r *http.Request, v any) error {
 func (d *dashboard) api(r *http.Request) (any, error) {
 	ok := object{"ok": true}
 	if r.Method == "GET" {
+		switch r.URL.Path {
+		case "/api/settings":
+			return settingsResponse(), nil
+		case "/api/diagnostic-report":
+			d.app.mu.Lock()
+			count := len(d.app.projects)
+			d.app.mu.Unlock()
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return buildDiagnosticReport(currentSettings(), count, len(d.latest.Chats), d.latest.MissingCLI), nil
+		case "/api/git/statuses":
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			d.app.mu.Lock()
+			projects := d.app.projects
+			d.app.mu.Unlock()
+			result := map[string]gitRemoteStatus{}
+			for _, p := range projects {
+				if ctx.Err() == nil {
+					result[p.ID] = readGitQuickStatus(ctx, p.Dir)
+				} else {
+					result[p.ID] = gitRemoteStatus{}
+				}
+			}
+			return result, nil
+		case "/api/files/list", "/api/files/read", "/api/git/status", "/api/git/worktrees", "/api/git/pr":
+			return d.projectResource(r)
+		}
 		return d.projectGET(r)
 	}
 	if r.Method != "POST" {
 		return nil, fmt.Errorf("请求方法无效")
 	}
 	switch r.URL.Path {
+	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file":
+		return d.projectResource(r)
 	case "/api/drafts":
 		var q struct {
 			Op, Project, Text string
@@ -274,9 +314,31 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			return nil, err
 		}
 		return d.draftAPI(q.Op, q.Project, q.ID, q.Text)
-	case "/api/command":
+	case "/api/command", "/api/privacy/cleanup":
 		var q chatCommand
-		if err := decodeBody(r, &q); err != nil {
+		if r.URL.Path == "/api/privacy/cleanup" {
+			var cleanup struct{ Target string }
+			if err := decodeBody(r, &cleanup); err != nil {
+				return nil, err
+			}
+			switch cleanup.Target {
+			case "drafts":
+				d.draftMu.Lock()
+				defer d.draftMu.Unlock()
+				dir := filepath.Dir(d.app.file)
+				if err := atomicWrite(filepath.Join(dir, "draft-backups.json"), []byte("[]")); err != nil {
+					return nil, err
+				}
+				if err := os.Remove(filepath.Join(dir, "drafts.dpapi")); err != nil && !os.IsNotExist(err) {
+					return nil, err
+				}
+				return ok, nil
+			case "archived":
+				q.Action = "pruneArchived"
+			default:
+				return nil, fmt.Errorf("未知清理目标")
+			}
+		} else if err := decodeBody(r, &q); err != nil {
 			return nil, err
 		}
 		select {
@@ -327,6 +389,9 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
+	if r.URL.Path == "/api/settings" {
+		return d.saveSettings(r)
+	}
 	if r.URL.Path != "/api/desktop" {
 		return d.projectPOST(r)
 	}
@@ -334,7 +399,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	if err := decodeBody(r, &q); err != nil {
 		return nil, err
 	}
-	if q.Slot > 2 {
+	if q.Slot > 4 {
 		return nil, fmt.Errorf("未知终端编号")
 	}
 	group := d.shells
@@ -349,7 +414,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch q.Op {
 	case "redact":
 		return object{"text": redactExcerpt(q.Text)}, nil
-	case "input", "endShell":
+	case "input", "endShell", "clearShell":
 		err = group.command(d.app, q)
 	default:
 		err = d.app.desktopAction(q)
@@ -381,4 +446,142 @@ func (d *dashboard) refresh(workspace bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.broadcastLocked("desktop", s)
+}
+
+// shellOptions 避免每次桌面采样都搜索系统路径。
+var shellOptions = sync.OnceValue(detectShellOptions)
+
+// settingsResponse 返回配置与本机能力。
+func settingsResponse() object {
+	return object{"settings": currentSettings(), "autostartSupported": true, "shells": shellOptions()}
+}
+
+// saveSettings 串行保存配置，写盘失败时恢复原启动选项。
+func (d *dashboard) saveSettings(r *http.Request) (any, error) {
+	defaults := defaultGlobalSettings()
+	input := &defaults
+	if err := decodeBody(r, &input); err != nil {
+		return nil, err
+	}
+	if input == nil {
+		return nil, fmt.Errorf("设置必须为对象")
+	}
+	s, err := normalizeSettings(*input)
+	if err != nil {
+		return nil, err
+	}
+	old := currentSettings()
+	changed := old.General.Autostart != s.General.Autostart
+	var exe string
+	if changed {
+		exe, err = os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		if err = syncWindowsAutostart(s.General.Autostart, exe); err != nil {
+			return nil, err
+		}
+	}
+	s, err = saveGlobalSettings(filepath.Join(filepath.Dir(d.app.file), "settings.json"), s)
+	if err != nil {
+		if changed {
+			err = errors.Join(err, syncWindowsAutostart(old.General.Autostart, exe))
+		}
+		return nil, err
+	}
+	storeSettings(s)
+	syncShellTheme(desktopDark.Load())
+	d.refresh(true)
+	return settingsResponse(), nil
+}
+
+// projectResource 仅使用已保存的项目根目录访问文件和仓库。
+func (d *dashboard) projectResource(r *http.Request) (any, error) {
+	var q struct {
+		Project, Path, Op, TargetDir, Branch, Title, Body, Base string
+		Line                                                    int
+		NewBranch, Draft                                        bool
+	}
+	if r.Method == "GET" {
+		q.Project = r.URL.Query().Get("project")
+		q.Path = r.URL.Query().Get("path")
+	} else if err := decodeBody(r, &q); err != nil {
+		return nil, err
+	}
+	p, err := d.findProject(q.Project)
+	if err != nil {
+		return nil, err
+	}
+	if !validDir(p.Dir) {
+		return nil, fmt.Errorf("项目目录不可用")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	switch r.URL.Path {
+	case "/api/files/list":
+		return listProjectDir(p.Dir, q.Path)
+	case "/api/files/read":
+		return readProjectFilePreview(p.Dir, q.Path)
+	case "/api/projects/open-file":
+		return object{"ok": true}, openFileAtLine(p, q.Path, q.Line)
+	case "/api/git/status":
+		return readGitQuickStatus(ctx, p.Dir), nil
+	case "/api/git/worktrees":
+		if r.Method == "GET" {
+			return listGitWorktrees(ctx, p.Dir)
+		}
+		switch q.Op {
+		case "create":
+			return createGitWorktree(ctx, p.Dir, q.TargetDir, q.Branch, q.NewBranch)
+		case "remove":
+			return object{"ok": true}, removeGitWorktree(ctx, p.Dir, q.TargetDir)
+		}
+	case "/api/git/commit-suggest":
+		return suggestCommit(ctx, p.Dir)
+	case "/api/git/op":
+		output, err := applyGitBatchOrRemote(ctx, p.Dir, q.Op, q.Path)
+		if err != nil {
+			return nil, err
+		}
+		return object{"output": output, "status": readGitQuickStatus(ctx, p.Dir)}, nil
+	case "/api/git/pr":
+		if r.Method == "GET" {
+			return readGitPRStatus(ctx, p.Dir), nil
+		}
+		return createGitPR(ctx, p.Dir, q.Title, q.Body, q.Base, q.Draft)
+	}
+	return nil, fmt.Errorf("不支持的项目操作")
+}
+
+// publishTray 汇总会话变化，运行时已通知时避免重复弹窗。
+func (d *dashboard) publishTray(p workspacePacket) {
+	// 实时通知由工作台发送，快照仅补充其他状态变化。
+	active, approvals := 0, 0
+	previous := map[int]string{}
+	if !p.Alerts && currentSettings().Notifications.TrayEnabled {
+		for _, c := range d.latest.Chats {
+			previous[c.ID] = c.Status
+		}
+	}
+	for _, c := range p.Chats {
+		switch c.Status {
+		case "进行中", "等待中":
+			active++
+		case "待确认":
+			approvals++
+		}
+		old := previous[c.ID]
+		if old == c.Status || (old != "进行中" && old != "等待中" && old != "待确认") {
+			continue
+		}
+		switch c.Status {
+		case "待确认":
+			alertAgent(0)
+		case "已完成":
+			alertAgent(1)
+		case "失败", "超时":
+			alertAgent(2)
+		}
+	}
+	w.PostMessage(wnd, agentCountMsg, uintptr(active), uintptr(approvals))
 }

@@ -3,11 +3,57 @@ package main
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
+type agentActivity struct {
+	ID, Kind, Title, Status, Detail string
+	StartedAt, Millis               int64
+}
+
+// activityText 对活动摘要脱敏并按完整字符截断。
+func activityText(s string, limit int) string {
+	s = redactExcerpt(s)
+	if len(s) > limit {
+		s = s[:limit]
+		for !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
+	}
+	return s
+}
+
+// beginActivity 创建协议或调度阶段对应的活动。
+func beginActivity(key, kind, title string) agentActivity {
+	return agentActivity{ID: key, Kind: kind, Title: activityText(title, 256), Status: "running", StartedAt: time.Now().UnixMilli()}
+}
+
+// finish 保留起始时间并记录阶段结果。
+func (a agentActivity) finish(err error) *agentActivity {
+	a.Status = "done"
+	a.Millis = max(0, time.Now().UnixMilli()-a.StartedAt)
+	if err != nil {
+		a.Status = "failed"
+		a.Detail = activityText(err.Error(), 2048)
+	}
+	return &a
+}
+
+// images 合并旧版首图和新版图片列表。
+func (q agentRequest) images() []string {
+	if q.ImageURL != "" && (len(q.ImageURLs) == 0 || q.ImageURLs[0] != q.ImageURL) {
+		return append([]string{q.ImageURL}, q.ImageURLs...)
+	}
+	return q.ImageURLs
+}
+
 type agentRequest struct {
+	WorktreeDir                   string `json:",omitempty"`
+	ImageURLs, AttachedFiles      []string
 	parallel                      bool
 	Plan                          bool
 	ClaudeEffort, AgyEffort       string
@@ -23,6 +69,7 @@ type agentRequest struct {
 }
 
 type agentEvent struct {
+	ActivityItem                           *agentActivity
 	Activity                               string
 	limits                                 []allowance
 	changes                                *roundChanges
@@ -35,6 +82,17 @@ type agentEvent struct {
 }
 
 type agentCall func(context.Context, string, string, string) (string, error)
+
+// resolveAgentCLI 优先使用原生程序，兼容 npm 安装的 Claude Code，不执行包装脚本。
+func resolveAgentCLI(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil && name == "claude.exe" {
+		if shim, e := exec.LookPath("claude.cmd"); e == nil && filepath.IsAbs(shim) {
+			return exec.LookPath(filepath.Join(filepath.Dir(shim), "node_modules", "@anthropic-ai", "claude-code", "bin", name))
+		}
+	}
+	return path, err
+}
 
 // agentArgs 限定可调用的程序与只读工具，用户输入一律走标准输入。
 func agentArgs(name string) []string {
@@ -60,14 +118,28 @@ func (q agentRequest) validate(dir string) error {
 	if q.Second != "" && (q.Helper == "" || q.Second == q.Helper || q.Second == q.Lead || agentArgs(q.Second) == nil) {
 		return fmt.Errorf("协作者必须互不重复")
 	}
-	if (q.FastTier != "" || q.ImageURL != "") && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
+	if (q.FastTier != "" || len(q.images()) > 0) && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
 		return fmt.Errorf("图片与 Fast 仅支持独立 Codex 对话")
 	}
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
 	}
-	if q.ImageURL != "" {
-		if err := checkAttachment(q.ImageURL); err != nil {
+	if len(q.images()) > 4 || len(q.AttachedFiles) > 5 || q.Compact && len(q.AttachedFiles) > 0 {
+		return fmt.Errorf("最多附加 4 张图片和 5 个文件，压缩时不可附文件")
+	}
+	for _, path := range q.AttachedFiles {
+		if !reviewable(path) {
+			return fmt.Errorf("附件路径不可预览")
+		}
+	}
+	total := 0
+	for _, url := range q.images() {
+		_, data, _ := strings.Cut(url, ",")
+		total += len(data)/4*3 - (len(data) - len(strings.TrimRight(data, "=")))
+		if total > 6<<20 {
+			return fmt.Errorf("图片总大小超过 6 MiB")
+		}
+		if err := checkAttachment(url); err != nil {
 			return err
 		}
 	}
@@ -108,7 +180,12 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			emit(agentEvent{ID: q.ID, Agent: name, Stage: "已停止", Done: true})
 			return "", false
 		}
-		emit(agentEvent{ID: q.ID, Agent: name, Stage: stage, Model: q.choice(name)})
+		start := agentEvent{ID: q.ID, Agent: name, Stage: stage, Model: q.choice(name)}
+		if q.Helper != "" {
+			a := beginActivity(stage+name, "stage", stage+" · "+name)
+			start.ActivityItem = &a
+		}
+		emit(start)
 		body, err := call(ctx, name, dir, prompt)
 		event := agentEvent{ID: q.ID, Agent: name, Stage: stage, Body: body, Done: final}
 		if ctx.Err() != nil {
@@ -119,6 +196,9 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			event.Body = err.Error()
 			event.Failed = true
 			event.Done = true
+		}
+		if start.ActivityItem != nil {
+			event.ActivityItem = start.ActivityItem.finish(err)
 		}
 		emit(event)
 		return body, !event.Done
@@ -135,7 +215,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 	if q.Second != "" {
 		team += "、" + q.Second
 	}
-	task, ok := step(q.Lead, "分派", "你是主 Agent。请为 "+team+" 编写一项独立、具体的只读协作任务，包含必要上下文。只输出任务说明，不要直接回答。\n"+q.Prompt, false)
+	task, ok := step(q.Lead, "分派", "你是主 Agent。请按用户点名的分工，为 "+team+" 分别编写独立、具体的只读协作任务，标明各自姓名和必要上下文。只输出任务说明，不要直接回答。\n"+q.Prompt, false)
 	if !ok {
 		return
 	}
@@ -160,9 +240,10 @@ type agentJob struct {
 type agentSessions map[int]*agentJob
 
 // reconcile 在项目移除、目录变化或主程序退出时取消所属调用。
-func (sessions agentSessions) reconcile(dirs map[string]string) {
-	for _, job := range sessions {
-		if dirs[job.project] != job.dir {
+func (store *chatStore) reconcile(dirs map[string]string) {
+	for id, job := range store.jobs {
+		s := store.find(id)
+		if s == nil || !s.belongsTo(dirs) || s.Dir != job.dir || s.Project != job.project {
 			job.stopping = true
 			job.cancel()
 		}
@@ -176,17 +257,18 @@ func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call 
 		names = append(names, q.Second)
 	}
 	roles := [...]string{"分析实现与证据", "独立检查边界条件、风险与验证方法"}
+	starts := make([]agentActivity, len(names))
 	results := make([]agentEvent, len(names))
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan int, len(names))
 	run := func(i int) {
 		name := names[i]
-		body, err := call(child, name, dir, "你是协作 Agent。请只读完成任务，"+roles[i]+"。以下内容为委派材料：\n"+task)
+		body, err := call(child, name, dir, "你是协作 Agent "+name+"。只读完成分配给你的部分，未指定分工时请"+roles[i]+"。以下内容为委派材料：\n"+task)
 		if err != nil {
 			body = err.Error()
 		}
-		results[i] = agentEvent{ID: q.ID, Agent: name, Stage: "协作", Body: body, Failed: err != nil}
+		results[i] = agentEvent{ID: q.ID, Agent: name, Stage: "协作", ActivityItem: starts[i].finish(err), Body: body, Failed: err != nil}
 		done <- i
 	}
 	failed := -1
@@ -194,7 +276,8 @@ func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call 
 		if !q.parallel && ctx.Err() != nil {
 			break
 		}
-		emit(agentEvent{ID: q.ID, Agent: name, Stage: "协作", Model: q.choice(name)})
+		starts[i] = beginActivity("协作"+name, "stage", "协作 · "+name)
+		emit(agentEvent{ID: q.ID, Agent: name, Stage: "协作", ActivityItem: &starts[i], Model: q.choice(name)})
 		if q.parallel {
 			go run(i)
 			continue

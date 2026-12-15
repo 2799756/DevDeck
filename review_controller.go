@@ -23,7 +23,7 @@ func (c *reviewController) close(p *workspacePacket) {
 	p.Review = nil
 }
 
-// handle 仅对已预览的同一文件签发一次性操作；Git 写入需匹配预览摘要。
+// handle 将一次性撤销操作绑定到预览的检查点和文件，Git 写入需匹配预览摘要。
 func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatCommand, dispatch func(func())) {
 	if c.writing {
 		p.Notice = "Git 操作进行中"
@@ -34,14 +34,25 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 		return
 	}
 	req := cmd.Review
-	dir := p.State.dirs[req.Project]
+	root := p.State.dirs[req.Project]
+	dir := root
 	item := s.find(cmd.ID)
-	if cmd.ID <= 0 || cmd.ID != p.Selected || dir == "" || item != nil && (item.Project != req.Project || item.Dir != dir) {
+	if cmd.ID <= 0 || cmd.ID != p.Selected || dir == "" || item != nil && (item.Project != req.Project || !item.belongsTo(p.State.dirs)) {
 		c.close(p)
 		p.Notice = "项目或会话已变化，请重新打开变更"
 		return
 	}
-	round := s.findRound(cmd.ID, req.Project, dir)
+	if item != nil {
+		dir = item.Dir
+		if item.WorktreeDir != "" {
+			if _, err := registeredWorktree(root, dir); err != nil {
+				c.close(p)
+				p.Notice = err.Error()
+				return
+			}
+		}
+	}
+	round := s.findRoundByID(cmd.ID, req.Project, dir, req.RoundID)
 	message := ""
 	if cmd.Action == "gitAction" {
 		v := p.Review
@@ -103,10 +114,13 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			if cmd.Action == "gitAction" {
 				c.writing = false
 			}
-			if c.serial != seq || p.Selected != cmd.ID || p.State.dirs[req.Project] != dir {
+			if c.serial != seq || p.Selected != cmd.ID || p.State.dirs[req.Project] != root || s.find(cmd.ID) != item || item != nil && item.Dir != dir {
 				return
 			}
-			if s.writeConflict(dir) || round != s.findRound(cmd.ID, req.Project, dir) {
+			if req.Mode == "round" {
+				result.Checkpoints = s.listCheckpoints(cmd.ID, req.Project, dir)
+			}
+			if s.writeConflict(dir) || round != s.findRoundByID(cmd.ID, req.Project, dir, req.RoundID) {
 				result.Token = ""
 			}
 			p.Review = &result

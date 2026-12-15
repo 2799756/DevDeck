@@ -11,26 +11,24 @@ function panel(fetch) {
   const window = { workbenchCommand: async cmd => actions.push(cmd) }
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
-  const formatModule = { exports: {} }
-  const formatCode = transformSync(readFileSync(require.resolve('./format.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code
-  runInNewContext(formatCode, { exports: formatModule.exports, module: formatModule })
-  const source = readFileSync(require.resolve('./panel.ts'), 'utf8')
-  const { code } = transformSync(source, { loader: 'ts', format: 'cjs' })
-  runInNewContext(code, {
-    window, fetch,
+  const code = require('esbuild').buildSync({
+    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
+  }).outputFiles[0].text
+  const sandbox = {
+    window, fetch, module: { exports: {} },
     render() {},
     require(name) {
-      if (name === './format') return formatModule.exports
       assert.equal(name, 'vue')
       return runtime
     },
-  })
+  }
+  runInNewContext(code, sandbox)
   const push = (Chats, ProcessedSend = 0) => window.receiveWorkspace({
     Chats, ProcessedSend, State:{Projects:[{ID:'p', Name:'项目'}], Select:''},
     Models:[], Notice:'', ModelError:'', Selected:0
   })
   push([])
-  return {vm, actions, push, window}
+  return {vm, actions, push, window, sandbox}
 }
 
 test('反复打开用量中心只读取快照，刷新按钮单独请求额度', () => {
@@ -120,15 +118,15 @@ test('排队不可重复发送，未关联记录仅允许查看和管理', async
 test('三方自由组合、分开选模型、收藏置顶',()=>{
  const {vm,actions,window}=panel()
  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Claude Code|haiku'],AgyModels:['demo'],Models:[{Model:'m'}]})
- vm.toggleHelper(vm.active,'Antigravity')
- vm.toggleHelper(vm.active,'Claude Code')
+ vm.draft.text='@Antigravity 分析接口，测试任务让 Claude Code 做'
  assert.equal(vm.team.join('/'),'Codex/Antigravity/Claude Code')
  assert.equal(vm.choices('Claude Code')[0],'haiku')
  assert.equal(vm.favorite('Antigravity','haiku'),false)
- Object.assign(vm.draft,{text:'分析',model:'m',claude:'opus',agy:'demo',write:true})
+ Object.assign(vm.draft,{model:'m',claude:'opus',agy:'demo',write:true})
  vm.send(vm.active)
  const q=actions.at(-1).Request
  assert.equal(q.Second,'Claude Code')
+ assert.equal(q.Helper,'Antigravity')
  assert.equal(q.ClaudeModel,'opus')
  assert.equal(q.AgyModel,'demo')
  assert.equal(q.Write,true)
@@ -309,34 +307,39 @@ test('图片与 Fast 请求仅用于支持的本轮模型，回执清空附件',
  assert.equal(vm.draft.image,'')
 })
 
-test('追加任务仅对本轮成功回执发送一次，不会继承写权限',()=>{
- const {vm,push,actions}=panel()
- const a={...vm.active,Status:'进行中',SendID:8}
- push([a])
- vm.draft.text='接着复核'
- vm.enqueueFollow(vm.active)
- vm.draft.text='之后的草稿'
- push([{...a,Status:'已完成'}])
- push([{...a,Status:'已完成'}])
- const sends=actions.filter(c=>c.Action==='send')
- assert.equal(sends.length,1)
- assert.equal(sends[0].Request.Write,false)
- assert.equal(sends[0].Request.Prompt,'接着复核')
- assert.equal(vm.draft.text,'之后的草稿')
+test('追加任务只提交一次，切走仍由后台调度且保留新草稿', () => {
+  const {vm, push, actions} = panel()
+  const a = {...vm.active, Status:'进行中', SendID:8}
+  push([a])
+  vm.draft.text = '接着复核'
+  vm.enqueueFollow(vm.active)
+  const cmd = actions.at(-1)
+  assert.equal(cmd.Action, 'enqueueFollow')
+  assert.equal(cmd.Request.Write, false)
+  assert.equal(cmd.Request.Prompt, '接着复核')
+  vm.draft.text = '之后的草稿'
+  vm.create('p')
+  push([{...a, Follows:[{ID:cmd.FollowID, Prompt:cmd.Request.Prompt, Paused:false}]}])
+  assert.equal(vm.follow[a.ID][0].Paused, false)
+  push([{...a, Status:'等待中', SendID:cmd.FollowID}])
+  assert.equal(actions.filter(c => c.Action === 'send').length, 0)
+  vm.select(vm.saved[0])
+  assert.equal(vm.draft.text, '之后的草稿')
 })
 
-test('失败、切走、超时、发送编号变化时暂停追加',()=>{
- for(const status of ['失败','超时','已停止','切走','编号变化']){
-  const {vm,push,actions}=panel()
-  const a={...vm.active,Status:'进行中',SendID:8}
-  push([a])
-  vm.draft.text='下一项'
-  vm.enqueueFollow(vm.active)
-  if(status==='切走')vm.create('p')
-  push([{...a,Status:status==='切走'||status==='编号变化'?'已完成':status,SendID:status==='编号变化'?9:8}])
-  assert.equal(actions.filter(c=>c.Action==='send').length,0)
-  assert.equal(vm.follow[a.ID].paused,true)
- }
+test('失败、停止、超时后仅手动恢复或取消队首', () => {
+  for (const Status of ['失败','超时','已停止']) {
+    const {vm, push, actions} = panel()
+    const a = {...vm.active, Status, SendID:8, Follows:[{ID:9, Paused:true, Prompt:'继续'}]}
+    push([a])
+    assert.equal(vm.follow[a.ID][0].Paused, true)
+    vm.resumeFollow(a.ID)
+    assert.equal(actions.at(-1).Action, 'resumeFollow')
+    vm.removeFollow(a.ID, true)
+    assert.equal(actions.at(-1).Action, 'cancelFollow')
+    assert.equal(actions.at(-1).FollowID, 9)
+    assert.equal(vm.draft.text, '继续')
+  }
 })
 
 test('命令面板只读规划和引用 Diff 行不自动发送',()=>{
@@ -675,26 +678,59 @@ test('顶栏使用每日累计，不重复累加最后一次调用',()=>{
  assert.match(vm.topUsage.title,/295\/300/)
 })
 
-test('多条追加逐个等待对应回执，失败时暂停剩余任务',()=>{
- const {vm,push,actions}=panel()
- const a={...vm.active,Status:'进行中',SendID:8}
- push([a])
- for(const text of ['一','二','三','四']){vm.draft.text=text;vm.enqueueFollow(vm.active)}
- assert.equal(vm.draft.text,'四')
- push([{...a,Status:'已完成'}],8)
- const first=actions.at(-1).SendID
- push([{...a,Status:'已完成'}],8)
- push([{...a,SendID:first,Status:'已完成'}],first)
- const second=actions.at(-1).SendID
- push([{...a,SendID:second,Status:'失败'}],second)
- assert.deepEqual(actions.filter(a=>a.Action==='send').map(a=>a.Request.Prompt),['一','二'])
- assert.equal(vm.follow[a.ID].paused,true)
- assert.equal(vm.draft.text,'四')
+test('队列至多三条且只在确认入队后清空原草稿', () => {
+  const {vm, push, actions} = panel()
+  const a = {...vm.active, Status:'进行中', SendID:8, Follows:[]}
+  push([a])
+  for (const text of ['一','二','三']) {
+    vm.draft.text = text
+    vm.enqueueFollow(vm.active)
+    const cmd = actions.at(-1)
+    assert.equal(cmd.Action, 'enqueueFollow')
+    a.Follows = [...a.Follows, {ID:cmd.FollowID, Prompt:text, Paused:false}]
+    push([{...a}])
+    assert.equal(vm.draft.text, '')
+  }
+  vm.draft.text = '四'
+  vm.enqueueFollow(vm.active)
+  assert.equal(vm.draft.text, '四')
+  assert.equal(actions.filter(c => c.Action === 'enqueueFollow').length, 3)
+})
+
+test('跨会话汇总读取完整日桶，当前会话仍按明细计算', () => {
+  const {vm, window} = panel()
+  const a = {...vm.active}
+  const now = new Date()
+  const date = [now.getFullYear(), now.getMonth()+1, now.getDate()].map(v => String(v).padStart(2,'0')).join('-')
+  const base = {Project:'p', Agent:'Codex', Model:'m'}
+  window.receiveWorkspace({Chats:[a], State:{Projects:[{ID:'p'}]},
+    Rows:[{...base, Session:a.ID, At:Date.now(), Tokens:{totalTokens:2}}],
+    DailyBuckets:[{...base, Date:date, Calls:301, Known:300, Total:900, Costs:2, USD:1.25}]})
+  for (const r of ['今日','本周','本月','全部']) {
+    vm.range = r
+    assert.equal(vm.totals.calls,301)
+    assert.equal(vm.totals.cost,'$1.2500')
+    assert.equal(vm.trend.at(-1).label,'900*')
+  }
+  vm.scope = 'other'
+  assert.equal(vm.totals.calls,0)
+  vm.scope = 'current'
+  assert.equal(vm.totals.total,'2')
+})
+
+test('诊断由用户触发，重复请求被锁定，快照返回后解锁', () => {
+  const {vm, window, actions} = panel()
+  vm.diagnoseCLI()
+  vm.diagnoseCLI()
+  assert.equal(actions.filter(c => c.Action === 'diagnoseCLI').length,1)
+  window.receiveWorkspace({Chats:[], State:{Projects:[{ID:'p'}]}, Diagnostics:[{Agent:'Codex'}], Diagnosing:false})
+  assert.equal(vm.diagnostics[0].Agent,'Codex')
+  assert.equal(vm.diagnosing,false)
 })
 
 test('编译后的共享输入框、历史消息与任务中心均可渲染',async()=>{
  const {vm,push}=panel()
- const template=readFileSync('panel.html','utf8').replaceAll('<!-- shared-composer -->',()=>readFileSync('composer.html','utf8'))
+ const template = require('./template.cjs')()
  const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
  const {code}=transformSync(compiled,{loader:'ts',format:'cjs'})
  const mod={exports:{}}
@@ -744,4 +780,764 @@ test('Git 写操作必须确认并绑定当前文件和预览版本',async()=>{
  assert.equal(actions[0].Review.Stamp,'v1')
  assert.equal(actions[0].Review.Path,'file.txt')
  assert.equal(actions[0].Action,'gitAction')
+})
+
+test('搜索循环跳转保留上下文，重新生成只回填只读草稿',async()=>{
+ const {vm,push,actions}=panel()
+ push([{...vm.active,Messages:[{User:true,Body:'问题'},{Body:'答复'},{User:true,Body:'问题二'},{Body:'回答'}]}])
+ let target=''
+ vm.history={querySelector(q){return {scrollIntoView(){target=q}}}}
+ vm.messageQuery='问题'
+ vm.jumpMessage(-1)
+ await vue.nextTick()
+ assert.match(target,/2/)
+ assert.equal(vm.visibleMessages.length,4)
+ vm.onlyMatches=true
+ assert.equal(vm.visibleMessages.length,2)
+ vm.jumpMessage(1)
+ assert.equal(vm.highlightJump,0)
+ vm.draft.write=true
+ vm.regenerate(3)
+ assert.equal(vm.draft.text,'问题二')
+ assert.equal(vm.draft.write,false)
+ assert.ok(!actions.some(a=>a.Action==='send'))
+})
+
+test('多图预览、目录引用及文件附件独立提交',()=>{
+ const {vm,window,actions}=panel()
+ window.receiveWorkspace({Chats:[{...vm.active}],State:{Projects:[{ID:'p',Name:'项目'}]},MentionProject:'p',MentionDirs:['src'],MentionFiles:['src/a.ts'],Models:[{Model:'m',InputModalities:['image']}]})
+ Object.assign(vm.draft,{model:'m',images:['a','b'],text:'@src'})
+ assert.equal(vm.draft.image,'a')
+ vm.lightbox=vm.draft.images[1]
+ assert.equal(vm.lightbox,'b')
+ vm.paletteKey({key:'Escape'})
+ assert.equal(vm.lightbox,'')
+ vm.choose('src/')
+ assert.match(vm.draft.text,/src\//)
+ vm.attachFile('src/a.ts')
+ vm.send(vm.active)
+ assert.equal(actions.at(-1).Request.ImageURLs.length,2)
+ assert.equal(actions.at(-1).Request.AttachedFiles[0],'src/a.ts')
+})
+
+test('快捷提示可持久化并按子序列或描述检索，历史保留多行草稿',()=>{
+ const {vm,window}=panel()
+ let saved=''
+ window.localStorage={setItem(_,v){saved=v}}
+ vm.addPrompt('分析调用链')
+ assert.match(saved,/调用链/)
+ vm.draft.text='/rvw'
+ assert.ok(vm.options.includes('/review'))
+ vm.draft.text='/调用'
+ vm.choose(vm.options[0])
+ assert.equal(vm.draft.text,'分析调用链')
+ vm.send(vm.active)
+ vm.draft.text='第一行\n第二行'
+ const key=key=>vm.keydown({key,altKey:true,preventDefault(){}})
+ key('ArrowUp')
+ assert.equal(vm.draft.text,'分析调用链')
+ key('ArrowDown')
+ assert.equal(vm.draft.text,'第一行\n第二行')
+ vm.deletePrompt(0)
+ assert.equal(saved,'[]')
+})
+
+test('滚动锁阻止增量抢占，恢复跟随后返回底部',async()=>{
+ const {vm,window,push}=panel()
+ push([{...vm.active,Status:'进行中'}])
+ vm.history={scrollTop:900,scrollHeight:1000,clientHeight:100}
+ vm.scrollLocked=true
+ window.receiveDelta(vm.current,'a')
+ await vue.nextTick()
+ assert.equal(vm.history.scrollTop,900)
+ vm.scrollBottom()
+ await vue.nextTick()
+ assert.equal(vm.history.scrollTop,1000)
+ assert.equal(vm.scrollLocked,false)
+})
+
+test('全局设置独立预览外观，取消恢复系统主题并清除字体覆盖',async()=>{
+  const {vm,sandbox}=panel(()=>assert.fail('模拟宿主不应访问网络'))
+  const css=new Map(),dataset={}
+  sandbox.document={documentElement:{dataset,style:{setProperty:(k,v)=>css.set(k,v),removeProperty:k=>css.delete(k)}}}
+  assert.equal(vm.settingsCategories.length,12)
+  assert.equal(Object.keys(vm.globalSettings).length,12)
+  vm.openGlobalSettings('appearance')
+  Object.assign(vm.globalDraft.appearance,{theme:'dark',fontSize:'lg',density:'compact',fontSans:'Example'})
+  await vue.nextTick()
+  assert.deepEqual(dataset,{theme:'dark',fontSize:'lg',density:'compact'})
+  assert.equal(css.get('--font-sans'),'Example')
+  assert.equal(css.get('--side-w'),'256px')
+  assert.equal(css.get('--fs-term'),'12px')
+  vm.closeGlobalSettings()
+  assert.equal(dataset.theme,undefined)
+  assert.equal(css.has('--font-sans'),false)
+})
+
+test('快捷键阻止冲突，保存后精确匹配修饰键',async()=>{
+  const {vm}=panel()
+  vm.paletteKey({ctrlKey:true,key:',',preventDefault(){}})
+  assert.equal(vm.globalSettingsOpen,true)
+  vm.startShortcutCapture('settings')
+  vm.recordShortcutKey({ctrlKey:true,key:'k'})
+  assert.match(vm.toast,/冲突/)
+  assert.equal(vm.globalDraft.shortcuts.bindings.settings,'Ctrl+,')
+  vm.recordShortcutKey({ctrlKey:true,altKey:true,key:'p'})
+  await vm.saveGlobalSettings()
+  assert.ok(vm.matchesShortcut({ctrlKey:true,altKey:true,key:'p'},'settings'))
+  assert.ok(!vm.matchesShortcut({ctrlKey:true,key:'p'},'settings'))
+})
+
+test('诊断合并官方数据，模型能力和最近收藏分组无重复',()=>{
+  const {vm,window}=panel()
+  window.receiveWorkspace({State:{Projects:vm.projects},Chats:[],Stars:['Codex|m0'],
+    Diagnostics:[{Agent:'Codex',Installed:true,Compatible:true,LoginStatus:'ready',ServiceHost:'relay.example',AccountHint:'示例'}],
+    MissingCLI:['Antigravity'], Limits:[{Agent:'Codex',Remaining:32,Name:'5h'}],
+    Models:Array.from({length:7},(_,i)=>({Model:'m'+i,ContextWindow:128000,InputModalities:['image'],ServiceTiers:[{ID:'priority'}]}))})
+  const [card,,agy]=vm.agentHubCards
+  assert.equal(card.loginLabel,'已登录')
+  assert.equal(card.serviceHost,'relay.example')
+  assert.equal(card.quotaPercent,32)
+  assert.equal(agy.installedLabel,'未安装')
+  assert.ok(card.models[0].image && card.models[0].fast && card.models[0].context==='128K')
+  for(let i=0;i<7;i++){vm.draft.model='m'+i;vm.changeModel('Codex')}
+  assert.deepEqual(Array.from(vm.globalSettings.agent.recentModels.Codex),['m6','m5','m4','m3','m2'])
+  assert.deepEqual(Array.from(vm.modelGroups('Codex'),g=>g.items.length),[1,5,1])
+  vm.modelSearch.Codex='M4'
+  assert.equal(vm.modelGroups('Codex')[0].items[0].id,'m4')
+  vm.models=[{Model:'gpt-5.4-mini'},{Model:'gpt-5.4'}]
+  vm.modelSearch.Codex='GPT 54'
+  assert.deepEqual(Array.from(vm.modelGroups('Codex')[0].items,m=>m.id),['gpt-5.4','gpt-5.4-mini'])
+  vm.modelSearch.Codex='unknown'
+  assert.equal(vm.modelGroups('Codex')[0].items.length,0)
+})
+
+test('按消息识别协作者，排除自己、重复点名、代码、路径和普通讨论',()=>{
+  const {vm}=panel()
+  vm.draft.text='@Claude 看一下，@Claude Code 复核 @Codex 汇总'
+  assert.equal(vm.team.join('/'),'Codex/Claude Code')
+  vm.draft.text='讨论 Claude，不让 Claude 做，`@Claude` @"@Claude" user@codex.com'
+  assert.equal(vm.team.join('/'),'Codex')
+})
+
+test('模型菜单跨提供商搜索，浏览不修改主 Agent，确认后切换',async()=>{
+  const {vm}=panel()
+  vm.toggleAgentPopover()
+  vm.browseModels('Claude Code')
+  assert.equal(vm.active.Lead,'Codex')
+  vm.pickerQuery='sonnet'
+  assert.equal(vm.pickerRows[0].agent,'Claude Code')
+  const html=await renderPanel(vm)
+  assert.match(html,/pickerEffort/)
+  assert.doesNotMatch(html,/class="pickerRail"/)
+  vm.pickModel('Claude Code','sonnet')
+  assert.equal(vm.active.Lead,'Claude Code')
+  assert.equal(vm.draft.claude,'sonnet')
+  assert.equal(vm.agentPopover,false)
+})
+
+test('模型搜索支持方向键、回车选择和 Esc 收起',async()=>{
+  const {vm}=panel()
+  let focused,clicked=false
+  const option={focus(){focused=option},click(){clicked=true},classList:{contains(){return false}}}
+  const input={tagName:'INPUT',focus(){focused=input}}
+  const box={closest(){return box},querySelectorAll(){return [option]},querySelector(s){return s==='input'?input:option}}
+  const event={currentTarget:box,target:input,preventDefault(){}}
+  await vue.nextTick()
+  vm.pickerInput=input
+  vm.toggleAgentPopover()
+  await vue.nextTick()
+  assert.equal(focused,input)
+  vm.pickerQuery='gpt54'
+  const key=k=>vm.modelKeysDown({...event,key:k,target:focused})
+  key('ArrowDown')
+  assert.equal(focused,option)
+  key('ArrowUp')
+  assert.equal(focused,input)
+  key('Enter')
+  assert.ok(clicked)
+  key('Escape')
+  assert.equal(vm.agentPopover,false)
+  vm.toggleAgentPopover()
+  assert.equal(vm.pickerQuery,'')
+})
+
+test('新会话优先采用项目模型与等级，清空后继承全局偏好',async()=>{
+  const {vm}=panel()
+  await vm.setGlobalDefaultModel('Claude Code','sonnet')
+  await vm.setGlobalDefaultEffort('Claude Code','medium')
+  await vm.setProjectDefaultModel('Claude Code','opus')
+  await vm.setProjectDefaultEffort('Claude Code','high')
+  vm.create('p')
+  assert.equal(vm.draft.claude,'opus')
+  assert.equal(vm.draft.ce,'high')
+  await vm.setProjectDefaultModel('Claude Code','')
+  vm.create('p')
+  assert.equal(vm.draft.claude,'sonnet')
+  assert.equal(vm.draft.ce,'medium')
+})
+
+test('上下文阈值按原始占比判断，压缩节省和规则展示独立于用量',async()=>{
+  const {vm,push}=panel()
+  push([{...vm.active,Stats:[{ContextSize:1000,ContextUsed:699}],Compactions:[{At:1,Before:99,After:44,Saved:55}]}])
+  vm.openContext(vm.active)
+  assert.equal(vm.contextMeter.warning,'')
+  for(const [used,label] of [[700,'关注'],[850,'建议压缩'],[950,'临近上限']]){
+    vm.lastCall.ContextUsed=used
+    assert.equal(vm.contextMeter.warning,label)
+  }
+  vm.globalSettings.context.warn95=96
+  assert.equal(vm.contextMeter.tier,'tier85')
+  assert.equal(vm.contextMeter.remaining,50)
+  assert.equal(vm.compactSaved,55)
+  vm.rules=[{name:'AGENTS.md',path:'AGENTS.md',nativeCLI:['Codex']}]
+  const html=await renderPanel(vm)
+  assert.match(html,/AGENTS.md/)
+  assert.match(html,/99 → 44/)
+})
+
+test('压缩节省受筛选影响，全局预警不受影响，缺少官方重置时间不预测',()=>{
+  const {vm}=panel()
+  const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
+  vm.dailyBuckets=[{Date:date,Agent:'Codex',CompactSaved:111,Total:900,USD:2,Known:1,Calls:1}]
+  assert.equal(vm.totals.compactSaved,111)
+  vm.provider='Claude Code'
+  assert.equal(vm.totals.compactSaved,0)
+  Object.assign(vm.globalSettings.usage,{dailyTokenWarn:800,monthlyUSDWarn:1})
+  assert.ok(vm.topUsage.danger)
+  assert.match(vm.topUsage.warning,/今日.*本月/)
+  vm.limits=[{Agent:'Codex',Name:'5h',Remaining:0}]
+  assert.equal(vm.quotaForecast,'')
+  vm.limits[0].Reset=Date.now()+60000
+  assert.match(vm.quotaForecast,/余 0%/)
+  vm.limits[0].Remaining=null
+  assert.equal(vm.quotaForecast,'')
+})
+
+// 用生产模板展开和编译路径验证所有覆盖层。
+async function renderPanel(vm){
+  const template=require('./template.cjs')()
+  const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
+  const {code}=transformSync(compiled,{loader:'ts',format:'cjs'})
+  const mod={exports:{}}
+  runInNewContext(code,{module:mod,exports:mod.exports,require:()=>vue})
+  return require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
+}
+
+test('管理中心与设置模板可在真实 Vue 渲染器中展开',async()=>{
+  const {vm}=panel()
+  vm.openAgentHub()
+  vm.openGlobalSettings('shortcuts')
+  const html=await renderPanel(vm)
+  assert.match(html,/Agent 与模型管理中心/)
+  assert.match(html,/恢复默认快捷键/)
+  assert.match(html,/Ctrl\+,/)
+})
+
+test('管理中心先开启额度统计，关闭时保留月度预警需要的统计',async()=>{
+  const {vm,actions}=panel()
+  actions.length=0
+  vm.openAgentHub()
+  await vm.refreshAgentHub()
+  assert.equal(actions[0].Action,'usage')
+  assert.equal(actions.at(-1).Action,'refreshUsage')
+  vm.globalSettings.usage.monthlyUSDWarn=5
+  vm.agentHubOpen=false
+  assert.notEqual(actions.at(-1).Action,'hideUsage')
+  vm.globalSettings.usage.monthlyUSDWarn=0
+  assert.equal(actions.at(-1).Action,'hideUsage')
+})
+
+test('设置中心提示词按名称搜索且只填入只读草稿，布局可取消记忆',async()=>{
+  const {vm}=panel()
+  vm.globalSettings.agent.customPrompts=[{id:'p',name:'术语检查',content:'核对专业词汇'}]
+  vm.draft.text='/术语'
+  vm.choose(vm.options[0])
+  assert.equal(vm.draft.text,'核对专业词汇')
+  assert.equal(vm.draft.write,false)
+  vm.sidebarOpen=false
+  await vue.nextTick()
+  assert.equal(vm.globalSettings.workbench.sidebarOpen,false)
+  vm.globalSettings.workbench.rememberLayout=false
+  vm.sidebarOpen=true
+  await vue.nextTick()
+  assert.equal(vm.globalSettings.workbench.sidebarOpen,false)
+})
+
+// 独立加载模块，用可控的接口响应覆盖在线路径。
+function loadModule(entry,window={}){
+  const mod={exports:{}}
+  const code=require('esbuild').buildSync({
+    entryPoints:[require.resolve(entry)],bundle:true,external:['vue'],format:'cjs',write:false,
+  }).outputFiles[0].text
+  runInNewContext(code,{window,module:mod,exports:mod.exports,require:()=>vue})
+  return mod.exports
+}
+
+test('设置接口直接提交配置，隐私清理确认后才调用，导出仅复制脱敏响应',async()=>{
+  let confirmed=false, copied='', cleared=0
+  const calls=[]
+  const {createSettings,defaultGlobalSettings}=loadModule('./settings.ts',{confirm:()=>confirmed})
+  const initial=defaultGlobalSettings()
+  initial.appearance.theme='dark'
+  const settings=createSettings({isBrowser:true,sidebarOpen:vue.ref(true),shortcuts:vue.ref(true)},{
+    showToast(){},copyPlainText(text){copied=text},
+    async apiRequest(path,method='GET',body){
+      calls.push({path,method,body})
+      if(path==='/api/diagnostic-report') return {os:'windows',projectCount:3}
+      return {settings:body||initial,autostartSupported:true,shells:[{Key:'cmd'}]}
+    },
+  })
+  await settings.initSettings({dock:vue.ref(false),dockSize:vue.ref(220),servicesOpen:vue.ref(false),clearCommands(){cleared++}})
+  assert.equal(calls[0].path,'/api/settings')
+  assert.equal(settings.globalSettings.value.appearance.theme,'dark')
+  assert.equal(settings.shells.value[0].Key,'cmd')
+  settings.openGlobalSettings()
+  settings.globalDraft.value.appearance.theme='light'
+  await settings.saveGlobalSettings()
+  assert.equal(calls[1].method,'POST')
+  assert.equal(calls[1].body.appearance.theme,'light')
+  assert.equal(calls[1].body.settings,undefined)
+  await settings.runPrivacyCleanup('archived')
+  assert.equal(calls.length,2)
+  confirmed=true
+  await settings.runPrivacyCleanup('history')
+  assert.equal(cleared,1)
+  assert.equal(calls.length,2)
+  await settings.runPrivacyCleanup('drafts')
+  assert.equal(calls[2].path,'/api/privacy/cleanup')
+  assert.equal(calls[2].body.target,'drafts')
+  await settings.exportDiagnosticReport()
+  assert.equal(copied,JSON.stringify({os:'windows',projectCount:3},null,2))
+})
+
+test('规则读取按项目编码，旧请求晚到时不覆盖新项目，关闭检测不发请求',async()=>{
+  const {createUsage}=loadModule('./usage.ts')
+  const globalSettings=vue.ref(loadModule('./settings.ts').defaultGlobalSettings())
+  const pending=new Map()
+  const usage=createUsage({},{
+    apiRequest:path=>new Promise(resolve=>pending.set(path,resolve)),
+  },{globalSettings})
+  const first=usage.loadRules('project A')
+  const second=usage.loadRules('project B')
+  pending.get('/api/projects/project%20B/rules')([{name:'CLAUDE.md'}])
+  await second
+  pending.get('/api/projects/project%20A/rules')([{name:'AGENTS.md'}])
+  await first
+  assert.equal(usage.rules.value[0].name,'CLAUDE.md')
+  globalSettings.value.context.detectRuleFiles=false
+  await usage.loadRules('project C')
+  assert.equal(pending.size,2)
+  assert.equal(usage.rules.value.length,0)
+})
+
+// 为前端接口测试生成真实 JSON 响应。
+function waveResponse(data) {
+  return {ok:true,status:200,text:async()=>JSON.stringify(data)}
+}
+
+test('项目排序保留组内顺序，聚焦访问去重并接收桌面分组',()=>{
+  const {vm,window,actions}=panel()
+  window.receiveWorkspace({Chats:[],State:{Projects:[
+    {ID:'p',Name:'Beta',LastUsed:3,Group:'应用'}, {ID:'q',Name:'Alpha'}, {ID:'r',Name:'Other'},
+  ]}})
+  window.receiveDesktop({Projects:{q:{Group:'应用',LastUsed:1}},Tasks:{q:[{Info:{pid:1}}]}})
+  assert.deepEqual(Array.from(vm.groupedProjects,g=>g.name),['应用','未分组'])
+  for(const [mode,first] of [['name','q'],['recent','p'],['running','q']]){
+    vm.projectSort=mode
+    assert.equal(vm.groupedProjects.find(g=>g.name==='应用').projects[0].ID,first)
+  }
+  vm.focusProject('q')
+  vm.inspectProject('q')
+  assert.deepEqual(actions.filter(a=>a.Desktop?.Op==='touchProject').map(a=>a.Desktop.Project),['q'])
+})
+
+test('服务卡片展示依赖、就绪、重启和端口冲突，轮询受全局设置及可见性约束',async()=>{
+  const {vm,window,sandbox}=panel()
+  const info={pid:1,cpu:0,memory:0,seconds:2,readySeconds:1.2,restartCount:2,portConflict:8080,conflictPID:42}
+  window.receiveDesktop({Tasks:{p:[{ID:'dev',Name:'服务',Service:true,Info:info,AutoRestart:true,DependsOn:['db']},{ID:'db',Name:'数据库',Info:{}}]}})
+  vm.servicesOpen=true
+  const html=await renderPanel(vm)
+  for(const text of ['依赖 数据库','就绪 1.2s','已重启 2 次','端口 :8080 冲突 (PID 42)']) assert.ok(html.includes(text))
+  const delays=[]
+  sandbox.document={hidden:false}
+  window.setTimeout=(_,ms)=>delays.push(ms)
+  for(const ms of [20,2333,9999]){
+    vm.globalSettings.advanced.pollIntervalMs=ms
+    window.receiveDesktop({})
+  }
+  sandbox.document.hidden=true
+  window.receiveDesktop({})
+  assert.deepEqual(delays,[500,2333,5000])
+})
+
+test('日志按等级和时间筛选，合并片段仅使用脱敏结果并关联只读会话',async()=>{
+  const requests=[]
+  const {vm,window,actions}=panel(async(path,opt)=>{
+    requests.push([path,JSON.parse(opt.body)])
+    return waveResponse({text:'[已脱敏]'})
+  })
+  window.receiveDesktop({Tasks:{p:[{ID:'dev',Name:'开发',Service:true,Info:{}}]}})
+  vm.inspectProject('p','dev')
+  const now=new Date().toTimeString().slice(0,8)
+  window.receiveDesktop({Watch:'dev',Log:'2000-01-01 10:00:00 ERROR old\n'+now+' ERROR boom\nERROR boom\nINFO ok'})
+  vm.logSinceMinutes=5
+  vm.logLevel='err'
+  assert.equal(vm.errorsOnly,true)
+  assert.equal(vm.renderedLog1.errorGroups[0].count,2)
+  assert.doesNotMatch(vm.logText,/old|INFO/)
+  vm.logLevel='info'
+  assert.equal(vm.logText,'INFO ok')
+  vm.errorsOnly=true
+  assert.equal(vm.logLevel,'err')
+  for(let i=0;i<7;i++) vm.collectLogSnippet('token='+i)
+  assert.equal(vm.collectedLogs.length,6)
+  await vm.explainSnippets()
+  assert.equal(requests[0][0],'/api/desktop')
+  assert.equal(requests[0][1].Op,'redact')
+  assert.match(requests[0][1].Text,/token=0[\s\S]*token=5/)
+  assert.match(vm.draft.text,/已脱敏/)
+  assert.doesNotMatch(vm.draft.text,/token/)
+  assert.equal(vm.draft.write,false)
+  assert.equal(vm.logFixLinks.dev,vm.current)
+  assert.match(await renderPanel(vm),/logFixBadge/)
+  assert.equal(actions.some(a=>a.Action==='send'),false)
+})
+
+test('五个终端隔离输入与 Shell，收藏直接执行，搜索及清屏仅操作当前槽位',async()=>{
+  const {vm,actions,window}=panel()
+  vm.inspectProject('p','','console')
+  vm.globalSettings.terminal.defaultShell='powershell'
+  for(let i=0;i<5;i++){
+    vm.switchSlot(i)
+    vm.shellInput[vm.shellKey]='echo '+i
+  }
+  vm.addTermTab()
+  assert.equal(vm.termTabs.length,5)
+  vm.shellKind='gitbash'
+  await vm.favoriteInput()
+  vm.runFavorite(vm.favoriteCommands[0].command)
+  assert.equal(actions.at(-1).Desktop.Shell,'gitbash')
+  assert.equal(actions.at(-1).Desktop.Line,'echo 4')
+  window.receiveDesktop({Slot:4,Console:'p',ShellKind:'gitbash',ShellRunning:true,Output:'foo\nbar'})
+  vm.termQuery='bar'
+  assert.equal(vm.renderedShell.plain,'bar')
+  vm.clearShell()
+  assert.equal(actions.at(-1).Desktop.Op,'clearShell')
+  assert.equal(vm.shellText,'')
+  vm.switchSlot(2)
+  assert.equal(vm.shellKind,'powershell')
+  assert.equal(vm.shellInput[vm.shellKey],'echo 2')
+  vm.closeTermTab(4)
+  assert.equal(actions.at(-1).Desktop.Slot,4)
+  assert.equal(vm.termTabs.length,4)
+})
+
+test('文件树按层展开并复用缓存，定位代码后引用和附加不发送',async()=>{
+  const urls=[]
+  const {vm,actions}=panel(async url=>{
+    urls.push(url)
+    if(url.includes('/read?')) return waveResponse({Path:'src/a.ts',Content:'// note\nconst n = 1 < 2',Lines:2,Size:23})
+    return waveResponse(url.endsWith('path=src')?[{Name:'a.ts',Path:'src/a.ts',IsDir:false}]:[{Name:'src',Path:'src',IsDir:true}])
+  })
+  assert.equal(urls.length,0)
+  await vm.toggleFileDrawer(true)
+  assert.equal(urls.length,1)
+  await vm.toggleFileDir('src')
+  vm.toggleFileDir('src')
+  await vm.toggleFileDir('src')
+  assert.equal(urls.length,2)
+  assert.equal(vm.visibleFileRows[1].depth,1)
+  await vm.openFilePreview('src/a.ts',2)
+  assert.equal(vm.filePreviewTargetLine,2)
+  assert.match(vm.filePreviewLines[1].html,/&lt;/)
+  vm.draft.write=true
+  vm.quotePreviewLine(2,vm.filePreviewLines[1].raw)
+  vm.attachPreviewFileToDraft()
+  vm.attachPreviewFileToDraft()
+  assert.equal(vm.draft.files.length,1)
+  assert.match(vm.draft.text,/src\/a.ts:2 const n/)
+  assert.equal(vm.draft.write,false)
+  assert.equal(actions.some(a=>a.Action==='send'),false)
+})
+
+test('生产模板真实 Vue SSR 展开文件抽屉与目标代码行',async()=>{
+  const {vm}=panel(async url=>waveResponse(url.includes('/read?')?
+    {Path:'demo.js',Content:'const x = "<unsafe>"',Lines:1,Size:20}:[{Name:'demo.js',Path:'demo.js',IsDir:false}]))
+  await vm.toggleFileDrawer(true)
+  await vm.openFilePreview('demo.js',1)
+  const html=await renderPanel(vm)
+  assert.match(html,/class="fileDrawer"/)
+  assert.match(html,/codeLine targetLine/)
+  assert.doesNotMatch(html,/<unsafe>/)
+})
+
+test('项目设置完整保存分组、固定上下文及新建任务之间的依赖',async()=>{
+  let saved
+  const {vm}=panel(async(_,opt)=>{saved=JSON.parse(opt.body).project;return waveResponse({})})
+  vm.openDraftInSettings({id:'p',name:'项目',dir:'D:\\demo',group:'本地',fixedContext:'约束',tasks:[]})
+  vm.addSettingsTask()
+  vm.addSettingsTask()
+  const [a,b]=vm.settingsDraft.tasks
+  Object.assign(a,{name:'依赖',command:'echo db'})
+  Object.assign(b,{name:'主服务',command:'echo start',dependsOn:[a.id],healthURL:'http://127.0.0.1:8080/health',autoRestart:true,maxRestarts:4})
+  await vm.saveProjectSettings()
+  assert.equal(saved.group,'本地')
+  assert.equal(saved.fixedContext,'约束')
+  assert.deepEqual(saved.tasks[1].dependsOn,[saved.tasks[0].id])
+  assert.equal(saved.tasks[1].healthURL,b.healthURL)
+  assert.equal(saved.tasks[1].maxRestarts,4)
+  assert.equal(saved.tasks[1].autoRestart,true)
+})
+
+test('终端按上限持久化，关闭持久化及清空命令会删除存储',()=>{
+  const {vm,sandbox,actions}=panel()
+  const storage=new Map()
+  sandbox.localStorage={
+    getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key),
+  }
+  vm.inspectProject('p','','console')
+  for (const action of actions) if (action.Desktop) sandbox.window.receiveDesktop({})
+  vm.globalSettings.terminal.historyLimit=10
+  for(let i=0;i<12;i++){
+    vm.shellInput.p='echo '+i
+    vm.submitLine()
+    sandbox.window.receiveDesktop({})
+  }
+  const history=JSON.parse(storage.get('devdeck.shellHistory')).p
+  assert.equal(history.length,10)
+  assert.equal(history[0],'echo 2')
+  vm.globalSettings.terminal.persistHistory=false
+  assert.equal(storage.size,0)
+  vm.globalSettings.terminal.persistHistory=true
+  assert.equal(storage.size,1)
+  vm.clearCommands()
+  assert.equal(storage.size,0)
+})
+
+test('合并日志脱敏失败保留选段和当前草稿，不建立关联',async()=>{
+  const {vm,window}=panel(async()=>({ok:false,status:500,text:async()=>''}))
+  window.receiveDesktop({Tasks:{p:[{ID:'svc',Name:'服务',Info:{}}]}})
+  vm.collectLogSnippet('token=hidden')
+  vm.draft.text='保留'
+  const id=vm.current
+  await vm.explainSnippets()
+  assert.equal(vm.current,id)
+  assert.equal(vm.draft.text,'保留')
+  assert.equal(vm.collectedLogs.length,1)
+  assert.equal(vm.logFixLinks.svc,undefined)
+})
+
+test('日志文件链接普通点击定位，修饰键点击仅交给外部编辑器',async()=>{
+  const calls=[]
+  const {vm}=panel(async(url,options)=>{
+    calls.push([url,options.body])
+    return waveResponse({Path:'a.ts',Content:'x',Lines:1,Size:1})
+  })
+  const event={target:{closest:()=>({dataset:{openFile:'a.ts',openLine:'1'}})},preventDefault(){},stopPropagation(){}}
+  await vm.onLogClick(event)
+  assert.equal(vm.filePreviewTargetLine,1)
+  vm.filePreviewOpen=false
+  await vm.onLogClick({...event,ctrlKey:true})
+  assert.equal(vm.filePreviewOpen,false)
+  assert.equal(calls[1][0],'/api/projects/open-file')
+  assert.deepEqual(JSON.parse(calls[1][1]),{project:'p',path:'a.ts',line:1})
+})
+
+test('Worktree 会话默认只读，发送与追加均保留工作目录', async () => {
+  const {vm, actions, push} = panel()
+  vm.globalSettings.agent.defaultWrite = true
+  vm.review = {Session:vm.current, Project:'p', Mode:'work'}
+  const Path = 'D:\\trees\\demo\\'
+  vm.createWorktreeSession({Path, Branch:'feature/demo'})
+  assert.equal(vm.active.WorktreeDir, Path)
+  assert.equal(vm.active.Title, 'Worktree · feature/demo')
+  assert.equal(vm.worktreeLabel(Path), 'demo')
+  assert.equal(vm.draft.write, false)
+  vm.draft.text = '检查修改'
+  vm.send(vm.active)
+  const cmd = actions.at(-1)
+  assert.equal(cmd.Action, 'send')
+  assert.equal(cmd.Request.WorktreeDir, Path)
+  assert.equal(cmd.Request.Write, false)
+  push([{...vm.active, Status:'进行中', SendID:cmd.SendID}], cmd.SendID)
+  vm.draft.text = '继续检查'
+  await vm.enqueueFollow(vm.active)
+  assert.equal(actions.at(-1).Action, 'enqueueFollow')
+  assert.equal(actions.at(-1).Request.WorktreeDir, Path)
+})
+
+test('任务中心分类、统计和审批跳转不触发授权', () => {
+  const {vm, push, actions} = panel()
+  const statuses = ['已完成','失败','超时','等待中','进行中','待确认','已停止','已归档']
+  push(statuses.map((Status,i) => ({...vm.active, ID:i+1, Status, Stats:[
+    {Millis:12000, Tokens:{totalTokens:1000}}, {Millis:400, Tokens:{totalTokens:500}},
+  ]})))
+  vm.taskMap = {p:[{ID:'dev', Info:{pid:42}}, {ID:'off', Info:{pid:0}}]}
+  assert.deepEqual(Array.from(vm.taskCenterTabs,t=>[t.key,t.count]), [
+    ['all',7],['approval',1],['running',1],['queued',1],['done',1],['failed',2],['stopped',1],['services',1],
+  ])
+  assert.deepEqual(Array.from(vm.filteredTaskCards.slice(0,3), c=>c.id), [6,5,4])
+  assert.equal(vm.filteredTaskCards[0].duration, '12.4s')
+  assert.equal(vm.filteredTaskCards[0].tokens, '1.5K')
+  vm.taskCenterTab = 'failed'
+  assert.equal(vm.filteredTaskCards.length, 2)
+  vm.center = true
+  actions.length = 0
+  vm.jumpToTaskSession(6)
+  assert.equal(vm.current, 6)
+  assert.equal(vm.center, false)
+  assert.equal(vm.active.Status, '待确认')
+  assert.ok(!actions.some(a=>/approv|allow/i.test(a.Action)))
+})
+
+test('全局审批横幅和侧栏红标只展示待确认会话', async () => {
+  const {vm,push} = panel()
+  push([{...vm.active,Status:'待确认',Title:'检查依赖'}, {...vm.active,ID:22,Status:'进行中'}])
+  const html = await renderPanel(vm)
+  assert.match(html,/class="approvalBanner" role="alert"/)
+  assert.match(html,/1 个 Agent 任务等待权限审批：检查依赖/)
+  assert.match(html,/class="navBadge danger">1 待审批/)
+  push([{...vm.active,Status:'已完成'}])
+  assert.doesNotMatch(await renderPanel(vm),/class="approvalBanner"/)
+})
+
+test('命令面板可搜索四个全局入口，Escape 优先关闭文件预览', () => {
+  const {vm} = panel()
+  for (const label of ['Agent 与模型管理中心','全局设置中心','任务与通知中心','开关项目文件栏']) {
+    vm.search = label
+    assert.ok(vm.hits.some(hit => hit.label === label))
+  }
+  vm.filePreviewOpen = vm.center = true
+  vm.paletteKey({key:'Escape'})
+  assert.equal(vm.filePreviewOpen, false)
+  assert.equal(vm.center, true)
+})
+
+test('六个生产片段完整展开并通过真实 Vue SSR 渲染', async () => {
+  const {vm} = panel()
+  const template = require('./template.cjs')
+  const full = template()
+  for (const name of ['composer','agent_hub','settings_modal','file_drawer','review_overlay','task_center']) {
+    assert.ok(full.includes(template(name+'.html')), name)
+  }
+  assert.doesNotMatch(full,/<!--\s*(include:|shared-composer)/)
+  vm.agentHubOpen = vm.globalSettingsOpen = vm.fileDrawerOpen = vm.center = true
+  vm.review = {Session:vm.current,Project:'p',Mode:'work',Git:{Branch:'main',Branches:[]}}
+  vm.gitQuickStatus = {IsRepo:true,Branch:'main',Dirty:1,Ahead:2,Behind:1}
+  vm.active.WorktreeDir = 'D:/trees/demo'
+  const html = await renderPanel(vm)
+  for (const text of ['消息输入框','Agent 与模型管理中心','全局设置','fileDrawer','变更与 Git 工作流','taskCenterModal','topBranchPill dirty','worktreeBadge','↑2 ↓1']) {
+    assert.ok(html.includes(text), text)
+  }
+})
+
+test('快捷提示点击发送和回车都执行高亮项',()=>{
+ for(const click of [true,false]){
+  const {vm}=panel()
+  vm.draft.text='/des'
+  if(click)vm.send(vm.active)
+  else vm.keydown({key:'Enter',preventDefault(){}})
+  assert.match(vm.draft.text,/项目结构/)
+  assert.equal(vm.draft.plan,true)
+ }
+})
+
+test('进行中回车只追加一次，附件和输入法确认不入队',()=>{
+ const {vm,push,actions}=panel()
+ push([{...vm.active,Status:'进行中',SendID:8}])
+ vm.draft.text='继续检查'
+ const key={key:'Enter',preventDefault(){}}
+ vm.keydown({...key,isComposing:true})
+ vm.draft.files=['a.go']
+ assert.match(vm.followBlock,/附件/)
+ vm.keydown(key)
+ vm.draft.files=[]
+ vm.keydown(key)
+ vm.keydown(key)
+ assert.equal(actions.filter(a=>a.Action==='enqueueFollow').length,1)
+})
+
+test('命令面板可按多词检索未建会话的项目',()=>{
+ const {vm,window}=panel()
+ window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'示例'},{ID:'q',Name:'portal'}]},Models:[],Notice:'',Selected:0})
+ vm.search='portal 打开项目'
+ assert.equal(vm.hits.length,1)
+ vm.hits[0].run()
+ assert.equal(vm.active.Project,'q')
+})
+
+test('发送失败保留原附件，成功后仅移除本轮文件',()=>{
+  for (const failed of [true,false]) {
+    const {vm,push,actions}=panel()
+    vm.draft.files=['a.go']
+    vm.draft.text='检查文件'
+    vm.send(vm.active)
+    const SendID=actions.at(-1).SendID
+    assert.ok(SendID)
+    vm.draft.files.push('b.go')
+    vm.draft.text='下一条'
+    push([{...vm.active,SendID,Status:failed?'失败':'进行中'}],SendID)
+    assert.deepEqual([...vm.draft.files],failed?['a.go','b.go']:['b.go'])
+    assert.equal(vm.draft.text,'下一条')
+  }
+})
+
+test('仅有附件的草稿关闭前需要确认',()=>{
+  const {vm}=panel()
+  vm.draft.files=['a.go']
+  const id=vm.active.ID
+  vm.closeDraft(vm.active)
+  assert.equal(vm.deleting,id)
+  assert.deepEqual([...vm.draft.files],['a.go'])
+})
+
+test('使用快捷提示保留已有正文，斜杠候选只替换命令',()=>{
+  const {vm}=panel()
+  vm.draft.text='使用现有接口'
+  vm.usePrompt('生成测试')
+  assert.equal(vm.draft.text,'使用现有接口\n生成测试')
+  vm.draft.text='/提示1'
+  vm.usePrompt('生成测试')
+  assert.equal(vm.draft.text,'生成测试')
+})
+
+test('文件候选只接受当前会话和当前查询的回包',()=>{
+  const {vm,window}=panel()
+  const id=vm.active.ID
+  vm.draft.text='查看 @src'
+  const reply=(Selected,MentionQuery)=>window.receiveWorkspace({
+    Chats:[],State:{Projects:[{ID:'p',Name:'项目'}]},Selected,MentionQuery,
+    MentionProject:'p',MentionFiles:['src/main.go']
+  })
+  reply(id,'old')
+  assert.equal(vm.paths,null)
+  reply(id+1,'src')
+  assert.equal(vm.paths,null)
+  reply(id,'src')
+  assert.deepEqual([...vm.paths],['src/main.go'])
+})
+
+test('停止任务的模糊命令先补全，再确认停止',()=>{
+  const {vm,actions,push}=panel()
+  push([{...vm.active,Status:'进行中',SendID:8}])
+  vm.draft.text='/sto'
+  const enter=()=>vm.keydown({key:'Enter',preventDefault(){}})
+  enter()
+  assert.equal(vm.draft.text,'/stop')
+  assert.equal(actions.filter(a=>a.Action==='stop').length,0)
+  enter()
+  assert.equal(actions.filter(a=>a.Action==='stop').length,1)
+})
+
+test('顶栏切换终端与日志保留会话草稿，重复点击收起',()=>{
+  const {vm}=panel()
+  vm.draft.text='继续开发'
+  vm.togglePanel(true)
+  assert.ok(vm.dock && vm.consoleOpen)
+  vm.togglePanel(false)
+  assert.ok(vm.dock && !vm.consoleOpen)
+  vm.togglePanel(false)
+  assert.equal(vm.dock,false)
+  assert.equal(vm.draft.text,'继续开发')
 })

@@ -1,0 +1,81 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { readFileSync } = require('node:fs')
+const { runInNewContext } = require('node:vm')
+const { transformSync } = require('esbuild')
+
+// 加载纯前端 format.ts 模块用于独立单元测试。
+function loadFormat() {
+  const mod = { exports: {} }
+  const code = transformSync(readFileSync(require.resolve('./format.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code
+  runInNewContext(code, { exports: mod.exports, module: mod })
+  return mod.exports
+}
+
+test('highlightCode 与 renderMarkdown 支持安全语法高亮与长代码块折叠', () => {
+  const { renderMarkdown, highlightCode } = loadFormat()
+  const goHtml = highlightCode('func main() {\n\t// 注释\n\tmsg := "<script>x</script>"\n\treturn 42\n}', 'go')
+  assert.match(goHtml, /<span class="tok-kw">func<\/span>/)
+  assert.match(goHtml, /<span class="tok-com">\/\/ 注释<\/span>/)
+  assert.match(goHtml, /&lt;script&gt;x&lt;\/script&gt;/)
+  assert.doesNotMatch(goHtml, /<script>/)
+  assert.match(goHtml, /<span class="tok-num">42<\/span>/)
+
+  const diffHtml = highlightCode('@@ -1,2 +1,2 @@\n-old\n+new', 'diff')
+  assert.match(diffHtml, /tok-del/)
+  assert.match(diffHtml, /tok-add/)
+
+  // 超过 18 行的代码块默认折叠并提供展开按钮。
+  const longLines = Array.from({ length: 22 }, (_, i) => `const x${i} = ${i}`).join('\n')
+  const md = '```ts\n' + longLines + '\n```'
+  const rendered = renderMarkdown(md)
+  assert.match(rendered, /codeBlock isCollapsed/)
+  assert.match(rendered, /data-toggle-code="22"/)
+  assert.match(rendered, /展开全部 \(22 行\)/)
+})
+
+test('renderAnsiLogs 支持错误聚合、重复折叠、等级筛选与文件路径定位链接', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const raw = [
+    'INFO server started',
+    'WARN disk usage 82%',
+    '2026-12-15 10:00:01 ERROR failed at workbench.go:142',
+    '2026-12-15 10:00:02 ERROR failed at workbench.go:142',
+    '2026-12-15 10:00:03 ERROR failed at workbench.go:142',
+    'INFO done',
+  ].join('\n')
+
+  const folded = renderAnsiLogs(raw, '', false, 2500, { foldDuplicates: true, linkFiles: true })
+  assert.equal(folded.errorCount, 3)
+  assert.equal(folded.warnCount, 1)
+  assert.equal(folded.errorGroups.length, 1)
+  assert.equal(folded.errorGroups[0].count, 3)
+  assert.match(folded.html, /logRepeatTag">×3<\/span>/)
+  assert.match(folded.html, /data-open-file="workbench\.go"/)
+  assert.match(folded.html, /data-open-line="142"/)
+
+  const warnPlus = renderAnsiLogs(raw, '', false, 2500, { levelFilter: 'warn' })
+  assert.equal(warnPlus.matched, 4)
+
+  const infoOnly = renderAnsiLogs(raw, '', false, 2500, { levelFilter: 'info' })
+  assert.equal(infoOnly.matched, 2)
+})
+
+test('renderAnsiLogs 支持 Python 堆栈定位与按时间窗口筛选（保留续行堆栈）', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const now = new Date(2026, 11, 15, 14, 30, 0).getTime()
+  const raw = [
+    '2026-12-15 13:00:00 ERROR old crash',
+    '  at old.go:10',
+    '2026-12-15 14:26:10 ERROR traceback failed',
+    '  File "app/worker.py", line 88, in run',
+    '    raise ValueError("bad")',
+  ].join('\n')
+
+  const recent = renderAnsiLogs(raw, '', false, 2500, { linkFiles: true, sinceMinutes: 10, nowMs: now })
+  assert.equal(recent.matched, 3)
+  assert.doesNotMatch(recent.plain, /old crash/)
+  assert.match(recent.plain, /ValueError/)
+  assert.match(recent.html, /data-open-file="app\/worker\.py"/)
+  assert.match(recent.html, /data-open-line="88"/)
+})

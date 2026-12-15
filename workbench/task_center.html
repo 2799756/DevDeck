@@ -1,0 +1,101 @@
+<!-- ========== 弹窗：统一任务与通知中心 ========== -->
+<div class="modalVeil" v-if="center" @click.self="center = false" @keydown.esc="center = false">
+  <section class="modalCard taskCenterModal" role="dialog" aria-modal="true" aria-label="任务与通知中心">
+    <header class="modalHead">
+      <div>
+        <h3>任务与通知中心</h3>
+        <p class="modalSub">集中追踪所有 Agent 任务审批、运行进度、排队项与本地开发服务</p>
+      </div>
+      <div class="rowGap">
+        <button class="ghostBtn sm" type="button" @click="center = false; openGlobalSettings('notifications')">通知设置…</button>
+        <button class="iconBtn" type="button" @click="center = false">✕</button>
+      </div>
+    </header>
+
+    <div class="taskFilterTabs">
+      <button
+        v-for="tab in taskCenterTabs"
+        :key="tab.key"
+        class="dockTab"
+        :class="{ active: taskCenterTab === tab.key }"
+        type="button"
+        @click="taskCenterTab = tab.key"
+      >
+        {{ tab.label }}
+        <span class="navBadge" :class="{ danger: tab.key === 'approval' && tab.count > 0 }" v-if="tab.count > 0" style="margin-left:4px">{{ tab.count }}</span>
+      </button>
+    </div>
+
+    <div class="ctxBody" style="flex:1;min-height:0">
+      <details>
+        <summary>本窗口偏好</summary>
+        <div class="rowGap">
+          <label><input type="checkbox" :checked="alerts" @change="command('alerts', alerts ? 0 : 1)"> Windows 托盘提醒（本次运行，仅状态）</label>
+          <label><input type="checkbox" v-model="shortcuts"> 本窗口快捷键</label>
+          <button class="textBtn" type="button" @click="clearCommands">清除命令历史</button>
+        </div>
+      </details>
+      <template v-if="taskCenterTab !== 'services'">
+        <div class="emptyBox" v-if="!filteredTaskCards.length">当前分类下暂无任务记录</div>
+        <div
+          class="taskCard"
+          v-for="card in filteredTaskCards"
+          :key="card.id"
+          :class="{ urgent: card.statusKey === 'approval' }"
+        >
+          <div class="taskCardMain" style="cursor:pointer" @click="jumpToTaskSession(card.id)">
+            <div class="rowGap">
+              <span class="statusPill" :class="card.pillClass">{{ card.statusLabel }}</span>
+              <span class="taskCardTitle">{{ card.title }}</span>
+            </div>
+            <div class="taskCardSub">
+              <span>{{ card.projectName }}</span>
+              <span>· {{ card.lead }}<template v-if="card.helpers"> + {{ card.helpers }}</template></span>
+              <span v-if="card.worktree" class="worktreeBadge">{{ card.worktree }}</span>
+              <span v-if="card.duration" class="monoText">耗时 {{ card.duration }}</span>
+              <span v-if="card.tokens" class="monoText">Token {{ card.tokens }}</span>
+              <span v-if="card.queued > 0" style="color:var(--blue)">排队 {{ card.queued }} 项</span>
+            </div>
+            <div class="mutedText" v-if="card.stage" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              {{ card.stage }}
+            </div>
+          </div>
+          <div class="rowGap" style="flex:none">
+            <button class="primaryBtn sm" type="button" v-if="card.statusKey === 'approval'" @click="jumpToTaskSession(card.id)">前往审批</button>
+            <button class="ghostBtn sm" type="button" v-else @click="jumpToTaskSession(card.id)">查看会话</button>
+            <button class="dangerBtn sm" type="button" v-if="card.running" @click="command('stop', card.id)">停止</button>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="emptyBox" v-if="!liveTaskCards.length">当前暂无正在运行的本地开发服务</div>
+        <div class="taskCard" v-for="item in liveTaskCards" :key="item.projectID + ':' + item.task.ID">
+          <div class="taskCardMain" style="cursor:pointer" @click="openTaskLogFromCenter(item.projectID, item.task.ID)">
+            <div class="rowGap">
+              <span class="statusPill running">运行中</span>
+              <span class="taskCardTitle">{{ item.projectName }} · {{ item.task.Name }}</span>
+            </div>
+            <div class="taskCardSub">
+              <span class="monoText">PID {{ item.task.Info.pid }}</span>
+              <span class="monoText">CPU {{ item.task.Info.cpu.toFixed(1) }}%</span>
+              <span class="monoText">内存 {{ item.task.Info.memory.toFixed(0) }} MB</span>
+              <span v-if="item.task.Info.ports?.length" class="monoText">端口 :{{ item.task.Info.ports.join(', :') }}</span>
+            </div>
+          </div>
+          <div class="rowGap">
+            <button class="ghostBtn sm" type="button" @click="openTaskLogFromCenter(item.projectID, item.task.ID)">查看日志</button>
+            <button class="dangerBtn sm" type="button" @click="desktop('stop', item.projectID, item.task.ID)">停止</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <footer class="modalFoot">
+      <span class="mutedText">
+        待审批 {{ pendingApprovalCount }} · 运行中 {{ activeAgentCount }} · 排队 {{ totalQueuedFollows }} · 本地服务 {{ liveTaskCards.length }}
+      </span>
+      <button class="primaryBtn sm" type="button" @click="center = false">关闭</button>
+    </footer>
+  </section>
+</div>

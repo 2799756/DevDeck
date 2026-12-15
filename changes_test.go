@@ -9,6 +9,83 @@ import (
 	"testing"
 )
 
+// TestMultiRoundCheckpoints 验证检查点淘汰、归属和跨轮文件冲突保护。
+func TestMultiRoundCheckpoints(t *testing.T) {
+	dir := t.TempDir()
+	q := agentRequest{ID: 1, Project: "p"}
+	var s chatStore
+	defer func() {
+		for _, r := range s.rounds {
+			r.discard()
+		}
+	}()
+	before := boundedTree(t.Context(), dir)
+	write := func(name, body string) *roundChanges {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		after := boundedTree(t.Context(), dir)
+		r := compareRound(dir, q, before, after)
+		if len(r.files) != 1 || r.files[name] == nil {
+			t.Fatal(r.notice, r.roundPaths())
+		}
+		r.files[name].verified = true
+		s.rounds = keepRound(s.rounds, r)
+		before = after
+		return r
+	}
+	first := write("a", "one")
+	write("b", "other")
+	older := s.findRoundByID(1, "p", dir, first.id)
+	if first.id == "" || older != first || s.findRoundByID(2, "p", dir, first.id) != nil {
+		t.Fatal("检查点归属错误")
+	}
+	if err := older.restoreFile("a"); err != nil {
+		t.Fatal(err)
+	}
+	if items := s.listCheckpoints(1, "p", dir); len(items) != 2 || items[1].Undone != 1 {
+		t.Fatal(items)
+	}
+	if err := older.restoreFile("a"); err != nil {
+		t.Fatal(err)
+	}
+	write("a", "two")
+	if root, err := older.checkCurrent("a"); err == nil {
+		root.Close()
+		t.Fatal("未阻止覆盖后续编辑")
+	}
+	for i := 3; i < 9; i++ {
+		write("b", strings.Repeat("x", i))
+	}
+	items := s.listCheckpoints(1, "p", dir)
+	if len(items) != 8 || len(s.rounds) != 8 || s.findRoundByID(1, "p", dir, first.id) != nil || s.findRoundByID(1, "p", dir, "") != s.rounds[0] {
+		t.Fatal(items)
+	}
+	for i, item := range items {
+		r := s.rounds[i]
+		if item.ID != r.id || item.At != r.at || item.Files != 1 || item.Undone != 0 || s.findRoundByID(1, "p", dir, item.ID) != r {
+			t.Fatal(item)
+		}
+	}
+	if first.cache != "" {
+		if _, err := os.Stat(first.cache); !os.IsNotExist(err) {
+			t.Fatal("旧检查点未清理", err)
+		}
+	}
+	var rounds []*roundChanges
+	for i := range 25 {
+		rounds = keepRound(rounds, &roundChanges{session: i, size: 1 << 20})
+	}
+	if len(rounds) != 24 || rounds[23].session != 1 {
+		t.Fatal("全局数量限制失效")
+	}
+	rounds = keepRound(rounds, &roundChanges{session: 25, size: 62 << 20})
+	if len(rounds) != 3 || rounds[2].session != 23 {
+		t.Fatal("全局容量限制失效")
+	}
+}
+
 // TestRoundReversal 用临时目录验证新增、删除、修改、空文件和多字节路径的撤销及重做。
 func TestRoundReversal(t *testing.T) {
 	dir := t.TempDir()

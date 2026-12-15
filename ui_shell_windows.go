@@ -59,9 +59,10 @@ var (
 )
 
 type shellDirective struct {
-	Op   string `json:"op"`
-	URL  string `json:"url,omitempty"`
-	Dark bool   `json:"dark,omitempty"`
+	Parent w.HWND `json:"parent,omitempty"`
+	Op     string `json:"op"`
+	URL    string `json:"url,omitempty"`
+	Dark   bool   `json:"dark,omitempty"`
 }
 
 type shellProcess struct {
@@ -171,7 +172,7 @@ func openShellWindow() error {
 	activeProc = p
 	shellHostMu.Unlock()
 
-	if err := p.send(shellDirective{Op: "init", URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
+	if err := p.send(shellDirective{Op: "init", Parent: wnd, URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
 		closeShellWindow()
 		return openURL(dashboardURL)
 	}
@@ -282,6 +283,7 @@ type shellHandler struct {
 }
 
 type uiShell struct {
+	parent      w.HWND
 	hwnd        w.HWND
 	dark        bool
 	url         string
@@ -460,6 +462,7 @@ func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj)
 	return 0
 }
 
+// onWebMessageReceived 将前端窗口操作转交宿主消息线程。
 func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
 	s := this.shell
 	if args == nil {
@@ -503,7 +506,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	case "toggle":
 		w.PostMessage(s.hwnd, shellToggleMsg, 0, 0)
 	case "close":
-		w.PostMessage(s.hwnd, shellCloseMsg, 0, 0)
+		w.PostMessage(s.hwnd, w.WM_CLOSE, 0, 0)
 	case "sync":
 		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
 	case "theme":
@@ -790,7 +793,13 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			}
 		}
 		return 0
-	case shellCloseMsg, w.WM_CLOSE:
+	case w.WM_CLOSE:
+		// 用户关闭时交由主进程读取最新设置，管道关闭不触发应用退出。
+		if s != nil && s.parent != 0 {
+			w.PostMessage(s.parent, shellUserCloseMsg, 0, 0)
+		}
+		fallthrough
+	case shellCloseMsg:
 		w.DestroyWindow(h)
 		return 0
 	case w.WM_DESTROY:
@@ -864,7 +873,7 @@ func runUIShell() error {
 		return syscall.GetLastError()
 	}
 
-	s := &uiShell{dark: initCfg.Dark, url: initCfg.URL, origin: origin, dpi: 96}
+	s := &uiShell{parent: initCfg.Parent, dark: initCfg.Dark, url: initCfg.URL, origin: origin, dpi: 96}
 	s.envHandler = &shellHandler{vtbl: &shellEnvVtbl, shell: s}
 	s.ctrlHandler = &shellHandler{vtbl: &shellCtrlVtbl, shell: s}
 	s.msgHandler = &shellHandler{vtbl: &shellMsgVtbl, shell: s}

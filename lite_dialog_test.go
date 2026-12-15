@@ -4,6 +4,7 @@ import (
 	w "github.com/lxn/win"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func TestCustomScripts(t *testing.T) {
 	save(`{"scripts":{"dev":"vite","build:qa":"vite build","test:unit":"test"}}`)
 	a.syncScripts()
 	q := a.projects[0]
-	if len(q.Tasks) != 4 || q.Tasks[0] != p.Tasks[0] || q.Tasks[1].Command != "npm run build:qa" || q.Tasks[2].ID != "manual" || q.Tasks[3].Command != "npm run test:unit" {
+	if len(q.Tasks) != 4 || !reflect.DeepEqual(q.Tasks[0], p.Tasks[0]) || q.Tasks[1].Command != "npm run build:qa" || q.Tasks[2].ID != "manual" || q.Tasks[3].Command != "npm run test:unit" {
 		t.Fatal(q.Tasks)
 	}
 }

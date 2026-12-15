@@ -164,6 +164,12 @@ func (a *App) State() map[string]any {
 	for k, r := range a.runs {
 		if !r.active() || instances[k] != r {
 			out[k] = r.Info
+		} else if info := out[k]; len(info.Ports) > 0 {
+			if r.ReadySeconds == 0 {
+				r.ReadySeconds = max(1, int(time.Since(r.start).Seconds()))
+			}
+			info.ReadySeconds = r.ReadySeconds
+			out[k] = info
 		}
 	}
 	return map[string]any{"projects": slices.Clone(a.projects), "runs": out}

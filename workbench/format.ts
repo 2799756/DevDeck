@@ -45,7 +45,80 @@ function splitTableCells(line: string): string[] {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
 }
 
-// 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块。
+const CODE_KEYWORDS = new Set([
+  'as', 'async', 'await', 'bool', 'boolean', 'break', 'byte', 'case', 'catch', 'chan', 'char', 'class',
+  'const', 'continue', 'def', 'default', 'defer', 'delete', 'do', 'double', 'elif', 'else', 'enum', 'export',
+  'extends', 'fallthrough', 'false', 'final', 'finally', 'float', 'float32', 'float64', 'for', 'from', 'func',
+  'function', 'go', 'goto', 'if', 'implements', 'import', 'in', 'int', 'int32', 'int64', 'interface', 'is',
+  'lambda', 'let', 'long', 'make', 'map', 'new', 'nil', 'None', 'null', 'number', 'object', 'package', 'pass',
+  'private', 'protected', 'public', 'raise', 'range', 'readonly', 'return', 'select', 'self', 'static',
+  'string', 'struct', 'super', 'switch', 'this', 'throw', 'throws', 'true', 'True', 'False', 'try', 'type',
+  'typeof', 'uint', 'uint32', 'uint64', 'undefined', 'var', 'void', 'while', 'with', 'yield',
+  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'GROUP', 'BY', 'ORDER', 'LIMIT',
+  'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'INDEX', 'AND', 'OR', 'NOT',
+])
+
+const HIGHLIGHT_LANGS = new Set([
+  'go', 'golang', 'ts', 'tsx', 'typescript', 'js', 'jsx', 'javascript', 'cjs', 'mjs',
+  'json', 'java', 'py', 'python', 'sh', 'bash', 'shell', 'ps1', 'powershell', 'css', 'scss', 'sql', 'yaml', 'yml', 'diff', 'patch',
+])
+
+// 轻量安全语法高亮：单遍扫描源码并先转义 HTML，零外部依赖。
+export function highlightCode(raw: string, lang: string): string {
+  const norm = (lang || '').trim().toLowerCase()
+  if (!raw || !HIGHLIGHT_LANGS.has(norm)) return escapeHtml(raw)
+  if (norm === 'diff' || norm === 'patch') {
+    return raw
+      .split('\n')
+      .map(line => {
+        const esc = escapeHtml(line)
+        if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="tok-add">${esc}</span>`
+        if (line.startsWith('-') && !line.startsWith('---')) return `<span class="tok-del">${esc}</span>`
+        if (line.startsWith('@@')) return `<span class="tok-fn">${esc}</span>`
+        return esc
+      })
+      .join('\n')
+  }
+  const hashComment = norm === 'py' || norm === 'python' || norm === 'sh' || norm === 'bash' || norm === 'shell' || norm === 'ps1' || norm === 'powershell' || norm === 'yaml' || norm === 'yml'
+  const sqlComment = norm === 'sql'
+  const tokenRe = hashComment
+    ? /(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+    : sqlComment
+      ? /(--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:\\.|[^"\\\n])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+  let out = ''
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(raw)) !== null) {
+    if (m.index > last) out += escapeHtml(raw.slice(last, m.index))
+    const tok = m[0]
+    const esc = escapeHtml(tok)
+    if (tok.startsWith('//') || tok.startsWith('/*') || (hashComment && tok.startsWith('#')) || (sqlComment && tok.startsWith('--'))) {
+      out += `<span class="tok-com">${esc}</span>`
+    } else if (tok[0] === '"' || tok[0] === "'" || tok[0] === '`') {
+      if (norm === 'json' && raw.slice(tokenRe.lastIndex).trimStart().startsWith(':')) {
+        out += `<span class="tok-prop">${esc}</span>`
+      } else {
+        out += `<span class="tok-str">${esc}</span>`
+      }
+    } else if (/^\d/.test(tok)) {
+      out += `<span class="tok-num">${esc}</span>`
+    } else if (CODE_KEYWORDS.has(tok) || (sqlComment && CODE_KEYWORDS.has(tok.toUpperCase()))) {
+      out += `<span class="tok-kw">${esc}</span>`
+    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(tok)) {
+      out += `<span class="tok-type">${esc}</span>`
+    } else if (raw[tokenRe.lastIndex] === '(') {
+      out += `<span class="tok-fn">${esc}</span>`
+    } else {
+      out += esc
+    }
+    last = tokenRe.lastIndex
+  }
+  if (last < raw.length) out += escapeHtml(raw.slice(last))
+  return out
+}
+
+// 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
 export function renderMarkdown(source: string): string {
   if (!source) return ''
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -80,9 +153,14 @@ export function renderMarkdown(source: string): string {
         i++
       }
       const rawCode = body.join('\n')
+      const lineCount = body.length
+      const collapsible = lineCount > 18
       const langTag = lang ? `<span class="codeLang">${escapeHtml(lang)}</span>` : '<span class="codeLang">code</span>'
+      const toggleBtn = collapsible
+        ? `<button type="button" class="codeToggleBtn" data-toggle-code="${lineCount}">展开全部 (${lineCount} 行)</button>`
+        : ''
       out.push(
-        `<div class="codeBlock"><div class="codeBar">${langTag}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div><pre><code>${escapeHtml(rawCode)}</code></pre></div>`,
+        `<div class="codeBlock${collapsible ? ' isCollapsed' : ''}"><div class="codeBar">${langTag}<div class="codeBarActs">${toggleBtn}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div></div><pre><code>${highlightCode(rawCode, lang)}</code></pre></div>`,
       )
       continue
     }
@@ -231,14 +309,35 @@ function highlightQuery(text: string, lowerQuery: string): string {
   return out
 }
 
-function renderAnsiSingleLine(line: string, lowerQuery: string): string {
+const FILE_LOC_RE = /(?<![A-Za-z0-9_/.:-])([A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*\.(?:go|ts|tsx|js|jsx|cjs|mjs|vue|java|kt|py|rs|css|scss|html|json|yaml|yml|toml|sql|xml|ps1|sh)):(\d{1,6})(?::(\d{1,4}))?/g
+const PY_STACK_RE = /File (&quot;|&#39;)([A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*\.py)\1, line (\d{1,6})/g
+
+// 将日志中的项目文件路径:行号及堆栈片段转为安全可点击按钮（不解析外部 URL）。
+function linkifyFileLocations(htmlSegment: string): string {
+  const step1 = htmlSegment.replace(FILE_LOC_RE, (full, file: string, line: string) => {
+    const clean = file.replace(/\\/g, '/')
+    if (clean.startsWith('/') || clean.includes('..')) return full
+    return `<button type="button" class="logFileLink" data-open-file="${escapeHtml(clean)}" data-open-line="${line}" title="点击定位 ${escapeHtml(clean)}:${line}">${full}</button>`
+  })
+  return step1.replace(PY_STACK_RE, (full, _q: string, file: string, line: string) => {
+    const clean = file.replace(/\\/g, '/')
+    if (clean.startsWith('/') || clean.includes('..')) return full
+    return `<button type="button" class="logFileLink" data-open-file="${escapeHtml(clean)}" data-open-line="${line}" title="点击定位 ${escapeHtml(clean)}:${line}">${full}</button>`
+  })
+}
+
+function renderAnsiSingleLine(line: string, lowerQuery: string, linkFiles = false): string {
   if (!line) return '&nbsp;'
   // 清理非 SGR 控制序列（OSC / 其他 CSI）。
   const cleaned = line
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-ln-~]/g, '')
+  const formatSeg = (seg: string) => {
+    const h = highlightQuery(seg, lowerQuery)
+    return linkFiles && !lowerQuery ? linkifyFileLocations(h) : h
+  }
   if (!cleaned.includes('\x1b[')) {
-    return highlightQuery(cleaned, lowerQuery)
+    return formatSeg(cleaned)
   }
   let fg = ''
   let bold = false
@@ -249,7 +348,7 @@ function renderAnsiSingleLine(line: string, lowerQuery: string): string {
   let m: RegExpExecArray | null
   const emit = (seg: string) => {
     if (!seg) return
-    const content = highlightQuery(seg, lowerQuery)
+    const content = formatSeg(seg)
     const cls = [fg, bold ? 'ansi-bold' : '', dim ? 'ansi-dim' : ''].filter(Boolean).join(' ')
     out += cls ? `<span class="${cls}">${content}</span>` : content
   }
@@ -280,43 +379,133 @@ function renderAnsiSingleLine(line: string, lowerQuery: string): string {
   return out || '&nbsp;'
 }
 
+export type ErrorGroup = {
+  signature: string
+  count: number
+  sample: string
+}
+
+export type LogRenderOptions = {
+  levelFilter?: 'all' | 'err' | 'warn' | 'info'
+  foldDuplicates?: boolean
+  linkFiles?: boolean
+  sinceMinutes?: number
+  nowMs?: number
+}
+
+const LOG_FULL_TIME_RE = /\b(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})\b/
+const LOG_HMS_RE = /\b([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\b/
+
+// 从日志行解析本机时间戳，用于按时间窗口筛选，无法解析时返回 null。
+function parseLogTimestamp(line: string, nowMs: number): number | null {
+  const full = LOG_FULL_TIME_RE.exec(line)
+  if (full) {
+    return new Date(Number(full[1]), Number(full[2]) - 1, Number(full[3]), Number(full[4]), Number(full[5]), Number(full[6])).getTime()
+  }
+  const hms = LOG_HMS_RE.exec(line)
+  if (hms) {
+    const d = new Date(nowMs)
+    d.setHours(Number(hms[1]), Number(hms[2]), Number(hms[3]), 0)
+    // 跨午夜日志（比当前时间晚超过 10 分钟）自动归入前一日。
+    if (d.getTime() - nowMs > 10 * 60_000) d.setDate(d.getDate() - 1)
+    return d.getTime()
+  }
+  return null
+}
+
 export type RenderedLogs = {
   html: string
   plain: string
   total: number
   matched: number
   errorCount: number
+  warnCount: number
+  errorGroups: ErrorGroup[]
 }
 
-// 渲染带 ANSI 颜色、错误高亮与关键字筛选的日志文本。
-export function renderAnsiLogs(raw: string, query = '', errorsOnly = false, maxLines = 2500): RenderedLogs {
-  if (!raw) return { html: '', plain: '', total: 0, matched: 0, errorCount: 0 }
+// 归并错误特征：去除时间戳、端口与十六进制地址，便于错误聚合与重复折叠。
+function errorSignature(line: string): string {
+  return line
+    .replace(/\b\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\b/g, '')
+    .replace(/\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\b/g, '')
+    .replace(/0x[0-9a-fA-F]+/g, '0x*')
+    .replace(/\b\d{3,}\b/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140)
+}
+
+// 渲染带 ANSI 颜色、错误聚合、重复折叠、路径定位与等级筛选的日志文本。
+export function renderAnsiLogs(
+  raw: string,
+  query = '',
+  errorsOnly = false,
+  maxLines = 2500,
+  opts: LogRenderOptions = {},
+): RenderedLogs {
+  if (!raw) return { html: '', plain: '', total: 0, matched: 0, errorCount: 0, warnCount: 0, errorGroups: [] }
   const allLines = raw.replace(/\r\n/g, '\n').split('\n')
   const q = query.trim().toLowerCase()
-  const kept: { raw: string; clean: string; level: '' | 'err' | 'warn' }[] = []
+  const levelFilter = errorsOnly ? 'err' : (opts.levelFilter || 'all')
+  const foldDuplicates = !!opts.foldDuplicates
+  const linkFiles = !!opts.linkFiles
+  const sinceMinutes = opts.sinceMinutes && opts.sinceMinutes > 0 ? opts.sinceMinutes : 0
+  const nowMs = opts.nowMs ?? Date.now()
+  const cutoffMs = sinceMinutes ? nowMs - sinceMinutes * 60_000 : 0
+  let lastTimeInRange = true
+  const kept: { raw: string; clean: string; level: '' | 'err' | 'warn'; repeat: number }[] = []
+  const groupMap = new Map<string, ErrorGroup>()
   let errorCount = 0
+  let warnCount = 0
   for (const line of allLines) {
     const clean = stripAnsiText(line)
+    if (cutoffMs) {
+      const ts = parseLogTimestamp(clean, nowMs)
+      if (ts !== null) lastTimeInRange = ts >= cutoffMs
+      if (!lastTimeInRange) continue
+    }
     const isErr = ERROR_LINE_RE.test(clean)
-    if (isErr) errorCount++
-    if (errorsOnly && !isErr) continue
+    const isWarn = !isErr && WARN_LINE_RE.test(clean)
+    if (isErr) {
+      errorCount++
+      const sig = errorSignature(clean) || clean.slice(0, 80)
+      const hit = groupMap.get(sig)
+      if (hit) hit.count++
+      else if (groupMap.size < 32) groupMap.set(sig, { signature: sig, count: 1, sample: clean.slice(0, 180) })
+    } else if (isWarn) {
+      warnCount++
+    }
+    if (levelFilter === 'err' && !isErr) continue
+    if (levelFilter === 'warn' && !isWarn && !isErr) continue
+    if (levelFilter === 'info' && (isErr || isWarn)) continue
     if (q && !clean.toLowerCase().includes(q)) continue
-    const level: '' | 'err' | 'warn' = isErr ? 'err' : WARN_LINE_RE.test(clean) ? 'warn' : ''
-    kept.push({ raw: line, clean, level })
+    const level: '' | 'err' | 'warn' = isErr ? 'err' : isWarn ? 'warn' : ''
+    if (foldDuplicates && kept.length > 0 && clean.trim() !== '') {
+      const prev = kept[kept.length - 1]
+      if (prev.level === level && errorSignature(prev.clean) === errorSignature(clean)) {
+        prev.repeat++
+        continue
+      }
+    }
+    kept.push({ raw: line, clean, level, repeat: 1 })
   }
   const sliced = kept.length > maxLines ? kept.slice(-maxLines) : kept
   const html = sliced
     .map(item => {
       const cls = item.level ? `logLine log-${item.level}` : 'logLine'
-      return `<div class="${cls}">${renderAnsiSingleLine(item.raw, q)}</div>`
+      const badge = item.repeat > 1 ? `<span class="logRepeatTag">×${item.repeat}</span>` : ''
+      return `<div class="${cls}">${renderAnsiSingleLine(item.raw, q, linkFiles)}${badge}</div>`
     })
     .join('')
+  const errorGroups = [...groupMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
   return {
     html,
     plain: kept.map(item => item.clean).join('\n'),
     total: allLines.length,
     matched: kept.length,
     errorCount,
+    warnCount,
+    errorGroups,
   }
 }
 

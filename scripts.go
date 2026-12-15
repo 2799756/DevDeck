@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -81,7 +82,7 @@ func mergeScripts(p *Project, next map[string]Task, runs map[string]*run) {
 			n, exists := next[k]
 			if r := runs[t.ID]; r != nil && r.active() {
 				next[k] = old
-			} else if t == old {
+			} else if reflect.DeepEqual(t, old) {
 				if !exists {
 					// 已停止且未被手动保留的脚本随列表移除，释放对应日志。
 					delete(runs, t.ID)
@@ -166,7 +167,7 @@ func (a *App) syncAndSaveScripts() (bool, error) {
 			if p.ID != item.ID || p.Dir != item.Dir || p.Runtime.Manager != item.Runtime.Manager {
 				continue
 			}
-			if maps.EqualFunc(p.Scripts, next, func(old, fresh Task) bool { old.ID = ""; return old == fresh }) {
+			if maps.EqualFunc(p.Scripts, next, func(old, fresh Task) bool { old.ID = ""; return reflect.DeepEqual(old, fresh) }) {
 				break
 			}
 			if list == nil {

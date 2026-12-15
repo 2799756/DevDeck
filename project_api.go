@@ -31,7 +31,7 @@ func projectJSON(p Project) object {
 	tasks := []object{}
 	for _, t := range p.Tasks {
 		_, script := p.favoriteKey(t)
-		tasks = append(tasks, object{"id": t.ID, "name": t.Name, "command": t.Command, "service": t.Service, "followTree": t.FollowTree, "favorite": p.favorite(t), "isScript": script != ""})
+		tasks = append(tasks, object{"id": t.ID, "name": t.Name, "command": t.Command, "service": t.Service, "dependsOn": t.DependsOn, "healthURL": t.HealthURL, "autoRestart": t.AutoRestart, "maxRestarts": t.MaxRestarts, "followTree": t.FollowTree, "favorite": p.favorite(t), "isScript": script != ""})
 	}
 	if p.Scripts == nil {
 		p.Scripts = map[string]Task{}
@@ -39,12 +39,13 @@ func projectJSON(p Project) object {
 	if p.Favorites == nil {
 		p.Favorites = map[string]bool{}
 	}
-	return object{"id": p.ID, "name": p.Name, "dir": p.Dir, "env": p.Env, "opener": p.Opener, "runtime": object{"java": p.Runtime.Java, "node": p.Runtime.Node, "manager": p.Runtime.Manager}, "scripts": p.Scripts, "favorites": p.Favorites, "tasks": tasks}
+	return object{"group": p.Group, "lastUsed": p.LastUsed, "fixedContext": p.FixedContext, "defaultModels": p.DefaultModels, "defaultEfforts": p.DefaultEfforts, "id": p.ID, "name": p.Name, "dir": p.Dir, "env": p.Env, "opener": p.Opener, "runtime": object{"java": p.Runtime.Java, "node": p.Runtime.Node, "manager": p.Runtime.Manager}, "scripts": p.Scripts, "favorites": p.Favorites, "tasks": tasks}
 }
 
 // detail 返回单个项目的可编辑配置和运行状态。
 func (d *dashboard) detail(p Project) object {
 	v := runtimeDetails(p)
+	v["rules"] = detectProjectRuleFiles(p.Dir)
 	v["project"] = projectJSON(p)
 	v["openers"], _ = availableOpeners()
 	running := false
@@ -94,9 +95,13 @@ func (d *dashboard) projectGET(r *http.Request) (any, error) {
 		}
 		return d.detail(d.app.Detect(dir)), nil
 	}
+	key, rules := strings.CutSuffix(key, "/rules")
 	p, err := d.findProject(key)
 	if err != nil {
 		return nil, err
+	}
+	if rules {
+		return detectProjectRuleFiles(p.Dir), nil
 	}
 	return d.detail(p), nil
 }
@@ -174,6 +179,11 @@ func (d *dashboard) saveForm(form projectForm) (any, error) {
 	for _, t := range form.Tasks {
 		if t.ID == "" {
 			t.ID = id()
+		}
+		if t.HealthURL != "" {
+			if _, err := validateLoopbackHealthURL(t.HealthURL); err != nil {
+				return nil, err
+			}
 		}
 		if t.Favorite != nil {
 			k, _ := p.favoriteKey(t.Task)

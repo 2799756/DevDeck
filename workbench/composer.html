@@ -1,113 +1,125 @@
               <div v-if="unavailable.length" class="composerNote warn">未在 PATH 找到 {{ unavailable.join('、') }} CLI，请安装后重启工作台。</div>
               <div v-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }}</div>
               <div v-if="agyError && team.includes('Antigravity')" class="composerNote warn">{{ agyError }}</div>
-              <div v-if="modelChanged" class="composerNote info">下次发送将切换模型 · {{ active.Native ? '续接原生会话' : '使用本地历史' }}</div>
+              <div v-if="modelChanged" class="composerNote info">下次发送将切换模型 · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
+              <div v-if="followBlock && draft.text.trim()" class="composerNote">{{ followBlock }}</div>
               <div v-if="follow[current]" class="followBanner">
-                <span class="followText">{{ follow[current].paused ? '追加已暂停' : '本轮成功后自动只读发送' }}（共 {{1+follow[current].rest.length}} 条） · {{ follow[current].text }}</span>
+                <span class="followText">{{ follow[current][0].Paused ? '追加已暂停' : '本轮成功后自动只读发送' }}（共 {{follow[current].length}} 条） · {{ follow[current][0].Prompt }}</span>
                 <div class="rowGapSm">
+                  <button v-if="follow[current][0].Paused" class="textBtn" :disabled="busy(active)" @click="resumeFollow(current)">继续</button>
                   <button class="textBtn" :disabled="!!draft.text" @click="removeFollow(current, true)">取回</button>
                   <button class="textBtn muted" @click="removeFollow(current)">取消</button>
                 </div>
               </div>
 
-              <div v-if="options.length || suffix" class="suggestMenu">
+              <div class="composerCard" :class="{fullscreen}">
+              <div v-if="filePicker" class="suggestMenu" :style="fullscreen?{bottom:'auto',top:'48px'}:null">
+                <div class="rowGapSm">
+                  <input style="margin-bottom:0" type="search" v-model="fileNeedle" @input="filterFiles" placeholder="搜索项目文本文件，最多 5 个">
+                  <button class="textBtn" type="button" @click="filePicker=false">关闭</button>
+                </div>
+                <button v-for="path in paths" :key="path" class="suggestRow" type="button" :disabled="draft.files.includes(path)||draft.files.length>=5" @click="attachFile(path)">
+                  <span class="suggestVal">{{ path }}</span>
+                  <span class="suggestDesc">{{ draft.files.includes(path) ? '已附加' : '点击附加' }}</span>
+                </button>
+                <div v-if="paths === null" class="suggestEmpty">正在搜索文件…</div>
+                <div v-else-if="!paths.length" class="suggestEmpty">暂无匹配文件 · 输入关键字搜索</div>
+              </div>
+              <div v-else-if="promptMenu" class="suggestMenu" :style="fullscreen?{bottom:'auto',top:'48px'}:null">
+                <div class="rowGapSm">
+                  <input style="margin-bottom:0" v-model="promptText" maxlength="4000" placeholder="输入常用提示词，按 Enter 添加" @keydown.enter.prevent="addPrompt()">
+                  <button class="primaryBtn xs" type="button" @click="addPrompt()">添加</button>
+                  <button class="textBtn" type="button" @click="promptMenu=false">关闭</button>
+                </div>
+                <button v-for="p in globalSettings.agent.customPrompts" :key="p.id" class="suggestRow" :title="p.content" @click="usePrompt(p.content)">{{ p.name }}</button>
+                <div v-for="(p,i) in customPrompts" :key="i" class="suggestRow">
+                  <button type="button" @click="usePrompt(p)">{{p.slice(0,60)}}</button>
+                  <button class="textBtn danger" type="button" @click="deletePrompt(i)">删除</button>
+                </div>
+                <div v-if="!customPrompts.length" class="suggestEmpty">暂无本地快捷提示词 · 可在此添加或在设置中心管理</div>
+              </div>
+              <div v-else-if="options.length || suffix" class="suggestMenu" :style="fullscreen?{bottom:'auto',top:'48px'}:null">
                 <template v-if="options.length">
-                  <button v-for="(v, i) in options" :key="v" class="suggestRow" :class="{ chosen: cursor === i }" @click="choose(v)">
+                  <div v-for="(v, i) in options" :key="v" class="suggestRow" :class="{ chosen: cursor === i }" @click="choose(v)">
                     <span class="suggestVal">{{ v }}</span>
-                    <span v-if="commandHints[v]" class="suggestDesc">{{ commandHints[v] }}</span>
-                  </button>
+                    <span class="suggestDesc">{{ commandHints[v] || (!suffix && promptOptions[Number(v.slice(3))-1]?.slice(0,40)) || '' }}</span>
+                    <button v-if="suffix && paths?.includes(v)" :disabled="draft.files.length>=5||draft.files.includes(v)" class="textBtn" @click.stop="attachFile(v);draft.text=draft.text.slice(0,draft.text.lastIndexOf('@'))">附文件</button>
+                  </div>
                 </template>
-                <div v-else class="suggestEmpty">暂无匹配 · 输入关键字搜索 Git 跟踪文件</div>
+                <div v-else class="suggestEmpty">暂无匹配 · 输入关键字搜索项目文件和目录</div>
               </div>
 
-              <div v-if="agentPopover" class="agentPopover">
-                <div class="popHead">
-                  <strong>Agent 团队与模型</strong>
-                  <div class="rowGapSm">
-                    <button class="subtleBtn xs" @click="command('models')">↻ 刷新模型</button>
-                    <button class="iconBtn xs" @click="agentPopover = false">×</button>
-                  </div>
-                </div>
-                <div class="popField">
-                  <span>主 Agent</span>
-                  <div class="providerGrid">
-                    <button
-                      v-for="name in agents"
-                      :key="name"
-                      class="providerBtn"
-                      :class="{ active: active.Lead === name }"
-                      :disabled="providers.has(current) || busy(active)"
-                      @click="selectLead(active, name)"
-                    >
-                      <span class="agentIcon md" :data-agent="name" v-html="agentIconSvg(name)"></span>
-                      <span class="providerMeta">
-                        <strong>{{ agentMeta(name).name }}</strong>
-                        <small>{{ agentMeta(name).vendor }}</small>
-                      </span>
-                    </button>
-                  </div>
-                </div>
-                <div class="popField">
-                  <span>协作者（可选 1–2 位，只读协作）</span>
-                  <div class="rowGap">
-                    <label v-for="name in agents.filter(a => a !== active.Lead)" :key="name" class="helperChip" :class="{ checked: team.includes(name) }">
-                      <input type="checkbox" :checked="team.includes(name)" :disabled="providers.has(current) || busy(active)" @change="toggleHelper(active, name)">
-                      <span class="agentIcon xs" :data-agent="name" v-html="agentIconSvg(name)"></span>
-                      <span>{{ agentMeta(name).name }}</span>
-                    </label>
-                  </div>
-                </div>
-                <div class="popModels">
-                  <div v-for="a in team" :key="a" class="modelCard">
-                    <div class="rowBetween">
-                      <div class="rowGapSm">
-                        <span class="agentIcon xs" :data-agent="a" v-html="agentIconSvg(a)"></span>
-                        <span class="modelCardTitle">{{ agentMeta(a).name }}</span>
-                        <span class="vendorSub">{{ agentMeta(a).vendor }}</span>
-                      </div>
-                      <button class="starBtn" :class="{ starred: favorite(a, draft[keyOf(a)]) }" :disabled="!draft[keyOf(a)]" title="收藏当前模型" @click="command('favorite', 0, { Lead: a, Model: draft[keyOf(a)] })">{{ favorite(a, draft[keyOf(a)]) ? '★' : '☆' }}</button>
+              <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" :style="pickerStyle"
+                       role="dialog" aria-label="选择模型" @keydown.stop="modelKeysDown">
+                <nav v-if="!pickerQuery.trim()" class="pickerRail" aria-label="模型提供商">
+                  <button title="收藏模型" aria-label="收藏模型" :aria-pressed="pickerTab==='favorites'" @click="browseModels('favorites')">★</button>
+                  <hr>
+                  <button v-for="a in agents" :key="a" :aria-pressed="pickerTab===a" :aria-label="a"
+                          :disabled="pickerLocked && active.Lead!==a" :title="pickerLocked && active.Lead!==a ? '已有会话不能切换主 Agent' : a"
+                          @click="browseModels(a)">
+                    <span class="agentIcon md" :data-agent="a" v-html="agentIconSvg(a)"></span>
+                  </button>
+                  <button class="pickerRefresh" title="刷新模型" aria-label="刷新模型" @click="command('models');command('agyModels')">↻</button>
+                </nav>
+                <div class="pickerBody">
+                  <label class="pickerSearch">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                    <input ref="pickerInput" type="search" v-model="pickerQuery" aria-label="搜索模型" placeholder="搜索模型…">
+                  </label>
+                  <div class="pickerList">
+                    <div class="pickerRow" v-for="m in pickerRows" :key="m.agent+'|'+m.id">
+                      <button class="modelOption" :disabled="busy(active)" :class="{active:active.Lead===m.agent && draft[keyOf(m.agent)]===m.id}"
+                              :title="[m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
+                              @click="pickModel(m.agent,m.id)">
+                        <span v-if="pickerQuery.trim() || pickerTab==='favorites'" class="agentIcon xs" :data-agent="m.agent" v-html="agentIconSvg(m.agent)"></span>
+                        <span class="modelOptionName">{{ m.label }}</span>
+                        <small v-if="m.context">{{ m.context }}</small>
+                        <span v-if="active.Lead===m.agent && draft[keyOf(m.agent)]===m.id">✓</span>
+                      </button>
+                      <button v-if="m.id" class="starBtn" :class="{starred:favorite(m.agent,m.id)}" :aria-pressed="favorite(m.agent,m.id)"
+                              :aria-label="'收藏 '+m.label" @click="command('favorite',0,{Lead:m.agent,Model:m.id})">{{ favorite(m.agent,m.id)?'★':'☆' }}</button>
                     </div>
-                    <select class="softSelect fullW" :aria-label="a + ' 模型'" v-model="draft[keyOf(a)]" :disabled="busy(active)" @change="changeModel(a)">
-                      <option value="">{{ agentMeta(a).defaultModel }}</option>
-                      <option v-for="m in choices(a)" :key="m" :value="m">{{ favorite(a, m) ? '★ ' : '' }}{{ formatModelName(m, a) }}</option>
-                    </select>
-                    <select v-if="a === 'Codex'" class="softSelect fullW" v-model="draft.effort" :disabled="busy(active) || !draft.model">
-                      <option value="">默认推理强度</option>
-                      <option v-for="e in efforts" :key="e.ReasoningEffort" :value="e.ReasoningEffort">{{ formatEffortLabel(e.ReasoningEffort) }}</option>
-                    </select>
-                    <select v-else class="softSelect fullW" v-model="draft[a === 'Claude Code' ? 'ce' : 'ae']" :disabled="busy(active)">
-                      <option value="">默认思考等级</option>
-                      <option v-for="level in ['low', 'medium', 'high', 'xhigh', 'max']" :key="level" :value="level">{{ formatEffortLabel(level) }}</option>
-                    </select>
+                    <p v-if="!pickerRows.length">{{ pickerQuery.trim() ? '没有匹配的模型' : '点击模型旁的星标即可收藏' }}</p>
                   </div>
                 </div>
-              </div>
+                <aside class="pickerEffort" aria-label="推理强度">
+                  <div>推理强度 · {{ agentMeta(active.Lead).short }}</div>
+                  <button v-for="level in ['', ...effortOptions(active.Lead,draft[keyOf(active.Lead)])]" :key="level"
+                          :disabled="busy(active)" :aria-pressed="activeEffort(active.Lead)===level"
+                          @click="draft[active.Lead==='Codex'?'effort':active.Lead==='Claude Code'?'ce':'ae']=level">
+                    {{ level ? formatEffortLabel(level) : '默认' }}<span v-if="activeEffort(active.Lead)===level">✓</span>
+                  </button>
+                </aside>
+              </section>
+              <div v-if="team.length>1" class="composerNote info">本轮只读协作 · {{ team.slice(1).join('、') }}　由 {{ active.Lead }} 汇总</div>
 
-              <div class="composerCard">
-                <div v-if="draft.image" class="attachPreview">
-                  <img :src="draft.image" alt="待发送图片">
-                  <span class="flex1">已附加 1 张图片</span>
-                  <button class="textBtn" :disabled="busy(active)" @click="draft.image = ''">移除</button>
+                <div class="attachStrip" v-if="draft.images.length||draft.files.length">
+                  <div v-for="(img,i) in draft.images" :key="i" class="attachThumb">
+                    <img :src="img" alt="查看图片" @click="lightbox=img">
+                    <button class="attachThumbRm" title="移除图片" @click="draft.images.splice(i,1)">×</button>
+                  </div>
+                  <span v-for="(path,i) in draft.files" :key="path" class="attachFileChip">{{ path }}<button title="移除文件" @click="draft.files.splice(i,1)">×</button></span>
                 </div>
-                <textarea
+                <textarea style="transition:height .12s ease"
                   ref="editor"
                   class="composerInput" :class="{compact:active.Messages?.length}"
                   v-model="draft.text"
                   maxlength="4000"
-                  :rows="active.Messages?.length?2:4"
+                  rows="2"
                   aria-label="消息输入框"
-                  placeholder="输入消息…  @ 引用文件 · / 快捷命令 · Enter 发送"
+                  placeholder="输入消息，@ 引用文件，/ 快捷命令"
                   @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
                   @paste="pasteImage"
                   @dragover.prevent
-                  @drop.prevent="attach(($event.dataTransfer as DataTransfer).files[0])"
+                  @drop.prevent="attachFiles(($event.dataTransfer as DataTransfer).files)"
                   @keydown="keydown"
                 ></textarea>
                 <div class="composerBar">
                   <div class="composerLeft">
+                    <button v-if="providers.has(current)" class="ctxMiniChip" :disabled="busy(active)" :class="contextMeter.tier" @click="openContext(active)">上下文 {{ lastCall?.ContextSize?ctxPercent+'%':'—' }}</button>
                     <button
-                      class="chipBtn modelTrigger"
+                      ref="pickerTrigger" class="chipBtn modelTrigger" :aria-expanded="agentPopover"
                       :class="{ open: agentPopover }"
                       :title="agentMeta(active.Lead).name + (draft[keyOf(active.Lead)] ? ' · ' + draft[keyOf(active.Lead)] : '')"
                       @click="toggleAgentPopover"
@@ -115,25 +127,28 @@
                       <span class="agentIcon sm" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
                       <span class="modelTriggerName">{{ draft[keyOf(active.Lead)] ? formatModelName(draft[keyOf(active.Lead)], active.Lead) : agentMeta(active.Lead).name }}</span>
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
-                      <span v-if="active.Helper" class="miniNum">+{{ active.Second ? 2 : 1 }}</span>
+                      <span v-if="team.length>1" class="miniNum">+{{ team.length-1 }}</span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
                     <button class="chipBtn" :class="{ on: draft.plan }" :disabled="busy(active)" @click="draft.plan = !draft.plan; if (draft.plan) draft.write = false">规划</button>
-                    <button v-if="active.Lead === 'Codex'" class="chipBtn" :class="{ warnOn: draft.write && !draft.plan }" :disabled="busy(active) || draft.plan" @click="draft.write = !draft.write">{{ draft.write && !draft.plan ? (active.Helper ? '汇总可写' : '可写') : '只读' }}</button>
+                    <button v-if="active.Lead === 'Codex'" class="chipBtn" :class="{ warnOn: draft.write && !draft.plan }" :disabled="busy(active) || draft.plan" @click="draft.write = !draft.write">{{ draft.write && !draft.plan ? (team.length>1 ? '汇总可写' : '可写') : '只读' }}</button>
+                    <span v-if="active.Actual && draft[keyOf(active.Lead)] && active.Actual !== draft[keyOf(active.Lead)]" class="actualModelWarn">实际运行模型：{{ active.Actual }}</span>
                     <button v-if="fastTier" class="chipBtn" :class="{ on: draft.fast }" :disabled="busy(active)" @click="draft.fast = !draft.fast">⚡ Fast</button>
                   </div>
                   <div class="composerRight">
                     <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.some(m => m.User && !m.Maintenance)" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
-                    <input hidden type="file" ref="attachment" accept="image/png,image/jpeg" @change="attach(($event.target as HTMLInputElement).files?.[0]); ($event.target as HTMLInputElement).value = ''">
+                    <input hidden type="file" multiple ref="attachment" accept="image/png,image/jpeg" @change="attachFiles(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''">
                     <button class="iconBtn xs" :disabled="!canImage || busy(active) || draft.loading" title="添加图片" @click="attachment?.click()">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="6" cy="6.5" r="1"/><path d="m2.5 11.5 3.3-3.2 2.4 2.2 2.1-2 3.2 3"/></svg>
                     </button>
-                    <button class="iconBtn xs mono" title="引用文件 (@)"  :disabled="draft.text.length>3998" @click="draft.text += (draft.text ? ' ' : '') + '@'; suggest(); editor?.focus()">@</button>
-                    <button class="iconBtn xs mono" :disabled="!!draft.text" title="快捷命令 (/)" @click="draft.text = '/'; suggest(); editor?.focus()">/</button>
+                    <button class="iconBtn xs" title="附文件" @click="pickFiles();promptMenu=false">＋</button>
+                    <button class="iconBtn xs" title="快捷提示" @click="promptMenu=!promptMenu;filePicker=false">✦</button>
+                    <button class="iconBtn xs" :title="fullscreen?'退出全屏':'全屏'" @click="fullscreen=!fullscreen">⛶</button>
                     <button
-                      v-if="busy(active) && !follow[current]?.paused && (follow[current]?.rest.length??0)<2"
+                      v-if="busy(active)"
                       class="subtleBtn xs"
-                      :disabled="pending.has(active.ID) || !active.SendID || !draft.text.trim() || draft.write || draft.fast || !!draft.image || draft.loading || draft.text.trimStart().startsWith('/') || !!suffix"
+                      :title="followBlock || '回车追加，本轮成功后自动发送'"
+                      :disabled="!!followBlock || !draft.text.trim()"
                       @click="enqueueFollow(active)"
                     >成功后追加</button>
                     <button v-else class="sendBtn" :disabled="contextOpen || busy(active) || draft.loading || !draft.text.trim()" title="发送 (Enter)" aria-label="发送" @click="send(active)">

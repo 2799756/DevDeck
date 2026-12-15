@@ -19,71 +19,79 @@ type gitSummary struct {
 	CanCommit bool
 }
 
-// gitOverview 以分支、HEAD、完整暂存状态和当前文件差异绑定本次预览。
-func gitOverview(ctx context.Context, dir string, v reviewView) *gitSummary {
-	status, err := runGit(ctx, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none")
-	if err != nil {
-		return nil
-	}
-	g := &gitSummary{}
-	for _, line := range strings.Split(string(status), "\n") {
-		if name, ok := strings.CutPrefix(line, "# branch.head "); ok {
-			g.Branch = name
+// startGitOverview 在生成文件预览期间读取仓库信息，最后用实际预览计算操作摘要。
+func startGitOverview(ctx context.Context, dir string) func(reviewView) *gitSummary {
+	statusResult := startGitRead(ctx, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none")
+	logResult := startGitRead(ctx, dir, "log", "-12", "--format=%h %s", "--no-show-signature")
+	prefixResult := startGitRead(ctx, dir, "rev-parse", "--show-prefix")
+	refsResult := startGitRead(ctx, dir, "for-each-ref", "--count=100", "--format=%(refname:short)", "refs/heads")
+	rawResult := startGitRead(ctx, dir, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", "--")
+	return func(v reviewView) *gitSummary {
+		status, err := statusResult()
+		log, logErr := logResult()
+		prefix, prefixErr := prefixResult()
+		refs, refErr := refsResult()
+		raw, rawErr := rawResult()
+		if err != nil {
+			return nil
 		}
-		if ab, ok := strings.CutPrefix(line, "# branch.ab "); ok {
-			g.Branch += " · " + ab
-		}
-	}
-	if log, err := runGit(ctx, dir, "log", "-12", "--format=%h %s", "--no-show-signature"); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
-			if line != "" {
-				r := []rune(line)
-				g.Recent = append(g.Recent, string(r[:min(len(r), 140)]))
-			}
-		}
-	}
-	if v.Message != "" || strings.Contains(string(status), "\nu ") {
-		return g
-	}
-	prefix, err := runGit(ctx, dir, "rev-parse", "--show-prefix")
-	if err != nil || len(prefix) > 1 {
-		return g
-	}
-	refs, refErr := runGit(ctx, dir, "for-each-ref", "--count=100", "--format=%(refname:short)", "refs/heads")
-	if refErr == nil && len(refs) > 0 {
-		g.Branches = strings.Split(strings.TrimSpace(string(refs)), "\n")
-		g.Clean = true
+		g := &gitSummary{}
 		for _, line := range strings.Split(string(status), "\n") {
-			if line != "" && !strings.HasPrefix(line, "# ") {
-				g.Clean = false
+			if name, ok := strings.CutPrefix(line, "# branch.head "); ok {
+				g.Branch = name
+			}
+			if ab, ok := strings.CutPrefix(line, "# branch.ab "); ok {
+				g.Branch += " · " + ab
 			}
 		}
-	}
-	if v.Path == "" && !g.Clean {
-		return g
-	}
-	raw, err := runGit(ctx, dir, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", "--")
-	if err != nil {
-		return g
-	}
-	if v.Mode == "index" {
-		parts := strings.Split(string(raw), "\x00")
-		if len(parts) != 2*len(v.Files)+1 {
+		if logErr == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+				if line != "" {
+					r := []rune(line)
+					g.Recent = append(g.Recent, string(r[:min(len(r), 140)]))
+				}
+			}
+		}
+		if v.Message != "" || strings.Contains(string(status), "\nu ") {
 			return g
 		}
-		for i, f := range v.Files {
-			if parts[2*i+1] != f.Path {
-				return g
+		if prefixErr != nil || len(prefix) > 1 {
+			return g
+		}
+		if refErr == nil && len(refs) > 0 {
+			g.Branches = strings.Split(strings.TrimSpace(string(refs)), "\n")
+			g.Clean = true
+			for _, line := range strings.Split(string(status), "\n") {
+				if line != "" && !strings.HasPrefix(line, "# ") {
+					g.Clean = false
+				}
 			}
 		}
-		g.CanCommit = len(v.Files) > 0
+		if v.Path == "" && !g.Clean {
+			return g
+		}
+		if rawErr != nil {
+			return g
+		}
+		if v.Mode == "index" {
+			parts := strings.Split(string(raw), "\x00")
+			if len(parts) != 2*len(v.Files)+1 {
+				return g
+			}
+			for i, f := range v.Files {
+				if parts[2*i+1] != f.Path {
+					return g
+				}
+			}
+			g.CanCommit = len(v.Files) > 0
+		}
+		hash := sha256.New()
+		for _, part := range []string{string(status), string(refs), string(raw), v.Mode, v.Path, v.Patch} {
+			fmt.Fprintf(hash, "%d:%s", len(part), part)
+		}
+		g.Stamp = fmt.Sprintf("%x", hash.Sum(nil))
+		return g
 	}
-	hash := sha256.New()
-	for _, part := range []string{string(status), string(refs), string(raw), v.Mode, v.Path, v.Patch} {
-		fmt.Fprintf(hash, "%d:%s", len(part), part)
-	}
-	g.Stamp = fmt.Sprintf("%x", hash.Sum(nil))
-	return g
 }
 
 // applyGit 只接受已预览的文件或完整索引，拒绝过期操作，不推送。

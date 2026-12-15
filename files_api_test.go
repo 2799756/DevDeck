@@ -1,0 +1,99 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// writePreviewFixture 在临时目录创建测试文件。
+func writePreviewFixture(t *testing.T, dir, name, data string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestListProjectDir 检查分层、排序及敏感路径过滤。
+func TestListProjectDir(t *testing.T) {
+	d := t.TempDir()
+	for _, p := range []string{"z/a.go", "b", "a", ".env", ".git/config", "node_modules/x", "x.pem"} {
+		writePreviewFixture(t, d, p, "ok")
+	}
+	entries, err := listProjectDir(d, "")
+	if err != nil || len(entries) != 3 || !entries[0].IsDir || entries[1].Name != "a" || entries[2].Size != 2 {
+		t.Fatal(entries, err)
+	}
+	entries, err = listProjectDir(d, "z")
+	if err != nil || len(entries) != 1 || entries[0].Path != "z/a.go" {
+		t.Fatal(entries, err)
+	}
+	for _, p := range []string{"../", ".git", "node_modules", "a", "z/.."} {
+		if _, err := listProjectDir(d, p); err == nil {
+			t.Fatal(p)
+		}
+	}
+	if _, err := listProjectDir(".", ""); err == nil {
+		t.Fatal("接受相对根目录")
+	}
+	if os.Symlink(filepath.Join(d, "z"), filepath.Join(d, "link")) == nil {
+		if _, err := listProjectDir(d, "link"); err == nil {
+			t.Fatal("接受链接")
+		}
+	}
+}
+
+// TestReadProjectFile 验证字符、行数限制和不安全文件拒绝。
+func TestReadProjectFile(t *testing.T) {
+	d := t.TempDir()
+	for _, p := range []string{".env.local", "bad.key", "binary", "large", "missing", "../outside"} {
+		switch p {
+		case "binary":
+			writePreviewFixture(t, d, p, "\x00")
+		case "large":
+			writePreviewFixture(t, d, p, strings.Repeat("x", maxReviewFile+1))
+		case ".env.local", "bad.key":
+			writePreviewFixture(t, d, p, "test")
+		}
+		if _, err := readProjectFilePreview(d, p); err == nil {
+			t.Fatal(p)
+		}
+	}
+	writePreviewFixture(t, d, "a", strings.Repeat("中", 90000))
+	p, err := readProjectFilePreview(d, "a")
+	if err != nil || !p.Truncated || p.Size != 270000 || len(p.Content) != 262143 || !utf8.ValidString(p.Content) {
+		t.Fatal(err, p.Size)
+	}
+	writePreviewFixture(t, d, "a", strings.Repeat("x\n", 4001))
+	p, err = readProjectFilePreview(d, "a")
+	if err != nil || !p.Truncated || p.Lines != 4001 || len(p.Content) != 8000 {
+		t.Fatal(err, p.Lines)
+	}
+}
+
+// TestMentionCandidates 覆盖普通目录及 Git 忽略规则。
+func TestMentionCandidates(t *testing.T) {
+	d := t.TempDir()
+	writePreviewFixture(t, d, "Src/sub/a.go", "a")
+	writePreviewFixture(t, d, "Src/.env", "x")
+	writePreviewFixture(t, d, "Src/sub/deep/b.go", "b")
+	files, dirs := listProjectMentionCandidates(t.Context(), d, "SRC", 64)
+	if !slices.Equal(files, []string{"Src/sub/a.go"}) || !slices.Contains(dirs, "Src/sub") {
+		t.Fatal(files, dirs)
+	}
+	d = worktreeFixture(t)
+	writePreviewFixture(t, d, "src/new.go", "x")
+	writePreviewFixture(t, d, ".gitignore", "src/ignored.go\n")
+	writePreviewFixture(t, d, "src/ignored.go", "x")
+	files, dirs = listProjectMentionCandidates(t.Context(), d, "src", 64)
+	if len(files) != 2 || !slices.Contains(files, "src/new.go") || !slices.Contains(files, "src/base.go") || !slices.Equal(dirs, []string{"src"}) {
+		t.Fatal(files, dirs)
+	}
+}

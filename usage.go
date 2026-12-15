@@ -123,7 +123,7 @@ func parseClaude(body string, stat *callStat) (string, error) {
 }
 
 // agyTurn 使用官方标准流协议，仅读取终态用量，避免重复累计中间步骤。
-func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat *callStat, emit func(agentEvent)) (string, error) {
+func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat *callStat, emit func(agentEvent)) (answer string, turnErr error) {
 	sent := make(chan error, 1)
 	go func() {
 		err := json.NewEncoder(w).Encode(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
@@ -132,6 +132,16 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 	}()
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 65536), 4<<20)
+	var step agentActivity
+	var stepKind string
+	// 连续同类增量合并，忽略所有非回复步骤的文本。
+	finishStep := func(err error) {
+		if stepKind != "" {
+			emit(agentEvent{ID: q.ID, Agent: "Antigravity", ActivityItem: step.finish(err)})
+			stepKind = ""
+		}
+	}
+	defer func() { finishStep(turnErr) }()
 	var conversation string
 	size := 0
 	var pending strings.Builder
@@ -171,6 +181,32 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 				stat.Model = frame.Init.Model
 			}
 		case "step_update":
+			if kind := frame.Step.Kind; kind != "" && kind != stepKind {
+				finishStep(nil)
+				if kind != "agent_response" {
+					stepKind = kind
+					title := kind
+					if strings.Contains(strings.ToLower(kind), "reason") || strings.Contains(strings.ToLower(kind), "think") {
+						title = "模型推理处理"
+					}
+					category := "tool"
+					switch strings.ToLower(kind) {
+					case "read", "read_file", "view_file":
+						category = "read"
+					case "search", "web_search", "grep_search":
+						category = "search"
+					case "run_command", "command":
+						category = "command"
+					default:
+						if title == "模型推理处理" {
+							category = "stage"
+						}
+					}
+					step = beginActivity(id(), category, title)
+					snapshot := step
+					emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: snapshot.Title, ActivityItem: &snapshot})
+				}
+			}
 			if frame.Step.Kind != "agent_response" || frame.Step.Text == "" {
 				continue
 			}
@@ -192,6 +228,7 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 			if err := <-sent; err != nil {
 				return "", err
 			}
+			finishStep(nil)
 			stat.nativeID = conversation
 			return frame.Result.Response, nil
 		}
