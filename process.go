@@ -69,6 +69,8 @@ type run struct {
 	done        chan struct{}
 	mu          sync.Mutex
 	log         []byte
+	logDropped  bool
+	logCodePage uint32
 	seq         uint64
 	hasErr      bool
 	lastHint    int
@@ -199,6 +201,9 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 		return e
 	}
 	r := &run{Info: Info{Status: "running", PID: int(pi.ProcessId), Ports: []int{}}, job: job, start: time.Now(), done: make(chan struct{})}
+	if shellKind == "cmd" {
+		r.logCodePage = cmdCodePage
+	}
 	fmt.Fprintf(r, "[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, "命令参数已隐藏")
 	a.runs[t.ID] = r
 

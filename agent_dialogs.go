@@ -15,7 +15,7 @@ func agentDialog(owner uintptr, kind string) (string, error) {
 	var dlg *comObject
 	var err error
 	switch kind {
-	case "folder", "import":
+	case "folder", "import", "cli":
 		dlg, err = newFileOpenDialog()
 	case "export":
 		dlg, err = newAgentSaveDialog()
@@ -29,7 +29,7 @@ func agentDialog(owner uintptr, kind string) (string, error) {
 	if kind == "folder" {
 		err = configureFolderDialog(dlg, "选择文件夹", false)
 	} else {
-		err = configureAgentJSONDialog(dlg, kind == "export")
+		err = configureAgentFileDialog(dlg, kind == "export", kind == "cli")
 	}
 	if err != nil {
 		return "", err
@@ -51,6 +51,12 @@ func agentDialog(owner uintptr, kind string) (string, error) {
 	path := shellItemPath(item)
 	if path == "" {
 		return "", fmt.Errorf("无法获取所选路径")
+	}
+	if kind == "cli" {
+		if !strings.EqualFold(filepath.Ext(path), ".exe") {
+			return "", fmt.Errorf("请选择 CLI 可执行文件")
+		}
+		return path, nil
 	}
 	if kind != "folder" && !strings.EqualFold(filepath.Ext(path), ".json") {
 		return "", fmt.Errorf("请选择 .json 文件")
@@ -79,8 +85,8 @@ func newAgentSaveDialog() (*comObject, error) {
 	return dlg, nil
 }
 
-// configureAgentJSONDialog 限定 JSON 文件类型，导出时由系统补全扩展名并确认覆盖。
-func configureAgentJSONDialog(dlg *comObject, save bool) error {
+// configureAgentFileDialog 按操作过滤 CLI 或 JSON 文件，导出时由系统补全扩展名并确认覆盖。
+func configureAgentFileDialog(dlg *comObject, save, cli bool) error {
 	const (
 		fosOverwritePrompt  = 0x00000002
 		fosStrictFileTypes  = 0x00000004
@@ -105,11 +111,18 @@ func configureAgentJSONDialog(dlg *comObject, save bool) error {
 		return fmt.Errorf("SetOptions failed: 0x%x", uint32(hr))
 	}
 	filter := struct{ name, spec *uint16 }{u("JSON 文件 (*.json)"), u("*.json")}
+	ext := "json"
+	if cli {
+		title = "选择官方 CLI"
+		filter.name = u("可执行文件 (*.exe)")
+		filter.spec = u("*.exe")
+		ext = "exe"
+	}
 	hr, _, _ = syscall.SyscallN(dlg.vtbl[4], uintptr(unsafe.Pointer(dlg)), 1, uintptr(unsafe.Pointer(&filter)))
 	if int32(hr) < 0 {
 		return fmt.Errorf("SetFileTypes failed: 0x%x", uint32(hr))
 	}
-	hr, _, _ = syscall.SyscallN(dlg.vtbl[22], uintptr(unsafe.Pointer(dlg)), uintptr(unsafe.Pointer(u("json"))))
+	hr, _, _ = syscall.SyscallN(dlg.vtbl[22], uintptr(unsafe.Pointer(dlg)), uintptr(unsafe.Pointer(u(ext))))
 	if int32(hr) < 0 {
 		return fmt.Errorf("SetDefaultExtension failed: 0x%x", uint32(hr))
 	}

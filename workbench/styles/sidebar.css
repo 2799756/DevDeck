@@ -116,7 +116,7 @@
 .sessionItem { position: relative; min-height: calc(var(--row-h) + 1px); display: flex; align-items: center; border-radius: var(--radius-sm); padding-right: 4px; }
 .sessionItem:hover { background: var(--surface-hover); }
 .sessionItem.active { background: var(--side-active); }
-.sessionItem.active::before { content: ""; position: absolute; left: 3px; height: 16px; width: 3px; border-radius: 99px; background: var(--side-accent); }
+.sessionWorktree { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .sessionRename { flex: 1; min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--brand); padding: 3px 7px; border-radius: 6px; font-size: 12.5px; }
 .sessionActions { display: none; flex: none; align-items: center; gap: 2px; }
 .sessionActions .tinyBtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -141,10 +141,8 @@
 .sessionDot[data-status="进行中"] { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }
 .sessionDot[data-status="失败"], .sessionDot[data-status="超时"] { background: var(--red); }
-.sessionDot[data-status="草稿"] { background: transparent; border: 1.5px solid var(--muted); }
-.sessionItem.active .sessionDot:is([data-status="已完成"], [data-status="草稿"]) { background: var(--brand); border-color: var(--brand); }
 .sessionTitle { flex: 1; min-width: 0; font-size: calc(var(--fs-base) - 1px); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sessionItem.active .sessionTitle { color: var(--brand); font-weight: 600; }
+.sessionItem.active .sessionTitle { color: var(--ink); font-weight: 600; }
 .sessionSubTag { font-size: 11px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
 .sessionSubTag[data-status="进行中"] { color: var(--green); white-space: nowrap; }
 .sessionSubTag[data-status="待确认"], .sessionSubTag[data-status="等待中"] { color: var(--amber); font-weight: 500; }
@@ -157,10 +155,34 @@
   display: flex; align-items: center; justify-content: space-between;
   font-size: 11.5px; color: var(--muted);
 }
-.sideFooter { padding: 6px 10px; border-top: 1px solid var(--line); }
-.settingsRow { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.settingsRow .iconBtn { width: 30px; height: 30px; }
+.sideFooter { flex: none; container-type: inline-size; padding: 6px 10px; border-top: 1px solid var(--line); }
+.sideUsage { display: flex; align-items: center; gap: 4px; margin-bottom: 3px; }
+.sideUsage button, .sideRunning {
+  display: flex; align-items: center; gap: 6px; padding: 0 6px; height: max(26px, calc(var(--row-h) - 3px));
+  border-radius: var(--radius-sm); white-space: nowrap; font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums; color: var(--ink-2);
+}
+.sideUsage button:hover, .sideRunning:hover { background: var(--surface-hover); }
+.sideQuota svg { width: 16px; height: 16px; color: var(--green); }
+.sideUsage .sideQuota.low, .sideQuota.low svg { color: var(--amber); }
+.sideRunning { margin-right: auto; color: var(--muted); font-size: var(--fs-xs); }
+@container (max-width: 215px) {
+  .sideRunning span:last-child { display: none; }
+  .sideFooter .settingsRow .agentEntry, .sideUsage button, .sideRunning { padding-inline: 2px; gap: 3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sideRunning .pulseDot { animation: none; }
+}
+.settingsRow { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.settingsRow .agentEntry {
+  width: auto; padding: 0 8px 0 3px; gap: 7px;
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
 .settingsRow svg { width: 16px; height: 16px; }
+.settingsRow .agentEntry svg {
+  box-sizing: content-box; padding: 4px; border-radius: 7px;
+  background: var(--brand-soft); color: var(--brand);
+}
 .connDot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--green); flex: none; }
 .sideMetrics { font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pulseDot { display: inline-block; width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--green); animation: pulse 1.4s infinite; }

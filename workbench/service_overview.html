@@ -1,0 +1,160 @@
+<!-- 服务总览与工作台共用标题栏拖动区域和日志抽屉。 -->
+<section v-if="servicesOpen" class="servicesPage" :class="{ dockMaximized: expanded && dockVisible, singleProject: projects.length === 1 }">
+  <header class="mainTop">
+    <div class="topCrumb">
+      <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen = true" title="展开侧边栏" aria-label="展开侧边栏">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+      </button>
+      <button class="iconBtn sm" title="返回对话工作台 (Esc)" aria-label="返回对话工作台" @click="servicesOpen = false">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3m5-5L3 8l5 5"/></svg>
+      </button>
+      <strong class="pageTitle">服务总览</strong>
+      <div class="serviceMetrics" :title="projects.length+' 个项目 · '+live.length+' 运行中 · CPU '+totalCPU.toFixed(1)+'% · 托管内存 '+totalMemory.toFixed(0)+' MB'">
+        <span class="serviceProjectCount">{{ projects.length }} 个项目</span>
+        <span class="serviceLiveCount" :class="{ active: live.length }">{{ live.length }} 运行中</span>
+        <span class="serviceResource">CPU <b>{{ totalCPU.toFixed(1) }}%</b></span>
+        <span class="serviceResource">内存 <b>{{ totalMemory.toFixed(0) }} MB</b></span>
+      </div>
+    </div>
+    <div class="topRightActs">
+      <button class="topUsagePill" :class="{ warn: topUsage.warn, danger: topUsage.danger }" :title="topUsage.title" aria-label="打开用量中心" @click="scope=''; showUsage(true)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6.5"/></svg>
+        <span>{{ topUsage.todayLabel }}</span>
+      </button>
+      <button class="subtleBtn sm startFavorites" :disabled="pendingService || !serviceOverview.startable" @click="runServiceBatch('startAll')"
+              :title="serviceOverview.startable ? '按依赖顺序启动所有项目的 '+serviceOverview.startable+' 个常用服务' : '没有待启动的常用服务，点击服务名旁的星标可加入常用'" aria-label="启动常用服务">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg>
+        {{ serviceAction?.op === 'startAll' && !serviceAction.project ? '启动中…' : '启动常用服务' }}
+      </button>
+      <button class="subtleBtn sm stopServices" :disabled="pendingService || !live.length" @click="runServiceBatch('stopAll')"
+              :title="'停止所有项目中运行的 '+live.length+' 个任务'" aria-label="全部停止">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>
+        {{ serviceAction?.op === 'stopAll' && !serviceAction.project ? '停止中…' : '全部停止' }}
+      </button>
+      <button class="subtleBtn sm syncScripts" :disabled="syncingScripts || !projects.length || pendingService" :aria-busy="syncingScripts" title="同步所有项目的脚本" aria-label="同步脚本" @click="syncAllScripts">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M13.5 7a5.5 5.5 0 1 0-.7 4M13.5 3v4h-4"/></svg>
+        <span>{{ syncingScripts ? '同步中…' : '同步脚本' }}</span>
+      </button>
+      <button class="primaryBtn sm" :disabled="addingProjects" title="选择一个或多个本地项目文件夹" @click="addProjects">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>
+        添加项目
+      </button>
+    </div>
+  </header>
+
+  <div v-if="serviceError" class="inlineAlert warn serviceWarning" role="alert">
+    <span>{{ serviceError }}</span>
+    <button class="iconBtn xs" @click="serviceError = ''" aria-label="关闭错误提示">
+      <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+    </button>
+  </div>
+
+  <div v-if="projects.length" class="serviceToolbar">
+    <div class="serviceFilters" role="group" aria-label="按任务状态筛选">
+      <button v-for="item in serviceOverview.filters" :key="item.key" :data-filter="item.key"
+              :aria-pressed="serviceFilter === item.key" :title="item.title" @click="serviceFilter = item.key">
+        {{ item.label }}<span :class="{ nonzero: item.count }">{{ item.count }}</span>
+      </button>
+    </div>
+    <div class="serviceSearch">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3 3"/></svg>
+      <input ref="serviceSearch" v-model="serviceQuery" placeholder="搜索项目、命令或端口" aria-label="搜索项目、命令或端口" autocomplete="off" spellcheck="false">
+      <button v-if="serviceQuery" class="iconBtn xs" title="清空搜索" aria-label="清空搜索" @click="serviceQuery=''; serviceSearch?.focus()">
+        <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+      <kbd v-else class="kbd">Ctrl F</kbd>
+    </div>
+  </div>
+
+  <div class="servicesBody">
+    <div v-if="!projects.length" class="emptyStage">
+      <svg class="serviceEmptyIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7zM9 13h6m-3-3v6"/></svg>
+      <h2>还没有项目</h2>
+      <p class="heroSub">选择本地项目文件夹，自动识别启动、构建和测试命令。</p>
+      <button class="primaryBtn" :disabled="addingProjects" @click="addProjects">选择项目文件夹</button>
+    </div>
+    <div v-else-if="!serviceOverview.cards.length" class="serviceNoResults" role="status">
+      <strong>{{ serviceOverview.empty }}</strong>
+      <span v-if="serviceFilter === 'favorite' && !serviceQuery.trim()">点击服务名称旁的星标，即可加入常用服务。</span>
+      <button class="textBtn brand" @click="resetServiceFilters">查看全部</button>
+    </div>
+    <div v-else class="serviceCardsGrid">
+      <article v-for="{ project: p, rows, running, readyToStart, total } in serviceOverview.cards" :key="p.ID" class="serviceProjectCard" :aria-label="p.Name">
+        <header class="spcHead" @contextmenu.prevent.stop="openProjectContextMenu($event, p)">
+          <div class="spcTitle">
+            <svg class="spcProjectIcon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
+            <strong :title="p.Name">{{ p.Name }}</strong>
+            <small v-if="rows.length < total" :title="'项目共 '+total+' 条命令，'+running+' 运行中'">显示 {{ rows.length }}/{{ total }}</small>
+            <small v-else :class="{ live: running }">{{ running ? running+' 运行中' : total+' 条命令' }}</small>
+          </div>
+          <div class="spcTools">
+            <button v-if="readyToStart" class="textBtn spcBatch" :disabled="pendingService" :title="'按依赖顺序启动本项目的 '+readyToStart+' 个常用服务'" @click="runServiceBatch('startAll', p)">
+              {{ serviceAction?.op === 'startAll' && serviceAction.project === p.ID ? '启动中…' : '启动常用' }}
+            </button>
+            <button v-if="running" class="textBtn spcBatch spcStop" :disabled="pendingService" :title="'停止本项目的 '+running+' 个运行任务'" @click="runServiceBatch('stopAll', p)">
+              {{ serviceAction?.op === 'stopAll' && serviceAction.project === p.ID ? '停止中…' : '停止项目' }}
+            </button>
+            <button class="iconBtn sm" :class="{ on: consoleOpen && dockProject?.ID === p.ID }" title="打开项目终端" aria-label="打开项目终端" @click="inspectProject(p.ID, '', 'console')">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6.8 8 3 11.5M8.5 11.5h4.5"/></svg>
+            </button>
+            <button class="iconBtn sm" title="打开项目目录" aria-label="打开项目目录" @click="desktop('folder', p.ID)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+            </button>
+            <button v-if="hasFork" class="iconBtn sm" title="在 Fork 中打开" aria-label="在 Fork 中打开" @click="desktop('fork', p.ID)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="11.5" cy="3.5" r="1.6"/><circle cx="8" cy="12.5" r="1.6"/><path d="M4.5 5.1v1.4a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5.1M8 8.5v2.4"/></svg>
+            </button>
+            <button class="iconBtn sm" title="项目设置" aria-label="项目设置" @click="openProjectSettings(p.ID)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M13 8a5 5 0 0 0-.1-.9l1.2-.9-1.1-2-1.4.6a4.8 4.8 0 0 0-1.4-.8L10 2.2H7.6l-.2 1.8a4.8 4.8 0 0 0-1.4.8l-1.4-.6-1.1 2 1.2.9a5 5 0 0 0 0 1.8l-1.2.9 1.1 2 1.4-.6a4.8 4.8 0 0 0 1.4.8l.2 1.8H10l.2-1.8a4.8 4.8 0 0 0 1.4-.8l1.4.6 1.1-2-1.2-.9c.1-.3.1-.6.1-.9Z"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="spcList">
+          <div v-if="!total" class="spcEmpty">
+            <span>暂未配置命令</span>
+            <button class="textBtn brand" @click="openProjectSettings(p.ID, 'tasks')">配置命令</button>
+          </div>
+          <div v-for="{ task: t, label, running: activeTask, failed, favorite, issue } in rows" :key="t.ID"
+               class="spcRow" :class="{ selected: !consoleOpen && dockProject?.ID === p.ID && currentTask?.ID === t.ID }"
+               @contextmenu.prevent.stop="openTaskContextMenu($event, p.ID, t)">
+            <div class="spcMain">
+              <div class="spcTask">
+                <span class="spcTaskName" :title="t.Name">{{ t.Name }}</span>
+                <button v-if="t.Service" class="spcStar" :disabled="pendingService" :aria-pressed="favorite"
+                        :title="favorite ? '取消常用，移出批量启动' : '设为常用，加入批量启动'" :aria-label="'常用服务 · '+t.Name"
+                        @click="desktop(favorite ? 'unfavoriteService' : 'favoriteService', p.ID, t.ID)">
+                  <svg viewBox="0 0 16 16" :fill="favorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="m8 1.5 2 4.1 4.5.65-3.25 3.18.75 4.4-4-2.08-4 2.08.75-4.4L1.5 6.25 6 5.6Z"/></svg>
+                </button>
+              </div>
+              <span class="spcState" :class="{ running: activeTask, failed }" :title="t.Info.error || (t.Service ? '常驻服务' : '构建或一次性脚本')">{{ label }}</span>
+              <div class="spcActions">
+                <button v-if="activeTask" class="textBtn" :disabled="pendingService" :aria-label="'重启 · '+t.Name" @click="desktop('restart', p.ID, t.ID)">重启</button>
+                <button class="textBtn spcLogs" :class="{ danger: issue }" :title="issue ? '查看错误日志' : '查看运行日志'" :aria-label="'查看日志 · '+t.Name" @click="inspectProject(p.ID, t.ID)">
+                  <span v-if="issue" class="spcErrorDot" aria-hidden="true"></span>日志
+                </button>
+                <button class="tinyBtn spcRun" :class="activeTask ? 'stop' : 'play'" :disabled="pendingService"
+                        :aria-label="(activeTask ? '停止' : t.Service ? '启动' : '执行')+' · '+t.Name" @click="desktop(activeTask ? 'stop' : 'start', p.ID, t.ID)">
+                  <svg v-if="activeTask" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                  <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
+                  {{ activeTask ? '停止' : t.Service ? '启动' : '执行' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="activeTask" class="spcMeta" :title="'进程 PID '+t.Info.pid">
+              <div v-if="t.Service || t.Info.ports?.length" class="spcPorts">
+                <button v-for="port in t.Info.ports" :key="port" class="portTag" :title="'打开 http://localhost:'+port" @click="openLocalPort(port)">:{{ port }} ↗</button>
+                <span v-if="!t.Info.ports?.length">尚未监听</span>
+                <button class="textBtn" :disabled="pendingService" title="检查 HTTP 或本机 TCP 连通性" @click="desktop('health', p.ID, t.ID)">健康检查</button>
+              </div>
+              <div class="spcReadings">
+                <span>{{ formatDuration(t.Info.seconds) }}</span>
+                <span>CPU {{ (t.Info.cpu || 0).toFixed(1) }}%</span>
+                <span>内存 {{ (t.Info.memory || 0).toFixed(0) }} MB</span>
+              </div>
+            </div>
+            <div class="svcBadgeRow"><span v-for="(badge,i) in serviceBadges(p.ID,t)" :key="i" :class="badge.cls">{{ badge.text }}</span></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>

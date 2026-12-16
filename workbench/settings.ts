@@ -15,7 +15,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultWrite:false, steerByDefault:true, parallelLimit:3, customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
-    git: { branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
+    git: { developmentMode:'smart', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
     terminal: { defaultShell:'cmd', fontSize:12, historyLimit:100, persistHistory:true, favoriteCommands:[] },
     notifications: { onApproval:true, onComplete:true, onFailure:true, soundEnabled:false },
     shortcuts: { enabled:true, bindings:{ palette:'Ctrl+K', tasks:'Ctrl+Shift+J', dock:'Ctrl+L', settings:'Ctrl+,', newSession:'Ctrl+N', files:'Ctrl+B' } },
@@ -27,18 +27,18 @@ export function defaultGlobalSettings(): GlobalSettings {
 const defaults = defaultGlobalSettings()
 // 仅索引设置名称与常用别名，避免读取用户的命令、路径和提示词内容。
 const settingsCategories = [
-  ['general','通用','应用','Windows 开机自启动 登录 后台 默认启动视图 最小化 任务栏 关闭窗口 退出 服务'],
-  ['appearance','外观','应用','主题模式 深色 浅色 跟随系统 字号 字体 排版 密度 等宽'],
-  ['workbench','工作台','应用','记忆布局 左侧边栏 宽度 文件树 终端 日志 抽屉 高度 窗口'],
-  ['notifications','通知','应用','审批 完成 失败 超时 提示音 声音 提醒'],
-  ['shortcuts','快捷键','应用','键盘 组合键 绑定 搜索历史对话 任务中心 新建会话 项目文件'],
-  ['agent','Agent 与提示词','开发','模型 Codex 权限 自动 审核 写入 只读 并行任务 并发 快捷提示词 模板'],
-  ['context','上下文','开发','阈值 占用 压缩 提醒 项目规则文件'],
-  ['usage','用量','开发','Token 统计周期 额度 费用 预警 每日 每月 美元'],
-  ['git','Git','开发','分支 前缀 提交信息 模板 Worktree 目录'],
-  ['terminal','终端','开发','Shell 字号 历史 命令 收藏 持久化'],
-  ['privacy','隐私','系统','历史保留 会话数量 加密 凭据 清理 临时数据'],
-  ['advanced','高级','系统','性能 采样间隔 轮询 诊断报告 日志级别 导出 脱敏'],
+  ['general','通用','应用',{autostart:'Windows 开机自启 登录 自启动',startView:'启动时显示 默认启动视图 本地服务 对话'}],
+  ['appearance','外观','应用',{theme:'主题模式 深色 浅色 跟随系统',fontSize:'界面字号 大小',density:'界面密度 紧凑 舒展',fontSans:'正文字体',fontMono:'等宽代码字体'}],
+  ['workbench','工作台','应用',{rememberLayout:'记忆面板与窗口布局',sidebarOpen:'默认展开左侧边栏',sidebarWidth:'左侧边栏宽度',fileDrawerOpen:'默认展开右侧文件树',dockOpen:'默认展开底部日志终端抽屉',dockHeight:'底部日志终端抽屉高度'}],
+  ['notifications','通知','应用',{onApproval:'等待审批提示音',onComplete:'任务完成提示音',onFailure:'任务失败与超时提示音',soundEnabled:'提示音 声音 开关 试听'}],
+  ['shortcuts','快捷键','应用',{enabled:'启用全局工作台快捷键',bindings:'键盘 组合键 绑定 搜索历史对话 任务中心 底部面板 设置中心 新建独立对话 项目文件'}],
+  ['agent','Agent 与提示词','开发',{defaultLead:'默认主 Agent',defaultWrite:'Codex 默认权限 自动 审核 写入 只读',steerByDefault:'任务运行时点击发送 排队 立即补充',parallelLimit:'并行任务上限 并发',customPrompts:'常用提示词 快捷 模板'}],
+  ['context','上下文','开发',{warn70:'关注提醒阈值',warn85:'高占用预警阈值',warn95:'临近上限警告阈值',autoCompactHint:'自动压缩建议提醒',detectRuleFiles:'自动识别项目规则文件 AGENTS.md CLAUDE.md GEMINI.md'}],
+  ['usage','用量','开发',{defaultRange:'默认统计周期 时间范围',dailyTokenWarn:'每日 Token 预警线',monthlyUSDWarn:'每月费用预警 USD 美元',quotaLowPercent:'官方额度低余量提醒'}],
+  ['git','Git','开发',{developmentMode:'默认开发模式 自动 智能选择 当前目录 本地开发 并行开发 独立工作树',branchPrefix:'新建分支默认前缀',commitTemplate:'提交信息规范提示 模板',worktreeDir:'Worktree 默认父目录 工作树'}],
+  ['terminal','终端','开发',{defaultShell:'默认终端 Shell 命令行 PowerShell cmd',fontSize:'终端字号 Shell',historyLimit:'命令历史保留条数',persistHistory:'持久化命令历史',favoriteCommands:'常用命令收藏'}],
+  ['privacy','隐私','系统',{maxSessions:'活跃会话保留上限 数量',protection:'本地加密与凭据保护',cleanup:'清理本地临时数据 清空终端历史 归档会话 保留'}],
+  ['advanced','高级','系统',{pollIntervalMs:'前台状态采样间隔 性能 轮询',diagnosticLevel:'诊断报告详细程度 级别',report:'复制导出脱敏诊断报告'}],
 ] as const
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
   key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建独立对话','项目文件'][i], desc:'默认 '+value,
@@ -54,6 +54,12 @@ function chord(e: KeyboardEvent) {
 
 // 克隆配置，避免取消编辑时污染运行状态。
 function clone(s: GlobalSettings): GlobalSettings { return JSON.parse(JSON.stringify(s)) }
+
+// Go 返回的映射按键名排序，比较时忽略对象属性顺序并保留数组顺序。
+function settingsSignature(value:unknown):string {
+  return JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])) : item)
+}
 
 // 集中处理设置草稿、持久化与系统交互。
 export function createSettings(state: PanelState, api: ReturnType<typeof createApi>) {
@@ -86,16 +92,45 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 按分类标出尚未保存的修改，恢复原值时自动清除。
   const changedTabs = computed(() => new Set<string>(settingsCategories
-    .filter(([key]) => JSON.stringify(globalDraft.value[key]) !== JSON.stringify(globalSettings.value[key]))
+    .filter(([key]) => settingsSignature(globalDraft.value[key]) !== settingsSignature(globalSettings.value[key]))
     .map(([key]) => key)))
   const settingsDirty = computed(() => changedTabs.value.size > 0)
+  const modifiedOnly = ref(false)
+  // 只比较界面管理的字段，跳过模型偏好、窗口坐标和仅供操作的按钮。
   const matchingTabs = computed(() => {
     const terms = settingsQuery.value.trim().toLowerCase().split(/\s+/)
-    return settingsCategories.filter(row => {
-      const text = row.join(' ').toLowerCase()
-      return terms.every(term => text.includes(term))
-    }).map(([key,label,group]) => ({key,label,group}))
+    return settingsCategories.map(([key,label,group,fields]) => {
+      const draft = globalDraft.value[key] as Record<string,unknown>
+      const standard = defaults[key] as Record<string,unknown>
+      const matches = Object.entries(fields).filter(([field,keywords]) => {
+        if(modifiedOnly.value && settingsSignature(draft[field]) === settingsSignature(standard[field])) return false
+        const text = [key,label,group,field,keywords].join(' ').toLowerCase()
+        return terms.every(term => text.includes(term))
+      })
+      return {key,label,group,fields:new Set(matches.map(([field])=>field))}
+    }).filter(tab => tab.fields.size)
   })
+  // 当前分类仅显示命中的设置项。
+  const visibleSettings = computed(()=>matchingTabs.value.find(t=>t.key===globalTab.value)?.fields ?? new Set<string>())
+  // 保留当前分类，清除所有筛选条件。
+  function clearSettingsSearch(){
+    settingsQuery.value=''
+    modifiedOnly.value=false
+  }
+  // 逐项还原界面可编辑的偏好，保留其他入口管理的数据。
+  function restoreSettings(all:boolean, undo=false){
+    const tab=globalTab.value
+    const source=undo ? clone(globalSettings.value) : defaultGlobalSettings()
+    for(const [key,,,fields] of settingsCategories){
+      if(!all && key!==tab) continue
+      const values=source[key] as Record<string,unknown>
+      for(const field of Object.keys(fields)){
+        if(field in values) Object.assign(globalDraft.value[key],{[field]:values[field]})
+      }
+      if(key==='appearance') customFont.value={fontSans:false,fontMono:false}
+    }
+    capturingShortcut.value=''
+  }
   // 搜索自动定位到首个匹配分类，切换页面时结束快捷键录制。
   watch(matchingTabs, tabs => {
     if (tabs.length && !tabs.some(tab => tab.key === globalTab.value)) globalTab.value = tabs[0].key
@@ -207,7 +242,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 打开独立的全局设置草稿。
   function openGlobalSettings(tab='general') {
-    settingsQuery.value=''
+    clearSettingsSearch()
     globalDraft.value=clone(globalSettings.value)
     customFont.value={fontSans:false,fontMono:false}
     globalTab.value=tab
@@ -220,18 +255,62 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     capturingShortcut.value=''
     refreshAppearance()
   }
+  // 防止误点背景或按 Esc 丢失多页修改。
+  async function requestCloseSettings(){
+    if(globalSaving.value) return
+    if(!settingsDirty.value || await confirmAction('放弃修改','尚未保存的设置将丢失。确定放弃修改？',true)) closeGlobalSettings()
+  }
+  // 搜索和保存仅在设置窗口内响应，录制快捷键时不拦截。
+  function settingsKey(e:KeyboardEvent){
+    if(capturingShortcut.value || e.isComposing || !e.ctrlKey || e.altKey || e.shiftKey) return
+    const key=e.key.toLowerCase()
+    if(key!=='s' && key!=='f') return
+    e.preventDefault()
+    e.stopPropagation()
+    if(key==='f'){
+      const search=document.querySelector<HTMLInputElement>('.settingsSearch input')
+      search?.focus()
+      search?.select()
+    }
+    else if(settingsDirty.value) void saveGlobalSettings()
+  }
+  // 跨分类校验数值，避免隐藏页面中的空值导致整份设置保存失败。
+  const settingsIssue=computed(()=>{
+    const {workbench:w,agent:a,context:c,usage:u,terminal:t,privacy:p,advanced:d}=globalDraft.value
+    const ranges:[string,string,number,number,number][]=[
+      ['workbench','侧边栏宽度',w.sidebarWidth,180,420],['workbench','底部面板高度',w.dockHeight,140,600],
+      ['agent','并行任务上限',a.parallelLimit,1,8],['context','关注阈值',c.warn70,1,100],
+      ['context','高占用阈值',c.warn85,1,100],['context','临近上限阈值',c.warn95,1,100],
+      ['usage','额度提醒',u.quotaLowPercent,0,100],['terminal','终端字号',t.fontSize,10,18],
+      ['terminal','历史条数',t.historyLimit,10,500],['privacy','会话上限',p.maxSessions,20,300],
+      ['advanced','采样间隔',d.pollIntervalMs,500,5000],
+    ]
+    for(const [tab,name,value,min,max] of ranges){
+      if(!Number.isInteger(value) || value<min || value>max) return {tab,message:name+'需为 '+min+'–'+max+' 的整数'}
+    }
+    if(c.warn70>=c.warn85 || c.warn85>=c.warn95) return {tab:'context',message:'三个提醒阈值应依次增大'}
+    if(!Number.isSafeInteger(u.dailyTokenWarn) || u.dailyTokenWarn<0) return {tab:'usage',message:'每日 Token 预警需为非负整数'}
+    if(!Number.isFinite(u.monthlyUSDWarn) || u.monthlyUSDWarn<0) return {tab:'usage',message:'每月费用预警需为非负数'}
+  })
+  // 清除筛选后定位到需要修正的分类。
+  function locateSettingsIssue(){
+    const issue=settingsIssue.value
+    if(!issue) return
+    clearSettingsSearch()
+    globalTab.value=issue.tab
+  }
   // 保存成功后再应用配置。
   async function saveGlobalSettings() {
     if(globalSaving.value) return
+    if(settingsIssue.value) return locateSettingsIssue()
     globalSaving.value=true
     const ok=await persistSettings(globalDraft.value)
     globalSaving.value=false
-    if(ok){ closeGlobalSettings(); applySettings() }
+    if(ok){ closeGlobalSettings(); applySettings(); showToast('设置已保存') }
   }
   // 仅重置草稿，允许取消。
   function resetGlobalSettingsToDefault(){
-    customFont.value={fontSans:false,fontMono:false}
-    globalDraft.value=defaultGlobalSettings()
+    restoreSettings(true)
   }
   // 开始录制指定操作。
   function startShortcutCapture(key:string){ capturingShortcut.value=key }
@@ -256,10 +335,10 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     const s=globalSettings.value.shortcuts
     return s.enabled && state.shortcuts.value && !e.repeat && !e.isComposing && s.bindings[key]===chord(e)
   }
-  // 仅对已启用的事件播放短促渐弱音。
-  function playNotificationTone(kind:'approval'|'complete'|'failure'){
+  // 手动试听独立于通知开关，实际事件遵循已保存的偏好。
+  function playNotificationTone(kind:'approval'|'complete'|'failure',preview=false){
     const n=globalSettings.value.notifications
-    if(!n.soundEnabled || !window.AudioContext || !{approval:n.onApproval,complete:n.onComplete,failure:n.onFailure}[kind]) return
+    if(!window.AudioContext || (!preview && (!n.soundEnabled || !{approval:n.onApproval,complete:n.onComplete,failure:n.onFailure}[kind]))) return
     try {
       const ctx=new AudioContext(), osc=ctx.createOscillator(), gain=ctx.createGain()
       osc.frequency.value={approval:660,complete:520,failure:260}[kind]
@@ -299,7 +378,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
+  return { settingsIssue, locateSettingsIssue, visibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

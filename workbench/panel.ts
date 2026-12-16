@@ -8,7 +8,7 @@ import { createUsage } from './usage'
 import { createGit } from './git'
 import { createApi } from './api'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions } from './types'
+import type { Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
@@ -163,7 +163,6 @@ function workLabel(steps:Activity[]){
 
 // 组合工作台状态与操作。
 function setup() {
-  const logOptions=ref(false)
   const state = createState()
   // 仅拆分当前轮次的实时活动，按引导时间保留显示顺序。
   const timeline = computed(() => {
@@ -271,6 +270,34 @@ function setup() {
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)
   const services = createServices(state, api, usage, actions, settings)
+  // 菜单始终绑定触发操作的文件。
+  function openGitFileMenu(e:MouseEvent,path:string,button=false){
+    const r=git.review.value
+    if(!r || r.Busy || git.waiting.value)return
+    const file=r.Files?.find(f=>f.Path===path)
+    const conflict=file?.Kind==='U'||git.gitQuickStatus.value?.Conflicts?.includes(path)
+    const local=!state.active.value?.Detached
+    const items:ContextMenuItem[]=[]
+    git.gitMenu.value=''
+    if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
+    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
+    items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
+    if(r.Mode!=='round' && r.Git && !git.gitRemoteBusy.value){
+      items.push({divider:true})
+      if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
+      else if(!conflict){
+        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件',run:()=>git.stageFromMenu(path)})
+        if(local && r.Mode==='work' && file && ['M','D'].includes(file.Kind))
+          items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
+      }
+    }
+    const rect=button?(e.currentTarget as HTMLElement).getBoundingClientRect():null
+    services.showContextMenu(rect?.left??e.clientX,rect?rect.bottom+4:e.clientY,items,path)
+  }
+  // 切换预览时关闭旧菜单。
+  watch(()=>[git.review.value?.Session,git.review.value?.Mode,git.review.value?.Path] as const,([session,mode,path],[oldSession,oldMode,oldPath])=>{
+    if(session!==oldSession||mode!==oldMode||path!==oldPath)services.ctxMenu.value.open=false
+  },{flush:'sync'})
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
   // 只为已挂载的回复分组，过滤无可见步骤的空入口。
@@ -281,25 +308,38 @@ function setup() {
   const hubProvider=ref('Codex'), hubSearch=ref('')
   const hubTab=ref<'accounts'|'models'|'diagnostics'>('models')
   const addProvider=ref('')
+  const accountFilter=ref('')
   // 统一索引只使用公开账号字段，保留供应商和会话绑定标识。
   const directory=computed(()=>{
     const i=chat.instances, api=chat.controls.relay
-    const query=hubSearch.value.trim().toLowerCase()
+    const terms=hubSearch.value.trim().toLowerCase().split(/\s+/)
+    const active=state.active.value
     const groups=i.agents.map(provider=>{
       const profiles=i.configs.filter(p=>!!p.Claude===(provider==='Claude Code'))
       const preferred=profiles.find(p=>!p.Disabled)
+      const bound=provider==='Claude Code'?active?.ClaudeProfile:active?.Profile
       return {provider,label:provider,items:profiles.map(p=>({
         id:p.Name,name:p.Label||p.Name,model:p.Model||'跟随 CLI',disabled:p.Disabled,
-        current:state.active.value?.Lead===provider && (p.Claude?state.active.value?.ClaudeProfile:state.active.value?.Profile)===p.Name,
-        preferred:p===preferred,info:p.Disabled?'已禁用':i.health[p.Name]?.Login||'待检测',
-        quota:i.health[p.Name]?.Quota||'',running:i.running[p.Name]||0
+        current:active?.Lead===provider && (bound||preferred?.Name)===p.Name,
+        preferred:p===preferred,info:p.Disabled?'已禁用':i.health[p.Name]?.Login||(i.health[p.Name]?.Checking?'检测中…':'待检测'),
+        quota:p.Disabled?'':i.health[p.Name]?.Quota||'',running:i.running[p.Name]||0
       }))}
     })
     for(const g of api.groups)groups.push({provider:'API',label:g.label,items:g.items.map(a=>({
-      id:a.ID,name:a.Name,model:a.Model,disabled:false,current:api.selected?.ID===a.ID,
-      preferred:false,info:a.Rotate?'密钥轮询':'API',quota:'',running:state.saved.value.filter(s=>s.RelayID===a.ID && state.busy(s)).length
+      id:a.ID,name:a.Name,model:a.Model,disabled:false,current:active?.Lead==='API' && api.selected?.ID===a.ID,
+      preferred:false,info:api.protocols[a.Protocol]+(a.Rotate?' · 密钥轮询':''),quota:'',running:state.saved.value.filter(s=>s.RelayID===a.ID && state.busy(s)).length
     }))})
-    return groups.map(g=>({...g,items:g.items.filter(a=>[g.label,a.name,a.id,a.model].join(' ').toLowerCase().includes(query))})).filter(g=>g.items.length)
+    return groups.map(g=>({...g,items:g.items.filter(a=>{
+      const text=[g.provider,g.label,a.name,a.id,a.model,a.info].join(' ').toLowerCase()
+      if(!terms.every(t=>text.includes(t)))return false
+      switch(accountFilter.value){
+        case 'default':return a.preferred
+        case 'running':return a.running>0
+        case 'disabled':return a.disabled
+        case 'login':return a.info==='未登录'
+        default:return true
+      }
+    })})).filter(g=>g.items.length)
   })
   // 选定接入方式后复用原有目录校验和保存流程。
   function startAccount(method:string){
@@ -308,11 +348,11 @@ function setup() {
     chooseProvider(provider)
     if(provider==='API'){chat.controls.relay.edit();return}
     if(method==='template'){void chat.instances.dialog('import');return}
-    chat.instances.editProfile()
-    chat.instances.loginAfterSave=method==='login'
+    chat.instances.editProfile(undefined,method==='login')
   }
   // 从总览进入对应供应商的独立编辑器。
   function editDirectoryAccount(provider:string,id:string){
+    if(hubLocked.value)return
     chooseProvider(provider)
     if(provider==='API')chat.controls.relay.edit(chat.controls.relay.accounts.find(a=>a.ID===id))
     else chat.instances.editProfile(chat.instances.config(id))
@@ -321,6 +361,7 @@ function setup() {
   // 切换提供商时同步实例类型，避免跨提供商沿用表单。
   function chooseProvider(name:string){
     if(hubLocked.value)return
+    accountFilter.value=''
     hubSearch.value=''
     hubProvider.value=name
     chat.controls.relay.open=name==='API'
@@ -350,7 +391,7 @@ function setup() {
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    directory, addProvider, startAccount, editDirectoryAccount, hubProvider, hubTab, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
+    openGitFileMenu, directory, accountFilter, addProvider, startAccount, editDirectoryAccount, hubProvider, hubTab, hubSearch, hubModels, hubLocked, chooseProvider, standaloneChat,
     replyRows, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,

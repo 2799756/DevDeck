@@ -74,11 +74,12 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 	path, err := resolveAgentCLI(d.Binary)
 	if err != nil {
 		d.Error = "未找到客户端"
-		d.Advice = "请安装 " + d.Binary + " 并加入 PATH，重启 DevDeck。"
+		d.Advice = "请安装 CLI 或选择本机的 " + d.Binary + "。"
 		return d
 	}
 	d.Installed, d.Path = true, path
-	raw, err := runAgentCLI(ctx, []string{path, "--version"}, dir, "")
+	// 首次安装尚无账号，版本检测不依赖登录目录。
+	raw, err := runAgentCLI(context.WithValue(ctx, instanceContext{}, struct{}{}), []string{path, "--version"}, dir, "")
 	if err != nil {
 		diagnosticFailure(&d, err)
 		return d
@@ -91,6 +92,11 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 	}
 	d.Compatible = true
 	d.Advice = "版本可读取，登录状态未验证。"
+	if pair, ok := ctx.Value(instanceContext{}).(instanceHomes); ok &&
+		(agent == "Codex" && pair.codex == "" || agent == "Claude Code" && pair.claude == "") {
+		d.Advice = "已安装，请添加账号。"
+		return d
+	}
 	switch agent {
 	case "Codex":
 		_, err = h.models(ctx)
@@ -113,8 +119,21 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 				d.Advice = "请运行 codex login 后重试。"
 			}
 		}
+	case "Claude Code":
+		if pair, ok := ctx.Value(instanceContext{}).(instanceHomes); ok && pair.claude != "" {
+			if status, e := probeClaude(ctx, dir, pair.claude); e == nil {
+				d.Advice = status.Login
+				d.LoginStatus = "unauthenticated"
+				if strings.HasPrefix(status.Login, "已登录") {
+					d.LoginStatus = "ready"
+				}
+			}
+		}
 	case "Antigravity":
 		_, err = agyModels(ctx, dir)
+		if err == nil {
+			d.Advice = "已读取模型列表，账号由官方 CLI 管理"
+		}
 	}
 	if err != nil {
 		diagnosticFailure(&d, err)

@@ -27,7 +27,8 @@ type chatMessage struct {
 	Activities    []agentActivity `json:",omitempty"`
 	Label, Body   string
 	User, Context bool
-	Maintenance   bool `json:",omitempty"`
+	Maintenance   bool   `json:",omitempty"`
+	Fallback      string `json:",omitempty"`
 }
 
 // setImages 仅向工作台推送图片摘要，原图留在本地按需读取。
@@ -77,6 +78,9 @@ type chatSession struct {
 	Profile, ProfileKey, ClaudeProfile, ClaudeKey string
 	Diagnosis, FailedAgent                        string
 	Started                                       int64
+	TreeIssue                                     string          `json:",omitempty"`
+	TreeWaiting                                   bool            `json:",omitempty"`
+	Parallel                                      *parallelTree   `json:",omitempty"`
 	WorktreeDir                                   string          `json:",omitempty"`
 	ProjectRoot                                   string          `json:",omitempty"`
 	Compactions                                   []compactRecord `json:",omitempty"`
@@ -88,6 +92,7 @@ type chatSession struct {
 	Steps                                         []planStep    `json:",omitempty"`
 	PlanID                                        string        `json:",omitempty"`
 	Tasks                                         []agentTask   `json:",omitempty"`
+	testsPassed                                   bool
 	planning                                      bool
 	fullAccess                                    bool
 	ClaudeEffort, AgyEffort                       string
@@ -147,6 +152,7 @@ type chatStore struct {
 	usage              usageStore
 	skippedSessions    int
 	rounds             []*roundChanges
+	treeQueue          []treeCompletion
 	queue              []agentRequest
 	limit, storedLimit int
 	file               string
@@ -286,6 +292,7 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 			}
 		}
 		item := *s
+		item.TreeWaiting = slices.ContainsFunc(store.treeQueue, func(c treeCompletion) bool { return c.session == s && s.SendID == c.sendID })
 		item.CanSteer = s.CanSteer && store.jobs[s.ID] != nil && s.Status == "进行中" && s.steering == 0
 		item.AwaitingInput = s.Interaction != nil && len(s.Interaction.Questions) > 0 && s.Status == "待确认"
 		if s.Status != "待确认" {
@@ -399,6 +406,12 @@ func (store *chatStore) update(e agentEvent) {
 	if e.ActivityItem != nil {
 		s.saved = false
 		a := *e.ActivityItem
+		if a.Kind == "edit" || a.Status == "failed" {
+			s.testsPassed = false
+		}
+		if e.testPassed {
+			s.testsPassed = true
+		}
 		if a.Kind == "commentary" {
 			s.Partial, s.stream = "", nil
 		}
@@ -518,7 +531,11 @@ func (store *chatStore) update(e agentEvent) {
 				}
 			}
 		}
-		s.append(chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"})
+		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"}
+		if msg.Context && e.Agent == "API" && len(s.Stats) != 0 {
+			msg.Fallback = s.Stats[len(s.Stats)-1].fallback
+		}
+		s.append(msg)
 	}
 	if e.Done {
 		if s.planning && !e.Failed && e.Stage != "已停止" && e.Stage != "超时" {
@@ -527,6 +544,7 @@ func (store *chatStore) update(e agentEvent) {
 				s.PlanID = id()
 			}
 		}
+		canFinish := !s.planning && e.Stage != "压缩上下文" && e.Body != ""
 		s.planning = false
 		s.Status = "已完成"
 		s.Interaction = nil
@@ -543,6 +561,9 @@ func (store *chatStore) update(e agentEvent) {
 			s.ClaudeCost = nil
 			s.excludeLastPrompt()
 		}
+		if canFinish && s.Status == "已完成" && s.Parallel != nil && s.Parallel.Auto && len(s.Follows) == 0 {
+			store.treeQueue = append(store.treeQueue, treeCompletion{s, e.changes, s.SendID})
+		}
 		if len(s.Follows) > 0 && !s.Follows[0].Paused {
 			if s.Status != "已完成" || store.sendFollow(s) != nil {
 				s.Follows[0].Paused = true
@@ -553,6 +574,7 @@ func (store *chatStore) update(e agentEvent) {
 
 // handle 在后台串行校验任务归属并处理启动、停止、审批和归档。
 func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
+	maxSessions := currentSettings().Privacy.MaxSessions
 	if cmd.Action == "pruneArchived" {
 		for i := len(store.items) - 1; i >= 0; i-- {
 			item := store.items[i]
@@ -601,8 +623,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			return fmt.Errorf("会话已失效")
 		}
 		detached := !s.belongsTo(dirs)
-		if (cmd.Action == "relink" && detached && s.Status != "已归档" || cmd.Action == "restore" && s.Status == "已归档") && store.activeCount(dirs) >= 100 {
-			return fmt.Errorf("已达 100 个活跃会话，请先归档")
+		if (cmd.Action == "relink" && detached && s.Status != "已归档" || cmd.Action == "restore" && s.Status == "已归档") && store.activeCount(dirs) >= maxSessions {
+			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
+		}
+		if cmd.Action == "finishTree" {
+			return store.finishParallel(s, dirs, cmd.ApprovalID)
 		}
 		if cmd.Action == "relink" {
 			dir := dirs[cmd.Request.Project]
@@ -611,7 +636,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.Follows = nil
 			s.Project, s.Dir = cmd.Request.Project, dir
-			s.WorktreeDir, s.ProjectRoot = "", ""
+			s.WorktreeDir, s.ProjectRoot, s.Parallel = "", "", nil
 			s.Steps, s.PlanID, s.ForkOf = nil, "", 0
 			s.Baseline = nil
 			s.ClaudeCost = nil
@@ -735,7 +760,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.append(chatMessage{Label: "DevDeck", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
 		case "fork":
-			if s.interrupted() || job != nil || cmd.SendID != s.SendID || cmd.ForkID <= 0 || store.find(cmd.ForkID) != nil || cmd.Index < 0 || cmd.Index >= len(s.Messages) || !s.Messages[cmd.Index].Context || store.activeCount(dirs) >= 100 {
+			if s.interrupted() || job != nil || cmd.SendID != s.SendID || cmd.ForkID <= 0 || store.find(cmd.ForkID) != nil || cmd.Index < 0 || cmd.Index >= len(s.Messages) || !s.Messages[cmd.Index].Context || store.activeCount(dirs) >= maxSessions {
 				return fmt.Errorf("分支位置已失效或会话已达上限")
 			}
 			if store.file != "" {
@@ -916,6 +941,40 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			q.WorktreeDir = s.WorktreeDir
 		}
 	}
+	var parallel *parallelTree
+	if s == nil && q.Project != standaloneChat && q.Lead != "API" && q.WorktreeDir == "" {
+		mode := q.DevelopmentMode
+		if mode != "" && mode != "smart" && mode != "parallel" && mode != "local" {
+			return fmt.Errorf("开发模式无效")
+		}
+		if mode == "parallel" || mode == "smart" && store.projectBusy(q.Project) {
+			if store.activeCount(dirs) >= maxSessions {
+				return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
+			}
+			if store.file != "" && store.sessionExists(q.ID) {
+				return fmt.Errorf("会话编号已占用")
+			}
+			if err := q.validate(dir); err != nil {
+				return err
+			}
+			if len(q.Prompt) > 16000 {
+				return fmt.Errorf("消息过长")
+			}
+			tree, err := newParallelTree(dir, q.ID)
+			if err != nil {
+				return err
+			}
+			tree.Auto = mode == "smart"
+			parallel = tree
+			q.WorktreeDir = tree.Path
+			// 首次消息未通过附件校验时，只回收本次创建且仍为空的工作树。
+			defer func() {
+				if s == nil {
+					tree.discardUnused(dirs[q.Project])
+				}
+			}()
+		}
+	}
 	if q.WorktreeDir != "" {
 		tree, err := registeredWorktree(dir, q.WorktreeDir)
 		if err != nil {
@@ -950,8 +1009,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if s.Project != q.Project || s.Dir != dir || s.Lead != q.Lead || (s.Status == "已归档" && q.Compact) {
 			return fmt.Errorf("会话归属或状态错误")
 		}
-		if s.Status == "已归档" && store.activeCount(dirs) >= 100 {
-			return fmt.Errorf("已达 100 个活跃会话，请先归档")
+		if s.Status == "已归档" && store.activeCount(dirs) >= maxSessions {
+			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
 		if q.Helper == "" && s.Helper == "" && s.Thread != "" {
 			q.Thread = s.Thread
@@ -981,10 +1040,10 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				return fmt.Errorf("会话编号已占用或不可访问，请新建会话")
 			}
 		}
-		if store.activeCount(dirs) >= 100 {
-			return fmt.Errorf("已达 100 个活跃会话，请先归档")
+		if store.activeCount(dirs) >= maxSessions {
+			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		s = &chatSession{RelayID: q.RelayID, ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: chatTitle(titlePrompt), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
+		s = &chatSession{Parallel: parallel, RelayID: q.RelayID, ID: q.ID, WorktreeDir: q.WorktreeDir, Project: q.Project, Dir: dir, Title: chatTitle(titlePrompt), Lead: q.Lead, Helper: q.Helper, Second: q.Second}
 		if q.WorktreeDir != "" {
 			s.ProjectRoot = dirs[q.Project]
 		}
@@ -1005,6 +1064,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = time.Now().UnixMilli()
 	s.NextPrompt = ""
+	if s.Parallel != nil && s.Parallel.Auto {
+		q.autoStart = s.Parallel.Start
+	}
 	store.queue = append(store.queue, q)
 	// 本轮协作者由消息指定，协作后使用本地历史，避免续接缺失本轮内容的原生线程。
 	if q.Helper != "" || s.Helper != "" {
@@ -1014,6 +1076,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Activities = nil
 	s.Tasks = nil
 	s.turnMillis = 0
+	s.TreeIssue = ""
+	s.testsPassed = false
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
 	s.SendID = cmd.SendID

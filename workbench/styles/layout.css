@@ -86,17 +86,22 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
 }
 /* 按主区实际可用宽度自适应，兼顾可拖动侧栏和文件栏 */
 @container workspace (max-width: 820px) {
-  .servicesPage .mainTop { height: auto; flex-wrap: wrap; padding-inline: 14px; gap: 0; }
-  .servicesPage .topCrumb { width: 100%; min-height: 45px; }
-  .framed .servicesPage .topCrumb { padding-right: 136px; }
-  .servicesPage .pageTitle { flex: none; }
-  .servicesPage .topRightActs { flex-wrap: wrap; padding-bottom: 9px; width: 100%; gap: 6px; }
-  .servicesBody { padding: 14px; }
-  .servicesPage .topRightActs > button { padding-inline: 8px; }
-  .servicesPage .primaryBtn { margin-left: auto; }
   .mainTop .crumbProj, .mainTop .crumbSlash, .runSplitPill .portTag { display: none; }
   .composerFooter { padding: 10px 14px 14px; }
   .chatScroll { padding-inline: 10px; }
+}
+@container workspace (max-width: 640px) {
+  .dockBar { flex-wrap: wrap; gap: 0 6px; padding-inline: 8px; }
+  .dockBar .dockTab { padding-inline: 6px; }
+  .dockBar > .paneTools { order: 1; flex: 0 0 100%; border: none; padding: 1px 0 5px; }
+  .dockPanel:has(.shellBar,.logSnippetBar,.logSearchBar) { min-height: min(245px, 55vh); }
+  .shellBar { gap: 3px; padding-inline: 6px; }
+  .shellKind .softSelect { max-width: 90px; }
+}
+@container workspace (max-width: 540px) {
+  .logGrid.split { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(2,minmax(0,1fr)); }
+  .dockPanel:has(.logGrid.split) { min-height: min(330px, 65vh); }
+  .logPane.secondPane { border-left: none; border-top: 1px solid var(--line-strong); }
 }
 @container workspace (max-width: 560px) {
   .chatMain .mainTop { padding-left: 10px; gap: 5px; }
@@ -105,17 +110,6 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
   .composerCard:not(.fullscreen) { padding: 10px 11px 9px; }
   .emptyCenterStage { padding: 16px 14px; }
   .chatCanvas :is(.mdBody, .replyTools, .workProcess, .workSteps, .workNote) { padding-left: 0; margin-left: 0; }
-  .dockBar { gap: 6px; padding-inline: 8px; }
-  .dockBar .dockTab { padding-inline: 6px; }
-  .dockTaskCtrl { padding-left: 6px; }
-  .termTabBar .termSearchWrap input { width: 68px; }
-  .termTabBar .softSelect { max-width: 72px; }
-  .termTabBar .textBtn { padding-inline: 4px; }
-  .termTabBar .termActionLabel { display: none; }
-  .termTabBar { padding-inline: 6px; }
-  .servicesPage .topRightActs { gap: 4px; }
-  .servicesPage .topRightActs > button { padding-inline: 6px; }
-  .dockTaskCtrl .softSelect { max-width: 95px; }
 }
 @media (max-height: 680px) {
   .dockPanel:not(.expanded) { max-height: 40%; }

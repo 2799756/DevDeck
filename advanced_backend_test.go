@@ -8,6 +8,20 @@ import (
 	"time"
 )
 
+// TestWeekTokens 验证跨年、空白日和多模型汇总。
+func TestWeekTokens(t *testing.T) {
+	store := &chatStore{}
+	store.initUsage()
+	store.usage.rows = []dailyBucket{
+		{Date: "2025-12-25", Total: 88}, {Date: "2025-12-26", Total: 10},
+		{Date: "2026-01-01", Total: 3}, {Date: "2026-01-01", Total: 4},
+		{Date: "2026-01-02", Total: 99},
+	}
+	if got := store.weekTokens(time.Date(2026, 1, 1, 0, 1, 0, 0, time.Local)); got != [7]int64{10, 0, 0, 0, 0, 0, 7} {
+		t.Fatalf("七日用量异常 %v", got)
+	}
+}
+
 // TestBoundWorktree 验证工作树登记、调度、固定上下文与持久化。
 func TestBoundWorktree(t *testing.T) {
 	root := worktreeFixture(t)

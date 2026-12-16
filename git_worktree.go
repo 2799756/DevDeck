@@ -194,7 +194,7 @@ type gitRemoteStatus struct {
 	Branch, Upstream             string
 	Ahead, Behind, Dirty, Staged int
 	Conflicts                    []string
-	IsRepo                       bool
+	IsRepo, Merging              bool
 }
 
 // readGitQuickStatus 用一次状态查询统计分支、变更与冲突。
@@ -203,7 +203,10 @@ func readGitQuickStatus(ctx context.Context, dir string) gitRemoteStatus {
 	if err != nil {
 		return gitRemoteStatus{}
 	}
-	return parseGitQuickStatus(string(raw))
+	status := parseGitQuickStatus(string(raw))
+	_, err = runGit(ctx, dir, "rev-parse", "--verify", "-q", "MERGE_HEAD")
+	status.Merging = err == nil
+	return status
 }
 
 // parseGitQuickStatus 跳过重命名来源，分别统计工作区与索引。
@@ -285,6 +288,21 @@ func applyGitBatchOrRemote(ctx context.Context, dir, op, path string) (string, e
 			}
 			args = []string{"checkout", "--", path}
 		}
+	case "mergeUpstream":
+		s := readGitQuickStatus(ctx, dir)
+		if s.Merging || s.Upstream == "" || s.Ahead == 0 || s.Behind == 0 || s.Dirty+s.Staged > 0 {
+			return "", fmt.Errorf("请先刷新并确认工作区干净且分支已分叉")
+		}
+		out, e := runGit(ctx, dir, "merge", "--no-commit", "--no-ff", "@{upstream}")
+		if e != nil && len(readGitQuickStatus(ctx, dir).Conflicts) > 0 {
+			return "合并出现冲突，请逐个解决", nil
+		}
+		return strings.TrimSpace(string(out)), e
+	case "abortMerge":
+		if !readGitQuickStatus(ctx, dir).Merging {
+			return "", fmt.Errorf("没有进行中的合并")
+		}
+		args = []string{"merge", "--abort"}
 	case "fetch":
 		args = []string{"fetch", "--prune"}
 	case "pull":

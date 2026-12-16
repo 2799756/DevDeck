@@ -236,15 +236,22 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 
 /* ============ Git 变更与工作流大弹窗 ============ */
 .reviewModal { width: min(94vw, 1600px); height: 90vh; max-height: calc(100vh - 36px); container-type: inline-size; }
-.reviewHead { position: relative; align-items: center; flex: none; padding: 11px 56px 11px 18px; }
-.reviewHead .reviewClose { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); }
-.reviewHead .topRight { flex: none; white-space: nowrap; }
-.reviewHead .gitOpsRow { flex-wrap: nowrap; }
+.reviewHead {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 36px;
+  gap: 10px; padding: 9px 12px 9px 18px;
+}
+/* 关闭键独占一列，按下时保持命中区域固定。 */
+.reviewHead .reviewClose { width: 36px; height: 36px; grid-column: -2; grid-row: 1; }
+.reviewHead .reviewClose:active:not(:disabled) { transform: none; }
+.reviewHead .reviewClose svg { width: 17px; height: 17px; pointer-events: none; }
+.reviewHead .reviewClose:hover { background: var(--red-soft); color: var(--red); }
+.reviewHead .topRight { gap: 6px; white-space: nowrap; }
+.reviewHead .gitOpsRow { flex-wrap: nowrap; border-left: 1px solid var(--line); padding-left: 8px; }
+.reviewHead .topBranchPill { min-width: 0; height: 30px; }
+.reviewHead .topRight button { min-height: 30px; }
 @container (max-width: 1060px) {
-  .reviewHead { flex-wrap: wrap; gap: 0; padding: 0 14px; }
-  .reviewHead .reviewClose { top: 10px; transform: none; }
-  .reviewHead .topLeft { width: 100%; min-height: 46px; padding-right: 38px; }
-  .reviewHead .topRight { width: 100%; padding-bottom: 9px; flex-wrap: wrap; }
+  .reviewHead { grid-template-columns: minmax(0, 1fr) 36px; gap: 6px; padding: 8px 12px; }
+  .reviewHead .topRight { grid-column: 1 / -1; flex-wrap: wrap; }
   .reviewHead .segTabs { margin-right: auto; }
 }
 .reviewSubbar {
@@ -359,3 +366,23 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   display: flex; align-items: center; gap: 12px;
 }
 .paletteFoot span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* 三栏合并只编辑中间结果，左右保留原文。 */
+dialog.mergeEditor { width: min(96vw, 1540px); height: 82vh; color: var(--ink); margin: auto; padding: 0; }
+.mergeEditor .modalHead h3 { overflow-wrap: anywhere; max-height: 15vh; overflow: auto; }
+.mergeEditor .modalHead .rowGap { flex: none; }
+.mergeColumns { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.2fr 1fr; grid-template-rows: minmax(190px, 1fr); overflow: auto; }
+.mergeColumns section { min-width: 190px; display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.mergeColumns section + section { border-left: 1px solid var(--line); }
+.mergeColumns pre, .mergeColumns textarea { margin: 0; flex: 1; min-height: 120px; font: var(--fs-code)/1.65 var(--font-mono); tab-size: 4; white-space: pre; overflow: auto; user-select: text; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.mergeColumns textarea { resize: none; background: var(--surface); border-color: var(--line-strong); }
+.mergeColumns textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.mergeEditor .modalFoot span { font-size: var(--fs-sm); color: var(--ink-2); margin-right: auto; overflow-wrap: anywhere; }
+.mergeColumns button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+@media (max-width: 720px) {
+  .modalVeil { padding: 10px; }
+  .modalFoot, .modalFoot > .rowGap, .mergeEditor .modalHead { flex-wrap: wrap; }
+  .mergeColumns { grid-template-columns: 1fr; grid-template-rows: repeat(3, minmax(195px, 32vh)); }
+  .mergeColumns section + section { border-left: 0; border-top: 1px solid var(--line); }
+}

@@ -44,13 +44,6 @@
 .projRow { transition: background-color .13s ease, color .13s ease; }
 .sessionItem { transition: background-color .13s ease; border-radius: var(--radius-sm); }
 .sessionItem.active { background: var(--selected); }
-.sessionItem.active::before {
-  left: 3px;
-  height: 16px;
-  width: 3px;
-  border-radius: 99px;
-  background: var(--brand);
-}
 
 /* 顶栏与运行胶囊 */
 .mainTop { background: var(--bg); }
@@ -133,20 +126,11 @@
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 18a10 10 0 1 1 16 0H4ZM12 14l4-5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.directoryPick { position: relative; display: inline-flex; align-items: center; color: var(--ink-2); }
-.directoryPick svg { position: absolute; pointer-events: none; }
-.directoryPick svg:first-child { left: 7px; }
-.directoryPick .chevIcon { right: 7px; }
-.directoryPick .chipBtn {
-  appearance: none;
-  display: block;
-  padding-inline: 26px 22px;
-  max-width: 164px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background: transparent;
-  cursor: pointer;
-}
+.directoryPick { position: relative; max-width: 164px; }
+.directoryPick > span { overflow: hidden; text-overflow: ellipsis; }
+.directoryPick > svg { flex: none; }
+.directoryPick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.directoryPick:focus-within { outline: 2px solid var(--brand); }
 .sendBtn {
   width: 31px;
   height: 31px;
@@ -228,18 +212,6 @@
   color: var(--brand);
   background: var(--surface);
 }
-.serviceProjectCard {
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  transition: border-color .16s ease, box-shadow .16s ease, transform .15s ease;
-}
-.serviceProjectCard:hover {
-  border-color: var(--line-strong);
-  box-shadow: var(--shadow-card);
-  transform: translateY(-1px);
-}
 .taskCard {
   border-radius: var(--radius-md);
   transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
@@ -276,3 +248,13 @@
 .toggleSwitch input:checked + .toggleTrack { background: var(--accent); }
 .toggleSwitch input:disabled + .toggleTrack { opacity: .45; cursor: not-allowed; }
 .toggleSwitch input:focus-visible + .toggleTrack { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* 并行开发目录选择器仅展示当前项目可用的工作树。 */
+.treePicker { width: min(500px, 100%); max-height: 75vh; }
+.treePicker .taskCard { flex: none; }
+.treePicker .taskCardMain, .treeMerge .settingsBody { overflow-wrap: anywhere; }
+.treePicker .taskCard:is(:hover, :focus-visible) { border-color: var(--brand); }
+
+.treeMerge { width: min(880px, 100%); max-height: 85vh; }
+.treeMerge pre { user-select: text; tab-size: 4; font: var(--fs-code)/1.65 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.treeMerge .treePatch { padding: 12px; background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--radius-md); }

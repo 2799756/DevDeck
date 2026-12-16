@@ -174,6 +174,22 @@ func (store *chatStore) addCompactSaved(c callStat, saved int) {
 	}
 }
 
+// weekTokens 按本地自然日汇总最近七天的 Token，最后一项为今天。
+func (store *chatStore) weekTokens(now time.Time) [7]int64 {
+	store.initUsage()
+	var totals [7]int64
+	days := make(map[string]int, len(totals))
+	for i := range totals {
+		days[now.AddDate(0, 0, i-6).Format(time.DateOnly)] = i
+	}
+	for _, row := range store.usage.rows {
+		if i, ok := days[row.Date]; ok {
+			totals[i] += row.Total
+		}
+	}
+	return totals
+}
+
 // dailyBuckets 复制汇总，避免广播期间与下一轮计数共享内存。
 func (store *chatStore) dailyBuckets() []dailyBucket {
 	store.initUsage()

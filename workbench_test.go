@@ -120,8 +120,16 @@ func TestWorkspaceReconnect(t *testing.T) {
 	first.commands <- chatCommand{Action: "select", ID: 7}
 	key := read(first).Chats[0].ApprovalID
 	close(first.done)
+	original := currentSettings()
+	defer storeSettings(original)
+	settings := original
+	settings.Agent.ParallelLimit = 6
+	storeSettings(settings)
 	second := open()
 	current := read(second)
+	if current.Limit != 6 {
+		t.Fatal("工作台未应用新的并行任务上限")
+	}
 	if jobCtx.Err() != nil || key == "" || current.Chats[0].ApprovalID != key || current.Chats[0].Status != "待确认" {
 		t.Fatal("重新打开后审批或任务丢失")
 	}
@@ -146,6 +154,39 @@ func TestWorkspaceReconnect(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("超时")
+	}
+}
+
+// TestProfileAuthGuard 验证认证只阻止该账号的请求，含默认账号、协作及续聊。
+func TestProfileAuthGuard(t *testing.T) {
+	p := workspacePacket{
+		Configs: agentProfiles{{Name: "one"}, {Name: "two"}, {Name: "review", Claude: true}},
+		Health: map[string]profileStatus{
+			"one":    {Checking: true, Authenticating: true},
+			"two":    {Checking: true},
+			"review": {Checking: true, Authenticating: true},
+		},
+	}
+	for _, q := range []agentRequest{
+		{Lead: "Codex"},
+		{Lead: "Claude Code"},
+		{Lead: "Antigravity", Helper: "Codex", Profile: "one"},
+		{Lead: "Codex", Profile: "two", Helper: "Antigravity", Second: "Claude Code"},
+	} {
+		if p.checkAgentAccounts(q, nil) == nil {
+			t.Fatal("未拦截认证中的账号", q.Lead, q.Helper, q.Second)
+		}
+	}
+	q := agentRequest{Lead: "Codex", Profile: "two"}
+	if p.checkAgentAccounts(q, nil) != nil || p.checkAgentAccounts(agentRequest{Lead: "API", Profile: "one"}, nil) != nil || p.checkAgentAccounts(q, &chatSession{Profile: "one"}) == nil {
+		t.Fatal("检测、非参与账号或历史绑定处理错误")
+	}
+	if p.checkAgentAccounts(agentRequest{Lead: "Antigravity", Effort: "high"}, nil) != nil {
+		t.Fatal("其他供应商不应受残留的 Codex 选项影响")
+	}
+	q.Effort = "high"
+	if p.checkAgentAccounts(q, nil) == nil {
+		t.Fatal("未校验实际使用的 Codex 模型能力")
 	}
 }
 

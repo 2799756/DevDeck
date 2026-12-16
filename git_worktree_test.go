@@ -116,3 +116,60 @@ func TestGitQuickStatusPR(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// TestGitConflictEditor 在临时分叉上验证中止、过期保护和解决后暂存。
+func TestGitConflictEditor(t *testing.T) {
+	d := worktreeFixture(t)
+	ctx := t.Context()
+	path := "src/base.go"
+	// 仅在临时目录操作测试分支。
+	git := func(args ...string) {
+		if _, err := runGit(ctx, d, args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.invalid")
+	git("config", "core.hooksPath", "NUL")
+	git("config", "commit.gpgSign", "false")
+	git("switch", "-c", "other")
+	writePreviewFixture(t, d, path, "other\n")
+	git("commit", "-am", "other")
+	git("switch", "main")
+	writePreviewFixture(t, d, path, "main\n")
+	git("commit", "-am", "main")
+	git("branch", "--set-upstream-to=other")
+	for _, op := range []string{"mergeUpstream", "abortMerge", "mergeUpstream"} {
+		if _, err := applyGitBatchOrRemote(ctx, d, op, ""); err != nil {
+			t.Fatal(op, err)
+		}
+		if readGitQuickStatus(ctx, d).Merging != (op == "mergeUpstream") {
+			t.Fatal(op)
+		}
+	}
+	v, err := gitConflict(ctx, d, path, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := v["stamp"].(string)
+	result := "both\n"
+	if _, err = gitConflict(ctx, d, path, "old", &result); err == nil {
+		t.Fatal("接受过期版本")
+	}
+	raw := v["text"].(string)
+	if _, err = gitConflict(ctx, d, path, stamp, &raw); err == nil {
+		t.Fatal("接受冲突标记")
+	}
+	writePreviewFixture(t, d, path, "manual\n")
+	if _, err = gitConflict(ctx, d, path, stamp, &result); err == nil {
+		t.Fatal("覆盖外部修改")
+	}
+	writePreviewFixture(t, d, path, raw)
+	if _, err = gitConflict(ctx, d, path, stamp, &result); err != nil {
+		t.Fatal(err)
+	}
+	s := readGitQuickStatus(ctx, d)
+	if len(s.Conflicts) != 0 || s.Staged != 1 {
+		t.Fatal(s)
+	}
+}

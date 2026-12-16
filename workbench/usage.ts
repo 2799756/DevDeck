@@ -41,6 +41,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   } = state
 
   const dailyBuckets = ref<DailyBucket[]>([])
+  const weekTokens = ref<number[]>([])
+  const runningAgents = computed(()=>saved.value.filter(s=>s.Status==='进行中').length)
   const rows = ref<Stat[]>([])
   const limits = ref<Quota[]>([])
   const profileLimits = ref<Record<string,Quota[]>>({})
@@ -122,7 +124,13 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         low:q.Remaining<=globalSettings.value.usage.quotaLowPercent}
     })
     const tokens=activeStats.value.reduce((sum,s)=>sum+(s.Tokens?.totalTokens??0),0)
-    return {windows, tokens:tokens?formatCompactTokens(tokens):'', refresh:agent==='Antigravity'||(agent==='Codex'&&!separate)}
+    // 底栏显示当前账号最紧张的周期，中转会话不借用官方账号余量。
+    const quota = !active.value?.RelayID && windows.length ? {
+      remaining: Math.min(...windows.map(q=>q.remaining)),
+      low: windows.some(q=>q.low),
+      title: [agent+' · 剩余额度', ...windows.map(q=>q.name+' '+q.remaining+'%'+(q.time?' · '+q.time+' 重置':''))].join('\n'),
+    } : null
+    return {windows, quota, tokens:tokens?formatCompactTokens(tokens):'', refresh:agent==='Antigravity'||(agent==='Codex'&&!separate)}
   }
   const quotaForecast=computed(()=>knownLimits.value.filter(q=>q.Reset>Date.now()&&spending.value.agents.has(q.Agent))
     .map(q=>q.Agent+' '+q.Name+' 余 '+q.Remaining+'%，距重置约 '+Math.ceil((q.Reset-Date.now())/60000)+' 分钟').join(' · '))
@@ -179,7 +187,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const quotas=knownLimits.value.filter(q=>q.Agent===name)
     const error=d?.Error||(name==='Codex'?state.modelError.value:name==='Antigravity'?state.agyError.value:'')
     const model=globalSettings.value.agent.defaultModels[name]
-    return {name,vendor:agentMeta(name).vendor,path:d?.Path,serviceHost:d?.ServiceHost,accountHint:d?.AccountHint,error,
+    return {name,installed,version:d?.Version,vendor:agentMeta(name).vendor,path:d?.Path,serviceHost:d?.ServiceHost,accountHint:d?.AccountHint,error,
       advice:d?.Advice||(installed===false?'请安装官方 CLI 并检查 PATH':error?'检查 CLI 登录和网络连接后重新诊断':''),
       installedLabel:installed===undefined?'未知':installed?'已安装':'未安装',versionLabel:d?.Version||'未知',
       badgeClass:installed===false?'err':!d?'unknown':d.Compatible?'ok':'warn',
@@ -195,9 +203,11 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   watch([agentHubOpen,monthlyReporting],([hub,monthly])=>{
     if(!dashboard.value) void command(hub||monthly?'usage':'hideUsage')
   },{flush:'sync'})
-  // 同时刷新模型目录与官方额度。
-  async function refreshAgentHub(){
-    await command('models')
+  // 刷新当前账号的模型列表，避免默认目录的旧数据掩盖新结果。
+  async function refreshAgentHub(profile='',agent='Codex'){
+    if(agent==='Antigravity')await command('refreshAgyModels')
+    else if(profile)await command('instanceModels',0,{Profile:profile})
+    else await command('models')
     await command('refreshUsage')
   }
   // 打开时只请求缺失的模型目录。
@@ -270,7 +280,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const ctx = contextMeter.value.percent
     const minQuota = knownLimits.value.length ? Math.round(Math.min(...knownLimits.value.map(q => q.Remaining))) : null
     const {dailyTokenWarn,monthlyUSDWarn,quotaLowPercent}=globalSettings.value.usage
-    tokens=Math.max(tokens,spending.value.tokens)
+    tokens=Math.max(tokens,spending.value.tokens,weekTokens.value[6]??0)
     const warning=[
       dailyTokenWarn>0 && tokens>=dailyTokenWarn ? '今日 Token 累计消耗 '+tokens.toLocaleString()+'，已达到预警值':'',
       monthlyUSDWarn>0 && spending.value.usd>=monthlyUSDWarn ? '本月估算费用 $'+spending.value.usd.toFixed(2)+'，已达到预警值':'',
@@ -282,7 +292,9 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     if (minQuota !== null) parts.push(`余量 ${minQuota}%`)
     const label = parts.length ? parts.join(' · ') : '今日 0'
     // 输入框固定展示今日用量，未上报 Token 时显示调用次数。
-    const todayLabel = calls && !knownCalls ? `今日 ${calls} 次` : `今日 ${formatCompactTokens(tokens)} Token`
+    const byCalls = calls && !knownCalls && !tokens
+    const compactToday = byCalls ? `今日 ${calls} 次` : `今日 ${formatCompactTokens(tokens)}`
+    const todayLabel = byCalls ? compactToday : compactToday+' Token'
     const tip = [
       `今日调用 ${calls} 次`,
       knownCalls ? 'Token '+tokens.toLocaleString()+'（已上报 '+knownCalls+'/'+calls+'）':'Token 暂无上报',
@@ -435,7 +447,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     ].sort((x, y) => Number(favorite(a, y)) - Number(favorite(a, x)))
   }
   return {
-    dailyBuckets, rows, limits, dashboard, usageTab, checking, range, provider,
+    dailyBuckets, weekTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
     filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite,
     pickerQuery,

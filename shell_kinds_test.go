@@ -23,12 +23,12 @@ func TestShellOptions(t *testing.T) {
 			}
 			continue
 		}
-		want := []string{"cmd.exe /d /q /k chcp 65001 >nul", `"` + filepath.Base(exe) + `" -NoLogo -NoProfile -NoExit -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::InputEncoding=[Text.Encoding]::UTF8"`, `"bash.exe" --login -i`}[i]
+		want := []string{"cmd.exe /d /q /k", `"` + filepath.Base(exe) + `" -NoLogo -NoProfile -NoExit -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::InputEncoding=[Text.Encoding]::UTF8"`, `"bash.exe" --login -i`}[i]
 		if err != nil || !filepath.IsAbs(exe) || firstProgram(exe) != opt.Path || line != want {
 			t.Errorf("%s: %q %q %v", key, exe, line, err)
 		}
 	}
-	if exe, line, err := resolveShellLaunch(""); err != nil || exe != opts[0].Path || line != "cmd.exe /d /q /k chcp 65001 >nul" {
+	if exe, line, err := resolveShellLaunch(""); err != nil || exe != opts[0].Path || line != "cmd.exe /d /q /k" {
 		t.Fatal(exe, line, err)
 	}
 	if _, _, err := resolveShellLaunch("unknown"); err == nil {

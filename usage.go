@@ -39,6 +39,7 @@ type tokenCount struct {
 }
 type callStat struct {
 	nativeID                 string
+	fallback                 string
 	resumed                  bool
 	OriginProject            string `json:",omitempty"`
 	Agent, Model, Stage      string

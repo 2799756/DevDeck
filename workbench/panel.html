@@ -135,7 +135,7 @@
                 :class="taskFor(p.ID).Info.pid ? 'stop' : 'play'"
                 :disabled="pendingService"
                 :title="(taskFor(p.ID).Info.pid ? '停止 ' : '启动 ') + taskFor(p.ID).Name"
-                @click="inspectProject(p.ID, '', taskFor(p.ID).Info.pid ? 'stop' : 'start')"
+                @click="inspectProject(p.ID, taskFor(p.ID).ID, taskFor(p.ID).Info.pid ? 'stop' : 'start')"
               >
                 <svg v-if="taskFor(p.ID).Info.pid" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
                 <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
@@ -172,9 +172,24 @@
         </span>
       </div>
       <div class="sideFooter">
+        <div v-if="agentUsage.quota" class="sideUsage">
+          <button class="sideQuota" :class="{ low: agentUsage.quota.low }"
+                  :title="agentUsage.quota.title" :aria-label="'账号剩余额度 '+agentUsage.quota.remaining+'%'"
+                  @click="showUsage(true); usageTab='账号额度'">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
+              <circle cx="10" cy="10" r="8" opacity=".18"/>
+              <circle cx="10" cy="10" r="8" pathLength="100" :stroke-dasharray="agentUsage.quota.remaining+' 100'" transform="rotate(-90 10 10)"/>
+            </svg>
+            {{ agentUsage.quota.remaining }}%
+          </button>
+        </div>
         <div class="popAnchor settingsRow" @click.stop>
-          <button class="iconBtn" title="Agent 管理" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
+          <button class="iconBtn agentEntry" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub(); chooseProvider('all')">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 2v2.5M6 8v2m4-2v2M1 8v2m14-2v2"/></svg>
+            <span>Agent 管理</span>
+          </button>
+          <button v-if="runningAgents" class="sideRunning" :title="runningAgents+' 个会话运行中，点击打开任务中心'" @click="closePopovers(); center=true">
+            <span class="pulseDot" aria-hidden="true"></span>{{ runningAgents }}<span>运行中</span>
           </button>
           <button class="iconBtn" aria-label="设置" :title="'设置 ' + globalSettings.shortcuts.bindings.settings" @click="closePopovers(); openGlobalSettings()">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2M5 3h4v4H5zM8 9h4v4H8z"/></svg>
@@ -186,100 +201,14 @@
 
     <!-- ============ 右侧主区（单层极简顶栏 + 对话/服务总览 + 一体化抽屉） ============ -->
     <div class="workspace">
-      <div v-if="serviceError" class="inlineAlert warn">
+      <div v-if="serviceError && !servicesOpen" class="inlineAlert warn">
         <span>{{ serviceError }}</span>
         <button class="iconBtn xs" @click="serviceError = ''" aria-label="关闭">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
         </button>
       </div>
 
-      <!-- 模式 A：服务控制台总览页 -->
-      <section v-if="servicesOpen" class="servicesPage">
-        <header class="mainTop">
-          <div class="topCrumb">
-            <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen = true" title="展开侧边栏" aria-label="展开侧边栏">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
-            </button>
-            <strong class="pageTitle">服务总览</strong>
-            <span class="crumbMuted">{{ live.length }} 运行中 · CPU {{ totalCPU.toFixed(1) }}% · 托管内存 {{ totalMemory.toFixed(0) }} MB</span>
-          </div>
-          <div class="topRightActs">
-            <button class="topUsagePill" :class="{ warn: topUsage.warn, danger: topUsage.danger }" :title="topUsage.title" @click="scope=''; showUsage(true)">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6.5"/></svg>
-              <span>{{ topUsage.label }}</span>
-            </button>
-            <button class="subtleBtn sm" :disabled="pendingService" @click="desktop('startAll')"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg>启动常用服务</button>
-            <button class="subtleBtn sm dangerText" :disabled="pendingService || !live.length" @click="desktop('stopAll')"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>全部停止</button>
-            <button class="subtleBtn sm" @click="syncAllScripts"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M13.5 7a5.5 5.5 0 1 0-.7 4M13.5 3v4h-4"/></svg>同步脚本</button>
-            <button class="primaryBtn sm" @click="addProjects"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>添加项目</button>
-          </div>
-        </header>
-
-        <div class="servicesBody">
-          <div v-if="!projects.length" class="emptyStage">
-            <h2>还没有项目</h2>
-            <p class="heroSub">添加本地项目目录，自动识别前端、Java 与 Go 启动构建命令。</p>
-            <button class="primaryBtn" @click="addProjects">选择项目文件夹</button>
-          </div>
-          <div v-else class="serviceCardsGrid">
-            <article v-for="p in projects" :key="p.ID" class="serviceProjectCard">
-              <header class="spcHead" @contextmenu.prevent.stop="openProjectContextMenu($event, p)">
-                <div class="rowGap">
-                  <span class="projLamp" :class="{ on: taskMap[p.ID]?.some(t => t.Info.pid), err: taskMap[p.ID]?.some(t => t.HasError) }"></span>
-                  <strong :title="p.Name">{{ p.Name }}</strong>
-                </div>
-                <div class="rowGapSm">
-                  <button class="textBtn" :disabled="pendingService" title="按命令列表顺序启动本项目常用服务，启动报错即停止后续操作" @click.stop="desktop('startAll',p.ID)">按序启动</button>
-                  <button class="iconBtn xs" title="打开内置终端" aria-label="打开内置终端" @click="inspectProject(p.ID, '', 'console')">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6.8 8 3 11.5M8.5 11.5h4.5"/></svg>
-                  </button>
-                  <button class="iconBtn xs" title="打开目录" aria-label="打开目录" @click="desktop('folder', p.ID)">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
-                  </button>
-                  <button v-if="hasFork" class="iconBtn xs" title="在 Fork 中打开" aria-label="在 Fork 中打开" @click="desktop('fork', p.ID)">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="11.5" cy="3.5" r="1.6"/><circle cx="8" cy="12.5" r="1.6"/><path d="M4.5 5.1v1.4a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5.1M8 8.5v2.4"/></svg>
-                  </button>
-                  <button class="iconBtn xs" title="项目设置" aria-label="项目设置" @click="openProjectSettings(p.ID)">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M13 8a5 5 0 0 0-.1-.9l1.2-.9-1.1-2-1.4.6a4.8 4.8 0 0 0-1.4-.8L10 2.2H7.6l-.2 1.8a4.8 4.8 0 0 0-1.4.8l-1.4-.6-1.1 2 1.2.9a5 5 0 0 0 0 1.8l-1.2.9 1.1 2 1.4-.6a4.8 4.8 0 0 0 1.4.8l.2 1.8H10l.2-1.8a4.8 4.8 0 0 0 1.4-.8l1.4.6 1.1-2-1.2-.9c.1-.3.1-.6.1-.9Z"/></svg>
-                  </button>
-                </div>
-              </header>
-              <div class="spcList">
-                <div v-if="!(taskMap[p.ID] || []).length" class="spcEmpty">
-                  <span>暂未配置命令</span>
-                  <button class="textBtn" @click="openProjectSettings(p.ID)">去配置</button>
-                </div>
-                <div v-for="t in (taskMap[p.ID] || [])" :key="t.ID" class="spcRow" @contextmenu.prevent.stop="openTaskContextMenu($event, p.ID, t)">
-                  <button
-                    class="tinyBtn"
-                    :class="t.Info.pid ? 'stop' : 'play'"
-                    :disabled="pendingService"
-                    :title="t.Info.pid ? '停止' : '启动'"
-                    @click="desktop(t.Info.pid ? 'stop' : 'start', p.ID, t.ID)"
-                  >
-                    <svg v-if="t.Info.pid" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
-                    <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
-                  </button>
-                  <div class="spcTaskInfo">
-                    <span class="spcTaskName" :title="t.Name">{{ t.Name }}</span>
-                    <span class="svcBadgeRow"><span v-for="(badge,i) in serviceBadges(p.ID,t)" :key="i" :class="badge.cls">{{ badge.text }}</span></span>
-                    <span v-if="t.Info.pid" class="spcMeta">
-                      {{ t.Info.ports?.length?'已监听': '未检测到监听' }} · {{ formatDuration(t.Info.seconds) }} · {{ t.Info.cpu.toFixed(1) }}% · {{ t.Info.memory.toFixed(0) }}M
-                    </span>
-                    <span v-else-if="t.Info.status === 'failed'" class="spcMeta err">失败</span>
-                  </div>
-                  <div class="rowGapSm">
-                    <button v-for="port in (t.Info.ports || [])" :key="port" class="portTag" @click="openLocalPort(port)">:{{ port }} ↗</button>
-                    <button v-if="t.Info.pid" class="textBtn" :disabled="pendingService" title="检查服务健康（HTTP / 本机 TCP 连通性）" @click="desktop('health',p.ID,t.ID)">检查</button>
-                    <button v-if="t.Info.pid" class="textBtn" :disabled="pendingService" @click="desktop('restart', p.ID, t.ID)">重启</button>
-                    <button class="textBtn" @click="inspectProject(p.ID, t.ID)">日志</button>
-                  </div>
-                </div>
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
+      <!-- include:service_overview.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
       <main v-else-if="active && draft" v-show="!expanded" class="chatMain">
@@ -292,7 +221,6 @@
             <span class="crumbProj">{{ active.Detached ? '未关联项目' : project?.Name || '独立对话' }}</span>
             <span class="crumbSlash">/</span>
             <span class="crumbTitle" :title="active.Title">{{ active.Title }}</span>
-            <span v-if="active.WorktreeDir" class="worktreeBadge" :title="active.WorktreeDir">{{ worktreeLabel(active.WorktreeDir) }}</span>
             <span v-if="active.ForkOf" class="softTag">分支</span>
           </div>
           <div class="topRightActs">
@@ -466,6 +394,7 @@
                     <span class="agentIcon lg" :data-agent="m.Label.split(' · ')[0]" v-html="agentIconSvg(m.Label.split(' · ')[0])"></span>
                     <span class="agentName">{{ (m.Label || active.Lead).replace(/ · 回答$/, '') }}</span>
                   </template>
+                  <small v-if="m.Fallback" class="accountFallback" :title="m.Fallback">本轮使用备用账号 · {{m.Fallback}}</small>
                   <small v-if="!m.User && m.Millis > 0" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '')">{{ replyDuration(m.Millis) }}</small>
                   <button v-if="approvals || groups.length" type="button" class="iconBtn xs replyToggle"
                     :aria-expanded="expandedReplies.has(i)" :aria-label="expandedReplies.has(i) ? '收起详情' : '展开详情'"
@@ -508,6 +437,14 @@
 
               </template>
 
+              <div v-if="!newerCount && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && !busy(active) && !active.Follows?.length" class="treeResult">
+                <span v-if="active.TreeWaiting">等待自动收尾…</span>
+                <span v-else-if="active.TreeIssue" role="status">{{ active.TreeIssue }}</span>
+                <template v-if="active.Parallel && !active.TreeWaiting">
+                  <button class="ghostBtn sm" @click="gitQuickStatus?.Dirty ? openChanges('work') : gitQuickStatus?.Staged ? openChanges('index') : finishTree(active)">查看改动</button>
+                  <button class="primaryBtn sm" :disabled="treeFinishing" @click="finishTree(active)" :title="'合并到 '+active.Parallel.Base+' 并清理工作树'">{{ treeFinishing ? '检查中…' : '合并' }}</button>
+                </template>
+              </div>
               <button v-if="newerCount" class="textBtn" @click="loadNewer">查看更新消息（还有 {{ newerCount }} 条）</button>
               <!-- 流式生成态 -->
               <article v-if="busy(active) || liveGroups.length" class="msgItem isAgent">
@@ -621,153 +558,7 @@
         </div>
       </main>
 
-      <!-- ============ 底部一体化抽屉（与当前明暗主题统一，彻底告别突兀黑块） ============ -->
-      <section v-if="dock && !servicesOpen" class="dockPanel" :class="{ expanded }" :style="expanded ? {} : { height: dockSize + 'px' }">
-        <div class="dockGrip" @pointerdown="resizeDock" title="拖动调整高度"></div>
-        <div class="dockBar">
-          <div class="dockTabs">
-            <button class="dockTab" :class="{ active: !consoleOpen }" @click="consoleOpen = false; desktop()">运行日志</button>
-            <button v-if="project" class="dockTab" :class="{ active: consoleOpen }" @click="inspectProject(project.ID, '', 'console')">项目终端</button>
-          </div>
-
-          <div v-if="!consoleOpen && currentTask && project" class="dockTaskCtrl">
-            <select class="softSelect xs" :value="currentTask.ID" @change="inspectProject(project.ID, ($event.target as HTMLSelectElement).value)">
-              <option v-for="t in taskMap[project.ID]" :key="t.ID" :value="t.ID">{{ t.Info.pid ? '● ' : '' }}{{ t.Name }}</option>
-            </select>
-            <button class="tinyBtn" :class="currentTask.Info.pid ? 'stop' : 'play'" :disabled="pendingService" :title="currentTask.Info.pid ? '停止' : '启动'" @click="inspectProject(project.ID, currentTask.ID, currentTask.Info.pid ? 'stop' : 'start')">
-              <svg v-if="currentTask.Info.pid" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
-              <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
-            </button>
-            <button class="iconBtn xs" :disabled="pendingService || !currentTask.Info.pid" title="重启" aria-label="重启" @click="inspectProject(project.ID, currentTask.ID, 'restart')">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
-            </button>
-          </div>
-
-          <div class="dockBarRight">
-            <div class="dockTools">
-              <template v-if="!consoleOpen && currentTask">
-                <button v-if="linkedSession(currentTask.ID)" class="logFixBadge" @click="jumpToFix(currentTask.ID)">关联会话 · {{linkedSession(currentTask.ID).Status}}</button>
-                <button v-if="renderedLog1.errorCount" class="logErrorCount" @click="errorsOnly=!errorsOnly;logOptions=true">{{renderedLog1.errorCount}} 错误</button>
-                <button class="iconBtn sm" title="搜索与筛选日志" aria-label="搜索与筛选日志" @click="logOptions=!logOptions" :class="{on:logOptions||logQuery||logLevel!=='all'||logSinceMinutes||logFoldDup||logPaused}" :aria-expanded="logOptions"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 5 6"/></svg></button>
-                <button class="iconBtn sm" title="复制日志" aria-label="复制日志" @click="copyPlainText(logText, '已复制日志')" :disabled="!logText"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h11v12H9zM5 15H3V3h12v2"/></svg></button>
-                <button class="iconBtn sm" title="跳到最新日志" aria-label="跳到最新日志" @click="logPaused=false;if(logBox)logBox.scrollTop=logBox.scrollHeight" ><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 20h16"/></svg></button>
-              </template>
-              <button v-if="!consoleOpen && logText" class="textBtn brand" @click="explainLog(1)" title="脱敏后交给 Agent 分析">交给 Agent</button>
-              <button class="iconBtn sm" title="切换双栏日志" aria-label="切换双栏日志" @click="toggleLogSplit" v-if="!consoleOpen" :class="{on:logSplit}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM12 4v16"/></svg></button>
-              <button v-if="project && consoleOpen" class="textBtn" @click="desktop('terminal', project.ID)">外部终端 ↗</button>
-            </div>
-            <div class="dockWindowActions">
-              <button class="iconBtn xs" :title="expanded ? '还原' : '最大化'" :aria-label="expanded ? '还原' : '最大化'" @click="expanded = !expanded">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-if="!expanded" d="M5 3H3v2M11 3h2v2M5 13H3v-2M11 13h2v-2"/><path v-else d="M3 6h3V3M13 6h-3V3M3 10h3v3M13 10h-3v3"/></svg>
-              </button>
-              <button class="iconBtn xs" title="隐藏面板 (Ctrl+L)" aria-label="隐藏面板" @click="toggleDock">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 内置项目终端 -->
-        <template v-if="consoleOpen && project">
-          <div class="termTabBar">
-            <div class="rowGapSm" style="flex:none">
-              <span class="termTab" v-for="n in termTabs" :key="n" :class="{active:slot===n}">
-                <button @click="switchSlot(n)">终端 {{ n+1 }}</button>
-                <button v-if="termTabs.length>1" title="关闭终端" aria-label="关闭终端" @click="closeTermTab(n)">
-                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-                </button>
-              </span>
-              <button class="iconBtn xs" v-if="termTabs.length<5" @click="addTermTab()" title="新建终端" aria-label="新建终端">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-              </button>
-            </div>
-            <div class="rowGapSm" style="margin-left:auto;flex:none">
-              <select class="softSelect xs" v-model="shellKind" :disabled="shellRunning" aria-label="Shell 类型">
-                <option v-for="s in shellOptions" :key="s.Key" :value="s.Key" :disabled="!s.Available">{{ s.Label }}</option>
-              </select>
-              <label class="termSearchWrap"><input class="logFilterField" v-model="termQuery" placeholder="搜索输出…"></label>
-              <button class="textBtn" @click="clearShell()">清屏</button>
-              <button class="textBtn" @click="copyPlainText(stripAnsiText(shellText))">复制输出</button>
-              <button class="textBtn brand" title="选中交给 Agent" @mousedown.prevent @click="explainShell()"><span class="termActionLabel">选中交给 </span>Agent</button>
-            </div>
-          </div>
-          <div v-if="favoriteCommands.length" class="favCmdStrip">
-            <button class="favCmdChip" v-for="c in favoriteCommands" :key="c.id" :disabled="pendingService" :title="c.command" @click="runFavorite(c.command)">{{ c.label || c.command }}</button>
-          </div>
-          <div ref="shellBox" class="logCanvas" @click="onLogClick($event)" @contextmenu.stop.prevent="openShellMenu($event)" v-html="renderedShell.html || '<div class=\'logPlaceholder\'>项目终端 · 输入命令按 Enter 执行（支持 ↑ / ↓ 历史记录）</div>'"></div>
-          <form class="shellBar" @submit.prevent="submitLine">
-            <button type="button" class="textBtn" :disabled="!shellInput[shellKey]?.trim()" @click="favoriteInput()">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
-              <span>收藏当前输入</span>
-            </button>
-            <span class="shellPrompt">›</span>
-            <input class="shellInputField" v-model="shellInput[shellKey]" autocomplete="off" placeholder="在当前项目目录执行命令…" aria-label="终端命令" @keydown="shellKeydown">
-            <button class="subtleBtn xs" :disabled="pendingService">执行</button>
-            <button type="button" class="textBtn danger" :disabled="!shellRunning" @click="desktop('endShell', project.ID)">结束</button>
-          </form>
-        </template>
-
-        <!-- 单栏 / 双栏 ANSI 彩色日志 -->
-        <div v-else class="logGrid" :class="{ split: logSplit }">
-          <div class="logPane">
-            <div v-if="currentTask && logOptions" class="logSubBar logOptions">
-              <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-              <input class="logFilterField" v-model="logQuery" placeholder="筛选日志…" aria-label="筛选主栏日志">
-              <button v-if="logQuery" class="iconBtn xs" title="上一匹配行" aria-label="上一匹配行" @click="jumpLog(false,-1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/></svg></button>
-              <button v-if="logQuery" class="iconBtn xs" title="下一匹配行" aria-label="下一匹配行" @click="jumpLog(false,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/></svg></button>
-              <span v-if="renderedLog1.total" class="logMetaNum">{{ renderedLog1.matched }}/{{ renderedLog1.total }}</span>
-              <button v-if="logQuery||logLevel!=='all'||logSinceMinutes||logFoldDup" class="textBtn" @click="logQuery='';logLevel='all';logSinceMinutes=0;logFoldDup=false">重置</button>
-              <div class="logSubRight">
-                <button class="textBtn" :class="{ on: logPaused }" @click="logPaused = !logPaused;if(!logPaused&&logBox)logBox.scrollTop=logBox.scrollHeight">{{ logPaused ? '恢复跟随' : '暂停跟随' }}</button>
-                <button class="textBtn" :disabled="!currentTask.HasLog && !currentTask.Info.pid" @click="appendLogDivider(1)">分隔行</button>
-
-                <button class="textBtn" @click="project && desktop('clear', project.ID, currentTask.ID)">清空</button>
-                </div>
-              <select class="softSelect xs" v-model="logLevel" aria-label="日志等级"><option value="all">全部等级</option><option value="err">错误</option><option value="warn">警告</option><option value="info">信息</option></select>
-              <select class="softSelect xs" v-model.number="logSinceMinutes" aria-label="日志时间"><option value="0">全部时间</option><option v-for="n in [5,15,60]" :value="n" :key="n">近 {{ n }} 分钟</option></select>
-              <button class="textBtn" :class="{on:logFoldDup}" @click="logFoldDup=!logFoldDup">折叠重复</button>
-
-            </div>
-            <div class="logErrBanner" v-if="logOptions && renderedLog1.errorGroups.length">
-              <button v-for="g in renderedLog1.errorGroups.slice(0,5)" :key="g.signature" class="logErrChip" :title="'加入待排查片段：'+g.sample" :disabled="collectedLogs.length>=6" @click="collectLogSnippet(g.sample)">{{g.signature}} ×{{g.count}}</button>
-            </div>
-            <div ref="logBox" class="logCanvas" @click="onLogClick($event)" @contextmenu.prevent.stop="openLogContextMenu($event, 1)">
-              <div v-if="renderedLog1.html" v-html="renderedLog1.html"></div>
-              <div v-else class="logPlaceholder">{{ currentTask?.Info.error || (renderedLog1.total ? '没有匹配的日志，请调整筛选条件' : currentTask ? (currentTask.Info.pid ? '服务运行中，等待输出…' : '启动服务后，输出会显示在这里') : '请先在项目设置中添加命令') }}</div>
-            </div>
-          </div>
-
-          <div v-if="logSplit" class="logPane secondPane">
-            <div class="logSubBar">
-              <select class="softSelect xs secondSel" :value="secondTaskID" @change="selectSecondTask(($event.target as HTMLSelectElement).value)">
-                <option value="">选择第二栏任务…</option>
-                <option v-for="item in allTasks" :key="item.task.ID" :value="item.task.ID">{{ item.task.Info.pid ? '● ' : '' }}{{ item.projectName }} / {{ item.task.Name }}</option>
-              </select>
-              <input class="logFilterField" v-model="logQuery2" placeholder="筛选…" aria-label="筛选第二栏日志">
-              <button v-if="logQuery2" class="iconBtn xs" title="上一匹配行" aria-label="上一匹配行" @click="jumpLog(true,-1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/></svg></button>
-              <button v-if="logQuery2" class="iconBtn xs" title="下一匹配行" aria-label="下一匹配行" @click="jumpLog(true,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/></svg></button>
-              <button class="textBtn" :class="{ danger: errorsOnly2 }" @click="errorsOnly2 = !errorsOnly2">仅错误<template v-if="renderedLog2.errorCount"> ({{ renderedLog2.errorCount }})</template></button>
-              <div class="logSubRight">
-                <button v-if="linkedSession(secondTaskID)" class="logFixBadge" @click="jumpToFix(secondTaskID)">关联 · {{linkedSession(secondTaskID).Status}}</button>
-                <button class="textBtn brand" :disabled="!logText2" @click="explainLog(2)">交给 Agent</button>
-                <button class="textBtn" :disabled="!secondTask" @click="secondTask && desktop('clear', secondTask.projectID, secondTask.task.ID)">清空</button>
-                <button class="iconBtn xs" title="跳到最新日志" aria-label="跳到最新日志" @click="logBox2 && (logBox2.scrollTop = logBox2.scrollHeight)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/></svg></button>
-              </div>
-            </div>
-            <div ref="logBox2" class="logCanvas" @click="onLogClick($event,true)" @contextmenu.prevent.stop="openLogContextMenu($event, 2)">
-              <div v-if="renderedLog2.html" v-html="renderedLog2.html"></div>
-              <div v-else class="logPlaceholder">{{ secondTask ? '暂无日志输出' : '请在上方选择第二个对比任务' }}</div>
-            </div>
-          </div>
-        </div>
-        <div class="logSnippetBar" v-if="!consoleOpen && collectedLogs.length">
-          <span>已收集 {{collectedLogs.length}} 段待排查日志</span>
-          <div class="rowGapSm">
-            <button class="primaryBtn xs" @click="explainSnippets()">合并脱敏交给 Agent</button>
-            <button class="textBtn" @click="clearSnippets()">清空</button>
-          </div>
-        </div>
-      </section>
+      <!-- include:output_dock.html -->
     </div>
     <!-- include:file_drawer.html -->
   </div>
@@ -776,6 +567,39 @@
 
   <!-- ============ Modal 1：项目设置 ============ -->
   <!-- include:task_center.html -->
+<div v-if="treePicker && active" class="modalVeil" @click.self="treePicker=false">
+  <section class="modalCard treePicker" role="dialog" aria-modal="true" aria-label="选择工作树">
+    <header class="modalHead"><h3>选择工作树</h3><button class="iconBtn" aria-label="关闭" @click="treePicker=false">×</button></header>
+    <div class="settingsBody formStack">
+      <button class="taskCard" @click="bindTree(active,'')"><span class="taskCardMain"><strong>新建独立工作树</strong><span class="taskCardSub">首次发送时从当前分支的最新提交创建</span></span></button>
+      <span class="mutedText" v-if="treeLoading">正在读取工作树…</span>
+      <span class="mutedText" v-else-if="!treeChoices.length">还没有其他工作树，可选择上方的自动创建。</span>
+      <button v-for="wt in treeChoices" :key="wt.Path" class="taskCard" @click="bindTree(active,wt.Path)"><span class="taskCardMain"><strong>{{ wt.Branch || '分离的 HEAD' }}</strong><span class="taskCardSub">{{ wt.Path }}</span></span></button>
+    </div>
+    <footer class="modalFoot"><button class="ghostBtn sm" @click="treePicker=false; openGlobalSettings('git')">开发模式设置</button><button class="ghostBtn sm" @click="treePicker=false; openTreeManager()">管理工作树</button></footer>
+  </section>
+</div>
+
+  <div v-if="treePreview && active" class="modalVeil" @click.self="treePreview=undefined">
+    <section class="modalCard treeMerge" role="dialog" aria-modal="true" aria-label="检查并行开发结果">
+      <header class="modalHead"><h3>合并并清理</h3><button class="iconBtn" aria-label="关闭" @click="treePreview=undefined">×</button></header>
+      <div class="settingsBody">
+        <strong>{{ treePreview.Branch }} → {{ treePreview.Base }}</strong>
+        <p class="settingsSecDesc">仅合并已提交的改动。成功后移除临时工作树和分支，并归档会话。</p>
+        <p v-if="treePreview.Blocked" role="alert" class="spendWarnBanner">{{ treePreview.Blocked }}</p>
+        <pre>{{ treePreview.Summary || '没有新增文件差异' }}</pre>
+        <pre v-if="treePreview.Patch" class="treePatch">{{ treePreview.Patch }}</pre>
+      </div>
+      <footer class="modalFoot">
+        <button class="ghostBtn sm" @click="treePreview=undefined; openChanges('work')">审查未提交修改</button>
+        <div class="rowGap">
+          <button class="ghostBtn sm" @click="treePreview=undefined">取消</button>
+          <button class="primaryBtn sm" :disabled="!!treePreview.Blocked || busy(active)" @click="confirmTreeMerge()">确认合并并清理</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
   <div v-if="settingsOpen && settingsDraft" class="modalVeil" @click.self="closeProjectSettings">
     <section class="modalCard settingsModal" role="dialog" aria-modal="true" aria-label="项目设置">
       <header class="modalHead">

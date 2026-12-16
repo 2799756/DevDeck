@@ -140,3 +140,40 @@ test('renderAnsiLogs 限制渲染行数并保留完整复制文本和末行折�
   assert.doesNotMatch(result.html,/first/)
   assert.match(result.html,/second.*third.*×2/)
 })
+
+test('renderAnsiLogs 搜索跨颜色片段仍可定位中文文件，不把转义文本解析为标签', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const raw = '开头\nERROR \x1b[31msrc/页\x1b[0m面.ts:42:2 <img src=x> &\n'
+  const result = renderAnsiLogs(raw, '页面.ts', false, 2500, {linkFiles:true})
+  assert.equal(result.total, 2)
+  assert.equal(result.visible, 1)
+  assert.equal(result.plain, 'ERROR src/页面.ts:42:2 <img src=x> &')
+  assert.match(result.html, /data-line="2".*data-open-file="src\/页面.ts" data-open-line="42"/)
+  assert.match(result.html, /ansi-red.*logHit">页.*logHit">面.ts.*&lt;img src=x&gt; &amp;/)
+  assert.doesNotMatch(result.html, /<img|<script|\x1b/)
+  for (const unsafe of ['../lib/main.go:9','C:\\base\\test.ts:42','https://host/a.ts:4','/tmp/test.js:3']) {
+    assert.doesNotMatch(renderAnsiLogs(unsafe,'',false,2500,{linkFiles:true}).html, /data-open-file/)
+  }
+})
+
+test('renderAnsiLogs 折叠保留不同端口、真实行号和被过滤行隔开的记录', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const text = ['10:15:24 INFO :3000','10:15:25 INFO :3000','10:15:26 INFO :3001','DEBUG','10:15:27 INFO :3001'].join('\n')
+  const view = renderAnsiLogs(text,'info',false,2,{foldDuplicates:true})
+  assert.equal(view.matched,3)
+  assert.equal(view.visible,2)
+  assert.match(view.plain,/:3000\n.*:3001\n.*:3001/)
+  assert.match(view.html,/data-line="3".*data-line="5"/)
+  assert.doesNotMatch(view.html,/logRepeatTag/)
+})
+
+test('renderAnsiLogs 按带时区的时间戳筛选，跨午夜保留堆栈', () => {
+  const {renderAnsiLogs}=loadFormat()
+  const text=['2026-03-26T07:53:59Z ERROR old','at old.js:10','2026-03-26T16:00:02.135+08:00 INFO ready','at ready.js:12'].join('\n')
+  const view=renderAnsiLogs(text,'',false,100,{sinceMinutes:5,nowMs:Date.parse('2026-03-26T08:02:00Z')})
+  assert.equal(view.errorCount,0)
+  assert.equal(view.matched,2)
+  assert.match(view.plain,/INFO ready\nat ready.js/)
+  const midnight=renderAnsiLogs('23:51:00 previous\n23:59:00 recent\ntrace','',false,10,{sinceMinutes:5,nowMs:new Date(2026,3,2,0,1,20).getTime()})
+  assert.equal(midnight.plain, '23:59:00 recent\ntrace')
+})

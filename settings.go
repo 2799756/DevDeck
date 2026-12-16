@@ -62,6 +62,7 @@ type globalSettings struct {
 		RememberLayout bool `json:"rememberLayout"`
 	} `json:"workbench"`
 	Agent struct {
+		CLIPaths       map[string]string   `json:"cliPaths,omitempty"`
 		DefaultLead    string              `json:"defaultLead"`
 		DefaultModels  map[string]string   `json:"defaultModels"`
 		DefaultEfforts map[string]string   `json:"defaultEfforts"`
@@ -85,9 +86,10 @@ type globalSettings struct {
 		QuotaLowPercent int     `json:"quotaLowPercent"`
 	} `json:"usage"`
 	Git struct {
-		BranchPrefix   string `json:"branchPrefix"`
-		CommitTemplate string `json:"commitTemplate"`
-		WorktreeDir    string `json:"worktreeDir"`
+		DevelopmentMode string `json:"developmentMode"`
+		BranchPrefix    string `json:"branchPrefix"`
+		CommitTemplate  string `json:"commitTemplate"`
+		WorktreeDir     string `json:"worktreeDir"`
 	} `json:"git"`
 	Terminal struct {
 		DefaultShell     string       `json:"defaultShell"`
@@ -143,6 +145,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Context.DetectRuleFiles = true
 	s.Usage.DefaultRange = "本月"
 	s.Usage.QuotaLowPercent = 20
+	s.Git.DevelopmentMode = "smart"
 	s.Git.BranchPrefix = "feat/"
 	s.Terminal.DefaultShell = "cmd"
 	s.Terminal.FontSize = 12
@@ -212,6 +215,12 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if s.Workbench.DockHeight < 140 || s.Workbench.DockHeight > 600 {
 		return d, fmt.Errorf("Workbench.DockHeight 设置无效")
+	}
+	for agent, path := range s.Agent.CLIPaths {
+		args := agentArgs(agent)
+		if len(args) == 0 || !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 || !strings.EqualFold(filepath.Base(path), args[0]) || strings.ContainsAny(path, "\x00\r\n") {
+			return s, fmt.Errorf("请选择对应 CLI 的本地可执行文件")
+		}
 	}
 	if s.Agent.DefaultLead == "" {
 		s.Agent.DefaultLead = d.Agent.DefaultLead
@@ -314,6 +323,12 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if s.Usage.DailyTokenWarn < 0 || s.Usage.MonthlyUSDWarn < 0 || math.IsNaN(s.Usage.MonthlyUSDWarn) || math.IsInf(s.Usage.MonthlyUSDWarn, 0) {
 		return d, errors.New("用量阈值无效")
+	}
+	if s.Git.DevelopmentMode == "" {
+		s.Git.DevelopmentMode = d.Git.DevelopmentMode
+	}
+	if !slices.Contains([]string{"local", "smart", "parallel"}, s.Git.DevelopmentMode) {
+		return d, fmt.Errorf("默认开发模式无效")
 	}
 	if dir := s.Git.WorktreeDir; dir != "" && (!filepath.IsAbs(dir) || strings.ContainsRune(dir, 0)) {
 		return d, errors.New("工作树目录必须为绝对路径")
@@ -477,5 +492,12 @@ func buildDiagnosticReport(s globalSettings, projectCount, sessionCount int, mis
 			missing = append(missing, name)
 		}
 	}
-	return map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "projectCount": projectCount, "sessionCount": sessionCount, "missingCLI": missing, "parallelLimit": s.Agent.ParallelLimit, "pollIntervalMs": s.Advanced.PollIntervalMs, "trayResident": s.General.TrayResident, "shortcutsEnabled": s.Shortcuts.Enabled}
+	report := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "projectCount": projectCount, "sessionCount": sessionCount, "missingCLI": missing, "parallelLimit": s.Agent.ParallelLimit, "pollIntervalMs": s.Advanced.PollIntervalMs, "trayResident": s.General.TrayResident, "shortcutsEnabled": s.Shortcuts.Enabled}
+	if s.Advanced.DiagnosticLevel == "verbose" {
+		report["maxSessions"] = s.Privacy.MaxSessions
+		report["rememberLayout"] = s.Workbench.RememberLayout
+		report["terminalHistoryLimit"] = s.Terminal.HistoryLimit
+		report["soundEnabled"] = s.Notifications.SoundEnabled
+	}
+	return report
 }

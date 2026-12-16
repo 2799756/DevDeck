@@ -1,0 +1,66 @@
+<!-- 单栏放在页签右侧，双栏各自使用同一组操作。 -->
+<div class="paneTools" :class="{ secondPane: pane.id === 2 }">
+  <template v-if="pane.terminal">
+    <div class="termTabBar" aria-label="项目终端标签">
+      <span v-for="n in termTabs" :key="n" class="termTab" :class="{ active:slot===n }">
+        <button :aria-pressed="slot===n" :title="'终端 '+(n+1)" :aria-label="'终端 '+(n+1)" @click="switchSlot(n)"><span class="termTabLabel">终端 </span>{{n+1}}</button>
+        <button v-if="termTabs.length>1" class="tabClose" :disabled="pendingService" :title="'关闭终端 '+(n+1)" :aria-label="'关闭终端 '+(n+1)" @click="closeTermTab(n)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </span>
+    </div>
+    <button v-if="termTabs.length<5" class="iconBtn xs" @click="addTermTab" title="新建终端" aria-label="新建终端">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+    </button>
+    <span v-if="terminalTree" class="termTree" :title="terminalTree">工作树 · {{ terminalTree.split(/[\\/]/).filter(Boolean).at(-1) }}</span>
+  </template>
+
+  <template v-else>
+    <div class="dockTaskCtrl" v-if="pane.id === 2 || (currentTask && dockProject)">
+      <select v-if="pane.id === 2" class="softSelect xs" :value="secondTaskID" aria-label="对比任务" :title="secondTask ? secondTask.projectName + ' / ' + secondTask.task.Name : '选择对比任务'" @change="selectSecondTask(($event.target as HTMLSelectElement).value)">
+        <option value="">选择对比任务</option>
+        <option v-for="item in allTasks" :key="item.task.ID" :value="item.task.ID">{{ item.projectName }} / {{ item.task.Name }}</option>
+      </select>
+      <select v-else class="softSelect xs" :value="currentTask.ID" :title="currentTask.Name" aria-label="当前任务" @change="inspectProject(dockProject.ID, ($event.target as HTMLSelectElement).value)">
+        <option v-for="t in taskMap[dockProject.ID]" :key="t.ID" :value="t.ID">{{ t.Info.pid ? '● ' : '' }}{{ t.Name }}</option>
+      </select>
+      <template v-if="paneTask(pane)">
+        <button class="tinyBtn" :class="paneTask(pane).Info.pid ? 'stop' : 'play'" :disabled="pendingService"
+                :title="paneTask(pane).Info.pid ? '停止任务' : '启动任务'" :aria-label="paneTask(pane).Info.pid ? '停止任务' : '启动任务'"
+                @click="paneAction(pane, paneTask(pane).Info.pid ? 'stop' : 'start')">
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <rect v-if="paneTask(pane).Info.pid" x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/>
+            <path v-else d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/>
+          </svg>
+        </button>
+        <button class="iconBtn xs paneRestart" :disabled="pendingService || !paneTask(pane).Info.pid" title="重启任务" aria-label="重启任务" @click="paneAction(pane,'restart')">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
+        </button>
+        <span class="dockStatus" :data-status="paneTask(pane).Info.status" :title="paneTask(pane).Info.pid ? 'PID '+paneTask(pane).Info.pid+' · '+formatDuration(paneTask(pane).Info.seconds) : paneTask(pane).Info.error">
+          {{ taskStatus(paneTask(pane)) }}
+        </span>
+      </template>
+    </div>
+    <button v-if="paneTask(pane) && linkedSession(paneTask(pane).ID)" class="logFixBadge" @click="jumpToFix(paneTask(pane).ID)">关联会话 · {{linkedSession(paneTask(pane).ID).Status}}</button>
+    <button v-if="pane.rendered.errorCount" class="logErrorCount" :aria-pressed="pane.errorsOnly" title="仅看错误" @click="pane.errorsOnly=!pane.errorsOnly; pane.searchOpen=true">{{pane.rendered.errorCount}} 错误</button>
+  </template>
+
+  <div class="outputActions" v-if="pane.terminal || paneTask(pane)">
+    <button class="iconBtn xs" title="查找与筛选 (Ctrl+F)" :aria-label="'查找'+pane.label" :aria-expanded="pane.searchOpen" :class="{on:pane.searchOpen || pane.filtered}" @click="pane.find(!pane.searchOpen)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.7"/><path d="m10.5 10.5 3.3 3.3"/></svg>
+    </button>
+    <button class="iconBtn xs paneCopy" :title="pane.filtered ? '复制筛选结果' : '复制输出'" :aria-label="'复制'+pane.label" :disabled="!pane.plain" @mousedown.prevent @click="copyOutput(pane)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.4"/><path d="M3.5 10H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>
+    </button>
+    <button class="iconBtn xs paneClear" :title="pane.terminal ? '清屏' : '清空日志'" :aria-label="pane.terminal ? '清屏' : '清空'+pane.label" :disabled="pendingService || (!pane.text && !pane.pending)" @click="paneAction(pane,'clear')">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M6 4V2h4v2M4 4l.7 9a1 1 0 0 0 1 1h4.6a1 1 0 0 0 1-1l.7-9M6.7 7l.2 4m2.4-4-.2 4"/></svg>
+    </button>
+    <button class="textBtn paneAgent" :disabled="!pane.plain" :title="pane.terminal ? '选中输出后脱敏交给 Agent' : '将当前结果脱敏后放入只读草稿'" @mousedown.prevent @click="pane.terminal ? explainShell() : explainLog(pane.id)">{{pane.terminal ? '选中交给 Agent' : '交给 Agent'}}</button>
+    <button v-if="pane.terminal && dockProject" class="iconBtn xs paneExternal" title="打开外部终端" aria-label="打开外部终端" @click="desktop('terminal', dockProject.ID)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5M14 2 7.5 8.5M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/></svg>
+    </button>
+    <button class="iconBtn xs" title="更多操作" :aria-label="pane.label+'更多操作'" aria-haspopup="menu" @mousedown.prevent @click.stop="openOutputMenu($event,pane)">
+      <svg viewBox="0 0 16 16" aria-hidden="true" class="dockDots"><circle cx="3" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="13" cy="8" r="1.15"/></svg>
+    </button>
+  </div>
+</div>

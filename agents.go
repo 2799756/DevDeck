@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,8 @@ type agentRequest struct {
 	Profile, ClaudeProfile        string
 	codex, claude                 agentProfile
 	timeout                       int
+	autoStart                     string
+	DevelopmentMode               string `json:",omitempty"`
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string
 	UploadedFiles                 []uploadedFile
@@ -86,6 +89,7 @@ type agentTask struct {
 }
 
 type agentEvent struct {
+	testPassed                             bool
 	title, next                            string
 	tasks                                  []agentTask
 	edited                                 []string
@@ -105,12 +109,42 @@ type agentEvent struct {
 
 type agentCall func(context.Context, string, string, string) (string, error)
 
-// resolveAgentCLI 优先使用原生程序，兼容 npm 安装的 Claude Code，不执行包装脚本。
+// resolveAgentCLI 优先使用用户指定的程序，兼容尚未刷新 PATH 的 WinGet 安装。
 func resolveAgentCLI(name string) (string, error) {
+	if !filepath.IsAbs(name) {
+		for agent, path := range currentSettings().Agent.CLIPaths {
+			if args := agentArgs(agent); len(args) > 0 && args[0] == name {
+				return exec.LookPath(path)
+			}
+		}
+	}
 	path, err := exec.LookPath(name)
 	if err != nil && name == "claude.exe" {
 		if shim, e := exec.LookPath("claude.cmd"); e == nil && filepath.IsAbs(shim) {
-			return exec.LookPath(filepath.Join(filepath.Dir(shim), "node_modules", "@anthropic-ai", "claude-code", "bin", name))
+			if found, e := exec.LookPath(filepath.Join(filepath.Dir(shim), "node_modules", "@anthropic-ai", "claude-code", "bin", name)); e == nil {
+				return found, nil
+			}
+		}
+	}
+	if err != nil && !filepath.IsAbs(name) && (name == "codex.exe" || name == "claude.exe" || name == "agy.exe") {
+		local := os.Getenv("LOCALAPPDATA")
+		home, _ := os.UserHomeDir()
+		winGet := filepath.Join(local, "Microsoft", "WinGet")
+		folders := []string{filepath.Join(winGet, "Links"), filepath.Join(home, ".local", "bin")}
+		for agent, source := range cliSources {
+			if agentArgs(agent)[0] == name {
+				folders = append(folders, filepath.Join(winGet, "Packages", source.pkg+"_Microsoft.Winget.Source_8wekyb3d8bbwe"))
+			}
+		}
+		if name == "codex.exe" {
+			folders = append(folders, filepath.Join(local, "Programs", "OpenAI", "Codex", "bin"))
+		}
+		for _, folder := range folders {
+			if filepath.IsAbs(folder) {
+				if found, e := exec.LookPath(filepath.Join(folder, name)); e == nil {
+					return found, nil
+				}
+			}
 		}
 	}
 	return path, err
@@ -200,7 +234,7 @@ func (q agentRequest) validate(dir string) error {
 			return fmt.Errorf("思考等级无效")
 		}
 	}
-	if q.ClaudeModel != "" && q.ClaudeModel != "sonnet" && q.ClaudeModel != "haiku" && q.ClaudeModel != "opus" {
+	if !validClaudeModel(q.ClaudeModel) {
 		return fmt.Errorf("Claude 模型无效")
 	}
 	if q.AgyModel != "" && !validSlug(q.AgyModel) {

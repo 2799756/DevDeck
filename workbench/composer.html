@@ -1,7 +1,7 @@
-<div v-if="instances.problem(team)" class="composerNote warn">{{instances.problem(team)}}</div>
-              <div v-if="unavailable.length" class="composerNote warn">未在 PATH 找到 {{ unavailable.join('、') }} CLI，请安装后重启工作台。</div>
-              <div v-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }}</div>
-              <div v-if="agyError && team.includes('Antigravity')" class="composerNote warn">{{ agyError }}</div>
+              <div v-if="unavailable.length" class="composerNote warn">未找到 {{unavailable.join('、')}} CLI <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(unavailable[0])">安装或选择路径</button></div>
+              <div v-else-if="accountIssue" class="composerNote warn">{{accountIssue.message}} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(accountIssue.provider)">管理账号</button></div>
+              <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider('Codex')">管理账号</button></div>
+              <div v-else-if="agyError && team.includes('Antigravity')" class="composerNote warn">{{ agyError }} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider('Antigravity')">管理账号</button></div>
               <div v-if="modelChanged" class="composerNote info">{{ busy(active) ? '新模型用于后续排队或发送，当前任务保持原模型' : '下次发送将切换模型' }} · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="sharedFileNotice" class="composerNote info sharedFileNote" role="status">
@@ -87,7 +87,7 @@
                   <select class="selectCtrl" :aria-label="agent+' 实例'" :disabled="busy(active)" :title="providers.has(active.ID)?'切换账号将新建会话':'选择 CLI 账号'"
                     :value="agent==='Codex'?active.Profile||instances.profiles[0]:active.ClaudeProfile||instances.claudes[0]?.Name"
                     @change="switchAccount($event.target.value,agent)">
-                    <option v-for="p in instances.configs.filter(p=>!!p.Claude===(agent==='Claude Code') && !p.Disabled)" :key="p.Name" :value="p.Name">{{p.Label||p.Name}}</option>
+                    <option v-for="p in instances.configs.filter(p=>!!p.Claude===(agent==='Claude Code') && !p.Disabled)" :key="p.Name" :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{p.Label||p.Name}}</option>
                   </select>
                 </label>
 
@@ -160,13 +160,18 @@
                 ></textarea>
                 <div class="composerBar">
                   <div class="composerLeft">
-                    <template v-if="!active.SendID && !active.Messages?.length && active.Project!==standaloneChat && !busy(active)">
-                      <span class="directoryPick">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
-                        <button v-if="!treeChoices.length" class="chipBtn" @click="chooseTree(active)" title="选择本地目录或独立工作树">{{ active.WorktreeDir ? '工作树 · ' + worktreeLabel(active.WorktreeDir) : '本地目录' }}</button>
-                        <select v-else v-model="active.WorktreeDir" class="chipBtn" aria-label="本次会话工作树">
-                          <option value="">本地目录</option>
-                          <option v-for="wt in treeChoices" :key="wt.Path" :value="wt.Path">工作树 · {{ wt.Branch || wt.Path }}</option>
+                    <template v-if="!active.SendID && !active.Messages?.length && active.Project!==standaloneChat && active.Lead!=='API' && !busy(active)">
+                      <span class="directoryPick chipBtn">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path v-if="developmentChoice==='smart'" d="M14 2 4 14h7l-1 8 10-12h-7z"/>
+                          <path v-else-if="developmentChoice==='local'" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>
+                          <g v-else><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/></g>
+                        </svg>
+                        <span aria-hidden="true">{{ developmentLabel }}</span>
+                        <select aria-label="本次会话开发模式" :value="developmentChoice" :title="active.WorktreeDir || '选择开发模式'" @change="chooseDevelopment(active,$event)">
+                          <option v-for="mode in developmentModes" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
+                          <option value="existing">{{ active.WorktreeDir ? '工作树 · '+worktreeLabel(active.WorktreeDir) : '已有工作树…' }}</option>
+                          <option v-if="active.WorktreeDir" value="other">切换工作树…</option>
                         </select>
                         <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                       </span>
@@ -184,8 +189,8 @@
                       @click="toggleAgentPopover"
                     >
                       <span class="agentIcon sm" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
-                      <span class="modelTriggerName">{{ draft[keyOf(active.Lead)] ? formatModelName(draft[keyOf(active.Lead)], active.Lead) : agentMeta(active.Lead).name }}</span>
-                      <small class="accountHint" v-if="active.Lead==='Codex' && instances.selected">{{ instances.config(instances.selected)?.Label || instances.selected }}</small>
+                      <span v-if="active.Lead==='Codex'" class="modelTriggerName">{{ instances.config(instances.selected)?.Label?.trim() || 'Codex' }}</span>
+                      <span v-else class="modelTriggerName">{{ draft[keyOf(active.Lead)] ? formatModelName(draft[keyOf(active.Lead)], active.Lead) : agentMeta(active.Lead).name }}</span>
                       <small class="accountHint" v-if="active.Lead==='Claude Code'">{{active.ClaudeProfile||instances.claudes[0]?.Name}}</small>
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
                       <span v-if="!draft.plan" class="permissionBadge" :class="{full:selectedPermission.id==='full'}"

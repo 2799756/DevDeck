@@ -26,6 +26,11 @@ func (c *reviewController) close(p *workspacePacket) {
 // handle 将一次性撤销操作绑定到预览的检查点和文件，Git 写入需匹配预览摘要。
 func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatCommand, dispatch func(func())) {
 	if c.writing {
+		// 关闭只隐藏预览，保留写入上下文和调度锁。
+		if cmd.Action == "closeReview" {
+			p.Review = nil
+			return
+		}
 		p.Notice = "Git 操作进行中"
 		return
 	}
@@ -41,6 +46,16 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 		c.close(p)
 		p.Notice = "项目或会话已变化，请重新打开变更"
 		return
+	}
+	// 尚未发送的草稿也可选择已有工作树，审查必须与文件树指向同一目录。
+	if item == nil && cmd.Request.WorktreeDir != "" {
+		tree, err := registeredWorktree(root, cmd.Request.WorktreeDir)
+		if err != nil {
+			c.close(p)
+			p.Notice = err.Error()
+			return
+		}
+		dir = tree
 	}
 	if item != nil {
 		dir = item.Dir
@@ -124,6 +139,11 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 				c.writing = false
 			}
 			if c.serial != seq || p.Selected != cmd.ID || p.State.dirs[req.Project] != root || s.find(cmd.ID) != item || item != nil && item.Dir != dir {
+				return
+			}
+			// 写入期间已关闭弹窗时，仅通知结果。
+			if cmd.Action == "gitAction" && p.Review == nil {
+				p.Notice = message
 				return
 			}
 			if req.Mode == "round" {

@@ -5,10 +5,120 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
+
+// TestOutputSnapshot 验证完整行、超长中文行、版本复用及清空标志。
+func TestOutputSnapshot(t *testing.T) {
+	r := &run{}
+	a := &App{runs: map[string]*run{"t": r}}
+	for _, tc := range []struct {
+		raw, want string
+		limit     int
+	}{
+		{"旧行\n新行\n结尾", "新行\n结尾", 13},
+		{"旧行\n新行\n结尾", "结尾", 10},
+		{strings.Repeat("中", 30000), strings.Repeat("中", (64<<10)/3), 64 << 10},
+		{strings.Repeat("中", 100000), strings.Repeat("中", maxLogBytes/3), 0},
+	} {
+		r.Write([]byte(tc.raw))
+		seq, text, truncated := a.logSnapshot("t", 0, tc.limit)
+		if seq == 0 || text == nil || *text != tc.want || !utf8.ValidString(*text) || !truncated {
+			t.Fatalf("截取输出不符，输入 %d 字节，上限 %d", len(tc.raw), tc.limit)
+		}
+		if same, unchanged, _ := a.logSnapshot("t", seq, tc.limit); same != seq || unchanged != nil {
+			t.Fatal("未变化时重复发送正文")
+		}
+		a.Clear("t")
+		if next, empty, cut := a.logSnapshot("t", seq, tc.limit); next <= seq || empty == nil || *empty != "" || cut {
+			t.Fatal("清空应更新版本并移除截断提示")
+		}
+	}
+}
+
+// TestTerminalShellOutput 在临时项目验证已安装 Shell 的中文输入、工作目录和版本更新。
+func TestTerminalShellOutput(t *testing.T) {
+	for _, opt := range shellOptions() {
+		if !opt.Available {
+			continue
+		}
+		t.Run(opt.Key, func(t *testing.T) {
+			dir := t.TempDir()
+			a := &App{projects: []Project{{ID: "p", Dir: dir}}}
+			shells := terminalSet{}
+			defer shells.closeAll()
+			line := map[string]string{
+				"cmd":        "echo [中文:%CD%]",
+				"powershell": `Write-Output "[中文:$($PWD.Path)]"`,
+				"gitbash":    `echo "[中文:$(pwd -W)]"`,
+			}[opt.Key]
+			q := desktopRequest{Op: "input", Project: "p", Console: "p", Line: line, Shell: opt.Key}
+			marker := "中文"
+			if opt.Key == "cmd" {
+				// 非中文系统若无法无损转换，必须在创建进程之前拒绝输入。
+				if _, err := cmdInput(marker); err != nil {
+					if err := shells.command(a, q); err == nil || len(shells) != 0 {
+						t.Fatal("不支持的字符不应被替换后执行")
+					}
+					marker = "cwd"
+					q.Line = "echo [cwd:%CD%]"
+				}
+			}
+			if err := shells.command(a, q); err != nil {
+				t.Fatal(err)
+			}
+			var s desktopSnapshot
+			want := strings.ToLower("[" + marker + ":" + filepath.ToSlash(dir) + "]")
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				shells.snapshot(a, "p", &s)
+				if strings.Contains(strings.ToLower(filepath.ToSlash(s.Output)), want) {
+					break
+				}
+				if !s.ShellRunning || time.Now().After(deadline) {
+					t.Fatalf("工作目录或中文输出异常，包含中文=%t，包含临时目录=%t", strings.Contains(s.Output, "中文"), strings.Contains(strings.ToLower(filepath.ToSlash(s.Output)), strings.ToLower(filepath.ToSlash(dir))))
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if s.ShellSeq == 0 || s.ShellKind != opt.Key {
+				t.Fatal("缺少终端版本或类型")
+			}
+			q.Op = "stopShell"
+			if err := shells.command(a, q); err != nil {
+				t.Fatal(err)
+			}
+			shells.snapshot(a, "p", &s)
+			if s.ShellRunning || !strings.Contains(strings.ToLower(filepath.ToSlash(s.Output)), want) || !strings.Contains(s.Output, "已结束") {
+				t.Fatal("结束进程后应保留输出和结束提示")
+			}
+			stopped := s.ShellSeq
+			shells.snapshot(a, "p", &s)
+			if s.ShellSeq != stopped || s.Output != "" {
+				t.Fatal("停止后不应重复传输同一版本的输出")
+			}
+			q.Op = "clearShell"
+			if err := shells.command(a, q); err != nil {
+				t.Fatal(err)
+			}
+			shells.snapshot(a, "p", &s)
+			if s.ShellRunning || s.ShellSeq <= stopped || s.Output != "" {
+				t.Fatal("清屏应更新版本且不重新启动进程")
+			}
+			q.Op = "endShell"
+			if err := shells.command(a, q); err != nil {
+				t.Fatal(err)
+			}
+			shells.snapshot(a, "p", &s)
+			if s.ShellRunning || s.ShellSeq != 0 || s.Output != "" {
+				t.Fatal("关闭后仍残留终端状态")
+			}
+		})
+	}
+}
 
 // TestDesktopIsolation 校验任务归属、日志版本和配置隔离。
 func TestDesktopIsolation(t *testing.T) {

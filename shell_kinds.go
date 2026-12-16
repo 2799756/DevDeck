@@ -4,9 +4,35 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+const cmdCodePage = 1 // CP_OEMCP，与新建 CMD 控制台的默认代码页一致。
+
+var wideCharToMultiByte = windows.NewLazySystemDLL("kernel32.dll").NewProc("WideCharToMultiByte")
+
+// cmdInput 按控制台代码页编码管道输入，往返校验避免替换字符改变命令含义。
+func cmdInput(line string) (string, error) {
+	if line == "" {
+		return "", nil
+	}
+	wide, err := windows.UTF16FromString(line)
+	if err != nil {
+		return "", fmt.Errorf("CMD 输入无效：%w", err)
+	}
+	data := make([]byte, (len(wide)-1)*4)
+	n, _, err := wideCharToMultiByte.Call(cmdCodePage, 0, uintptr(unsafe.Pointer(&wide[0])), uintptr(len(wide)-1),
+		uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 0, 0)
+	if n == 0 {
+		return "", fmt.Errorf("转换 CMD 输入失败：%w", err)
+	}
+	if decodeLine(data[:n], cmdCodePage) != line {
+		return "", fmt.Errorf("CMD 的系统代码页不支持这些字符，请使用 PowerShell")
+	}
+	return string(data[:n]), nil
+}
 
 type shellOption struct {
 	Key       string
@@ -47,7 +73,8 @@ func resolveShellLaunch(kind string) (exe string, cmdLine string, err error) {
 		if firstProgram(cmd) == "" {
 			return "", "", fmt.Errorf("命令提示符不可用")
 		}
-		return cmd, "cmd.exe /d /q /k chcp 65001 >nul", nil
+		// CMD 的重定向标准输入在 65001 下会截断多字节字符，保留默认控制台代码页。
+		return cmd, "cmd.exe /d /q /k", nil
 	}
 	for _, opt := range detectShellOptions() {
 		if opt.Key != kind {

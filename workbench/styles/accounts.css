@@ -4,7 +4,7 @@
 .providerRail > small { display: block; margin: 0 10px 8px; font-size: 11px; letter-spacing: .04em; font-weight: 650; color: var(--muted); }
 .providerRail button + small { margin-top: 16px; }
 .providerRail button {
-  display: flex; width: 100%; align-items: center; gap: 10px;
+  display: flex; width: 100%; align-items: center; gap: 7px; white-space: nowrap;
   padding: 8px 10px; border-radius: var(--radius-sm); margin-bottom: 3px;
   text-align: left; font-size: 13px; color: var(--ink-2);
 }
@@ -23,11 +23,11 @@
 
 .providerModels { display: grid; gap: 16px; }
 .providerModels .twoCol { gap: 14px; }
-.providerModels .agentHubModelBox { max-height: min(46vh, 480px); background: var(--surface); padding: 6px; border: 1px solid var(--line); border-radius: 12px; }
+.providerModels .agentHubModelBox { max-height: min(46vh, 480px); background: var(--surface); padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .providerModels .modelOption { border-bottom: 1px solid var(--line); padding: 9px 8px; border-radius: 7px; }
 .providerModels .modelOption:last-child { border-bottom: 0; }
 .hubSearch { max-width: 210px; }
-.providerDiagnostics { background: var(--surface); padding: 20px; border: 1px solid var(--line); border-radius: 12px; }
+.providerDiagnostics { background: var(--surface); padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .providerDiagnostics .diagMetaGrid { gap: 16px; margin-bottom: 0; }
 .providerDiagnostics .diagAdvice { margin-top: 12px; }
 
@@ -120,13 +120,13 @@
 .instancePane .task .warning { width: 100%; }
 
 .accountToolbar { display: flex; gap: 8px; margin-left: auto; }
-.accountTable { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.accountTable { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
 .accountEntry {
   padding: 15px 18px;
   overflow-wrap: anywhere;
 }
 .accountEntry + .accountEntry { border-top: 1px solid var(--line); }
-.accountEntry.current { background: color-mix(in srgb, var(--brand) 4%, var(--surface)); box-shadow: inset 3px 0 var(--brand); }
+.accountEntry.current { background: color-mix(in srgb, var(--brand) 4%, var(--surface)); }
 .accountInfo { flex: 1 1 250px; min-width: 0; }
 .accountEntry:has(.taskList) { padding-bottom: 5px; }
 .accountHeader, .accountName, .accountMeta, .accountActions {
@@ -157,8 +157,7 @@
 .accountMenu {
   position: fixed; inset: auto; top: anchor(bottom); right: anchor(right); position-try-fallbacks: flip-block;
   margin: 5px 0; width: min(268px, 90vw); max-height: min(440px, 48vh); overflow: auto;
-  padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
-  color: var(--ink); box-shadow: 0 8px 30px rgb(0 0 0 / 14%);
+  padding: 5px; color: var(--ink);
 }
 .accountDetails { padding: 8px 10px 12px; color: var(--muted); font-size: 12px; line-height: 1.7; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .accountDetails strong { color: var(--ink); font-size: 13px; }
@@ -202,6 +201,7 @@
 .pickerAccounts .instancePick label { gap: 5px; color: var(--muted); font-size: 12px; }
 .pickerAccounts select { max-width: 132px; }
 .accountHint { max-width: 88px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted); }
+.accountFallback { color: var(--amber); font-size: 12px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @container (max-width: 460px) {
   .accountEditor .fields { grid-template-columns: minmax(0, 1fr); }
@@ -213,18 +213,26 @@
 @media (max-width: 860px) {
   .hubLayout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .providerModels .twoCol { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .providerRail { display: flex; gap: 4px; padding: 8px; white-space: nowrap; border-right: 0; border-bottom: 1px solid var(--line); }
-  .providerRail button { width: auto; flex: none; margin: 0; }
-  .providerRail > small { display: none; }
+  .providerRail { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .providerRail button { width: auto; flex: none; margin: 0; padding: 6px 8px; }
+  .providerRail small { display: none; }
   .providerBody { padding: 16px; }
   .relayPane .fields { grid-template-columns: 1fr; }
 }
 
 /* 统一账号目录、额度窗口和接入设置 */
+.firstAccount { display: grid; margin: clamp(12px, 6vh, 60px) auto; gap: 10px; max-width: 490px; }
+.firstAccount button { height: auto; min-height: 54px; gap: 12px; padding: 12px 16px; font-size: 14px; }
+.firstAccount button > svg { width: 21px; height: 21px; margin: 0 2.5px; }
+.firstAccount button > span:last-child { margin-left: auto; color: var(--brand); font-size: 12.5px; }
+.directory > .tools { margin-bottom: 12px; }
 .directory h3 { font-size: 13px; color: var(--muted); margin: 20px 0 8px; overflow-wrap: anywhere; }
-.directory input[type=search] { width: min(240px, 100%); }
+.directory input[type=search] { flex: 1 1 180px; }
+.directory > .tools .primary { margin-left: auto; }
+.directory .accountEntry.accountHeader { padding: 12px 14px; }
+.directory .accountName button.groupLink { font-size: 12px; color: var(--brand); }
 .routingOption { display: block; margin-bottom: 14px; line-height: 1.7; }
-.routingOption small { display: block; margin-left: 20px; }
+.accountPolicy { display: block; margin: 0 0 8px; }
 .quotaWindow { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .quotaWindow meter { width: 94px; }
 .accountAdvanced summary, .keySettings summary { cursor: pointer; color: var(--ink-2); font-weight: 550; }
@@ -232,5 +240,25 @@
 .keySettings > * + * { margin-top: 10px; }
 .keySettings label, .keySettings small { display: block; }
 .keySettings .tools input { flex: 1; }
-.directory button.groupLink { background: transparent; border: 0; padding: 0; height: auto; line-height: 1.6; box-shadow: none; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
-.directory button.groupLink:hover:enabled { background: transparent; color: var(--brand); }
+.instancePane button.groupLink { background: transparent; border: 0; padding: 0; height: auto; line-height: 1.6; box-shadow: none; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+.instancePane button.groupLink:hover:enabled { background: transparent; color: var(--brand); }
+
+/* 客户端入口固定在提供商标题下，账号操作仍在各自的卡片中。 */
+.cliSetup { display: grid; justify-items: center; gap: 16px; padding: clamp(20px, 6vh, 56px) 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); margin-bottom: 16px; }
+.cliSetup strong { font-size: 16px; }
+.cliSetup .cliBar { margin: 0; justify-content: center; gap: 12px; }
+.cliSetup .cliBar span, .cliBar small { font-size: 12px; color: var(--muted); }
+.cliSetup .textBtn { padding: 0; }
+.cliState { font-size: 12px; color: var(--muted); }
+.cliState.missing { color: var(--amber); }
+.cliBar, .cliInfo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.cliInfo { font-size: 12px; color: var(--ink-2); }
+.relayPane .editorBody select { max-width: 100%; min-width: 0; }
+
+.relayForm .fields { margin-top: 0; gap: 12px; }
+.relayForm .path select { flex: 1; min-width: 0; }
+.relayForm .apiHost { font: 11px var(--font-mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.relayForm .probeTools { margin-top: 12px; }
+.relayForm .keySettings { margin: 14px 0; }
+.relayForm .keySettings .fields { margin-top: 10px; }
+.relayForm .keySettings .fields label { display: grid; }

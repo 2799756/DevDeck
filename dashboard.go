@@ -351,7 +351,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("请求方法无效")
 	}
 	switch r.URL.Path {
-	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
+	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/conflict", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
 	case "/api/chat/open-local":
 		var q struct{ Path string }
@@ -486,7 +486,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch q.Op {
 	case "redact":
 		return object{"text": redactExcerpt(q.Text)}, nil
-	case "input", "endShell", "clearShell":
+	case "input", "stopShell", "endShell", "clearShell":
 		err = group.command(d.app, q)
 	default:
 		err = d.app.desktopAction(q)
@@ -496,6 +496,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	}
 	s := d.app.snapshot(q)
 	s.Slot = q.Slot
+	s.WorktreeDir = q.WorktreeDir
+	s.ShellSeq = q.ShellSeq
 	group.snapshot(d.app, q.Console, s)
 	if q.Op == "theme" {
 		d.refresh(true)
@@ -570,13 +572,16 @@ func (d *dashboard) saveSettings(r *http.Request) (any, error) {
 // projectResource 仅使用已保存的项目根目录访问文件和仓库。
 func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	var q struct {
-		Project, Path, Op, TargetDir, Branch, Title, Body, Base string
-		Line                                                    int
-		NewBranch, Draft                                        bool
+		Project, Path, Op, TargetDir, Branch, Title, Body, Base, WorktreeDir string
+		Stamp                                                                string
+		Result                                                               *string
+		Line                                                                 int
+		NewBranch, Draft                                                     bool
 	}
 	if r.Method == "GET" {
 		q.Project = r.URL.Query().Get("project")
 		q.Path = r.URL.Query().Get("path")
+		q.WorktreeDir = r.URL.Query().Get("worktreeDir")
 	} else if err := decodeBody(r, &q); err != nil {
 		return nil, err
 	}
@@ -589,6 +594,12 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if q.WorktreeDir != "" && r.URL.Path != "/api/git/worktrees" {
+		p.Dir, err = registeredWorktree(p.Dir, q.WorktreeDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch r.URL.Path {
 	case "/api/files/list":
 		rows, err := listProjectDir(p.Dir, q.Path)
@@ -609,6 +620,8 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 			return listGitWorktrees(ctx, p.Dir)
 		}
 		switch q.Op {
+		case "preview":
+			return inspectParallel(ctx, p.Dir, q.TargetDir)
 		case "create":
 			return createGitWorktree(ctx, p.Dir, q.TargetDir, q.Branch, q.NewBranch)
 		case "remove":
@@ -616,6 +629,8 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		}
 	case "/api/git/commit-suggest":
 		return suggestCommit(ctx, p.Dir)
+	case "/api/git/conflict":
+		return gitConflict(ctx, p.Dir, q.Path, q.Stamp, q.Result)
 	case "/api/git/op":
 		output, err := applyGitBatchOrRemote(ctx, p.Dir, q.Op, q.Path)
 		if err != nil {

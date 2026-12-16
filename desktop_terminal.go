@@ -3,10 +3,20 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
+// terminalKey 按项目和工作树隔离终端进程，保留本地项目原键。
+func terminalKey(id, tree string) string {
+	if tree == "" {
+		return id
+	}
+	return id + "\x00" + strings.ToLower(filepath.Clean(tree))
+}
+
 type projectShell struct {
+	root      string
 	shellKind string
 	app       *App
 	dir       string
@@ -16,7 +26,8 @@ type terminalSet map[string]*projectShell
 
 // closeAll 在工作台进程退出时仅回收其创建的终端。
 func (shells terminalSet) closeAll() {
-	for id, s := range shells {
+	for key, s := range shells {
+		id, _, _ := strings.Cut(key, "\x00")
 		_ = s.app.Stop(id)
 	}
 }
@@ -24,23 +35,30 @@ func (shells terminalSet) closeAll() {
 // command 只接受显式提交的单行输入，项目目录从受信任的配置中取得。
 func (shells terminalSet) command(a *App, q desktopRequest) error {
 	id := q.Project
-	s := shells[id]
+	if id == "" || strings.ContainsRune(id, 0) || (q.Console != "" && q.Console != id) {
+		return fmt.Errorf("终端不属于当前项目")
+	}
+	key := terminalKey(id, q.WorktreeDir)
+	s := shells[key]
 	if q.Op == "clearShell" {
 		if s != nil {
 			s.app.Clear(id)
 		}
 		return nil
 	}
-	if q.Op == "endShell" {
+	if q.Op == "endShell" || q.Op == "stopShell" {
 		if s != nil {
 			if err := s.app.Stop(id); err != nil {
 				return err
 			}
-			delete(shells, id)
+			// 结束进程后仍可查阅输出，关闭标签时再回收缓冲。
+			if q.Op == "endShell" {
+				delete(shells, key)
+			}
 		}
 		return nil
 	}
-	if id == "" || q.Console != id || len(q.Line) > 8191 || strings.ContainsAny(q.Line, "\x00\r\n") {
+	if q.Op != "input" || q.Console != id || len(q.Line) > 8191 || strings.ContainsAny(q.Line, "\x00\r\n") {
 		return fmt.Errorf("请输入单行命令")
 	}
 	a.mu.Lock()
@@ -50,11 +68,32 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 		if p.ID != id {
 			continue
 		}
-		if s != nil && s.dir != p.Dir {
+		root := p.Dir
+		if !validDir(root) {
+			return fmt.Errorf("项目目录不可用")
+		}
+		if q.WorktreeDir != "" {
+			tree, err := registeredWorktree(root, q.WorktreeDir)
+			if err != nil {
+				return err
+			}
+			p.Dir = tree
+		}
+		if s != nil && (s.root != root || s.dir != p.Dir) {
 			return fmt.Errorf("项目路径已更改，请重新打开终端")
 		}
 		if s != nil && s.running(id) && q.Shell != "" && q.Shell != s.shellKind {
 			return fmt.Errorf("请先关闭当前终端")
+		}
+		if q.Shell == "" && s != nil {
+			q.Shell = s.shellKind
+		}
+		if q.Shell == "" || q.Shell == "cmd" {
+			line, err := cmdInput(q.Line)
+			if err != nil {
+				return err
+			}
+			q.Line = line
 		}
 		if s == nil || !s.running(id) {
 			var err error
@@ -62,7 +101,8 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 			if err != nil {
 				return err
 			}
-			shells[id] = s
+			s.root = root
+			shells[key] = s
 		}
 		select {
 		case s.input <- q.Line:
@@ -97,7 +137,7 @@ func newProjectShell(p Project, kind string) (*projectShell, error) {
 		writer.Close()
 		return nil, err
 	}
-	s := &projectShell{kind, app, p.Dir, make(chan string, 4)}
+	s := &projectShell{p.Dir, kind, app, p.Dir, make(chan string, 4)}
 	go func() {
 		defer writer.Close()
 		ending := "\r\n"
@@ -128,8 +168,10 @@ func (s *projectShell) running(id string) bool {
 	return s.app.runs[id].active()
 }
 
-// snapshot 回收已移除项目的终端，只传输正在查看的有限输出。
+// snapshot 回收已移除项目的终端，复用客户端传入的版本以跳过未变化的输出。
 func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
+	prev := s.ShellSeq
+	s.ShellSeq, s.ShellRunning, s.ShellTruncated, s.Output = 0, false, false, ""
 	s.Console = id
 	s.ShellKind = "cmd"
 	if len(shells) == 0 {
@@ -141,18 +183,25 @@ func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
 		dirs[p.ID] = p.Dir
 	}
 	a.mu.Unlock()
+	target := terminalKey(id, s.WorktreeDir)
 	for key, term := range shells {
-		if dirs[key] != term.dir {
-			_ = term.app.Stop(key)
+		project, _, linked := strings.Cut(key, "\x00")
+		root := term.dir
+		if linked {
+			root = term.root
+		}
+		if dirs[project] != root || (linked && !validDir(term.dir)) {
+			_ = term.app.Stop(project)
 			delete(shells, key)
 			continue
 		}
-		if key == id {
+		if key == target {
 			s.ShellKind = term.shellKind
-			s.ShellRunning = term.running(key)
-			s.Output = term.app.Logs(key)
-			if len(s.Output) > 65536 {
-				s.Output = s.Output[len(s.Output)-65536:]
+			s.ShellRunning = term.running(project)
+			var text *string
+			s.ShellSeq, text, s.ShellTruncated = term.app.logSnapshot(project, prev, 64<<10)
+			if text != nil {
+				s.Output = *text
 			}
 		}
 	}

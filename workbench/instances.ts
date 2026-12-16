@@ -22,7 +22,7 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
 
    const configs = ref<Profile[]>([])
   const allowed = ref<Profile[] | null>(null)
-  const addable = computed(() => allowed.value?.filter(a => !configs.value.some(c => c.Name===a.Name)))
+  const addable = computed(() => allowed.value?.filter(a => !configs.value.some(c => c.Name.toLowerCase()===a.Name.toLowerCase() || c.Home?.toLowerCase()===a.Home?.toLowerCase())))
   const health = ref<NonNullable<Packet["Health"]>>({})
   const autoSwitch = ref(false)
   const switchKey = 'devdeck.codex.newSessionFallback'
@@ -46,11 +46,19 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     return profiles.value.find(name=>remaining(name)>0 && (running.value[name]||0)<(config(name)?.Limit||3)) || first
   }
 
+  const groupChecking = computed(()=>group.value.some(p=>health.value[p.Name]?.Checking))
+  // 手动刷新当前供应商，跳过已停用或正在登录的账号。
+  async function checkGroup(){
+    for(const p of group.value){
+      if(!p.Disabled&&!health.value[p.Name]?.Checking)await command('probeProfile',0,{Profile:p.Name})
+    }
+  }
   const running = ref<Record<string,number>>({})
   const form = ref<Profile>()
-  const loginAfterSave = ref(false)
-  let original = ''
   const adding = ref(false)
+  const loginAfterSave = ref(false)
+  const managedHome = computed(()=>adding.value && loginAfterSave.value && (claudeTab.value || !allowed.value))
+  let original = ''
   const removing = ref('')
   const saving = ref(0)
   const feedback = ref('')
@@ -131,7 +139,7 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     const login = status?.Checking ? (status.Login || '检测中…') : status?.Login
     return {
       p, list, count, pending, errors, login,
-      needsLogin: !p.Disabled && !p.Claude && !status?.Checking && login==='未登录',
+      needsLogin: !p.Disabled && !status?.Checking && login==='未登录',
       loggedIn: login?.startsWith('已登录'),
     }
   }))
@@ -161,12 +169,19 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   }
 
   // 编辑独立副本，取消操作不会修改会话。
-  function editProfile(p?:Profile) {
-    loginAfterSave.value=false
+  function editProfile(p?:Profile,login=false) {
+    if(!p && (!canAdd.value || groupError.value))return
+    loginAfterSave.value=login
     adding.value = !p
     const seed = p || (claudeTab.value ? undefined : addable.value?.[0])
     form.value = {Name:'', Home:'', Label:'', Role:'', Model:'', Effort:'', Disabled:false,
       ...seed, Claude:claudeTab.value, Color:seed?.Color || (claudeTab.value?'#bf6342':'#365bce'), Limit:seed?.Limit || 3, Timeout:seed?.Timeout || 30}
+    if(!seed){
+      const base=claudeTab.value?'Claude':'Codex'
+      let name=base
+      for(let index=2;configs.value.some(c=>c.Name.toLowerCase()===name.toLowerCase());index++)name=base+index
+      form.value.Name=name
+    }
     original = JSON.stringify(form.value)
     feedback.value = removing.value = exporting.value = ''
     if (p && !p.Claude && !p.Disabled) void command('instanceModels',0,{Profile:p.Name})
@@ -187,6 +202,7 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   // 保存操作由后台确认，保留未通过校验的表单。
   async function changeProfile(Action:string, Config:Profile) {
     if (saving.value || dialogBusy.value) return
+    if(Action==='addProfile' && managedHome.value)Action='addLoginProfile'
     saving.value = ++serial
     feedback.value = ''
     try { await window.workbenchCommand({Action, Config, ID:0, SendID:saving.value}) }
@@ -208,16 +224,20 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   if(saving.value&&saving.value===p.Changed){
     saving.value=0;feedback.value=p.ChangeError||'已保存'
     if(!p.ChangeError){
-      const login = adding.value && loginAfterSave.value && form.value && !form.value.Claude && form.value.Name
-      form.value=undefined;removing.value=''
-      if(login) void command('loginProfile',0,{Profile:login})
+      const added = adding.value && form.value?.Name
+      const login = loginAfterSave.value
+      form.value=undefined;removing.value='';adding.value=loginAfterSave.value=false
+      if(added){
+        feedback.value=''
+        void command(login?'loginProfile':'probeProfile',0,{Profile:added})
+      }
     }
   }
  }
  // 选择不同实例时重置对应的可选模型，不更改另一提供方。
  function choose(name:string,claude:boolean){
    const s=active.value,d=draft.value,p=config(name)
-   if(!s || !d || !p)return
+   if(!s || !d || !p || p.Disabled || !!p.Claude!==claude || health.value[name]?.Authenticating)return
    if(claude){s.ClaudeProfile=name;d.claude=p.Model||'';d.ce=p.Effort||''}
    else{s.Profile=name;d.model=p.Model||'';d.effort=p.Effort||'';d.fast=false}
  }
@@ -231,7 +251,7 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
  // 即时清除旧实例的模型选项，随后按当前实例加载。
  function refresh(){
    const name=selected.value
-   if(ready.value && name && profiles.value.includes(name)) void command('instanceModels',0,{Profile:name})
+   if(ready.value && name && profiles.value.includes(name) && !health.value[name]?.Authenticating) void command('instanceModels',0,{Profile:name})
  }
  watch(selected,name=>{
    if(!ready.value)return
@@ -239,13 +259,23 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    state.modelError.value=catalogs.value[name]?.Error||''
    refresh()
  })
- // 缺失的绑定必须显式恢复，禁止沿用其他实例的选项。
- function problem(team:string[]){
-   if(!ready.value)return ''
-   if(team.includes('Codex')&&!profiles.value.includes(selected.value))return 'Codex 实例不可用，请在实例管理中恢复或添加实例。'
-   const name=active.value?.ClaudeProfile||claudes.value[0]?.Name
-   if(team.includes('Claude Code')&&!claudes.value.some(p=>p.Name===name))return 'Claude Code 实例不可用，请在实例管理中恢复或添加实例。'
-   return ''
+ // 找到本轮第一个需处理的账号，直接定位到对应供应商。
+ function issue(team:string[]):{provider:string;message:string;warning?:boolean}|undefined{
+   if(!ready.value)return
+   let hint
+   for(const provider of team){
+     if(!agents.includes(provider))continue
+     const claude=provider==='Claude Code'
+     const name=claude?active.value?.ClaudeProfile||claudes.value[0]?.Name:selected.value
+     if(!name)return {provider,message:'请先添加 '+provider+' 账号'}
+     const p=config(name)
+     if(!p||p.Disabled||!!p.Claude!==claude)return {provider,message:provider+' 账号不可用'}
+     const status=health.value[name]
+     if(status?.Authenticating)return {provider,message:provider+' · '+status.Login}
+     // 用户也可在官方终端登录，旧的未登录快照只提示，不阻止新的尝试。
+     if(!hint && status?.Login==='未登录')hint={provider,message:provider+' 账号未登录',warning:true}
+   }
+   return hint
  }
- return reactive({expanded:"",autoSwitch,loginAfterSave,newSessionProfile,accountRows,ready,problem,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, closeEditor, changeProfile, profiles, profileError, modelProfile, modelError})
+ return reactive({expanded:"",autoSwitch,managedHome,loginAfterSave,newSessionProfile,accountRows,ready,issue,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupChecking,checkGroup,groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, closeEditor, changeProfile, profiles, profileError, modelProfile, modelError})
 }

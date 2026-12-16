@@ -128,6 +128,28 @@ func TestAgentValidation(t *testing.T) {
 	}
 }
 
+// TestCLIWinGetPath 使用临时文件模拟安装后 PATH 尚未更新，不运行任何程序。
+func TestCLIWinGetPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LOCALAPPDATA", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("PATH", root)
+	for agent, source := range cliSources {
+		name := agentArgs(agent)[0]
+		dir := filepath.Join(root, "Microsoft", "WinGet", "Packages", source.pkg+"_Microsoft.Winget.Source_8wekyb3d8bbwe")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(dir, name)
+		if err := os.WriteFile(want, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := resolveAgentCLI(name); err != nil || got != want {
+			t.Fatalf("%s 未从本机安装目录解析：%v", agent, err)
+		}
+	}
+}
+
 // TestAgentCLIHelp 在已安装 CLI 时通过实际托管路径验证参数，不发送模型请求。
 func TestAgentCLIHelp(t *testing.T) {
 	for _, name := range []string{"Codex", "Claude Code"} {

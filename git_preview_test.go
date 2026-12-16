@@ -8,6 +8,17 @@ import (
 	"testing"
 )
 
+// 写入期间允许收起预览，不取消已确认的操作。
+func TestCloseReviewDuringWrite(t *testing.T) {
+	cancelled := false
+	c := reviewController{writing: true, cancel: func() { cancelled = true }}
+	p := workspacePacket{Review: &reviewView{Busy: true}}
+	c.handle(&p, nil, chatCommand{Action: "closeReview"}, nil)
+	if p.Review != nil || !c.writing || cancelled || c.serial != 0 {
+		t.Fatal("关闭弹窗应保留正在执行的 Git 写入")
+	}
+}
+
 // TestGitPreviewCache 在临时仓库验证命中、修改、暂存、手动刷新及关闭。
 func TestGitPreviewCache(t *testing.T) {
 	dir := t.TempDir()

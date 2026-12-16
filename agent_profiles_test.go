@@ -59,6 +59,35 @@ func TestProfileOwnership(t *testing.T) {
 	}
 }
 
+// TestProfileManagedHome 验证首次登录自动分配独立目录，并遵守已有账号限制。
+func TestProfileManagedHome(t *testing.T) {
+	dir := t.TempDir()
+	s := chatStore{file: filepath.Join(dir, "history.json")}
+	for _, p := range []agentProfile{{Name: "A"}, {Name: "B", Claude: true}} {
+		if err := s.profileChange("addLoginProfile", p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.profiles.resolve(p.Name)
+		if err != nil || filepath.Dir(got.Home) != filepath.Join(dir, "agent-homes") {
+			t.Fatal(got, err)
+		}
+	}
+	if s.profiles[0].Home == s.profiles[1].Home {
+		t.Fatal("账号目录未隔离")
+	}
+	if err := s.profileChange("addLoginProfile", agentProfile{Name: "A"}); err == nil {
+		t.Fatal("允许重名")
+	}
+	s.allowed = agentProfiles{}
+	if err := s.profileChange("addLoginProfile", agentProfile{Name: "C"}); err == nil {
+		t.Fatal("绕过了账号限制")
+	}
+	files, err := os.ReadDir(filepath.Join(dir, "agent-homes"))
+	if err != nil || len(files) != 2 {
+		t.Fatal("失败后残留空目录", err)
+	}
+}
+
 // TestProfileManagement 验证受限实例的增删改、运行保护和磁盘持久化。
 func TestProfileManagement(t *testing.T) {
 	dir := t.TempDir()

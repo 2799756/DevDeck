@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// validClaudeModel 保存账号和发送时统一接受 CLI 别名、完整模型 ID 和长上下文后缀。
+func validClaudeModel(model string) bool {
+	return model == "" || len(model) <= 128 && validSlug(strings.TrimSuffix(model, "[1m]"))
+}
+
 // claudeEnv 清除可能覆盖实例认证和模型的父进程设置。
 func claudeEnv(base []string, home string) []string {
 	env := make([]string, 0, len(base)+1)

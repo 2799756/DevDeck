@@ -75,7 +75,7 @@ func finishDialog(kind, path string, p agentProfile, withRole bool) (out dialogR
 		return
 	}
 	switch kind {
-	case "folder":
+	case "folder", "cli":
 		out.Folder = path
 	case "import":
 		t, err := readTemplate(path)

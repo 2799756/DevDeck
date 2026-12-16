@@ -23,7 +23,7 @@
   border-radius: var(--radius-lg);
   box-shadow: inset 0 1px 0 var(--rim-light), var(--shadow-modal);
 }
-.menuPopover, .contextMenu, .suggestMenu, .agentPopover {
+.accountMenu, .menuPopover, .contextMenu, .suggestMenu, .agentPopover {
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
@@ -39,8 +39,8 @@
   overflow: hidden;
   border-radius: var(--radius-lg);
 }
-.confirmDialog:not([open]) { display: none; }
-.confirmDialog::backdrop {
+dialog.modalCard:not([open]) { display: none; }
+dialog.modalCard::backdrop {
   background: light-dark(rgba(15, 23, 42, .40), rgba(0, 0, 0, .62));
 }
 .confirmDialogHead {

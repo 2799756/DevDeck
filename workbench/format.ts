@@ -322,7 +322,7 @@ export function stripAnsiText(input: string): string {
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
 }
 
-const ERROR_LINE_RE = /error|exception|fatal|severe|build failure|err!|panic:|syntaxerror|typeerror|失败|错误|异常/i
+const ERROR_LINE_RE = /\berr\b|error\b|exception\b|\b(?:fatal|severe|failed)\b|build failure|panic:|caused by:|traceback \(most recent call last\)|失败|错误|异常/i
 const WARN_LINE_RE = /\bwarn(?:ing)?\b|警告/i
 
 const ANSI_FG_CLASS: Record<number, string> = {
@@ -344,92 +344,69 @@ const ANSI_FG_CLASS: Record<number, string> = {
   97: 'ansi-bright-white',
 }
 
-function highlightQuery(text: string, lowerQuery: string): string {
-  if (!lowerQuery) return escapeHtml(text)
-  const lower = text.toLowerCase()
-  let pos = 0
-  let out = ''
-  while (pos < text.length) {
-    const idx = lower.indexOf(lowerQuery, pos)
-    if (idx < 0) {
-      out += escapeHtml(text.slice(pos))
-      break
-    }
-    if (idx > pos) out += escapeHtml(text.slice(pos, idx))
-    out += `<mark class="logHit">${escapeHtml(text.slice(idx, idx + lowerQuery.length))}</mark>`
-    pos = idx + lowerQuery.length
-  }
-  return out
-}
+const FILE_LOC_RE = /(?<![\p{L}\p{N}_/\\.:-])([\p{L}\p{N}_.-]+(?:[\\/][\p{L}\p{N}_.-]+)*\.(?:go|ts|tsx|js|jsx|cjs|mjs|vue|java|kt|py|rs|css|scss|html|json|yaml|yml|toml|sql|xml|ps1|sh)):(\d{1,6})(?::\d{1,4})?|File (["'])([\p{L}\p{N}_.-]+(?:[\\/][\p{L}\p{N}_.-]+)*\.py)\3, line (\d{1,6})/giu
 
-const FILE_LOC_RE = /(?<![A-Za-z0-9_/.:-])([A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*\.(?:go|ts|tsx|js|jsx|cjs|mjs|vue|java|kt|py|rs|css|scss|html|json|yaml|yml|toml|sql|xml|ps1|sh)):(\d{1,6})(?::(\d{1,4}))?/g
-const PY_STACK_RE = /File (&quot;|&#39;)([A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*\.py)\1, line (\d{1,6})/g
-
-// 将日志中的项目文件路径:行号及堆栈片段转为安全可点击按钮（不解析外部 URL）。
-function linkifyFileLocations(htmlSegment: string): string {
-  const step1 = htmlSegment.replace(FILE_LOC_RE, (full, file: string, line: string) => {
-    const clean = file.replace(/\\/g, '/')
-    if (clean.startsWith('/') || clean.includes('..')) return full
-    return `<button type="button" class="logFileLink" data-open-file="${escapeHtml(clean)}" data-open-line="${line}" title="点击定位 ${escapeHtml(clean)}:${line}">${full}</button>`
-  })
-  return step1.replace(PY_STACK_RE, (full, _q: string, file: string, line: string) => {
-    const clean = file.replace(/\\/g, '/')
-    if (clean.startsWith('/') || clean.includes('..')) return full
-    return `<button type="button" class="logFileLink" data-open-file="${escapeHtml(clean)}" data-open-line="${line}" title="点击定位 ${escapeHtml(clean)}:${line}">${full}</button>`
-  })
-}
-
-function renderAnsiSingleLine(line: string, lowerQuery: string, linkFiles = false): string {
-  if (!line) return '&nbsp;'
-  // 清理非 SGR 控制序列（OSC / 其他 CSI）。
-  const cleaned = line
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-ln-~]/g, '')
-  const formatSeg = (seg: string) => {
-    const h = highlightQuery(seg, lowerQuery)
-    return linkFiles && !lowerQuery ? linkifyFileLocations(h) : h
-  }
-  if (!cleaned.includes('\x1b[')) {
-    return formatSeg(cleaned)
-  }
-  let fg = ''
-  let bold = false
-  let dim = false
-  let out = ''
-  const re = /\x1b\[([0-9;]*)m/g
-  let last = 0
-  let m: RegExpExecArray | null
-  const emit = (seg: string) => {
-    if (!seg) return
-    const content = formatSeg(seg)
-    const cls = [fg, bold ? 'ansi-bold' : '', dim ? 'ansi-dim' : ''].filter(Boolean).join(' ')
-    out += cls ? `<span class="${cls}">${content}</span>` : content
-  }
-  while ((m = re.exec(cleaned)) !== null) {
-    if (m.index > last) emit(cleaned.slice(last, m.index))
-    const codes = m[1] ? m[1].split(';').map(Number) : [0]
-    for (const c of codes) {
+// 根据纯文本偏移记录颜色变化，避免高亮或文件链接打断 ANSI 样式。
+function ansiStyles(raw: string) {
+  const marks: {at:number; cls:string}[] = []
+  if (!raw.includes('\x1b[')) return marks
+  let fg = '', bold = false, dim = false, removed = 0
+  for (const match of raw.matchAll(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[([0-9;?]*)[ -/]*([@-~])/g)) {
+    const at = match.index! - removed
+    removed += match[0].length
+    if (match[2] !== 'm') continue
+    const codes = match[1].split(';').map(Number)
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i]
       if (c === 0) {
         fg = ''
-        bold = false
-        dim = false
-      } else if (c === 1) {
-        bold = true
-      } else if (c === 2) {
-        dim = true
-      } else if (c === 22) {
-        bold = false
-        dim = false
-      } else if (c === 39) {
-        fg = ''
-      } else if (ANSI_FG_CLASS[c]) {
-        fg = ANSI_FG_CLASS[c]
-      }
+        bold = dim = false
+      } else if (c === 1) bold = true
+      else if (c === 2) dim = true
+      else if (c === 22) bold = dim = false
+      else if (c === 39) fg = ''
+      else if (c === 38 || c === 48) i += codes[i+1] === 2 ? 4 : 2
+      else if (ANSI_FG_CLASS[c]) fg = ANSI_FG_CLASS[c]
     }
-    last = re.lastIndex
+    marks.push({at, cls:[fg, bold ? 'ansi-bold' : '', dim ? 'ansi-dim' : ''].filter(Boolean).join(' ')})
   }
-  if (last < cleaned.length) emit(cleaned.slice(last))
-  return out || '&nbsp;'
+  return marks
+}
+
+// 只在纯文本上识别相对文件位置，按顺序输出转义后的链接、搜索命中和颜色片段。
+function renderAnsiSingleLine(raw: string, clean: string, q: string, linkFiles: boolean): string {
+  if (!clean) return '&nbsp;'
+  const styles = ansiStyles(raw)
+  const lower = q ? clean.toLowerCase() : ''
+  let hit = q ? lower.indexOf(q) : -1
+  let pos = 0, style = 0, cls = '', html = ''
+  // 片段可以跨越多次换色，所有位置均以去掉控制码后的正文为准。
+  function emit(end: number) {
+    while (pos < end) {
+      while (style < styles.length && styles[style].at <= pos) cls = styles[style++].cls
+      const marked = hit >= 0 && pos >= hit
+      const stop = Math.min(end, styles[style]?.at ?? end, hit < 0 ? end : marked ? hit + q.length : hit)
+      let part = escapeHtml(clean.slice(pos, stop))
+      if (marked) part = '<mark class="logHit">' + part + '</mark>'
+      html += cls ? '<span class="' + cls + '">' + part + '</span>' : part
+      pos = stop
+      if (marked && pos === hit + q.length) hit = lower.indexOf(q, pos)
+    }
+  }
+  if (linkFiles && (clean.includes(':') || clean.includes('File '))) {
+    for (const m of clean.matchAll(FILE_LOC_RE)) {
+      const file = (m[1] || m[4]).replace(/\\/g, '/').replace(/^\.\//, '')
+      const line = m[2] || m[5]
+      if (file.split('/').includes('..') || Number(line) < 1) continue
+      emit(m.index!)
+      const path = escapeHtml(file)
+      html += '<button type="button" class="logFileLink" data-open-file="' + path + '" data-open-line="' + line + '" title="定位 ' + path + ':' + line + '">'
+      emit(m.index! + m[0].length)
+      html += '</button>'
+    }
+  }
+  emit(clean.length)
+  return html
 }
 
 export type ErrorGroup = {
@@ -446,14 +423,16 @@ export type LogRenderOptions = {
   nowMs?: number
 }
 
-const LOG_FULL_TIME_RE = /\b(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})\b/
+const LOG_FULL_TIME_RE = /\b(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|[+-]\d{2}:?\d{2})?(?!\d)/
 const LOG_HMS_RE = /\b([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\b/
 
 // 从日志行解析本机时间戳，用于按时间窗口筛选，无法解析时返回 null。
 function parseLogTimestamp(line: string, nowMs: number): number | null {
   const full = LOG_FULL_TIME_RE.exec(line)
   if (full) {
-    return new Date(Number(full[1]), Number(full[2]) - 1, Number(full[3]), Number(full[4]), Number(full[5]), Number(full[6])).getTime()
+    const normalized = full[1]+'-'+full[2]+'-'+full[3]+'T'+full[4]+':'+full[5]+':'+full[6]+'.'+(full[7] || '').padEnd(3,'0').slice(0,3)+(full[8] || '')
+    const ms = Date.parse(normalized)
+    return Number.isFinite(ms) ? ms : null
   }
   const hms = LOG_HMS_RE.exec(line)
   if (hms) {
@@ -471,16 +450,21 @@ export type RenderedLogs = {
   plain: string
   total: number
   matched: number
+  visible: number
   errorCount: number
   warnCount: number
   errorGroups: ErrorGroup[]
 }
 
-// 归并错误特征：去除时间戳、端口与十六进制地址，便于错误聚合与重复折叠。
-function errorSignature(line: string): string {
+// 折叠仅忽略时间差异，避免合并端口、状态码或路径不同的输出。
+function withoutTimestamp(line: string): string {
   return line
-    .replace(/\b\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\b/g, '')
-    .replace(/\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\b/g, '')
+    .replace(/^\s*(\[?)(?:\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s*/, '')
+}
+
+// 错误聚合允许归并相似的地址，不影响可复制的原始行。
+function errorSignature(line: string): string {
+  return withoutTimestamp(line)
     .replace(/0x[0-9a-fA-F]+/g, '0x*')
     .replace(/\b\d{3,}\b/g, '#')
     .replace(/\s+/g, ' ')
@@ -496,8 +480,9 @@ export function renderAnsiLogs(
   maxLines = 2500,
   opts: LogRenderOptions = {},
 ): RenderedLogs {
-  if (!raw) return { html: '', plain: '', total: 0, matched: 0, errorCount: 0, warnCount: 0, errorGroups: [] }
+  if (!raw) return { html: '', plain: '', total: 0, matched: 0, visible: 0, errorCount: 0, warnCount: 0, errorGroups: [] }
   const allLines = raw.replace(/\r\n/g, '\n').split('\n')
+  if (!allLines.at(-1)) allLines.pop()
   const q = query.trim().toLowerCase()
   const levelFilter = errorsOnly ? 'err' : (opts.levelFilter || 'all')
   const foldDuplicates = !!opts.foldDuplicates
@@ -509,11 +494,11 @@ export function renderAnsiLogs(
   // 复制和检索保留全部匹配文本，渲染信息只保留最后一屏的行。
   const plain: string[] = []
   const capacity = maxLines > 0 ? maxLines : allLines.length
-  const kept: { raw: string; clean: string; level: '' | 'err' | 'warn'; repeat: number }[] = []
+  const kept: { raw: string; clean: string; level: '' | 'err' | 'warn'; repeat: number; no: number }[] = []
   const groupMap = new Map<string, ErrorGroup>()
   let errorCount = 0
   let warnCount = 0
-  for (const line of allLines) {
+  for (const [index, line] of allLines.entries()) {
     const clean = stripAnsiText(line)
     if (cutoffMs) {
       const ts = parseLogTimestamp(clean, nowMs)
@@ -538,12 +523,12 @@ export function renderAnsiLogs(
     const level: '' | 'err' | 'warn' = isErr ? 'err' : isWarn ? 'warn' : ''
     if (foldDuplicates && kept.length > 0 && clean.trim() !== '') {
       const prev = kept[(plain.length - 1) % capacity]
-      if (prev.level === level && errorSignature(prev.clean) === errorSignature(clean)) {
+      if (prev.no + prev.repeat === index + 1 && prev.level === level && withoutTimestamp(prev.clean) === withoutTimestamp(clean)) {
         prev.repeat++
         continue
       }
     }
-    kept[plain.length % capacity] = { raw: line, clean, level, repeat: 1 }
+    kept[plain.length % capacity] = { raw: line, clean, level, repeat: 1, no: index + 1 }
     plain.push(clean)
   }
   const start = plain.length > capacity ? plain.length % capacity : 0
@@ -552,7 +537,7 @@ export function renderAnsiLogs(
     .map(item => {
       const cls = item.level ? `logLine log-${item.level}` : 'logLine'
       const badge = item.repeat > 1 ? `<span class="logRepeatTag">×${item.repeat}</span>` : ''
-      return `<div class="${cls}">${renderAnsiSingleLine(item.raw, q, linkFiles)}${badge}</div>`
+      return `<div class="${cls}" data-line="${item.no}">${renderAnsiSingleLine(item.raw, item.clean, q, linkFiles)}${badge}</div>`
     })
     .join('')
   const errorGroups = [...groupMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
@@ -561,6 +546,7 @@ export function renderAnsiLogs(
     plain: plain.join('\n'),
     total: allLines.length,
     matched: plain.length,
+    visible: sliced.length,
     errorCount,
     warnCount,
     errorGroups,

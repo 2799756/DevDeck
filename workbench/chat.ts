@@ -61,6 +61,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return dir.split(/[\\/]+/).filter(Boolean).at(-1) || ''
   }
 
+  // 首次发送前显示当前选择，已绑定的工作树优先。
+  const developmentChoice = computed(() => active.value?.WorktreeDir ? 'existing' : active.value?.DevelopmentMode || globalSettings.value.git.developmentMode)
+  const developmentModes = [
+    { value: 'smart', label: '自动' },
+    { value: 'local', label: '当前目录' },
+    { value: 'parallel', label: '独立工作树' },
+  ]
+  const developmentLabel = computed(() => developmentModes.find(m => m.value === developmentChoice.value)?.label || worktreeLabel(active.value?.WorktreeDir))
+
+  // 仅展示会话已记录的分支，手动绑定时可直接查看目录。
+  function worktreeHint(s: Session) {
+    const state = s.TreeWaiting ? '等待自动收尾' : s.Parallel && s.Status === '已完成' ? '独立工作树 · 待合并' : '独立工作树'
+    return [state, s.Parallel?.Branch, s.WorktreeDir].filter(Boolean).join('\n')
+  }
+
   const labels = {
     all: '全部', approval: '等待审批', running: '正在运行', queued: '排队中',
     done: '已完成', failed: '失败与超时', stopped: '已停止', services: '本地服务',
@@ -716,6 +731,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (typeof Dark === 'boolean' && mockHost) state.darkTheme.value=Dark
     if (Openers) openers.value = Openers
     if (typeof HasFork === 'boolean') hasFork.value = HasFork
+    // 工作区快照可能晚于用户关闭操作到达。
+    if (git.reviewDismissed.value) Review = undefined
     if (Review?.Token !== review.value?.Token) confirming.value = ''
     if (Review?.Path !== review.value?.Path || Review?.Mode !== review.value?.Mode) side.value = 'Patch'
     if(Review?.Message?.startsWith('已在本地提交'))delete commitSubjects.value[Review.Project]
@@ -737,6 +754,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     agy.value = AgyModels ?? []
     agyError.value = AgyError ?? ''
     dailyBuckets.value = DailyBuckets ?? []
+    usage.weekTokens.value = packet.WeekTokens ?? []
+    cliUpdate.value=!!packet.CLIUpdate
+    cliBusy.value=packet.CLIBusy||''
+    cliAgent.value=packet.CLIAgent||''
+    cliMessage.value=packet.CLIMessage||''
     diagnostics.value = Diagnostics ?? []
     diagnosing.value = !!Diagnosing
     rows.value = Rows ?? []
@@ -918,7 +940,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 管理页选用账号时同步切换主 Agent，保留已有会话的绑定。
   function useHubAccount(name:string,agent:string){
     const s=active.value,p=instances.config(name)
-    if(!s||s.Detached||busy(s)||!p||p.Disabled||!instances.agents.includes(agent)||!!p.Claude!==(agent==='Claude Code'))return
+    if(!s||s.Detached||busy(s)||!p||p.Disabled||!instances.agents.includes(agent)||!!p.Claude!==(agent==='Claude Code')||instances.health[name]?.Authenticating||missing.value.includes(agent))return
     if(!providers.value.has(s.ID))selectLead(s,agent)
     switchAccount(name,agent)
     if(active.value?.Lead===agent && !providers.value.has(active.value.ID)){
@@ -930,7 +952,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 已有会话切换 CLI 账号时新建独立草稿，不复用其他账号的原生线程。
   function switchAccount(name:string,agent:string){
     const s=active.value
-    if(!s||busy(s)||!name)return
+    if(!s||busy(s)||!name||instances.health[name]?.Authenticating)return
     if(providers.value.has(s.ID)){
       create(s.Project,'','',false)
       if(!active.value||active.value.ID===s.ID)return
@@ -1318,11 +1340,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       directories.value = []
       const id=current.value, Project=active.value.Project, Prompt=suffix.value[1]
       mentionTimer=window.setTimeout(()=>{
-        if(id===current.value&&suffix.value?.[1]===Prompt)void command('mentions',id,{Project,Prompt})
+        if(id===current.value&&suffix.value?.[1]===Prompt)void command('mentions',id,{Project,Prompt,WorktreeDir:active.value?.WorktreeDir})
       },160)
     } else if (suffix.value && paths.value === null && active.value) {
       paths.value = []
-      void command('mentions', current.value, { Project: active.value.Project })
+      void command('mentions', current.value, { Project: active.value.Project,WorktreeDir:active.value.WorktreeDir })
     }
   }
 
@@ -1421,7 +1443,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     if(s.Lead==='API'&&(!relay.selected||d.files.length||d.images.length)){notice.value='请选择有效的 API 账号，仅支持文本对话';return}
-    if(instances.problem(team.value)){notice.value=instances.problem(team.value);return}
+    if(unavailable.value.length){notice.value='请先安装 '+unavailable.value.join('、')+' CLI';return}
+    if(accountIssue.value && !accountIssue.value.warning){notice.value=accountIssue.value.message;return}
     if (s.Detached || !d.text.trim() || busy(s)) return
     agentPopover.value = false
     if (s.Status !== '已归档') filter.value = '全部'
@@ -1435,6 +1458,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       {
         Project: s.Project,
         RelayID:s.RelayID,Profile:s.Profile,ClaudeProfile:s.ClaudeProfile,
+        DevelopmentMode: !s.SendID && !s.WorktreeDir && s.Project!==standaloneChat && s.Lead!=='API' ? s.DevelopmentMode || globalSettings.value.git.developmentMode : '',
         WorktreeDir: s.WorktreeDir || '',
         Lead: s.Lead,
         Helper: team.value[1] || '',
@@ -1514,6 +1538,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 搜索历史对话（Ctrl+K） ============
 
   const unavailable = computed(() => team.value.filter(a => missing.value.includes(a)))
+  const accountIssue = computed(() => instances.issue(team.value))
   const palette = ref(false)
   const search = ref('')
   const pick = ref(0)
@@ -1583,13 +1608,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 处理浮层快捷键，仅用方向键浏览历史时跟随选中项。
   function paletteKey(e: KeyboardEvent) {
     if (e.isComposing) return
+    if(treePicker.value || treePreview.value){if(e.key==='Escape'){treePicker.value=false;treePreview.value=undefined}return}
     if (e.key === 'Escape' && services.filePreviewOpen.value) {
       services.filePreviewOpen.value = false
       return
     }
     if(settings.globalSettingsOpen.value){
       if(settings.capturingShortcut.value) settings.recordShortcutKey(e)
-      else if(e.key==='Escape') settings.closeGlobalSettings()
+      else if(e.key==='Escape'){
+        if(settings.settingsQuery.value || settings.modifiedOnly.value) settings.clearSettingsSearch()
+        else void settings.requestCloseSettings()
+      } else settings.settingsKey(e)
       return
     }
     if(usage.agentHubOpen.value){ if(e.key==='Escape') usage.agentHubOpen.value=false; return }
@@ -1597,7 +1626,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (review.value) {
       if (e.key === 'Escape' && !e.repeat) {
         // 先收起 Git 菜单或管理视图，再处理撤销与弹窗。
-        if (git.gitMenu.value) git.gitMenu.value = ''
+        if (ctxMenu.value.open) closePopovers()
+        else if (git.gitMenu.value) git.gitMenu.value = ''
         else if (git.gitPanel.value) git.gitPanel.value = ''
         else if (confirming.value) confirming.value = ''
         else git.closeChanges()
@@ -1609,7 +1639,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (e.key === 'Escape' && !e.isComposing) showUsage(false)
       return
     }
-    if(e.key==='Escape'&&findOpen.value){toggleFind(false);return}
+    if(e.key==='Escape'&&findOpen.value&&!servicesOpen.value){toggleFind(false);return}
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!review.value&&!contextOpen.value&&!center.value&&!dashboard.value&&!palette.value){
       e.preventDefault()
       toggleFind(true)
@@ -1623,10 +1653,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(center.value){if(e.key==='Escape')center.value=false;return}
     if (e.isComposing || e.repeat) return
     if(!palette.value && !settingsOpen.value && !contextOpen.value && !review.value && !dashboard.value){
+      // 总览使用独立的项目与命令搜索，不改变会话查找条件。
+      if (servicesOpen.value && services.serviceSearch.value && !expanded.value && !services.filePreviewOpen.value &&
+          (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key?.toLowerCase() === 'f') {
+        e.preventDefault()
+        services.serviceSearch.value.focus()
+        services.serviceSearch.value.select()
+        return
+      }
       if(matchesShortcut(e,'settings')){e.preventDefault();settings.openGlobalSettings();return}
       if(matchesShortcut(e,'newSession')){e.preventDefault();newSession(project.value?.ID || standaloneChat);return}
       if(matchesShortcut(e,'files') && project.value){e.preventDefault();services.toggleFileDrawer();return}
-      if(matchesShortcut(e,'dock') && project.value){e.preventDefault();toggleDock();return}
+      if(matchesShortcut(e,'dock') && (project.value || servicesOpen.value)){e.preventDefault();toggleDock();return}
     }
     if(shortcuts.value && !palette.value && !settingsOpen.value && !contextOpen.value && !review.value && !dashboard.value &&
       matchesShortcut(e,'tasks')){
@@ -1644,6 +1682,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         if (ctxMenu.value.open || agentPopover.value || filterMenuOpen.value || svcPickerOpen.value) closePopovers()
         else if (settingsOpen.value) closeProjectSettings()
         else if (contextOpen.value) contextOpen.value = false
+        else if (servicesOpen.value && services.dockVisible.value) toggleDock()
+        else if (servicesOpen.value && services.serviceQuery.value) services.serviceQuery.value = ''
+        else if (servicesOpen.value && services.serviceFilter.value !== 'all') services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
         else if (servicesOpen.value) servicesOpen.value = false
       }
@@ -1671,7 +1712,47 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const diagnosing = ref(false)
 
-  // 仅在用户主动请求时探测客户端。
+  const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false)
+  // 固定供应商及操作类型，安装和更新前明确显示安装来源。
+  async function manageCLI(agent:string,action:string){
+    if(cliBusy.value || cliPicking.value)return
+    if(['installCLI','updateCLI'].includes(action)){
+      const verb=action==='installCLI'?'安装':'更新'
+      if(!await confirmAction(verb+agent,'通过 WinGet 官方源'+verb+' '+agent+' CLI，并接受该安装包的许可协议。'))return
+    }
+    await command(action,0,{Lead:agent,Profile:instances.selected})
+  }
+  // 仅保存系统选择器返回的路径，重建模型连接使新路径立即生效。
+  async function chooseCLIPath(agent:string,reset=false){
+    if(cliBusy.value || cliPicking.value)return
+    cliPicking.value=true
+    try{
+      const paths={...globalSettings.value.agent.cliPaths}
+      if(reset)delete paths[agent]
+      else{
+        const result=await api.apiRequest<{Folder:string;Canceled:boolean;Error:string}>('/api/dialog/instance','POST',{Kind:'cli'})
+        if(result.Canceled)return
+        if(result.Error)throw Error(result.Error)
+        const binary=agent==='Codex'?'codex.exe':agent==='Claude Code'?'claude.exe':'agy.exe'
+        if(result.Folder.split(/[\\/]/).at(-1)?.toLowerCase()!==binary)throw Error('请选择 '+binary)
+        if(!await confirmAction('使用此 CLI','后续任务会执行 '+result.Folder+'，请确认文件来源可信。'))return
+        paths[agent]=result.Folder
+      }
+      const old=globalSettings.value.agent.cliPaths
+      globalSettings.value.agent.cliPaths=paths
+      if(!await settings.persistSettings()){globalSettings.value.agent.cliPaths=old;return}
+      await command('refreshCLI',0,{Profile:instances.selected})
+    }catch(e){showToast(String(e))}
+    finally{cliPicking.value=false}
+  }
+  // 清除登录前确认当前账号，保留配置和会话记录。
+  async function logoutProfile(name:string){
+    if(await confirmAction('退出登录','退出 '+name+' 的官方 CLI 登录？账号配置及历史记录会保留。',true))await command('logoutProfile',0,{Profile:name})
+  }
+  // 打开管理页按需读取版本，避免持续轮询。
+  watch(usage.agentHubOpen,open=>{if(open && !diagnostics.value.length)void diagnoseCLI()})
+  // 诊断安装版本与官方登录状态。
+
   async function diagnoseCLI() {
     if (diagnosing.value) return
     diagnosing.value = true
@@ -1745,17 +1826,60 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     d.write = mode === 'auto' || mode === 'full'
     d.fullFor = mode === 'full' ? s.Lead : undefined
   }
-  // 仅允许空白会话在首次发送前选择已登记的独立工作树。
+  const treePicker=ref(false), treeLoading=ref(false), treeFinishing=ref(false)
+  // 通用模式不预建目录，首次发送由调度线程决定是否隔离。
+  function chooseDevelopment(s:Session,event:Event){
+    const select=event.target as HTMLSelectElement
+    const value=select.value
+    if(value==='existing'||value==='other'){
+      select.value=developmentChoice.value
+      void chooseTree(s)
+      return
+    }
+    s.DevelopmentMode=value
+    s.WorktreeDir=''
+  }
+  // 手动选择时才加载登记目录，允许从列表直接切回自动创建。
   async function chooseTree(s: Session) {
-    treeChoices.value = []
+    treeChoices.value=[]
+    treePicker.value=true
+    treeLoading.value=true
     try {
       const trees = await apiRequest<GitWorktree[]>('/api/git/worktrees?project=' + encodeURIComponent(s.Project))
-      if (current.value !== s.ID || s.SendID) return
-      treeChoices.value = (trees || []).filter(t => !t.Bare && !t.IsMain)
-      if (!treeChoices.value.length) showToast('暂无独立工作树，请在代码审查 → 工作树中创建')
+      if (current.value === s.ID && !s.SendID) treeChoices.value = (trees || []).filter(t => !t.Bare && !t.IsMain)
     } catch (err) { showToast(String(err)) }
+    finally { if(current.value===s.ID) treeLoading.value=false }
   }
-  watch(current, () => { treeChoices.value = [] })
+  // 固定已有目录时保留审核权限，避免执行未经选择的自动写入。
+  function bindTree(s:Session,path:string){
+    if(s.ID!==current.value || s.SendID || busy(s)) return
+    s.WorktreeDir=path
+    s.DevelopmentMode=path?'local':'parallel'
+    if(path) draft.value.write=false
+    treePicker.value=false
+  }
+  type TreePreview={Branch:string;Base:string;Stamp:string;Summary:string;Patch:string;Blocked:string}
+  const treePreview=ref<TreePreview>()
+  // 合并前展示来源、目标和已提交的差异，确认后交给后端复核两端版本。
+  async function finishTree(s:Session){
+    if(!s.Parallel || busy(s) || treeFinishing.value) return
+    treeFinishing.value=true
+    try{
+      const p=await apiRequest<TreePreview>('/api/git/worktrees','POST',{project:s.Project,op:'preview',targetDir:s.WorktreeDir})
+      if(current.value!==s.ID)return
+      if(p.Base!==s.Parallel.Base || p.Branch!==s.Parallel.Branch)return showToast('分支已变化，请确认目标为 '+s.Parallel.Base+'，来源为 '+s.Parallel.Branch)
+      treePreview.value=p
+    }catch(err){showToast(String(err))}
+    finally{treeFinishing.value=false}
+  }
+  // 确认仅消费一次预览版本，切换会话后不可沿用。
+  function confirmTreeMerge(){
+    const p=treePreview.value,s=active.value
+    if(!p || p.Blocked || !s?.Parallel || busy(s))return
+    treePreview.value=undefined
+    void command('finishTree',s.ID,undefined,p.Stamp)
+  }
+  watch(current, () => { treeChoices.value = []; treePicker.value=false; treePreview.value=undefined })
 
   const follow = computed(() => {
     const result: Record<number, FollowItem[]> = {}
@@ -1811,7 +1935,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!busy(s)) return {
       kind: 'send', title: '发送 (Enter)',
       disabled: !d.text.trim() || d.loading || contextOpen.value ||
-        (s.Lead === 'API' && !relay.selected) || !!instances.problem(team.value),
+        (s.Lead === 'API' && !relay.selected) || (!!accountIssue.value && !accountIssue.value.warning) || !!unavailable.value.length,
     }
     if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
     if (s.Progress === '正在停止') return { kind: 'stop', title: '正在停止', disabled: true }
@@ -2000,13 +2124,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const file = target?.closest?.('[data-project-file]') as HTMLElement | null
     if (file?.dataset.projectFile) {
       const s = active.value
-      if (!s || s.Detached || s.Project === standaloneChat || s.WorktreeDir) {
+      if (!s || s.Detached || s.Project === standaloneChat) {
         showToast('当前会话无法定位项目文件')
         return
       }
       const path = file.dataset.projectFile
       const editor = /\.(txt|md|go|tsx?|jsx?|cjs|json|css|html|py|java|xml|ya?ml|toml|log)$/i.test(path)
-      void apiRequest(editor ? '/api/projects/open-file' : '/api/projects/reveal-file','POST',{project:s.Project,path}).catch(err=>showToast(String(err)))
+      void apiRequest(editor ? '/api/projects/open-file' : '/api/projects/reveal-file','POST',{project:s.Project,path,worktreeDir:s.WorktreeDir}).catch(err=>showToast(String(err)))
       return
     }
     const toggleBtn = target?.closest?.('.codeToggleBtn') as HTMLElement | null
@@ -2114,7 +2238,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   return {
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, pickEffort, modelKeysDown},
-    pendingView, maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, taskCenter, sharedFileNotice, dismissSharedFile,
+    pendingView, maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, worktreeHint, taskCenter, sharedFileNotice, dismissSharedFile,
     instances, filteredProjects, relink, agents, team,
     toggleAgentPopover, visible,
     messageQuery, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
@@ -2123,8 +2247,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     transferDraft, localHistory, compact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
-    choose, send, keydown, nextPrompt, unavailable, palette, search,
+    choose, send, keydown, nextPrompt, unavailable, accountIssue, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
-    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, defaultSteer, followBlock, steerBlock, treeChoices, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI,
+    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, chooseCLIPath, logoutProfile,
   }
 }

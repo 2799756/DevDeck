@@ -13,10 +13,12 @@ import (
 var desktopDark atomic.Bool
 
 type desktopRequest struct {
+	WorktreeDir                                                   string
 	Shell                                                         string
 	Slot                                                          uint8
 	Op, Project, Task, Watch, Line, Console, Watch2, Text, Opener string
 	LogSeq, LogSeq2                                               uint64
+	ShellSeq                                                      uint64
 	ForceLog                                                      bool
 }
 type desktopTask struct {
@@ -30,6 +32,7 @@ type desktopTask struct {
 	HasLog, HasError  bool
 }
 type desktopSnapshot struct {
+	WorktreeDir     string `json:",omitempty"`
 	Shells          []shellOption
 	ShellKind       string
 	Projects        map[string]desktopProject
@@ -38,11 +41,15 @@ type desktopSnapshot struct {
 	Dark            bool
 	Console, Output string
 	ShellRunning    bool
+	ShellSeq        uint64
+	ShellTruncated  bool `json:",omitempty"`
 	Tasks           map[string][]desktopTask
 	Watch, Error    string
 	Watch2          string
 	Log, Log2       *string
 	LogSeq, LogSeq2 uint64
+	LogTruncated    bool `json:",omitempty"`
+	LogTruncated2   bool `json:",omitempty"`
 }
 
 // desktopAction 只允许操作指定项目已有的任务，命令和环境始终由本机配置提供。
@@ -52,6 +59,9 @@ func (a *App) desktopAction(q desktopRequest) error {
 	}
 	if q.Op == "sync" || q.Op == "health" {
 		return nil
+	}
+	if q.Op == "favoriteService" || q.Op == "unfavoriteService" {
+		return a.setServiceFavorite(q.Project, q.Task, q.Op == "favoriteService")
 	}
 	a.mu.Lock()
 	if q.Op == "touchProject" {
@@ -100,6 +110,13 @@ func (a *App) desktopAction(q desktopRequest) error {
 			if key == "open" {
 				key = q.Opener
 			}
+			if key == "terminal" && q.WorktreeDir != "" {
+				dir, err := registeredWorktree(p.Dir, q.WorktreeDir)
+				if err != nil {
+					return err
+				}
+				p.Dir = dir
+			}
 			if key != "" && key != "editor" {
 				for _, o := range openers() {
 					if o.key == key {
@@ -139,8 +156,40 @@ func (a *App) desktopAction(q desktopRequest) error {
 	return fmt.Errorf("项目或任务已变更，请重新选择")
 }
 
+// setServiceFavorite 仅更新指定项目常驻服务的星标，落盘成功后再替换快照。
+func (a *App) setServiceFavorite(project, task string, favorite bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, p := range a.projects {
+		if p.ID != project || project == "" {
+			continue
+		}
+		for _, t := range p.Tasks {
+			if t.ID != task || task == "" || !t.Service {
+				continue
+			}
+			if p.favorite(t) == favorite {
+				return nil
+			}
+			p.toggleFavorite(t)
+			items := slices.Clone(a.projects)
+			items[i] = p
+			if err := persistProjects(a.file, items); err != nil {
+				return fmt.Errorf("保存常用服务「%s / %s」失败：%w", p.Name, t.Name, err)
+			}
+			a.projects = items
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("未找到该项目的常驻服务，请刷新后重试")
+}
+
 // snapshot 按两个独立版本号读取客户端关注的日志。
 func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
+	if q.ForceLog {
+		q.LogSeq, q.LogSeq2 = 0, 0
+	}
 	state := a.State()
 	runs := state["runs"].(map[string]Info)
 	s := &desktopSnapshot{Projects: map[string]desktopProject{}, ShellKind: "cmd", Shells: shellOptions(), Dark: desktopDark.Load(), Tasks: map[string][]desktopTask{}}
@@ -154,31 +203,15 @@ func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 			}
 			if t.ID == q.Watch {
 				s.Watch = t.ID
-				s.LogSeq, s.Log = a.logTail(t.ID, q.LogSeq, q.ForceLog)
+				s.LogSeq, s.Log, s.LogTruncated = a.logSnapshot(t.ID, q.LogSeq, 128<<10)
 			}
 			if t.ID == q.Watch2 {
 				s.Watch2 = t.ID
-				s.LogSeq2, s.Log2 = a.logTail(t.ID, q.LogSeq2, q.ForceLog)
+				s.LogSeq2, s.Log2, s.LogTruncated2 = a.logSnapshot(t.ID, q.LogSeq2, 128<<10)
 			}
 		}
 	}
 	return s
-}
-
-// logTail 限制单栏输出大小，未变化时省略正文。
-func (a *App) logTail(k string, prev uint64, force bool) (uint64, *string) {
-	seq := a.LogSeq(k)
-	if !force && prev != 0 && seq == prev {
-		return seq, nil
-	}
-	log := a.Logs(k)
-	if len(log) > 128<<10 {
-		log = log[len(log)-(128<<10):]
-		if i := strings.IndexByte(log, '\n'); i >= 0 && i < len(log)-1 {
-			log = log[i+1:]
-		}
-	}
-	return seq, &log
 }
 
 // checkLocalService 仅按需连接受管进程实际监听的首个本地端口，不发送业务数据。

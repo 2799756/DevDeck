@@ -20,6 +20,19 @@ func TestClaudeEnvironment(t *testing.T) {
 	}
 }
 
+// TestClaudeProfileModel 确保保存和发送使用同一套模型标识规则。
+func TestClaudeProfileModel(t *testing.T) {
+	dir := t.TempDir()
+	for _, model := range []string{"", "sonnet", "opus[1m]", "claude-sonnet-4-6", "claude-opus-4-7[1m]", "--flag", "bad value", "[1m]"} {
+		profiles := agentProfiles{{Name: "a", Home: dir, Claude: true, Model: model}}
+		q := agentRequest{ID: 1, Lead: "Claude Code", Project: "p", Prompt: "hello", ClaudeModel: model}
+		want := model != "--flag" && model != "bad value" && model != "[1m]"
+		if (profiles.validate() == nil) != want || (q.validate(dir) == nil) != want {
+			t.Errorf("模型保存与发送状态错误 %q", model)
+		}
+	}
+}
+
 // TestClaudeProfileLifecycle 验证两类实例的独立存储、并发占用和历史归属。
 func TestClaudeProfileLifecycle(t *testing.T) {
 	dir := t.TempDir()

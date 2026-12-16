@@ -1,10 +1,13 @@
 import { confirmAction } from './confirm'
+import { createServiceOverview } from './serviceOverview'
 import { maxTextFiles, standaloneChat } from './types'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, toRefs, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { fileIconTone, renderAnsiLogs, highlightCode, escapeHtml } from './format'
+import { fileIconTone, highlightCode, escapeHtml } from './format'
+import { createOutputPane, type OutputPane } from './output'
+import { canKeepCommand, createTerminalHistory } from './terminalHistory'
 import { parseEnvRows, serializeEnvRows } from './api'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -105,18 +108,21 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const expanded = ref(false)
   const dockSize = ref(220)
   const servicesOpen = ref(false)
+  // 总览独立选择抽屉项目，查看其他项目的日志无需切换会话。
+  const overviewProjectID = ref('')
+  const overviewTaskID = ref('')
+  const dockProject = computed(() => servicesOpen.value
+    ? projects.value.find(p => p.ID === overviewProjectID.value) : project.value)
+  const dockVisible = computed(() => servicesOpen.value ? !!dockProject.value : dock.value)
   const svcPickerOpen = ref(false)
   const filterMenuOpen = ref(false)
   const ctxMenu = ref<ContextMenuState>({ open: false, x: 0, y: 0, title: '', items: [] })
-  const output = ref('')
-  const logQuery = ref('')
-  const logLevel = ref<'all'|'err'|'warn'|'info'>('all')
-  const errorsOnly = computed({
-    get: () => logLevel.value === 'err',
-    set: enabled => { logLevel.value = enabled ? 'err' : 'all' },
-  })
-  const logSinceMinutes = ref(0)
-  const logFoldDup = ref(false)
+  const mainLog = createOutputPane(1), secondLog = createOutputPane(2), shellPane = createOutputPane(3)
+  const {text:output, query:logQuery, level:logLevel, since:logSinceMinutes, fold:logFoldDup,
+    errorsOnly, paused:logPaused, box:logBox, rendered:renderedLog1, plain:logText, searchOpen:logOptions} = toRefs(mainLog)
+  const {query:logQuery2, errorsOnly:errorsOnly2, paused:logPaused2, box:logBox2,
+    rendered:renderedLog2, plain:logText2} = toRefs(secondLog)
+  const {text:shellText, box:shellBox, query:termQuery, rendered:renderedShell} = toRefs(shellPane)
   const { globalSettings, fileDrawerOpen, shells } = settings
   const pollInterval = computed(() => Math.max(500, Math.min(5000, globalSettings.value.advanced.pollIntervalMs ?? 1200)))
   const projectMeta = ref<DesktopSnapshot['Projects']>({})
@@ -182,32 +188,40 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (info.portConflict && info.portConflict > 0) badges.push({cls:'svcConflictHint', text:'端口 :'+info.portConflict+' 冲突'+(info.conflictPID ? ' (PID '+info.conflictPID+')' : '')})
     return badges
   }
-  const logPaused = ref(false)
-  const logBox = ref<HTMLElement>()
-
-  // 双栏日志分屏状态。
-  const logSplit = ref(false)
-  const secondTaskID = ref('')
-  const output2 = ref('')
-  const logQuery2 = ref('')
-  const errorsOnly2 = ref(false)
-  const logPaused2 = ref(false)
-  const logBox2 = ref<HTMLElement>()
+  // 总览与对话各自保留终端、分栏及对比任务选择，共用实际输出画布。
+  const chatView = ref({ terminal: false, split: false, second: '' })
+  const overviewView = ref({ ...chatView.value })
+  const dockView = computed(() => servicesOpen.value ? overviewView.value : chatView.value)
+  const consoleOpen = computed({
+    get: () => dockView.value.terminal,
+    set: value => { dockView.value.terminal = value },
+  })
+  const logSplit = computed({
+    get: () => dockView.value.split,
+    set: value => { dockView.value.split = value },
+  })
+  const secondTaskID = computed({
+    get: () => dockView.value.second,
+    set: value => { dockView.value.second = value },
+  })
 
   const serviceError = ref('')
-  const pendingService = ref(false)
+  const serviceAction = ref<{ op: string; project: string; task: string }>()
+  const pendingService = computed(() => !!serviceAction.value)
+  const overview = createServiceOverview(projects, taskMap, serviceAction, desktop)
   const collapsed = ref<Record<string, boolean>>({})
 
-  function taskFor(id: string) {
+  // 按明确选择、常用服务、其他命令的优先级定位项目任务。
+  function taskFor(id: string, selected = chosenTask.value[id]) {
     const list = taskMap.value[id] || []
     return (
-      list.find(t => t.ID === chosenTask.value[id]) ||
+      list.find(t => t.ID === selected) ||
       list.find(t => t.Service && t.Favorite) ||
       list.find(t => t.Service) ||
       list[0]
     )
   }
-  const currentTask = computed(() => taskFor(project.value?.ID || ''))
+  const currentTask = computed(() => taskFor(dockProject.value?.ID || '', servicesOpen.value ? overviewTaskID.value : undefined))
   const allTasks = computed(() => {
     const out: { projectID: string; projectName: string; task: ServiceTask }[] = []
     for (const p of projects.value) {
@@ -219,59 +233,26 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   })
   const secondTask = computed(() => allTasks.value.find(item => item.task.ID === secondTaskID.value) || null)
   const live = computed(() => Object.values(taskMap.value).flat().filter(t => t.Info.pid))
-  const totalCPU = computed(() => live.value.reduce((n, t) => n + t.Info.cpu, 0))
-  const totalMemory = computed(() => live.value.reduce((n, t) => n + t.Info.memory, 0))
-
-  // ANSI 渲染与纯文本过滤（保持 logText 计算属性与旧测试兼容）。
-  const renderedLog1 = computed(() => renderAnsiLogs(output.value, logQuery.value, errorsOnly.value, 2500, {
-    levelFilter: logLevel.value, sinceMinutes: logSinceMinutes.value, foldDuplicates: logFoldDup.value, linkFiles:true,
-  }))
-  const renderedLog2 = computed(() => renderAnsiLogs(output2.value, logQuery2.value, errorsOnly2.value, 2500, {foldDuplicates:logFoldDup.value, linkFiles:true}))
-  const logText = computed(() => renderedLog1.value.plain)
-  const logText2 = computed(() => renderedLog2.value.plain)
+  const totalCPU = computed(() => live.value.reduce((n, t) => n + (t.Info.cpu || 0), 0))
+  const totalMemory = computed(() => live.value.reduce((n, t) => n + (t.Info.memory || 0), 0))
 
   // 内置项目终端与命令历史。
-  const consoleOpen = ref(false)
-  const shellInput = ref<Record<string, string>>({})
-  const shellText = ref('')
+  const outputPanes = computed(() => consoleOpen.value ? [shellPane] : logSplit.value ? [mainLog, secondLog] : [mainLog])
+  const shellInput = ref<Record<string, string>>(Object.create(null))
   const shellRunning = ref(false)
-  const shellBox = ref<HTMLElement>()
-  const termQuery = ref('')
-  const renderedShell = computed(() => renderAnsiLogs(shellText.value, termQuery.value, false, 1500, {linkFiles:true}))
+  const shellField = ref<HTMLInputElement>()
   const terminal = computed(() => globalSettings.value.terminal)
-  const shellHistory: Record<string, string[]> = Object.create(null)
-  const shellHistPos: Record<string, number> = Object.create(null)
-  const historyStorage = 'devdeck.shellHistory'
-  // 仅持久化用户允许保存的有限历史，忽略存储不可用的情况。
-  function persistCommands() {
-    try {
-      if (terminal.value.persistHistory && Object.keys(shellHistory).length)
-        localStorage.setItem(historyStorage, JSON.stringify(shellHistory))
-      else localStorage.removeItem(historyStorage)
-    } catch {}
-  }
-  // 浏览器等待真实设置返回，避免默认上限提前截断持久化历史。
-  watch(() => [terminal.value.persistHistory, terminal.value.historyLimit], () => {
-    const limit = terminal.value.historyLimit
-    if (terminal.value.persistHistory) {
-      try {
-        const data = JSON.parse(localStorage.getItem(historyStorage) || '{}')
-        for (const [key, lines] of Object.entries(data)) {
-          if (Array.isArray(lines) && lines.every(line => typeof line === 'string'))
-            shellHistory[key] ??= lines.slice(-limit)
-        }
-      } catch {}
-    }
-    for (const key of Object.keys(shellHistory)) {
-      shellHistory[key] = shellHistory[key].slice(-limit)
-      shellHistPos[key] = shellHistory[key].length
-    }
-    persistCommands()
-  }, {immediate:!isBrowser || mockHost, flush:'sync'})
 
   const slot=ref(0)
+  // 同项目下的工作树独立保留终端标签、输入和历史。
+  const worktreeDir=computed(()=>active.value?.Project===project.value?.ID ? active.value?.WorktreeDir || '' : '')
+  // 服务总览中的终端始终属于项目根目录，不继承对话的工作树。
+  const terminalTree = computed(() => servicesOpen.value ? '' : worktreeDir.value)
+  const terminalScope = computed(() => terminalTree.value
+    ? JSON.stringify([dockProject.value?.ID, terminalTree.value]) : dockProject.value?.ID || '')
+  const treeQuery=computed(()=>worktreeDir.value?'&worktreeDir='+encodeURIComponent(worktreeDir.value):'')
   const tabsByProject = ref<Record<string, number[]>>(Object.create(null))
-  const termTabs = computed(() => tabsByProject.value[project.value?.ID || ''] || [0])
+  const termTabs = computed(() => tabsByProject.value[terminalScope.value] || [0])
   const shellKinds = ref<Record<string,string>>(Object.create(null))
   const shellKind = computed({
     get: () => shellKinds.value[shellKey.value] || terminal.value.defaultShell,
@@ -281,11 +262,13 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     {Key:'cmd',Label:'CMD',Available:true}, {Key:'powershell',Label:'PowerShell',Available:false},
     {Key:'gitbash',Label:'Git Bash',Available:false},
   ])
-  const favoriteCommands = computed(() => (terminal.value.favoriteCommands || []).filter(c => !c.project || c.project === project.value?.ID))
+  const favoriteCommands = computed(() => (terminal.value.favoriteCommands || []).filter(c => !c.project || c.project === dockProject.value?.ID))
   // 收藏当前输入并通过设置队列保存。
   async function favoriteInput() {
     const command = shellInput.value[shellKey.value]?.trim()
-    if (!command || favoriteCommands.value.some(c => c.command === command)) return
+    if (!command) return
+    if (!canKeepCommand(command)) return showToast('疑似包含敏感信息，未收藏')
+    if (favoriteCommands.value.some(c => c.command === command)) return showToast('已收藏此命令')
     if (terminal.value.favoriteCommands?.length >= 100) return showToast('最多收藏 100 条命令')
     const list = terminal.value.favoriteCommands ??= []
     const id = Date.now().toString(36)
@@ -293,135 +276,119 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (!await settings.persistSettings()) {
       const i = list.findIndex(c => c.id === id)
       if (i >= 0) list.splice(i,1)
-    }
+    } else showToast('已收藏命令')
   }
-  // 执行收藏命令并保留尚未提交的输入。
-  function runFavorite(line: string) {
-    const key = shellKey.value
-    const previous = shellInput.value[key] || ''
-    shellInput.value[key] = line
-    submitLine()
-    shellInput.value[key] = previous
+  const activeSlots = new Map<string,number>()
+  const shellKey = computed(() => slot.value ? JSON.stringify([terminalScope.value,slot.value]) : terminalScope.value)
+  const history = createTerminalHistory(shellKey, shellInput, shellField, terminal, !isBrowser || mockHost)
+  // 切换终端时重置画布，不影响其他标签的输入和命令历史。
+  watch(shellKey, () => {
+    shellPane.reset()
+    shellRunning.value = false
+    history.historyOpen.value = false
+  }, {flush:'sync'})
+  // 聚焦当前标签输入框，避免切换后仍向原会话输入。
+  function focusShell() {
+    nextTick(() => {
+      shellField.value?.focus({preventScroll:true})
+      if (isBrowser) document.querySelector('.termTab.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+    })
   }
   // 新建当前项目第一个空闲终端。
   function addTermTab() {
     switchSlot([0,1,2,3,4].find(i => !termTabs.value.includes(i)) ?? -1)
   }
-  // 结束指定槽位并切到仍然打开的终端。
+  // 结束指定槽位，关闭失败时恢复标签，避免留下无法操作的进程。
   function closeTermTab(index: number) {
-    const id = project.value?.ID
+    const id = dockProject.value?.ID, scope = terminalScope.value
     if (!id || termTabs.value.length < 2 || !termTabs.value.includes(index)) return
-    desktop('endShell',id,'','',{Slot:index})
-    tabsByProject.value[id] = termTabs.value.filter(n => n !== index)
-    if (slot.value === index) switchSlot(termTabs.value[0])
+    const tabs = termTabs.value
+    const key = index ? JSON.stringify([scope,index]) : scope
+    const closing = desktop('endShell',id,'','',{Slot:index})
+    tabsByProject.value[scope] = tabs.filter(n => n !== index)
+    if (slot.value === index) switchSlot(termTabs.value[Math.max(0,tabs.indexOf(index)-1)])
+    void closing?.then(ok => {
+      const remaining = tabsByProject.value[scope]
+      if (remaining.includes(index)) return
+      if (!ok) tabsByProject.value[scope] = [...remaining, index]
+      else {
+        delete shellInput.value[key]
+        delete shellKinds.value[key]
+      }
+    })
   }
-  // 清空当前槽位的屏幕和后台缓冲。
+  // 清屏只清理当前终端的输出与筛选，保留输入草稿和进程。
   function clearShell() {
-    if (!project.value) return
-    shellText.value = ''
-    desktop('clearShell', project.value.ID)
+    if (!dockProject.value || !consoleOpen.value) return
+    shellPane.reset()
+    desktop('clearShell', dockProject.value.ID)
+    focusShell()
   }
-  // 在菜单获得焦点前保存终端选区。
-  function selectedShellText() {
-    const sel = window.getSelection?.()
-    if (!project.value || !sel?.anchorNode || !shellBox.value?.contains(sel.anchorNode) || !shellBox.value.contains(sel.focusNode)) return
-    return sel.toString().trim()
-  }
-  // 仅导入终端画布中的非空选区。
+  // 仅导入选中的终端输出，先经后端脱敏。
   function explainShell() {
-    const text = selectedShellText()
-    if (project.value && text) return importLog(project.value.ID,text)
+    const text = shellPane.selection().trim()
+    if (!text) return showToast('请先选中要分析的终端输出')
+    if (dockProject.value) return importLog(dockProject.value.ID,text)
   }
-  // 终端右键菜单沿用日志脱敏流程。
-  function openShellMenu(e: MouseEvent) {
-    const text = selectedShellText(), id = project.value?.ID
-    showContextMenu(e.clientX,e.clientY,[{
-      label:'选中输出交给 Agent', disabled:!text,
-      run:() => { if (text && id && id === project.value?.ID) void importLog(id,text) },
-    }])
-  }
-  const shellKey=computed(()=>slot.value ? JSON.stringify([project.value?.ID,slot.value]) : project.value?.ID||'')
   // 切换只读取目标终端的快照，输入和历史独立保留。
-  function switchSlot(index:number){
-    if(!Number.isInteger(index)||index<0||index>4 || !project.value)return
-    if (!termTabs.value.includes(index)) tabsByProject.value[project.value.ID] = [...termTabs.value,index]
-    slot.value=index
-    shellText.value=''
-    shellRunning.value=false
+  function switchSlot(index:number) {
+    if (!Number.isInteger(index) || index < 0 || index > 4 || !dockProject.value) return
+    if (!termTabs.value.includes(index)) tabsByProject.value[terminalScope.value] = [...termTabs.value,index]
+    slot.value = index
+    activeSlots.set(terminalScope.value, index)
     desktop()
+    focusShell()
   }
-  // 在屏幕上可见的日志行中循环定位，暂停自动跟随。
-  function jumpLog(second:boolean,step:number){
-    const box=second?logBox2.value:logBox.value
-    if(!box)return
-    const nodes=Array.from(box.querySelectorAll('.logLine'))
-    if(!nodes.length)return
-    const old=box.querySelector('[data-current]')
-    const i=old?nodes.indexOf(old):step>0?-1:0
-    old?.removeAttribute('data-current')
-    const line=nodes[(i+step+nodes.length)%nodes.length] as HTMLElement
-    line.dataset.current='1'
-    if(second)logPaused2.value=true
-    else logPaused.value=true
-    line.scrollIntoView({block:'center'})
+  // 逐行提交并保留失败输入，避免迟到的错误覆盖用户已编辑的新命令。
+  function sendShellLine(line:string, favorite = false) {
+    const key = shellKey.value, projectID = dockProject.value?.ID
+    if (!projectID || !key || !dockVisible.value || !consoleOpen.value || pendingService.value) return
+    if (!line.trim() && !shellRunning.value) return
+    if (/[\0\r\n]/.test(line)) return showToast('一次只能执行一行命令')
+    if (line.length > 8191 || encodeURIComponent(line).replace(/%[\da-f]{2}/gi,'.').length > 8191)
+      return showToast('命令过长，请控制在 8191 字节以内')
+    history.rememberCommand(key,line)
+    if (!favorite) shellInput.value[key] = ''
+    shellPane.find(false)
+    focusShell()
+    return desktop('input',projectID,'',line)?.then(ok => {
+      if (!ok && !favorite && shellInput.value[key] === '') shellInput.value[key] = line
+    })
   }
-  // 提交命令并按全局上限维护槽位历史。
-  function submitLine() {
-    const id = shellKey.value
-    if (!project.value || !id || !consoleOpen.value || pendingService.value) return
-    const line = shellInput.value[id] || ''
-    if (line.trim()) {
-      const hist = (shellHistory[id] ??= [])
-      if (hist.at(-1) !== line) hist.push(line)
-      hist.splice(0, Math.max(0,hist.length-terminal.value.historyLimit))
-      persistCommands()
-      shellHistPos[id] = hist.length
-    }
-    desktop('input', project.value!.ID, '', line)
-    shellInput.value[id] = ''
-  }
-
-  function shellKeydown(e: KeyboardEvent) {
-    const id = shellKey.value
-    if (!id) return
-    const hist = shellHistory[id]
-    if (!hist?.length) return
-    if (e.key === 'ArrowUp') {
+  // 表单只发送当前标签里明确提交的内容。
+  function submitLine() { return sendShellLine(shellInput.value[shellKey.value] || '') }
+  // 执行收藏命令时保留未提交的输入。
+  function runFavorite(line:string) { return sendShellLine(line, true) }
+  // 避免浏览器把多行粘贴悄悄拼接成另一条命令。
+  function pasteShell(e:ClipboardEvent) {
+    const source = e.clipboardData?.getData('text/plain') || ''
+    if (/[\0\r\n]/.test(source.trimEnd())) {
       e.preventDefault()
-      const pos = Math.max(0, (shellHistPos[id] ?? hist.length) - 1)
-      shellHistPos[id] = pos
-      shellInput.value[id] = hist[pos] || ''
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      const pos = Math.min(hist.length, (shellHistPos[id] ?? hist.length) + 1)
-      shellHistPos[id] = pos
-      shellInput.value[id] = pos < hist.length ? hist[pos] : ''
+      showToast('包含多行命令，请逐行粘贴')
     }
   }
 
+  // 在当前可见的抽屉中开启或收起日志对比。
   function toggleLogSplit() {
     logSplit.value = !logSplit.value
-    if (logSplit.value && !secondTaskID.value) {
-      const other = allTasks.value.find(item => item.task.ID !== currentTask.value?.ID)
+    if (logSplit.value && !secondTask.value) {
+      const alternatives = allTasks.value.filter(item => item.task.ID !== currentTask.value?.ID)
+      const other = alternatives.find(item => item.projectID === dockProject.value?.ID) || alternatives[0]
       secondTaskID.value = other?.task.ID || currentTask.value?.ID || ''
     }
-    if (dock.value) desktop()
+    if (dockVisible.value) desktop()
   }
 
+  // 切换对比任务时丢弃上一份日志的订阅版本。
   function selectSecondTask(taskId: string) {
-    secondTaskID.value = taskId
-    watched2 = ''
-    logSeq2 = 0
-    output2.value = ''
-    if (dock.value) desktop()
+    secondTaskID.value = allTasks.value.some(item => item.task.ID === taskId) ? taskId : ''
+    if (dockVisible.value) desktop()
   }
 
   // 系统隐藏或切回时控制轮询。
   let timer = 0
   let watched = ''
   let watched2 = ''
-  let logSeq = 0
-  let logSeq2 = 0
   let requests = 0
 
   window.pauseDesktop = () => {
@@ -433,30 +400,24 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 按需刷新当前任务、双栏日志和终端输出。
   function desktop(Op = 'sync', Project = '', Task = '', Line = '', extra?: { Text?: string; Opener?: string; Slot?: number }) {
     if (Op === 'sync' && typeof document !== 'undefined' && document.hidden) return
-    const Console = dock.value && consoleOpen.value ? project.value?.ID || '' : ''
-    const Watch = dock.value && !consoleOpen.value ? currentTask.value?.ID || '' : ''
-    const Watch2 = dock.value && !consoleOpen.value && logSplit.value ? secondTaskID.value || '' : ''
+    const Console = dockVisible.value && consoleOpen.value ? dockProject.value?.ID || '' : ''
+    const Watch = dockVisible.value && !consoleOpen.value ? currentTask.value?.ID || '' : ''
+    const Watch2 = dockVisible.value && !consoleOpen.value && logSplit.value ? secondTask.value?.task.ID || '' : ''
     if (watched !== Watch) {
       watched = Watch
-      logSeq = 0
-      output.value = ''
-      logQuery.value = ''
-      errorsOnly.value = false
+      mainLog.reset()
     }
     if (watched2 !== Watch2) {
       watched2 = Watch2
-      logSeq2 = 0
-      output2.value = ''
-      logQuery2.value = ''
-      errorsOnly2.value = false
+      secondLog.reset()
     }
     if (typeof window.clearTimeout === 'function') window.clearTimeout(timer)
     if (Op !== 'sync' && Op !== 'theme' && Op !== 'touchProject') {
       serviceError.value = ''
-      pendingService.value = true
+      serviceAction.value = { op: Op, project: Project, task: Task }
     }
     requests++
-    void window
+    return window
       .workbenchCommand({
         Action: 'desktop',
         ID: 0,
@@ -466,22 +427,25 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
           Task,
           Watch,
           Watch2,
-          LogSeq: logSeq,
-          LogSeq2: logSeq2,
-          Console, Slot:extra?.Slot ?? slot.value, ...{ Shell: shellKind.value },
+          LogSeq: mainLog.seq,
+          LogSeq2: secondLog.seq,
+          Console, Slot:extra?.Slot ?? slot.value, Shell:shellKind.value,
+          ShellSeq:Console && (extra?.Slot ?? slot.value) === slot.value ? shellPane.seq : 0,
+          WorktreeDir:(!Project || Project === dockProject.value?.ID) ? terminalTree.value || undefined : undefined,
           Line,
           Text: extra?.Text,
           Opener: extra?.Opener,
         },
       })
-      .catch(e => {
+      .then(() => true, e => {
         requests = Math.max(0, requests - 1)
-        pendingService.value = false
+        if (!requests) serviceAction.value = undefined
         serviceError.value = String(e?.message || e)
         if(isBrowser&&!requests&&!document.hidden&&connectionState.value!=='unauthorized'){
           window.clearTimeout(timer)
           timer=window.setTimeout(()=>desktop(),pollInterval.value)
         }
+        return false
       })
   }
 
@@ -495,32 +459,22 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (s.Shells) shells.value = s.Shells
     if (s.Error) serviceError.value = s.Error
     if(s.Health)showToast(s.Health)
-    if (consoleOpen.value && s.Console === project.value?.ID && (s.Slot??0)===slot.value) {
+    if (dockVisible.value && consoleOpen.value && s.Console === dockProject.value?.ID && (s.WorktreeDir||'')===terminalTree.value &&
+        (s.Slot??0)===slot.value && (!s.ShellSeq || s.ShellSeq >= shellPane.seq)) {
       shellRunning.value = !!s.ShellRunning
       if (s.ShellKind && (s.ShellRunning || s.ShellKind !== 'cmd' && !shellKinds.value[shellKey.value])) shellKind.value = s.ShellKind
-      const box = shellBox.value
-      const tail = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40
-      shellText.value = s.Output || ''
-      if (tail) nextTick(() => { if (shellBox.value) shellBox.value.scrollTop = shellBox.value.scrollHeight })
+      shellPane.receive(s.Output, s.ShellSeq, s.ShellTruncated)
     }
-    if (s.Watch && s.Watch === watched && s.Watch === currentTask.value?.ID && s.Log != null) {
-      if (typeof s.LogSeq === 'number') logSeq = s.LogSeq
-      const box = logBox.value
-      const tail = !logPaused.value && (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 48)
-      output.value = s.Log
-      if (tail) nextTick(() => { if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight })
+    if (s.Watch && s.Watch === watched && s.Watch === currentTask.value?.ID) {
+      mainLog.receive(s.Log, s.LogSeq, s.LogTruncated)
     }
-    if (s.Watch2 && s.Watch2 === watched2 && s.Log2 != null) {
-      if (typeof s.LogSeq2 === 'number') logSeq2 = s.LogSeq2
-      const box = logBox2.value
-      const tail = !logPaused2.value && (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 48)
-      output2.value = s.Log2
-      if (tail) nextTick(() => { if (logBox2.value) logBox2.value.scrollTop = logBox2.value.scrollHeight })
+    if (s.Watch2 && s.Watch2 === watched2 && s.Watch2 === secondTask.value?.task.ID) {
+      secondLog.receive(s.Log2, s.LogSeq2, s.LogTruncated2)
     }
     if (fromSSE || requests) return
-    pendingService.value = false
+    serviceAction.value = undefined
     if (typeof document === 'undefined' || document.hidden) return
-    if (dock.value && !consoleOpen.value && watched !== (currentTask.value?.ID || '')) {
+    if (dockVisible.value && !consoleOpen.value && watched !== (currentTask.value?.ID || '')) {
       desktop()
       return
     }
@@ -558,6 +512,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   function closePopovers() {
+    history.historyOpen.value = false
     svcPickerOpen.value = false
     filterMenuOpen.value = false
     agentPopover.value = false
@@ -686,8 +641,13 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       {
         label: '在第二分栏对比日志',
         run: () => {
-          servicesOpen.value = false
-          dock.value = true
+          if (servicesOpen.value) {
+            if (!dockProject.value) {
+              const primary = allTasks.value.find(item => item.task.ID !== t.ID)
+              overviewProjectID.value = primary?.projectID || projectId
+              overviewTaskID.value = primary?.task.ID || t.ID
+            }
+          } else dock.value = true
           consoleOpen.value = false
           logSplit.value = true
           selectSecondTask(t.ID)
@@ -703,7 +663,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     items.push(
       { divider: true },
       { label: '清空该任务日志', disabled: !t.HasLog && !t.Info.pid, run: () => desktop('clear', projectId, t.ID) },
-      { label: '编辑项目命令…', run: () => void openProjectSettings(projectId) },
+      { label: '编辑项目命令…', run: () => void openProjectSettings(projectId, 'tasks', t.ID) },
     )
     showContextMenu(e.clientX, e.clientY, items, projName ? `${projName} · ${t.Name}` : t.Name)
   }
@@ -787,59 +747,120 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items)
   }
 
-  // 日志画布右键菜单（支持选区发送给 Agent、双栏、错误筛选、清空等）。
-  function openLogContextMenu(e: MouseEvent, pane: 1 | 2) {
-    const sel = getSelectedText().trim()
-    const isSecond = pane === 2
-    const targetProj = isSecond ? secondTask.value?.projectID : project.value?.ID
-    const targetTask = isSecond ? secondTask.value?.task : currentTask.value
-    const plain = isSecond ? logText2.value : logText.value
-    const items: ContextMenuItem[] = []
-    if (sel) {
+  // 日志任务始终按对应栏的项目解析，终端不复用服务任务。
+  function paneTask(pane:OutputPane) {
+    return pane.terminal ? undefined : pane.id === 2 ? secondTask.value?.task : currentTask.value
+  }
+  // 在当前栏的所属项目中启动、停止、重启或清空，保持双栏选择不变。
+  function paneAction(pane:OutputPane, op:'start'|'stop'|'restart'|'clear') {
+    if (pendingService.value) return
+    if (pane.terminal) {
+      if (op === 'clear') clearShell()
+      return
+    }
+    const task = paneTask(pane)
+    const id = pane.id === 2 ? secondTask.value?.projectID : dockProject.value?.ID
+    if (!task || !id) return
+    if (op === 'start' || op === 'restart' || op === 'clear') {
+      for (const view of [mainLog,secondLog]) {
+        if (paneTask(view)?.ID === task.ID) view.reset()
+      }
+    }
+    desktop(op,id,task.ID)
+  }
+  // 区分未启动、正常结束和失败，提供无需展开筛选栏的状态提示。
+  function taskStatus(task?:ServiceTask) {
+    if (!task) return ''
+    const info = task.Info
+    if (info.pid) return '运行中'
+    if (info.status === 'failed' || info.error) return '失败'
+    return info.status === 'stopped' ? '已结束' : '未启动'
+  }
+  // 查找快捷键只接管面板内部，避免抢占对话查找和中文输入法。
+  function outputKeydown(e:KeyboardEvent) {
+    if (e.isComposing || e.defaultPrevented || e.altKey) return
+    const pane = consoleOpen.value ? shellPane : (e.target as Element)?.closest?.('.secondPane') ? secondLog : mainLog
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      pane.find()
+    } else if (e.key === 'Escape' && pane.searchOpen && !ctxMenu.value.open) {
+      pane.find(false)
+      if (pane.terminal) focusShell()
+    } else if (e.ctrlKey && e.key === 'End' && pane.box?.contains(e.target as Node)) {
+      pane.latest()
+    } else return
+    e.stopPropagation()
+    e.preventDefault()
+  }
+  // 复制工具优先采用本栏选区，其次复制筛选结果。
+  function copyOutput(pane:OutputPane) {
+    const selected = pane.selection()
+    return copyPlainText(selected || pane.plain, selected ? '已复制选中内容' : pane.filtered ? '已复制筛选结果' : '已复制输出')
+  }
+  // 统一处理工具按钮和右键菜单的位置，键盘触发时锚定到按钮下沿。
+  function menuPoint(e:MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement)?.getBoundingClientRect?.()
+    return e.type === 'click' && rect ? {x:rect.right - 220, y:rect.bottom + 4} : {x:e.clientX, y:e.clientY}
+  }
+  // 窄栏将等级与时间选择放入同一个菜单，给日志正文留出空间。
+  function openLogFilters(e:MouseEvent, pane:OutputPane) {
+    const {x,y} = menuPoint(e)
+    const levels = {all:'全部等级', err:'错误', warn:'警告及错误', info:'信息'}
+    const items:ContextMenuItem[] = (Object.keys(levels) as (keyof typeof levels)[]).map(level => ({
+      label:levels[level], checked:pane.level===level, run:() => { pane.level=level },
+    }))
+    items.push({divider:true})
+    for (const minutes of [0,5,15,60]) {
+      items.push({label:minutes ? '近 '+minutes+' 分钟' : '全部时间', checked:pane.since===minutes, run:() => { pane.since=minutes }})
+    }
+    items.push({divider:true},
+      {label:'折叠重复行',checked:pane.fold,run:() => { pane.fold=!pane.fold }},
+      {label:'重置筛选',disabled:!pane.filtered,run:pane.resetFilters},
+    )
+    showContextMenu(x,y,items)
+  }
+  // 终端和日志共享常用操作，选区、拷贝和清理仅作用于当前栏。
+  function openOutputMenu(e:MouseEvent, pane:OutputPane) {
+    const {x,y} = menuPoint(e)
+    const selected = pane.selection()
+    const task = paneTask(pane)
+    const id = pane.id === 2 ? secondTask.value?.projectID : dockProject.value?.ID
+    const n = pane.id === 2 ? 2 : 1
+    const items:ContextMenuItem[] = []
+    if (selected) items.push(
+      {label:'复制选中内容', shortcut:'Ctrl+C', run:() => void copyPlainText(selected)},
+      {label:'选中内容交给 Agent', disabled:!id, run:() => { if (id) void importLog(id,selected,task ? [task.ID] : []) }},
+      {divider:true},
+    )
+    items.push(
+      {label:'查找' + (pane.terminal ? '输出' : '与筛选'), shortcut:'Ctrl+F', run:() => pane.find()},
+      {label:'自动换行', checked:pane.wrap, run:() => { pane.wrap = !pane.wrap }},
+      {label:pane.paused ? '恢复跟随' : '暂停跟随', run:() => pane.paused ? pane.latest() : pane.pause()},
+      {divider:true},
+    )
+    if (pane.filtered) items.push({label:'复制筛选结果', disabled:!pane.plain, run:() => void copyPlainText(pane.plain)})
+    items.push({label:pane.truncated ? '复制保留的输出' : '复制全部输出', disabled:!pane.full, run:() => void copyPlainText(pane.full)})
+    if (pane.terminal) {
       items.push(
-        { label: '复制选中日志', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中日志') },
-        {
-          label: '发送选中日志给 Agent 排查',
-          disabled: !targetProj,
-          run: async () => {
-            if (!targetProj) return
-            await importLog(targetProj, sel, [targetTask?.ID || ''])
-          },
-        },
-        { divider: true },
+        {label:'命令历史', shortcut:'Ctrl+R', run:() => history.toggleHistory(true)},
+        {label:'打开外部终端', shortcut:'↗', disabled:!id, run:() => { if (id) desktop('terminal', id) }},
       )
+    } else if (task && id) {
+      items.push(
+        {label:'交给 Agent 排查', disabled:!pane.plain, run:() => void explainLog(n)},
+        {label:'加入待排查片段', disabled:!(selected || pane.plain) || collectedLogs.value.length >= 6, run:() => collectLogSnippet(selected || pane.plain,n)},
+        {divider:true},
+        {label:'仅看错误', checked:pane.errorsOnly, run:() => { pane.errorsOnly = !pane.errorsOnly; pane.searchOpen = true }},
+        {label:'折叠重复行', checked:pane.fold, run:() => { pane.fold = !pane.fold; pane.searchOpen = true }},
+        {label:'插入分隔行', disabled:pendingService.value || !task.HasLog && !task.Info.pid, run:() => appendLogDivider(n)},
+      )
+      if (task.Info.pid) items.push({label:'重启任务', disabled:pendingService.value, run:() => paneAction(pane,'restart')})
+      if (linkedSession(task.ID)) items.push({label:'返回排查会话', run:() => jumpToFix(task.ID)})
     }
     items.push(
-      { label:'加入待排查片段', disabled:!(sel || plain) || collectedLogs.value.length >= 6, run:() => collectLogSnippet(sel || plain,pane) },
-      { label: '复制全部日志', disabled: !plain, run: () => void copyPlainText(plain, '已复制全部日志') },
-      { label: '脱敏日志交给 Agent 排查', disabled: !plain || !targetProj, run: () => void explainLog(pane) },
-      { divider: true },
-      {
-        label: (isSecond ? errorsOnly2.value : errorsOnly.value) ? '显示全部日志' : '仅看错误 / 异常行',
-        checked: isSecond ? errorsOnly2.value : errorsOnly.value,
-        run: () => {
-          if (isSecond) errorsOnly2.value = !errorsOnly2.value
-          else errorsOnly.value = !errorsOnly.value
-        },
-      },
-      {
-        label: (isSecond ? logPaused2.value : logPaused.value) ? '恢复自动滚动到底部' : '暂停自动滚动',
-        checked: isSecond ? logPaused2.value : logPaused.value,
-        run: () => {
-          if (isSecond) logPaused2.value = !logPaused2.value
-          else logPaused.value = !logPaused.value
-        },
-      },
-      { label: logSplit.value ? '切换为单栏日志' : '开启双栏分屏对比', checked: logSplit.value, run: () => toggleLogSplit() },
+      {divider:true},
+      {label:pane.terminal ? '清屏' : '清空日志', disabled:pendingService.value || !pane.text && !pane.pending, danger:true, run:() => paneAction(pane,'clear')},
     )
-    if (targetProj && targetTask) {
-      items.push(
-        { label: '插入视觉分隔行', disabled: !targetTask.HasLog && !targetTask.Info.pid, run: () => appendLogDivider(pane) },
-        { divider: true },
-        { label: '清空日志', danger: true, run: () => desktop('clear', targetProj, targetTask.ID) },
-      )
-    }
-    showContextMenu(e.clientX, e.clientY, items, targetTask ? `日志 · ${targetTask.Name}` : '运行日志')
+    showContextMenu(x,y,items,task ? '日志 · '+task.Name : pane.label)
   }
 
   // 输入框右键菜单（剪切/复制/粘贴/全选，取代浏览器原生菜单）。
@@ -876,6 +897,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         run: async () => {
           try {
             const clip = await navigator.clipboard.readText()
+            if (el === shellField.value && /[\0\r\n]/.test(clip.trimEnd())) return showToast('包含多行命令，请逐行粘贴')
             if (clip) replaceRange(clip)
           } catch {
             showToast('请使用 Ctrl+V 粘贴')
@@ -939,10 +961,32 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items)
   }
 
-  // 切换项目和任务后按需打开抽屉。
+  // 切换页面时仅重置临时抽屉，恢复对话原有的日志或终端订阅。
+  watch(servicesOpen, open => {
+    expanded.value = false
+    if (!open) {
+      overviewProjectID.value = ''
+      overviewTaskID.value = ''
+      overviewView.value = { terminal: false, split: false, second: '' }
+    }
+    if (dock.value || watched || watched2) desktop()
+  })
+
+  // 总览就地查看项目，其他入口仍按会话定位并打开抽屉。
   function inspectProject(id: string, task = '', op = 'sync') {
+    if (servicesOpen.value) {
+      if (!projects.value.some(p => p.ID === id)) return
+      if (task && !taskMap.value[id]?.some(t => t.ID === task)) return
+      if (task || id !== overviewProjectID.value) overviewTaskID.value = task
+      overviewProjectID.value = id
+      consoleOpen.value = op === 'console'
+      closePopovers()
+      touchProject(id)
+      desktop(consoleOpen.value ? 'sync' : op, id, currentTask.value?.ID)
+      if (consoleOpen.value) focusShell()
+      return
+    }
     touchProject(id)
-    servicesOpen.value = false
     closePopovers()
     consoleOpen.value = op === 'console'
     if (consoleOpen.value) op = 'sync'
@@ -957,6 +1001,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
     dock.value = true
     desktop(op, id, taskFor(id)?.ID)
+    if (consoleOpen.value) focusShell()
   }
 
   // 顶栏直接切换日志和终端，重复点击收起并回到对话。
@@ -971,22 +1016,30 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     dock.value = true
     expanded.value = false
     desktop()
-    if (terminal && isBrowser) nextTick(() => document.querySelector<HTMLInputElement>('.shellInputField')?.focus())
+    if (terminal) focusShell()
   }
 
-  // 切换底部面板并保留上次使用的标签。
+  // 总览的临时抽屉不写入对话布局偏好。
   function toggleDock() {
-    dock.value = !dock.value
     expanded.value = false
+    if (servicesOpen.value) {
+      if (!dockVisible.value) {
+        const target = overview.serviceOverview.value.cards[0]
+        if (target) inspectProject(target.project.ID, target.rows[0]?.task.ID)
+        return
+      }
+      overviewProjectID.value = ''
+    } else dock.value = !dock.value
     desktop()
   }
 
+  // 按实际窗口边缘调整高度，保持设置中允许的高度范围。
   function resizeDock(e: PointerEvent) {
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
     expanded.value = false
     el.onpointermove = ev => {
-      dockSize.value = Math.max(150, Math.min(window.innerHeight - 140, window.innerHeight - ev.clientY - 30))
+      dockSize.value = Math.max(150, Math.min(600, window.innerHeight - 140, window.innerHeight - ev.clientY))
     }
     el.onlostpointercapture = () => {
       el.onpointermove = null
@@ -1000,7 +1053,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 收集有限片段，保留对应任务以关联后续草稿。
   function collectLogSnippet(text:string, pane:1|2=1) {
     const task = pane === 2 ? secondTask.value?.task : currentTask.value
-    const projectID = pane === 2 ? secondTask.value?.projectID : project.value?.ID
+    const projectID = pane === 2 ? secondTask.value?.projectID : dockProject.value?.ID
     if (!task || !projectID || !text.trim() || collectedLogs.value.length >= 6) return
     const id = ++snippetID
     snippetTasks.set(id,task.ID)
@@ -1036,7 +1089,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 将日志交给 Agent 前优先走后端凭据脱敏，确保不泄露环境变量和令牌。
   async function explainLog(pane: 1 | 2 = 1) {
     const text = pane === 2 ? logText2.value : logText.value
-    const targetProject = pane === 2 ? secondTask.value?.projectID || project.value?.ID : project.value?.ID
+    const targetProject = pane === 2 ? secondTask.value?.projectID : dockProject.value?.ID
     if (!targetProject || !text) return
     await importLog(targetProject, text, [(pane === 2 ? secondTask.value?.task : currentTask.value)?.ID || ''])
   }
@@ -1063,6 +1116,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     return true
   }
 
+  // 在指定栏的日志流中插入可检索的标记。
   function appendLogDivider(pane: 1 | 2 = 1) {
     if (pane === 2 && secondTask.value) {
       desktop('appendLog', secondTask.value.projectID, secondTask.value.task.ID, '', {
@@ -1070,8 +1124,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       })
       return
     }
-    if (project.value && currentTask.value) {
-      desktop('appendLog', project.value.ID, currentTask.value.ID, '', {
+    if (dockProject.value && currentTask.value) {
+      desktop('appendLog', dockProject.value.ID, currentTask.value.ID, '', {
         Text: '\n────────── 标记分隔 ──────────\n',
       })
     }
@@ -1176,11 +1230,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     settingsOpen.value = true
   }
 
+  const addingProjects = ref(false)
+  // 同一时间只打开一个文件夹选择框，在总览导入后直接展示新增项目。
   async function addProjects() {
+    if (addingProjects.value) return
     if (!isBrowser || mockHost) {
       desktop('add')
       return
     }
+    addingProjects.value = true
+    serviceError.value = ''
     try {
       const picked = await apiRequest<{ dirs: string[] }>('/api/dialog/folders', 'POST', {
         title: '选择项目文件夹（支持粘贴路径与 Ctrl 多选）',
@@ -1202,15 +1261,21 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (res.message) showToast(res.message)
       if (res.added?.length) {
         const firstId = res.added[0].id
-        nextTick(() => inspectProject(firstId))
+        if (servicesOpen.value) {
+          overview.resetServiceFilters()
+          desktop()
+        } else nextTick(() => inspectProject(firstId))
       }
     } catch (e: any) {
       serviceError.value = String(e?.message || e)
+    } finally {
+      addingProjects.value = false
     }
   }
 
-  async function openProjectSettings(projectId: string) {
-    if (!projectId) return
+  // 从命令入口直接定位对应设置项，避免重复查找。
+  async function openProjectSettings(projectId: string, tab: 'basic' | 'tasks' = 'basic', taskID = '') {
+    if (!projectId || settingsLoading.value) return
     if (!isBrowser || mockHost) {
       desktop('settings', projectId)
       return
@@ -1220,6 +1285,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     try {
       const payload = await apiRequest<ProjectSettingsPayload>(`/api/projects/${encodeURIComponent(projectId)}`)
       openDraftInSettings(payload.project, payload, false)
+      settingsTab.value = tab
+      if (taskID) editingTaskIdx.value = payload.project.tasks.findIndex(t => t.id === taskID)
     } catch (e: any) {
       serviceError.value = String(e?.message || e)
     } finally {
@@ -1335,7 +1402,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     else if (editingTaskIdx.value > idx) editingTaskIdx.value--
   }
 
-  // 校验重启次数并提交完整项目配置。
+  // 校验并提交完整配置，新项目保存成功后清除可能隐藏它的总览筛选。
   async function saveProjectSettings() {
     const d = settingsDraft.value
     if (!d || settingsSaving.value) return
@@ -1360,6 +1427,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     settingsError.value = ''
     try {
       await apiRequest('/api/projects/save', 'POST', { project: d })
+      if (settingsIsNew.value && servicesOpen.value) overview.resetServiceFilters()
       closeProjectSettings()
       desktop()
     } catch (e: any) {
@@ -1389,14 +1457,20 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
   }
 
+  const syncingScripts = ref(false)
+  // 同步脚本期间禁用重复请求，并在完成后刷新任务快照。
   async function syncAllScripts() {
-    if (!isBrowser || mockHost) return
+    if (!isBrowser || mockHost || syncingScripts.value || !projects.value.length) return
+    syncingScripts.value = true
+    serviceError.value = ''
     try {
       const res = await apiRequest<{ changed: boolean }>('/api/projects/sync-scripts', 'POST', {})
       showToast(res.changed ? '已同步最新项目脚本' : '项目脚本已是最新')
       desktop()
     } catch (e: any) {
       serviceError.value = String(e?.message || e)
+    } finally {
+      syncingScripts.value = false
     }
   }
 
@@ -1410,6 +1484,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const filePreviewData = ref<FilePreview>()
   const filePreviewBox = ref<HTMLElement>()
   const previewProject = ref('')
+  const previewTree = ref('')
   let previewRequest = 0
   // 单层加载，缓存实例同时标识项目和刷新批次。
   async function loadFileDir(rel = '') {
@@ -1418,7 +1493,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     loading.add(rel)
     fileTreeError.value = ''
     try {
-      const rows = await apiRequest<ProjectFileEntry[]>('/api/files/list?project='+encodeURIComponent(id)+'&path='+encodeURIComponent(rel))
+      const rows = await apiRequest<ProjectFileEntry[]>('/api/files/list?project='+encodeURIComponent(id)+'&path='+encodeURIComponent(rel)+treeQuery.value)
       if (cache === dirEntries.value) cache[rel] = rows || []
     } catch (e) {
       if (cache === dirEntries.value) fileTreeError.value = String(e)
@@ -1432,14 +1507,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     fileTreeError.value = ''
     if (fileDrawerOpen.value) return loadFileDir()
   }
-  watch(() => project.value?.ID, () => {
+  // 抽屉切换项目时仅重置终端，文件栏继续跟随原对话。
+  watch(terminalScope, () => {
+    const previous = activeSlots.get(terminalScope.value)
+    slot.value = previous !== undefined && termTabs.value.includes(previous) ? previous : termTabs.value[0]
+  }, {flush:'sync'})
+  watch([() => project.value?.ID, worktreeDir], () => {
     previewRequest++
     filePreviewOpen.value = false
     filePreviewData.value = undefined
     fileTreeFilter.value = ''
-    shellText.value = ''
-    shellRunning.value = false
-    slot.value = termTabs.value[0]
     void refreshFileTree()
   }, {flush:'sync'})
   watch(fileDrawerOpen, open => { if (open) void loadFileDir() })
@@ -1517,16 +1594,17 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     })
   },{flush:'post'})
   // 丢弃已过期的预览结果，待目标行渲染后再滚动。
-  async function openFilePreview(path:string,line=0,id=project.value?.ID) {
+  async function openFilePreview(path:string,line=0,id=project.value?.ID,tree=id===project.value?.ID ? worktreeDir.value : '') {
     if (!id || !path) return
     const request = ++previewRequest
     previewProject.value = id
+    previewTree.value = tree
     filePreviewOpen.value = filePreviewLoading.value = true
     filePreviewData.value = undefined
     filePreviewError.value = ''
     filePreviewTargetLine.value = line
     try {
-      const data = await apiRequest<FilePreview>('/api/files/read?project='+encodeURIComponent(id)+'&path='+encodeURIComponent(path))
+      const data = await apiRequest<FilePreview>('/api/files/read?project='+encodeURIComponent(id)+'&path='+encodeURIComponent(path)+(tree?'&worktreeDir='+encodeURIComponent(tree):''))
       if (request !== previewRequest) return
       filePreviewData.value = data
     } catch (e) {
@@ -1542,23 +1620,24 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
   }
   // 通过宿主校验项目路径并打开外部编辑器。
-  async function openEditorFile(project:string,path:string,line:number) {
-    try { await apiRequest('/api/projects/open-file','POST',{project,path,line}) }
+  async function openEditorFile(project:string,path:string,line:number,tree=project===active.value?.Project ? worktreeDir.value : '') {
+    try { await apiRequest('/api/projects/open-file','POST',{project,path,line,worktreeDir:tree||undefined}) }
     catch (e) { showToast(String(e)) }
   }
   // 使用当前预览的原始位置打开编辑器。
   function openPreviewInEditor() {
-    if (filePreviewData.value) return openEditorFile(previewProject.value,filePreviewData.value.Path,filePreviewTargetLine.value)
+    if (filePreviewData.value) return openEditorFile(previewProject.value,filePreviewData.value.Path,filePreviewTargetLine.value,previewTree.value)
   }
-  // 两栏日志分别使用所属项目解析文件链接。
+  // 服务按项目根目录运行，只有对话终端的文件链接跟随当前工作树。
   function onLogClick(e:MouseEvent,second=false) {
     const link = (e.target as Element)?.closest<HTMLElement>('.logFileLink[data-open-file]')
     const path = link?.dataset.openFile, line = Number(link?.dataset.openLine) || 0
-    const id = second ? secondTask.value?.projectID : project.value?.ID
+    const id = second ? secondTask.value?.projectID : dockProject.value?.ID
     if (!path || !id) return
     e.preventDefault()
     e.stopPropagation()
-    return e.ctrlKey || e.shiftKey ? openEditorFile(id,path,line) : openFilePreview(path,line,id)
+    const tree = consoleOpen.value && !second ? terminalTree.value : ''
+    return e.ctrlKey || e.shiftKey ? openEditorFile(id,path,line,tree) : openFilePreview(path,line,id,tree)
   }
   // 只允许向同项目草稿添加不重复的相对路径。
   function attachPreviewFileToDraft() {
@@ -1583,8 +1662,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // ============ 多 Agent 会话与模型配置 ============
   // 同步清理内存和本地命令记录，不关闭终端、不清空未提交输入。
   function clearCommands(){
-    for(const k of Object.keys(shellHistory)){delete shellHistory[k];delete shellHistPos[k]}
-    persistCommands()
+    history.clearHistory(true)
     showToast('已清除所有终端命令历史')
   }
 
@@ -1593,19 +1671,20 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   function refreshDesktop() { if (!requests) desktop() }
   return {
     framed, maximized, frameAction, frameTarget, startFrameDrag,
-    switchTheme, taskMap, dock, expanded, dockSize, servicesOpen,
+    switchTheme, taskMap, dock, dockVisible, dockProject, expanded, dockSize, servicesOpen,
+    ...overview, serviceAction, syncingScripts, addingProjects,
     filterMenuOpen, svcPickerOpen, ctxMenu, output,
-    logQuery, errorsOnly, logPaused, logBox, logSplit, secondTaskID,
+    outputPanes, mainLog, secondLog, shellPane, logOptions, logQuery, errorsOnly, logPaused, logBox, logSplit, secondTaskID,
     logQuery2, errorsOnly2, logPaused2, logBox2, serviceError, pendingService,
     collapsed, taskFor, currentTask, allTasks, secondTask, live,
     totalCPU, totalMemory, renderedLog1, renderedLog2, logText, logText2,
     consoleOpen, shellInput, shellText, shellRunning, shellBox, renderedShell,
     termTabs, addTermTab, closeTermTab, termQuery, shellKind, shellOptions, clearShell,
-    favoriteCommands, favoriteInput, runFavorite, explainShell, openShellMenu,
-    slot, shellKey, switchSlot, jumpLog, submitLine, shellKeydown,
+    favoriteCommands, favoriteInput, runFavorite, explainShell, openOutputMenu, outputKeydown,
+    ...history, slot, shellKey, switchSlot, submitLine, shellField, pasteShell, terminalTree,
     toggleLogSplit, selectSecondTask, desktop, focusProject, toggleProjectRow, closePopovers,
     editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
-    openLogContextMenu, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock,
+    paneTask, paneAction, taskStatus, copyOutput, openLogFilters, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,
     settingsDraft, settingsRuntimes, settingsPlan, editingTaskIdx, envMode, envRows,
@@ -1613,7 +1692,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     closeProjectSettings, refreshSettingsRuntime, browseProjectDir, browseRuntimeDir, redetectProjectTasks, addSettingsTask,
     removeSettingsTask, saveProjectSettings, deleteCurrentProject, syncAllScripts, clearCommands, pausePolling,
     dirEntries, expandedDirs, fileTreeFilter, fileTreeLoading, fileTreeError, visibleFileRows,
-    loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, onLogClick,
+    loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, openEditorFile, onLogClick,
     filePreviewOpen, filePreviewLoading, filePreviewError, filePreviewData, filePreviewTargetLine,
     filePreviewBox, filePreviewLines, previewBlocks, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
     refreshDesktop, projectSort, groupProjects, projectGitStatuses, pollInterval, serviceBadges,

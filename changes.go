@@ -46,6 +46,7 @@ type filePair struct {
 	undone, verified bool
 }
 type roundChanges struct {
+	beforeDirty   bool
 	id            string
 	cache         string
 	dir, project  string
@@ -336,6 +337,12 @@ func (v *roundChanges) restoreFile(path string) error {
 	if p.undone {
 		from, to = to, from
 	}
+	return replaceCheckedImage(root, path, from, to, func() { v.files[path].undone = !p.undone })
+}
+
+// replaceCheckedImage 隔离并复核原内容，独占写入后再清理备份。
+func replaceCheckedImage(root *os.Root, path string, from, to fileImage, applied func()) error {
+	var err error
 	name := filepath.FromSlash(path)
 	backup := filepath.Join(filepath.Dir(name), ".devdeck-"+id()+".tmp")
 	if from.present {
@@ -344,7 +351,7 @@ func (v *roundChanges) restoreFile(path string) error {
 		}
 		held, e := readImage(root, filepath.ToSlash(backup))
 		if e != nil || !sameImage(held, from) {
-			return rollbackFile(root, name, backup, fmt.Errorf("文件刚被修改，已停止撤销"))
+			return rollbackFile(root, name, backup, fmt.Errorf("文件刚被修改，已停止写入"))
 		}
 	}
 	if to.present {
@@ -361,7 +368,9 @@ func (v *roundChanges) restoreFile(path string) error {
 			return err
 		}
 	}
-	v.files[path].undone = !p.undone
+	if applied != nil {
+		applied()
+	}
 	if from.present {
 		if err = root.Remove(backup); err != nil {
 			return fmt.Errorf("已恢复，临时副本未删除：%s", backup)

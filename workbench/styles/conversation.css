@@ -1,6 +1,8 @@
 /* ============ 对话流（高可读性文档排版） ============ */
 .chatScroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--pad-main) 28px 16px; scrollbar-gutter: stable both-edges; }
 .chatCanvas { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap-msg); }
+.treeResult { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
+.treeResult > span { overflow-wrap: anywhere; }
 .metaRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .metaPill {
   display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted);
@@ -70,10 +72,11 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .agentIcon.lg { width: 24px; height: 24px; border-radius: 7px; }
 .agentIcon.lg svg { width: 14px; height: 14px; }
 .agentIcon[data-agent="Codex"] {
-  color: light-dark(#0d9488, #34d399);
-  background: light-dark(rgba(16, 163, 127, .11), rgba(52, 211, 153, .14));
-  box-shadow: inset 0 0 0 1px light-dark(rgba(16, 163, 127, .22), rgba(52, 211, 153, .24));
+  color: var(--ink-2);
+  background: transparent;
+  box-shadow: none;
 }
+.agentIcon[data-agent="Codex"]:is(.sm, .sessionModel) svg { width: 15px; height: 15px; }
 .agentIcon[data-agent="Claude Code"] {
   color: light-dark(#d97757, #ee9274);
   background: light-dark(rgba(217, 119, 87, .12), rgba(238, 146, 116, .15));

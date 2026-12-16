@@ -54,7 +54,7 @@ func (profiles agentProfiles) validate() error {
 		if p.Name == "" || strings.TrimSpace(p.Name) != p.Name || seen[key] || !filepath.IsAbs(p.Home) || strings.ContainsRune(p.Home, 0) {
 			return fmt.Errorf("实例标识重复或目录不是绝对路径")
 		}
-		if p.Claude && (!slices.Contains([]string{"", "low", "medium", "high", "max"}, p.Effort) || strings.HasPrefix(p.Model, "-") || strings.ContainsAny(p.Model, " \r\n\t\x00") || strings.ContainsRune(p.Role, 0)) {
+		if p.Claude && (!slices.Contains([]string{"", "low", "medium", "high", "xhigh", "max"}, p.Effort) || !validClaudeModel(p.Model) || strings.ContainsRune(p.Role, 0)) {
 			return fmt.Errorf("Claude Code 模型或推理强度无效")
 		}
 		if len(p.Name) > 96 || len(p.Label) > 96 || len(p.Role) > 4096 || len(p.Model) > 128 || len(p.Effort) > 32 || p.Limit < 0 || p.Limit > 32 || p.Timeout < 0 || p.Timeout > 240 || (p.Color != "" && !profileColor.MatchString(p.Color)) || p.Model == "" && p.Effort != "" {
@@ -139,8 +139,40 @@ func (allowed agentProfiles) permit(profiles agentProfiles) error {
 	return nil
 }
 
+// addLoginProfile 为新登录创建独立空目录，账号名称不会拼进文件路径。
+func (s *chatStore) addLoginProfile(p agentProfile) error {
+	if !p.Claude && s.allowed != nil {
+		return fmt.Errorf("本机只允许使用已登记的 Codex 目录")
+	}
+	if p.Disabled || p.Home != "" || !filepath.IsAbs(s.file) {
+		return fmt.Errorf("请检查新账号状态和配置目录")
+	}
+	parent := filepath.Join(filepath.Dir(s.file), "agent-homes")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return fmt.Errorf("创建账号目录失败：%w", err)
+	}
+	prefix := "codex-"
+	if p.Claude {
+		prefix = "claude-"
+	}
+	home, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return fmt.Errorf("分配独立目录失败：%w", err)
+	}
+	p.Home = home
+	if err = s.profileChange("addProfile", p); err != nil {
+		// 仅移除本次分配且仍为空的目录。
+		_ = os.Remove(home)
+		return err
+	}
+	return nil
+}
+
 // profileChange 单次只更新一个实例，保存成功后再替换内存快照。
 func (s *chatStore) profileChange(action string, p agentProfile) error {
+	if action == "addLoginProfile" {
+		return s.addLoginProfile(p)
+	}
 	next := slices.Clone(s.profiles)
 	i := slices.IndexFunc(next, func(v agentProfile) bool { return v.Name == p.Name })
 	if i < 0 && action != "addProfile" {

@@ -134,6 +134,17 @@ test('冲突分析只填写草稿', async () => {
   assert.deepEqual(commands, [{ Action: 'closeReview' }])
 })
 
+test('工作树审查、状态查询和暂存使用同一会话目录',async()=>{
+  const {g,state,calls,commands}=await fixture(()=>({status:{IsRepo:true}}))
+  const tree='D:/tasks/demo'
+  state.active.value.WorktreeDir=tree
+  await nextTick()
+  assert.ok(calls.some(c=>c.path.includes('worktreeDir='+encodeURIComponent(tree))))
+  await g.runGitRemoteOp('stageAll')
+  assert.equal(calls.find(c=>c.path==='/api/git/op').body.worktreeDir,tree)
+  assert.equal(commands.at(-1).Request.WorktreeDir,tree)
+})
+
 test('工作树推导、主树保护、移除及独立会话回调', async () => {
   const main = { IsMain: true, Path: 'D:\\src\\repo' }
   const wt = { IsMain: false, Path: 'D:\\src\\other', Branch: 'other' }
@@ -228,14 +239,14 @@ test('编译并渲染真实审查模板', async () => {
   g.gitPanel.value = 'pr'
   assert.match(await view(), /未检测到 GitHub CLI/)
   g.gitPanel.value = ''
-  g.gitMenu.value = 'file'
-  assert.match(await view(), /丢弃修改/)
+  assert.match(html, /文件操作/)
+  assert.match(html, /差异原文/)
   g.gitMenu.value = 'repo'
   assert.match(await view(), /PR 与检查/)
   assert.match(html, /会话快照/)
   assert.match(html, /folderRow/)
   assert.match(html, /src\/a.ts · 修改/)
-  assert.match(html, /更多 Git 操作/)
+  assert.match(html, /仓库操作/)
   assert.match(html, /diffPair/)
   assert.match(html, /<code>old<\/code>/)
   assert.match(html, /<code>new<\/code>/)
@@ -247,4 +258,46 @@ test('编译并渲染真实审查模板', async () => {
   const raw = await view()
   assert.match(raw, /<code>@@ -1/)
   assert.doesNotMatch(raw, /<mark>|hunkRule/)
+})
+
+test('Git 三栏合并保留上下文和换行，所有冲突均处理后才保存',async()=>{
+ const text='head\r\n<<<<<<< HEAD\r\na\r\n||||||| base\r\nx\r\n=======\r\nb\r\n>>>>>>> upstream\r\nmid\r\n<<<<<<< HEAD\r\nc\r\n=======\r\nd\r\n>>>>>>> upstream\r\n'
+ const {g,calls}=await fixture(()=>({text,stamp:'v'}))
+ await g.openMerge('a.ts')
+ const [a,b]=g.mergeDraft.value.blocks
+ assert.equal(a.leftName,'HEAD')
+ assert.equal(b.rightName,'upstream')
+ assert.equal(a.left,'a\r\n')
+ assert.equal(a.right,'b\r\n')
+ Object.assign(a,{done:true,result:'edit'})
+ await g.saveMerge()
+ assert.equal(calls.length,1)
+ Object.assign(b,{done:true,result:b.right})
+ await g.saveMerge()
+ assert.equal(calls[1].body.result,'head\r\nedit\r\nmid\r\nd\r\n')
+})
+
+test('同一会话切换工作树时隔离冲突草稿和差异评注', async () => {
+  const text = '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> feature branch'
+  const {g,state,calls} = await fixture(() => ({text,stamp:'v'}))
+  await g.openMerge('a.ts')
+  assert.equal(g.mergeBlock.value.rightName,'feature branch')
+  Object.assign(g.mergeBlock.value,{done:true,result:'a'})
+  g.diffCommentDraft.value = '仅属于原目录'
+  state.active.value.WorktreeDir = 'D:/trees/demo'
+  assert.equal(g.mergeDraft.value,null)
+  assert.equal(g.diffCommentDraft.value,'')
+  await g.saveMerge()
+  assert.equal(calls.filter(c => c.path === '/api/git/conflict').length,1)
+})
+
+test('Git 右键暂存等待目标文件凭据，原文件不受影响',async()=>{
+ const {g,commands}=await fixture()
+ await g.stageFromMenu('b.ts')
+ assert.equal(commands[0].Review.Path,'b.ts')
+ g.review.value={...g.review.value,Path:'b.ts',Git:{Stamp:'b'}}
+ g.waiting.value=false
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(commands.at(-1).Review.Op,'stage')
+ assert.equal(commands.at(-1).Review.Stamp,'b')
 })

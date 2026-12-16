@@ -20,6 +20,18 @@
 .settingsSecTitle { margin: 0 0 3px; font-size: 16px; font-weight: 700; color: var(--ink); letter-spacing: -.018em; }
 .settingsSecDesc { margin: 0 0 6px; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
 
+/* 搜索时收起空分组，保留当前分类的编辑和撤销入口。 */
+.settingsBody .twoCol:empty, .settingsBody .settingGroupCard:empty { display: none; }
+.settingsTools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin-bottom: 8px; }
+.settingsIssue { overflow-wrap: anywhere; color: var(--red); font-size: var(--fs-sm); text-align: left; text-decoration: underline; }
+.settingsFilter[aria-pressed=true], .settingsFilter[aria-pressed=true]:hover:enabled { color: var(--brand); background: var(--brand-soft); }
+.settingsCount { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+.settingsBody .toggleSwitch:focus-within .toggleTrack { outline: 2px solid var(--brand); outline-offset: 3px; }
+@media (max-width: 720px) {
+  .globalSettingsModal .modalHead { flex-wrap: wrap; gap: 8px; }
+  .globalSettingsModal .modalFoot, .globalSettingsModal .modalFoot .rowGap { flex-wrap: wrap; }
+}
+
 /* 文件树语义色板 */
 .fileTreeRow[data-tone="blue"] { --icon-tone: light-dark(#2563eb, var(--blue)); }
 .fileTreeRow[data-tone="cyan"] { --icon-tone: light-dark(#0891b2, #56d5e9); }
@@ -132,17 +144,12 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 }
 .checkpointRow.active { background: var(--selected); border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); color: var(--brand); font-weight: 600; }
 
-/* 日志片段收集、终端搜索与侧栏项目排序 */
+/* 日志片段收集与侧栏项目排序 */
 .logSnippetBar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--blue-soft);
   font-size: 12px; color: var(--blue); flex: none;
 }
-.termSearchWrap {
-  display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; height: 26px;
-  border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
-}
-.termSearchWrap input { width: 115px; border: none; outline: none; background: transparent; font-size: 11.5px; color: var(--ink); }
 .projSortSelect {
   height: 22px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line);
   background: var(--bg-subtle); color: var(--ink-2); font-size: 11.5px; cursor: pointer; outline: none;

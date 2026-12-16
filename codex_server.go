@@ -297,10 +297,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			WillRetry                                                        *bool
 			Error                                                            *struct{ Message string }
 			Item                                                             struct {
-				ID, Type, Text, Phase, Status, Command, AggregatedOutput, Tool, Server, Query string
-				ExitCode                                                                      *int
-				DurationMs                                                                    *int64
-				Changes                                                                       []reportedChange
+				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query string
+				ExitCode                                                                           *int
+				DurationMs                                                                         *int64
+				Changes                                                                            []reportedChange
 			}
 			Turn struct {
 				ID, Status string
@@ -458,7 +458,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 						a.Status = "failed"
 					}
 				}
-				emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a})
+				passed := kind == "command" && a.Status == "done" && it.ExitCode != nil && *it.ExitCode == 0 && isTestCommand(it.Command) && it.Cwd != "" && writeRoot(it.Cwd) == writeRoot(dir)
+				emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a, testPassed: passed})
 			}
 			if f.Method == "item/started" {
 				continue

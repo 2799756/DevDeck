@@ -32,6 +32,27 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 }
 
+// TestCLIPathSettings 仅保存对应供应商的本地绝对路径，安装文件移走后仍能恢复自动查找。
+func TestCLIPathSettings(t *testing.T) {
+	for _, path := range []string{"codex.exe", `D:\bin\claude.exe`, `\\server\share\codex.exe`, "//server/share/codex.exe", "D:/bin/codex.cmd"} {
+		s := defaultGlobalSettings()
+		s.Agent.CLIPaths = map[string]string{"Codex": path}
+		if _, err := normalizeSettings(s); err == nil {
+			t.Errorf("不应允许路径 %q", path)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	s := defaultGlobalSettings()
+	s.Agent.CLIPaths = map[string]string{"Codex": `D:\工具\codex.exe`, "Claude Code": `D:\bin\Claude.exe`, "Antigravity": `D:\bin\agy.exe`}
+	if _, err := saveGlobalSettings(file, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadGlobalSettings(file)
+	if err != nil || !reflect.DeepEqual(got.Agent.CLIPaths, s.Agent.CLIPaths) {
+		t.Fatal("CLI 路径未恢复", err)
+	}
+}
+
 // TestSettingsValidation 验证边界、枚举、快捷键冲突及集合上限。
 func TestSettingsValidation(t *testing.T) {
 	for _, raw := range []string{
@@ -163,9 +184,13 @@ func TestDiagnosticReportPrivacy(t *testing.T) {
 	s.Terminal.FavoriteCommands = []favCommand{{Command: secret}}
 	s.Appearance.FontSans = secret
 	s.Agent.DefaultLead = secret
+	if _, ok := buildDiagnosticReport(s, 4, 7, nil)["maxSessions"]; ok {
+		t.Fatal("常规报告不应包含详细偏好")
+	}
+	s.Advanced.DiagnosticLevel = "verbose"
 	r := buildDiagnosticReport(s, 4, 7, []string{"Codex", secret, "Codex"})
 	b, err := json.Marshal(r)
-	if err != nil || strings.Contains(string(b), secret) || r["projectCount"] != 4 || r["sessionCount"] != 7 || !reflect.DeepEqual(r["missingCLI"], []string{"Codex"}) {
+	if err != nil || strings.Contains(string(b), secret) || r["maxSessions"] != s.Privacy.MaxSessions || r["projectCount"] != 4 || r["sessionCount"] != 7 || !reflect.DeepEqual(r["missingCLI"], []string{"Codex"}) {
 		t.Fatal("诊断内容或脱敏异常", err)
 	}
 }

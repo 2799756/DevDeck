@@ -25,10 +25,13 @@ export type DesktopSnapshot = {
   Health?: string
   Pinned?: boolean
   Dark?: boolean
+  WorktreeDir?: string
   Console?: string
   Slot?: number
   Output?: string
   ShellRunning?: boolean
+  ShellSeq?: number
+  ShellTruncated?: boolean
   Tasks: Record<string, ServiceTask[]>
   Watch: string
   Watch2?: string
@@ -36,6 +39,8 @@ export type DesktopSnapshot = {
   Log2?: string | null
   LogSeq?: number
   LogSeq2?: number
+  LogTruncated?: boolean
+  LogTruncated2?: boolean
   Error: string
 }
 export type Project = { ID: string; Name: string; Group?: string; LastUsed?: number; FixedContext?: string; DefaultModels?: Record<string, string>; DefaultEfforts?: Record<string, string> }
@@ -50,7 +55,7 @@ export type Model = {
 export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number }
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
-export type Message = { At?:number; Millis?:number; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Label: string; Body: string; User: boolean }
+export type Message = { At?:number; Millis?:number; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
 export type Stat = {
   Agent: string
   Model: string
@@ -89,13 +94,15 @@ export type Review = ReviewRound & {
   Patch: string
   At: number
 }
-export type Relay={Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
+export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
   RelayID?:string
   AwaitingInput?:boolean
   Interaction?: {TurnPermission:boolean; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
   InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
+  TreeIssue?: string; TreeWaiting?: boolean
+  DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
   Tasks?: AgentTask[]
@@ -160,14 +167,16 @@ export type Profile = {
   Disabled:boolean; Limit:number; Timeout:number
 }
 export type Template = Pick<Profile,'Label'|'Color'|'Role'|'Model'|'Effort'|'Limit'|'Timeout'> & {Provider:string}
-type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Checked:string }
+type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Authenticating?:boolean; Checked:string }
 
 export type Packet = {
- Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
+ RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
  Configs?:Profile[]; Allowed?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
  Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
   DailyBuckets?: DailyBucket[] | null
+  WeekTokens?: number[]
+  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
   Dark?: boolean
@@ -280,7 +289,10 @@ export type WorkbenchCmd = {
     Watch2?: string
     LogSeq?: number
     LogSeq2?: number
+    Shell?: string
+    ShellSeq?: number
     Line?: string
+    WorktreeDir?: string
     Console?: string
     Slot?: number
     Text?: string
@@ -352,17 +364,17 @@ export type ShellOption = { Key: string; Label: string; Available: boolean; Path
 export type ProjectFileEntry = { Name: string; Path: string; IsDir: boolean; Size: number; GitStatus?: string }
 export type FilePreview = { Path: string; Content: string; Lines: number; Size: number; Truncated: boolean }
 export type GitWorktree = { Path: string; Branch: string; Head: string; Bare: boolean; Detached: boolean; Locked: boolean; IsMain: boolean }
-export type GitRemoteStatus = { Branch: string; Upstream: string; Ahead: number; Behind: number; Dirty: number; Staged: number; Conflicts: string[] | null; IsRepo: boolean }
+export type GitRemoteStatus = { Merging?:boolean; Branch: string; Upstream: string; Ahead: number; Behind: number; Dirty: number; Staged: number; Conflicts: string[] | null; IsRepo: boolean }
 export type PRCheck = { Name: string; State: string; Conclusion: string; URL: string }
 export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL: string; State: string; Draft: boolean; ChecksSummary: string; Checks: PRCheck[] | null; Error: string }
 export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
-  agent: { defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
-  git: { branchPrefix: string; commitTemplate: string; worktreeDir: string }
+  git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }
   terminal: { defaultShell: string; fontSize: number; historyLimit: number; persistHistory: boolean; favoriteCommands: FavCommand[] }
   notifications: { onApproval: boolean; onComplete: boolean; onFailure: boolean; soundEnabled: boolean }
   shortcuts: { enabled: boolean; bindings: Record<string, string> }

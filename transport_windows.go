@@ -323,6 +323,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			default:
 				if turn.Write {
 					before := boundedTree(ctx, dir)
+					eligible := q.autoStart == "" || cleanStart(ctx, dir, q.autoStart)
 					reports, record := changeReports(dir)
 					turn.report = record
 					if ctx.Err() != nil {
@@ -332,6 +333,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					defer func() {
 						after := boundedTree(context.Background(), dir)
 						changes = compareRound(dir, q, before, after)
+						changes.beforeDirty = !eligible
 						for path, pair := range changes.files {
 							pair.verified = reports(path, pair)
 						}
