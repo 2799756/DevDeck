@@ -11,6 +11,23 @@ import (
 	w "github.com/lxn/win"
 )
 
+// TestShellSplash 验证头像资源可解码，首帧和超时消息重复到达也只释放一次。
+func TestShellSplash(t *testing.T) {
+	prev := currentShell
+	defer func() { currentShell = prev }()
+	s := &uiShell{splash: mascotIcon(152)}
+	if s.splash == 0 {
+		t.Fatal("启动图标解码失败")
+	}
+	currentShell = s
+	defer s.clearSplash()
+	s.clearSplash()
+	s.clearSplash()
+	if s.splash != 0 {
+		t.Fatal("启动图标未释放")
+	}
+}
+
 // TestShellBrowserEnv 验证裁剪参数会覆盖旧环境变量并保留其余环境项。
 func TestShellBrowserEnv(t *testing.T) {
 	base := []string{

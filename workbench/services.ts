@@ -1,4 +1,5 @@
-import { standaloneChat } from './types'
+import { confirmAction } from './confirm'
+import { maxTextFiles, standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
@@ -13,7 +14,7 @@ import type { createUsage } from './usage'
 export function createServices(state: PanelState, api: ReturnType<typeof createApi>, usage: ReturnType<typeof createUsage>, actions: ChatActions, settings: ReturnType<typeof createSettings>) {
   const {
     isBrowser, mockHost, connectionState, pinned, hasFork,
-    openers, agentPopover, projects, saved, empty, drafts,
+    openers, agentPopover, projects, saved,
     current, filter, active, project, draft, editor,
     notice, query, busy,
     command,
@@ -105,7 +106,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const dockSize = ref(220)
   const servicesOpen = ref(false)
   const svcPickerOpen = ref(false)
-  const toolsOpen = ref(false)
   const filterMenuOpen = ref(false)
   const ctxMenu = ref<ContextMenuState>({ open: false, x: 0, y: 0, title: '', items: [] })
   const output = ref('')
@@ -554,14 +554,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       select(target)
       return
     }
-    const blank = empty.value.find(s => s.Project === id && !drafts.value[s.ID]?.text && !drafts.value[s.ID]?.image)
-    if (blank) select(blank)
-    else create(id)
+    actions.newSession(id)
   }
 
   function closePopovers() {
     svcPickerOpen.value = false
-    toolsOpen.value = false
     filterMenuOpen.value = false
     agentPopover.value = false
     if (ctxMenu.value.open) ctxMenu.value.open = false
@@ -613,7 +610,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
     const runningAgents = saved.value.some(s => s.Project === p.ID && busy(s))
     const items: ContextMenuItem[] = [
-      { label: '新建 Agent 会话', shortcut: '＋', run: () => create(p.ID) },
+      { label: '新建会话', shortcut: '＋', run: () => actions.newSession(p.ID) },
     ]
     if (t) {
       items.push({
@@ -751,8 +748,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (items.length) items.push({ divider: true })
       items.push({
         label: '删除会话', danger: true,
-        run: () => {
-          if (window.confirm('永久删除「' + s.Title + '」？\n仅删除 DevDeck 本地会话和消息，不影响项目文件或厂商原生记录。此操作无法撤销。')) {
+        run: async () => {
+          if (await confirmAction('删除会话', '永久删除「' + s.Title + '」？\n仅删除 DevDeck 本地会话和消息，不影响项目文件或厂商原生记录。此操作无法撤销。', true)) {
             void command('delete', s.ID, undefined, undefined, s.SendID)
           }
         },
@@ -782,7 +779,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       items.push({ label: '会话用量', run: () => { usage.scope.value = 'current'; usage.showUsage(true) } })
     }
     if (s && !s.Detached) {
-      items.push({ label: '草稿箱', run: actions.listBackups })
       if (providers.value.has(s.ID)) {
         items.push({ label: '上下文压缩与交接…', disabled: busy(s) || !s.Messages, run: () => actions.openContext(s) })
       }
@@ -1570,7 +1566,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (!path || !draft.value || previewProject.value !== project.value?.ID) return
     const files = draft.value.files
     if (files.includes(path)) return
-    if (files.length >= 5) return showToast('最多添加 5 个附件')
+    if (files.length >= maxTextFiles) return showToast(`最多添加 ${maxTextFiles} 个附件`)
     files.push(path)
   }
   // 将代码作为引用文本追加到只读草稿，保留已有输入。
@@ -1597,7 +1593,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   return {
     framed, maximized, frameAction, frameTarget, startFrameDrag,
     switchTheme, taskMap, dock, expanded, dockSize, servicesOpen,
-    filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output,
+    filterMenuOpen, svcPickerOpen, ctxMenu, output,
     logQuery, errorsOnly, logPaused, logBox, logSplit, secondTaskID,
     logQuery2, errorsOnly2, logPaused2, logBox2, serviceError, pendingService,
     collapsed, taskFor, currentTask, allTasks, secondTask, live,

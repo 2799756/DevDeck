@@ -129,6 +129,15 @@ func (h *codexHelper) models(ctx context.Context) ([]codexModel, error) {
 	return models, err
 }
 
+// codexInput 为新轮次和即时引导生成相同的图文输入。
+func codexInput(prompt string, images []string) []rpcFields {
+	input := []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
+	for _, url := range images {
+		input = append(input, rpcFields{"type": "image", "url": url})
+	}
+	return input
+}
+
 // codexTurn 独立会话恢复原生线程，跨 Agent 协作使用隔离的临时线程。
 func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
 	c, err := connectCodex(r, w)
@@ -225,10 +234,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		emit(meta)
 		return c.compact(thread, q.ID, emit)
 	}
-	input := []rpcFields{{"type": "text", "text": prompt, "text_elements": []string{}}}
-	for _, url := range q.images() {
-		input = append(input, rpcFields{"type": "image", "url": url})
-	}
+	input := codexInput(prompt, q.images())
 	turn := rpcFields{"threadId": thread, "input": input, "serviceTierForTurn": "default"}
 	if q.FastTier != "" {
 		turn["serviceTierForTurn"] = q.FastTier
@@ -244,6 +250,9 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	}
 	if response.Turn.ID == "" {
 		return "", fmt.Errorf("Codex 未返回轮次编号")
+	}
+	if q.Helper == "" && !q.Compact {
+		emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "正在工作中"})
 	}
 	read := c.read
 	if q.steer != nil {

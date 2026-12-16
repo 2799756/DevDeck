@@ -24,7 +24,7 @@ func TestLiveTasksCodex(t *testing.T) {
 	if err != nil || !strings.Contains(out.String(), "update_plan") || len(s.Tasks) != 2 || s.Tasks[0].Status != "completed" {
 		t.Fatal(err, s.Tasks)
 	}
-	store.update(agentEvent{ID: 1, steering: &steerResult{steerInput: steerInput{3, "补充"}}})
+	store.update(agentEvent{ID: 1, steering: &steerResult{steerInput: steerInput{id: 3, text: "补充"}}})
 	emitTasks(1, "Claude Code", nil, store.update)
 	store.update(agentEvent{ID: 1, Stage: "已停止", Done: true})
 	if len(s.Tasks) != 0 || s.SharedFile != "a.go" || s.SteerID != 3 {

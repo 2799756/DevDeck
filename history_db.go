@@ -302,6 +302,9 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 		for i := range s.Messages {
 			s.Messages[i].images = nil
 		}
+		for i := range s.Follows {
+			s.Follows[i].images = nil
+		}
 	}
 	store.storedLimit = store.limit
 	clear(u.dirty)
@@ -326,12 +329,24 @@ func writeSession(tx *sql.Tx, s *chatSession) error {
 		return err
 	}
 	ids := make([]string, 0)
-	for i, m := range s.Messages {
+	// 队列与已发消息共用图片表，删除时保留仍被引用的图片。
+	saveImages := func(m chatImages) error {
 		ids = append(ids, m.ImageIDs...)
 		for j, url := range m.images {
 			if _, err := tx.Exec("INSERT INTO chat_images VALUES(?,?,?) ON CONFLICT DO NOTHING", s.ID, m.ImageIDs[j], url); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+	for _, f := range s.Follows {
+		if err := saveImages(f.chatImages); err != nil {
+			return err
+		}
+	}
+	for i, m := range s.Messages {
+		if err := saveImages(m.chatImages); err != nil {
+			return err
 		}
 		raw, err := json.Marshal(m)
 		if err != nil {

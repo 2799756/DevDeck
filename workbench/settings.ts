@@ -1,3 +1,4 @@
+import { confirmAction } from './confirm'
 import { computed, ref, watch } from 'vue'
 import type { GlobalSettings, ShellOption } from './types'
 import type { createApi } from './api'
@@ -61,6 +62,28 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const globalSettings = ref(defaultGlobalSettings()), globalDraft = ref(defaultGlobalSettings())
   const globalSettingsOpen = ref(false), globalTab = ref('general'), globalSaving = ref(false)
   const settingsQuery = ref('')
+  const customFont = ref({fontSans:false, fontMono:false})
+  // 首次显示外观设置时，用两种回退字体测量常用字体是否可用。
+  const fontFields = computed(() => {
+    const ctx = typeof document === 'undefined' ? null : document.createElement?.('canvas')?.getContext?.('2d')
+    // 已安装的字体在不同回退设置下应得到相同的拉丁字符宽度。
+    function available(name:string) {
+      if(!ctx) return true
+      ctx.font = '32px "' + name + '", monospace'
+      const width = ctx.measureText('WiM0123').width
+      ctx.font = '32px "' + name + '", sans-serif'
+      return width === ctx.measureText('WiM0123').width
+    }
+    return [
+      {key:'fontSans' as const, label:'正文字体', options:['微软雅黑','Microsoft YaHei UI','等线','宋体','楷体','思源黑体 CN','Segoe UI Variable Text','Segoe UI','Inter','Arial','Calibri','Verdana'].filter(available)},
+      {key:'fontMono' as const, label:'等宽代码字体', options:['Cascadia Code','Cascadia Mono','Consolas','JetBrains Mono','Fira Code','Source Code Pro','Maple Mono','Sarasa Mono SC','Lucida Console','Courier New'].filter(available)}
+    ]
+  })
+  // 自定义模式保留当前值，避免输入过程中切回预设。
+  function selectFont(key:'fontSans'|'fontMono', value:string) {
+    customFont.value[key] = value === 'custom'
+    if(!customFont.value[key]) globalDraft.value.appearance[key] = value
+  }
   // 按分类标出尚未保存的修改，恢复原值时自动清除。
   const changedTabs = computed(() => new Set<string>(settingsCategories
     .filter(([key]) => JSON.stringify(globalDraft.value[key]) !== JSON.stringify(globalSettings.value[key]))
@@ -186,6 +209,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function openGlobalSettings(tab='general') {
     settingsQuery.value=''
     globalDraft.value=clone(globalSettings.value)
+    customFont.value={fontSans:false,fontMono:false}
     globalTab.value=tab
     globalSettingsOpen.value=true
   }
@@ -205,7 +229,10 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     if(ok){ closeGlobalSettings(); applySettings() }
   }
   // 仅重置草稿，允许取消。
-  function resetGlobalSettingsToDefault(){ globalDraft.value=defaultGlobalSettings() }
+  function resetGlobalSettingsToDefault(){
+    customFont.value={fontSans:false,fontMono:false}
+    globalDraft.value=defaultGlobalSettings()
+  }
   // 开始录制指定操作。
   function startShortcutCapture(key:string){ capturingShortcut.value=key }
   // 拒绝重复绑定和不支持的组合。
@@ -245,8 +272,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     } catch { /* 浏览器可能限制音频 */ }
   }
   // 清理前明确提示范围。
-  async function runPrivacyCleanup(target:'drafts'|'history'|'archived'){
-    if(!window.confirm?.('确认清空'+{drafts:'草稿备份',history:'终端命令历史',archived:'归档会话'}[target]+'？此操作无法撤销。')) return
+  async function runPrivacyCleanup(target:'history'|'archived'){
+    if(!await confirmAction('清空数据', '确认清空'+{history:'终端命令历史',archived:'归档会话'}[target]+'？此操作无法撤销。', true)) return
     if(target==='history') return services.clearCommands()
     if(offline) return showToast('离线时无法清理')
     try {
@@ -272,7 +299,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
+  return { fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

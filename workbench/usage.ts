@@ -6,6 +6,33 @@ import type { DailyBucket, Stat, Quota, CLIDiagnostic, ProjectRuleFile, ProjectS
 import { formatCompactTokens } from './api'
 import type { PanelState } from './panel'
 
+// OpenAI 标准 API 每百万 Token 美元价，依次为输入、输出、缓存读取。
+// https://developers.openai.com/api/docs/pricing/
+const codexRates = new Map<string, [number, number, number]>([
+  ['gpt-6.3-astra', [8, 40, 0.4]],
+  ['gpt-6.2-sol', [2, 10, 0.1]],
+  ['gpt-6.1-terra', [1, 5, 0.05]],
+  ['gpt-6-luna', [0.1, 0.5, 0.01]],
+  ['gpt-5.5', [5, 30, 0.5]],
+  ['gpt-5.4', [2.5, 15, 0.25]],
+  ['gpt-5.4-mini', [0.75, 4.5, 0.075]],
+  ['gpt-5.4-nano', [0.2, 1.25, 0.02]],
+  ...['gpt-5.3-codex','gpt-5.2-codex','gpt-5.2'].map(id => [id, [1.75, 14, 0.175]] as [string, [number,number,number]]),
+  ...['gpt-5.1-codex-max','gpt-5.1-codex','gpt-5.1','gpt-5-codex','gpt-5'].map(id => [id, [1.25, 10, 0.125]] as [string, [number,number,number]]),
+  ['gpt-5.1-codex-mini', [0.25, 2, 0.025]],
+  ['gpt-5-mini', [0.25, 2, 0.025]],
+])
+
+// 日汇总无法拆分已上报费用对应的 Token，仅估算完全未上报费用的记录。
+function estimateCost(r: Pick<DailyBucket,'Agent'|'Model'|'Costs'|'Known'|'Input'|'Output'|'Cache'>) {
+  if (r.Agent !== 'Codex' || r.Costs || !r.Known) return
+  const rates = codexRates.get(r.Model?.toLowerCase().replace(/^openai\//,'').replace(/-\d{4}-\d{2}-\d{2}$/,''))
+  const {Input, Output, Cache = 0} = r
+  if (!rates || !(Input + Output > 0) || Cache < 0 || Cache > Input || Output < 0) return
+  const [input, output, cached] = rates
+  return ((Input - Cache) * input + Output * output + Cache * cached) / 1_000_000
+}
+
 // 按当前筛选条件计算用量和模型选项。
 export function createUsage(state: PanelState, api: ReturnType<typeof createApi>, settings: ReturnType<typeof createSettings>) {
   const {
@@ -254,8 +281,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     if (ctx > 0) parts.push(`上下文 ${ctx}%`)
     if (minQuota !== null) parts.push(`余量 ${minQuota}%`)
     const label = parts.length ? parts.join(' · ') : '今日 0'
-    // 侧栏只展示首项，保留次数单位并单独突出数值。
-    const [summaryName, ...summaryParts] = (parts[0] || label).split(' ')
+    // 输入框固定展示今日用量，未上报 Token 时显示调用次数。
+    const todayLabel = calls && !knownCalls ? `今日 ${calls} 次` : `今日 ${formatCompactTokens(tokens)} Token`
     const tip = [
       `今日调用 ${calls} 次`,
       knownCalls ? 'Token '+tokens.toLocaleString()+'（已上报 '+knownCalls+'/'+calls+'）':'Token 暂无上报',
@@ -267,8 +294,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       .filter(Boolean)
       .join(' · ')
     return {
-      summaryName,
-      summaryValue: summaryParts.join(' '),
+      todayLabel,
       calls,
       tokens,
       ctx,
@@ -300,6 +326,9 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       )
       .sort((a, b) => b.At - a.At)
   })
+  // 仅截取筛选后的最近调用，概览仍统计全部匹配记录。
+  const recentCallLimit = 30
+  const recentCalls = computed(() => filtered.value.slice(0, recentCallLimit))
   // 日期按本地午夜解析，避免 UTC 偏移导致跨日统计错误。
   const summary = computed(() => {
     if (scope.value !== 'current' && dailyBuckets.value.length) {
@@ -310,26 +339,36 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
           (!scope.value || scope.value === b.Project))
     }
     return filtered.value.map(r => ({
-      CompactSaved:0, At: r.At, Agent: r.Agent, Calls: 1, Known: Number(!!r.Tokens),
+      CompactSaved:0, At: r.At, Agent: r.Agent, Model: r.Model, Calls: 1, Known: Number(!!r.Tokens),
       Input: r.Tokens?.inputTokens ?? 0, Output: r.Tokens?.outputTokens ?? 0,
       Cache: r.Tokens?.cachedInputTokens ?? 0, Thinking: r.Tokens?.reasoningOutputTokens ?? 0,
       Total: r.Tokens?.totalTokens ?? 0, USD: r.USD ?? 0, Costs: Number(r.USD != null),
     }))
   })
+  // 先按模型估价，再按筛选范围汇总费用和缓存占比。
   const totals = computed(() => {
     const stats = summary.value
     const sum = (key: 'CompactSaved' | 'Calls' | 'Known' | 'Input' | 'Output' | 'Cache' | 'Thinking' | 'Total' | 'USD' | 'Costs') =>
       stats.reduce((n, r) => n + (r[key] ?? 0), 0)
     const known = sum('Known')
-    const costs = sum('Costs')
+    const input = sum('Input'), cache = sum('Cache')
+    let costs = sum('Costs'), usd = sum('USD'), estimated = 0
+    for (const r of stats) {
+      const amount = estimateCost(r)
+      if (amount == null) continue
+      estimated += r.Known
+      usd += amount
+    }
+    costs += estimated
     return {
       compactSaved:scope.value==='current'?compactions.value.filter(c=>range.value==='全部'||c.At>=startTime.value).reduce((n,c)=>n+c.Saved,0):sum('CompactSaved'), calls: sum('Calls'), known, costs,
-      input: known ? sum('Input').toLocaleString() : '—',
+      input: known ? input.toLocaleString() : '—',
       output: known ? sum('Output').toLocaleString() : '—',
       total: known ? sum('Total').toLocaleString() : '—',
-      cache: known ? sum('Cache').toLocaleString() : '—',
+      cache: known ? cache.toLocaleString() : '—',
+      cacheRatio: known && input > 0 && cache >= 0 && cache <= input ? (100 * cache / input).toFixed(2) + '%' : '—',
       thinking: stats.some(r => r.Known && r.Agent !== 'Claude Code') ? sum('Thinking').toLocaleString() : '—',
-      cost: costs ? '$' + sum('USD').toFixed(4) : '—',
+      estimated, cost: costs ? '$' + usd.toFixed(4) : '—',
     }
   })
   const trendMetric = ref('Token')
@@ -398,7 +437,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   return {
     dailyBuckets, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
-    filtered, totals, trend, trendMetric, showUsage, keyOf, favorite,
+    filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite,
     pickerQuery,
     choices, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, rules, ruleStatus, loadRules, contextMeter, compactions,

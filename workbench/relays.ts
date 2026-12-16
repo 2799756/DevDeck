@@ -12,10 +12,22 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
  function cancel(){key.value='';form.value=undefined;remove.value=''}
  watch(hub,v=>{if(!v){cancel();open.value=false}},{flush:'sync'})
  watch(open,v=>{if(!v)cancel()},{flush:'sync'})
+ const presets=[
+  {name:'OpenAI',base:'https://api.openai.com/v1'},
+  {name:'DeepSeek',base:'https://api.deepseek.com/v1'},
+  {name:'OpenRouter',base:'https://openrouter.ai/api/v1'},
+  {name:'自定义',base:''}
+ ]
+ // 服务预设只填入公开地址，切换时清除旧密钥和模型。
+ function applyPreset(base:string){
+  if(!form.value||form.value.ID||!presets.some(p=>p.base===base))return
+  key.value=''
+  Object.assign(form.value,{Base:base,Model:'',Protocol:'chat'})
+ }
  // 编辑时不向前端读取原密钥。
  function edit(a?:Relay){
   cancel();notice.value=''
-  form.value=a?{...a}:{ID:'',Name:'',Base:'https://api.openai.com/v1',Model:'',Protocol:'chat'}
+  form.value=a?{...a}:{ID:'',Name:'',Base:presets[0].base,Model:'',Protocol:'chat'}
  }
  // 切换已发送会话时新开草稿，避免将历史发给其他站点。
  function choose(id:string){
@@ -47,5 +59,5 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
    if(!checking.value){pending.value=0;if(!p.RelayNotice)cancel()}
   }
  }
- return reactive({accounts,selected,open,form,key,notice,error,remove,edit,choose,submit,receive,cancel,busy:computed(()=>!!pending.value||checking.value)})
+ return reactive({presets,applyPreset,accounts,selected,open,form,key,notice,error,remove,edit,choose,submit,receive,cancel,busy:computed(()=>!!pending.value||checking.value)})
 }

@@ -1,3 +1,4 @@
+const { mockDialog } = require('./dialog.fixture.cjs')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const vue = require('vue')
@@ -13,6 +14,7 @@ const code = buildSync({
 async function fixture(handler = () => ({}), root = '') {
   const calls = [], commands = [], messages = [], prompts = []
   const host = {
+    document: mockDialog(text => host.confirm(text)),
     confirm(text) { prompts.push(text); return true },
     async workbenchCommand(cmd) { commands.push(cmd) },
   }

@@ -1,4 +1,12 @@
 <div class="appShell" @pointerdown.capture="dismissAttachments($event)" :class="{ framed }" @mousedown="startFrameDrag" @dblclick="frameTarget($event) && frameAction('toggle')" @click="closePopovers" @contextmenu="openGlobalContextMenu">
+  <dialog id="confirmDialog" class="modalCard confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage" @keydown.stop @mousedown.stop @dblclick.stop @click.stop @contextmenu.stop.prevent>
+    <h3 id="confirmTitle"></h3>
+    <p id="confirmMessage"></p>
+    <form method="dialog" class="modalFoot">
+      <button class="ghostBtn" value="cancel" autofocus>取消</button>
+      <button id="confirmAccept" value="accept">确认</button>
+    </form>
+  </dialog>
   <div v-if="framed" class="windowButtons">
     <button title="最小化" aria-label="最小化" @click.stop="frameAction('minimize')"><svg viewBox="0 0 12 12"><path d="M1 6.5h10"/></svg></button>
     <button :title="maximized ? '还原' : '最大化'" :aria-label="maximized ? '还原' : '最大化'" @click.stop="frameAction('toggle')"><svg viewBox="0 0 12 12"><path :d="maximized ? 'M3.5 3.5v-2h7v7h-2 M1.5 3.5h7v7h-7z' : 'M1.5 1.5h9v9h-9z'"/></svg></button>
@@ -18,7 +26,7 @@
       <!-- 侧栏顶部品牌与快捷动作 -->
       <div class="sideTop">
         <div class="brandMark">
-          <span class="brandLogo" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="9" fill="#5856dc"/><path d="m6 18 10 5 10-5v3l-10 5-10-5z" fill="#b8c2ff"/><path d="m6 14 10 5 10-5v3l-10 5-10-5z" fill="#e4e7ff"/><path d="M6 12l10-5 10 5-10 5z" fill="white"/></svg>
+          <span class="brandLogo" aria-hidden="true"><!-- include:brand.html -->
           </span>
           <span class="brandText">DevDeck</span>
         </div>
@@ -34,16 +42,16 @@
 
       <!-- 新建对话固定在项目树上方 -->
       <div class="sideQuickNav">
-        <button class="navItem newChat" @click="create(standaloneChat)" title="新建独立对话，无需选择项目">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg>
-          <span class="flex1 textLeft">新建对话</span><small v-if="globalSettings.shortcuts.enabled">{{ globalSettings.shortcuts.bindings.newSession }}</small>
+        <button class="navItem newChat" @click="newSession(standaloneChat)" title="新建独立对话，无需选择项目">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5M8 12l.5-3 7-7a1.8 1.8 0 0 1 2.5 2.5l-7 7z"/></svg>
+          <span class="flex1 textLeft">新建对话</span><small v-if="!project && globalSettings.shortcuts.enabled">{{ globalSettings.shortcuts.bindings.newSession }}</small>
         </button>
         <button class="navItem" :class="{ active: servicesOpen }" @click="servicesOpen = !servicesOpen" :title="'服务总览 · ' + projects.length + ' 项目 · ' + live.length + ' 运行中'">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="3" width="11.6" height="4" rx="1.2"/><rect x="2.2" y="9" width="11.6" height="4" rx="1.2"/><circle cx="4.8" cy="5" r=".7" fill="currentColor"/><circle cx="4.8" cy="11" r=".7" fill="currentColor"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
           <span class="flex1 textLeft">服务总览</span><small v-if="live.length">{{ live.length }} 运行中</small>
         </button>
         <button class="navItem" :class="{ active: center }" @click="center=true" title="任务中心 (Ctrl+Shift+J)">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.8 4.5h10.4M2.8 8h7.2M2.8 11.5h5.2"/><circle cx="12.2" cy="10.8" r="1.8"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6.5 10 2.4 2.4 4.8-5"/></svg>
           <span class="flex1 textLeft">任务中心</span><small v-if="running">{{ running }}</small>
         </button>
       </div>
@@ -62,8 +70,8 @@
         <button v-if="filter === '已归档'" class="textBtn" @click="toggleArchive()">‹ 返回会话</button>
         <span v-else>项目</span>
         <div class="rowGapSm">
-          <button v-if="filter !== '已归档'" class="iconBtn sm" @click.stop="addProjects" title="添加本地项目文件夹" aria-label="添加项目">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="8" y1="3.2" x2="8" y2="12.8"/><line x1="3.2" y1="8" x2="12.8" y2="8"/></svg>
+          <button v-if="filter !== '已归档'" class="tinyBtn projectAdd" @click.stop="addProjects" title="添加本地项目文件夹">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM8 7v4M6 9h4"/></svg>添加项目
           </button>
           <div class="popAnchor" @click.stop>
             <button class="filterTrigger" :class="{ active: filter !== '全部' || !!query }" @click="filterMenuOpen = !filterMenuOpen" title="筛选与搜索会话">
@@ -81,10 +89,9 @@
               <div class="menuDivider"></div>
               <button class="menuItem" :class="{ checked: filter === '全部' }" @click="filter='全部'; reconcile(); filterMenuOpen=false"><span>全部会话</span></button>
               <button class="menuItem" :class="{ checked: filter === '任务' }" @click="filter='任务'; reconcile(); filterMenuOpen=false"><span>活动任务</span><small>{{ running }}</small></button>
-              <button class="menuItem" :class="{ checked: filter === '草稿' }" @click="filter='草稿'; reconcile(); filterMenuOpen=false"><span>草稿</span></button>
+              <button v-if="empty.length || filter === '草稿'" class="menuItem" :class="{ checked: filter === '草稿' }" @click="filter='草稿'; reconcile(); filterMenuOpen=false"><span>草稿</span></button>
               <div class="menuDivider"></div>
               <button class="menuItem" :class="{ checked: filter === '已归档' }" @click="toggleArchive()"><span>已归档</span><small>{{ archiveCount }}</small></button>
-              <button v-for="s in statuses.filter(status => status !== '已归档')" :key="s" class="menuItem" :class="{ checked: filter === s }" @click="filter=s; reconcile(); filterMenuOpen=false"><span>{{ s }}</span></button>
             </div>
           </div>
         </div>
@@ -124,10 +131,15 @@
                 <svg v-if="taskFor(p.ID).Info.pid" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
                 <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
               </button>
-              <button class="tinyBtn" :aria-label="'新建会话 · ' + p.Name" title="新建会话" @click="create(p.ID)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
-              </button>
             </div>
+            <template v-if="p.ID && filter !== '已归档'">
+              <button class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+              </button>
+              <button class="tinyBtn projectMore" :aria-label="'更多操作 · ' + p.Name" title="更多项目操作" @click.stop="openProjectContextMenu($event, p)">
+                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>
+              </button>
+            </template>
           </div>
 
           <!-- 会话列表（极简轻盈） -->
@@ -145,50 +157,19 @@
           <small>{{item.task.Info.ports?.length?':'+item.task.Info.ports[0]:Math.round(item.task.Info.memory||0)+' MB'}}</small>
         </button>
       </div>
+      <div v-if="!running && live.length" class="sideBottom">
+        <span class="sideMetrics" :title="'总 CPU ' + totalCPU.toFixed(1) + '% · 托管内存 ' + totalMemory.toFixed(0) + ' MB'">
+          {{ totalCPU.toFixed(0) }}% · {{ totalMemory.toFixed(0) }}M
+        </span>
+      </div>
       <div class="sideFooter">
-        <button class="navItem" @click="scope=''; showUsage(true)" :title="topUsage.title">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2v12h12M5 10V7m4 3V3m4 7V6"/></svg>
-          <span class="flex1 textLeft">用量中心</span>
-          <small>{{ topUsage.summaryName }} <span class="usageValue">{{ topUsage.summaryValue }}</span></small>
-        </button>
         <div class="popAnchor settingsRow" @click.stop>
-          <button class="navItem" @click="closePopovers(); openGlobalSettings()">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2M5 3h4v4H5zM8 9h4v4H8z"/></svg>
-            <span class="flex1 textLeft">设置</span><small>{{ globalSettings.shortcuts.bindings.settings }}</small>
+          <button class="iconBtn" title="Agent 管理" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 2v2.5M6 8v2m4-2v2M1 8v2m14-2v2"/></svg>
           </button>
-          <button class="iconBtn sm" title="更多工具" aria-label="更多工具" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">•••</button>
-          <div v-if="toolsOpen" class="menuPopover sideTools">
-            <button class="menuItem" @click="closePopovers(); openAgentHub()">Agent 管理</button>
-            <label class="menuItem sideLimit" title="Agent 并发上限">
-            <span>并发</span>
-            <select :value="limit" aria-label="并发上限" @change="command('limit', Number(($event.target as HTMLSelectElement).value))">
-              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
-            </select>
-          </label>
-            <div class="menuDivider"></div>
-            <button class="menuItem" @click="closePopovers(); syncAllScripts()">同步全部项目脚本</button>
-            <button class="menuItem" @click="closePopovers(); switchTheme()">{{ darkTheme ? '切换浅色主题' : '切换深色主题' }}</button>
-          </div>
-        </div>
-      </div>
-      <div class="sideBottom">
-        <div v-if="running" class="rowGapSm">
-        <span class="rowGapSm"><i class="pulseDot"></i> {{ running - queued }} 运行 · {{ queued }} 排队</span>
-        <button class="textBtn danger" @click="command('stopAll')">全停</button>
-      </div>
-        <div v-else class="rowGapSm">
-          <span v-if="!live.length" class="engineLabel">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-              <rect x="3.5" y="3.5" width="9" height="9" rx="2"/>
-              <path d="M6 1v2.5M10 1v2.5M6 12.5V15M10 12.5V15M1 6h2.5M1 10h2.5M12.5 6H15M12.5 10H15M6.5 6.5h3v3h-3z"/>
-            </svg>
-            本地引擎
-          </span>
-          <span class="connDot" :class="connectionState" title="本地引擎连接状态"></span>
-          <span>{{ connectionState === 'online' ? '已连接' : connectionState === 'loading' ? '加载中' : connectionState === 'reconnecting' ? '重连中' : '未授权' }}</span>
-          <span v-if="live.length" class="sideMetrics" :title="'总 CPU ' + totalCPU.toFixed(1) + '% · 托管内存 ' + totalMemory.toFixed(0) + ' MB'">
-            {{ totalCPU.toFixed(0) }}% · {{ totalMemory.toFixed(0) }}M
-          </span>
+          <button class="iconBtn" aria-label="设置" :title="'设置 ' + globalSettings.shortcuts.bindings.settings" @click="closePopovers(); openGlobalSettings()">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2M5 3h4v4H5zM8 9h4v4H8z"/></svg>
+          </button>
         </div>
       </div>
       <div class="sideResize" @pointerdown.prevent="resizeSidebar" title="拖动调整侧栏宽度"></div>
@@ -216,10 +197,10 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 13V8.5M8 13V3.5M13 13V6.5"/></svg>
               <span>{{ topUsage.label }}</span>
             </button>
-            <button class="subtleBtn" :disabled="pendingService" @click="desktop('startAll')">▶ 启动常用服务</button>
-            <button class="subtleBtn dangerText" :disabled="pendingService || !live.length" @click="desktop('stopAll')">■ 全部停止</button>
-            <button class="subtleBtn" @click="syncAllScripts">↻ 同步脚本</button>
-            <button class="primaryBtn sm" @click="addProjects">＋ 添加项目</button>
+            <button class="subtleBtn" :disabled="pendingService" @click="desktop('startAll')"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg>启动常用服务</button>
+            <button class="subtleBtn dangerText" :disabled="pendingService || !live.length" @click="desktop('stopAll')"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>全部停止</button>
+            <button class="subtleBtn" @click="syncAllScripts"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.5 7a5.5 5.5 0 1 0-.7 4M13.5 3v4h-4"/></svg>同步脚本</button>
+            <button class="primaryBtn sm" @click="addProjects"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>添加项目</button>
           </div>
         </header>
 
@@ -391,7 +372,7 @@
         <!-- ============ 情况 1：空会话（Claude / Codex 居中式主页，绝不重叠截断！） ============ -->
         <div v-if="!active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
           <div class="heroBlock">
-            <div class="startSymbol"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="9" fill="#5856dc"/><path d="m6 18 10 5 10-5v3l-10 5-10-5z" fill="#b8c2ff"/><path d="m6 14 10 5 10-5v3l-10 5-10-5z" fill="#e4e7ff"/><path d="M6 12l10-5 10 5-10 5z" fill="white"/></svg></div>
+            <div class="startSymbol"><!-- include:brand.html --></div>
             <h1 class="heroTitle">今天想做什么？</h1>
           </div>
 
@@ -416,7 +397,7 @@
                 </template>
                 <button class="iconBtn xs" title="关闭查找 (Esc)" @click="toggleFind(false)">×</button>
               </div>
-            <div ref="history" @scroll="trackScroll" class="chatScroll" @contextmenu.prevent.stop="openMessageContextMenu($event)" @click="onHistoryClick">
+            <div ref="history" @scroll="trackScroll" class="chatScroll" @contextmenu.prevent.stop="openMessageContextMenu($event)" @click="onHistoryClick" @error.capture="onPreviewError">
             <div class="chatCanvas" :key="active.ID">
               <div v-if="active.ForkOf" class="metaRow">
                 <span v-if="active.ForkOf" class="metaPill subtle">会话分支 · 首次发送携带约 48 KB 历史</span>
@@ -440,20 +421,18 @@
                 </div>
               </details>
 
-              <template v-for="{m, i, showHead, approvals} in visibleMessages" :key="active.ID+'-'+i">
+              <button v-if="historyOffset" class="textBtn" @click="loadOlder">查看更早消息（还有 {{ historyOffset }} 条）</button>
+              <template v-for="{m, i, showHead, approvals, groups, files} in replyRows" :key="active.ID+'-'+i">
               <article v-if="timeline.before.get(i)?.length" class="msgItem isAgent">
-                <template v-for="process in [workProcess(workGroups(timeline.before.get(i)), timeline.liveBefore.has(i) && busy(active))]" :key="'process'">
-                  <!-- include:work_process.html -->
-                </template>
-              </article>
-              <details v-if="approvals" class="approvalHistory" :open="approvals.some(row=>row.i===highlightJump)">
-                <summary>权限审批 · {{ approvals.length }} 条<span v-if="approvals.some(row=>row.m.Body.startsWith('已拒绝'))">含拒绝</span></summary>
-                <div v-for="row in approvals" :key="row.i" :data-message="row.i" :class="{highlightJump:highlightJump===row.i}"
-                     @contextmenu.prevent.stop="openMessageContextMenu($event, row.m, row.i)">
-                  <button class="textBtn" @click="copyPlainText(row.m.Body,'已复制',true)">复制</button>
-                  <pre>{{ row.m.Body }}</pre>
+                <div class="workProcess">
+                  <template v-for="group in workGroups(timeline.before.get(i))" :key="group.key">
+                    <!-- include:work_steps.html -->
+                  </template>
                 </div>
-              </details>
+              </article>
+              <template v-if="approvals && m.Label==='权限审批'">
+                <!-- include:approval_history.html -->
+              </template>
               <article v-else :data-message="i" class="msgItem" :class="[m.User ? 'isUser' : 'isAgent',{highlightJump:highlightJump===i}]" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
 
                 <div v-if="m.User" class="userBubble">
@@ -462,18 +441,42 @@
                       <img :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
                     </button>
                   </div>
-                  <div class="userText">{{ m.Body }}</div>
+                  <div v-if="files" class="sentFiles">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6"/></svg>
+                    <span>{{ files }}</span>
+                  </div>
+                  <div class="userText"><span v-if="m.Label==='你 · 引导'" class="steerBadge" title="任务进行中补充的指令"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9a4 4 0 0 1 4-4h6m-3-3 3 3-3 3"/></svg>引导</span>{{ m.Body }}</div>
                 </div>
-                <div :class="m.User ? 'userTools' : showHead ? 'agentHead' : 'replyHead'">
+                <div v-if="!m.User" :class="showHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showHead">
                     <span class="agentIcon lg" :data-agent="m.Label.split(' · ')[0]" v-html="agentIconSvg(m.Label.split(' · ')[0])"></span>
                     <span class="agentName">{{ (m.Label || active.Lead).replace(/ · 回答$/, '') }}</span>
                   </template>
                   <small v-if="!m.User && m.Millis > 0" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '')">{{ replyDuration(m.Millis) }}</small>
+                  <button v-if="approvals || groups.length" type="button" class="iconBtn xs replyToggle"
+                    :aria-expanded="expandedReplies.has(i)" :aria-label="expandedReplies.has(i) ? '收起详情' : '展开详情'"
+                    @click="toggleReplyDetails(i)">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+                  </button>
+                </div>
+                <div v-if="!m.User && expandedReplies.has(i)" class="workProcess">
+                  <!-- include:approval_history.html -->
+                  <template v-for="group in groups" :key="group.key">
+                    <!-- include:work_steps.html -->
+                  </template>
+                </div>
+                <template v-if="!m.User">
+                  <template v-for="list in [{tasks:m.Tasks,live:false}]" :key="'tasks'">
+                    <!-- include:task_list.html -->
+                  </template>
+                  <div class="mdBody" v-html="historyHTML(m)"></div>
+                </template>
+                <div :class="m.User ? 'userTools' : 'replyTools'">
                   <div class="msgHoverBar">
                     <template v-if="m.User">
                       <time v-if="m.At" :title="new Date(m.At).toLocaleString()">{{new Date(m.At).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}}</time>
-                      <span v-if="m.Label!=='你'">{{ m.Label }}</span>
+                      <span v-if="m.Label?.endsWith(' · Fast 请求')">Fast 请求</span>
+                      <span v-else-if="!files && !m.ImageIDs?.length && m.Label!=='你' && m.Label!=='你 · 引导'">{{ m.Label }}</span>
                     </template>
                     <button v-if="!active.Detached && active.Status!=='已归档'" class="iconBtn xs" :disabled="busy(active)||!!draft.image||draft.loading||(m.User && !!draft.text)"
                       :title="m.User ? '编辑重发' : '引用'" :aria-label="m.User ? '编辑重发' : '引用'" @click="reuseMessage(m.Body,!m.User)">
@@ -487,37 +490,35 @@
                     </button>
                   </div>
                 </div>
-                <template v-if="!m.User">
-                  <template v-for="list in [{tasks:m.Tasks,live:false}]" :key="'tasks'">
-                    <!-- include:task_list.html -->
-                  </template>
-                  <template v-for="process in [workProcess(workGroups(timeline.after.get(i)))]" :key="'process'">
-                  <!-- include:work_process.html -->
-                </template>
-                  <div class="mdBody" v-html="historyHTML(m)"></div>
-                </template>
               </article>
 
               </template>
 
+              <button v-if="newerCount" class="textBtn" @click="loadNewer">查看更新消息（还有 {{ newerCount }} 条）</button>
               <!-- 流式生成态 -->
               <article v-if="busy(active) || liveGroups.length" class="msgItem isAgent">
-                <div v-if="showLiveHead || (active.Status==='进行中' && active.Started)" :class="showLiveHead ? 'agentHead' : 'replyHead'">
+                <div :class="showLiveHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showLiveHead">
                     <span class="agentIcon lg pulsing" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
-                    <span class="agentName">{{ active.Lead }}</span>
-                    <span v-if="active.Actual" class="softTag" :title="active.Actual">{{ formatModelName(active.Actual, active.Lead) }}</span>
+                    <span class="agentName" :title="active.Actual">{{ active.Lead }}</span>
                   </template>
+                  <span v-if="liveStatus" class="replyStatus" role="status">{{ liveStatus }}</span>
                   <small v-if="active.Status==='进行中' && active.Started" class="replyTime live" title="进行中"><component :is="RunTime" :started="active.Started" /></small>
+                  <button v-if="liveGroups.length" type="button" class="iconBtn xs replyToggle"
+                    :aria-expanded="liveExpanded" :aria-label="liveExpanded ? '收起执行过程' : '展开执行过程'"
+                    @click="liveExpanded = !liveExpanded">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+                  </button>
+                </div>
+                <div v-if="liveGroups.length && liveExpanded" class="workProcess">
+                  <template v-for="group in liveGroups" :key="group.key">
+                    <!-- include:work_steps.html -->
+                  </template>
                 </div>
                 <template v-for="list in [{tasks:active.Tasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>
-                <template v-for="process in [workProcess(liveGroups, busy(active))]" :key="active.ID">
-                  <!-- include:work_process.html -->
-                </template>
-                <div v-if="active.Partial" class="mdBody" v-html="renderMarkdown(active.Partial)"></div>
-                <div v-else-if="busy(active) && !liveStep && !questions.length && !active.Approval" class="typingRow" role="status"><span class="typingDots"><i></i><i></i><i></i></span> {{ active.Progress?.replace(active.Lead + ' · ', '') || '正在提交' }}…</div>
+                <div v-if="active.Partial" class="mdBody" v-html="partialHTML"></div>
               </article>
               <!-- 权限审批卡 -->
               <article v-if="questions.length" :key="'questions-'+active.ApprovalID" class="approvalCard">
@@ -599,7 +600,7 @@
             <template v-else>
             <h1 class="heroTitle">{{ projects.length ? '选择或新建一个会话' : '欢迎使用 DevDeck' }}</h1>
             <p class="heroSub">直接开始对话，或从左侧项目旁的 ＋ 创建项目会话。</p>
-            <button class="primaryBtn" @click="create(standaloneChat)">＋ 新建对话</button>
+            <button class="primaryBtn" @click="newSession(standaloneChat)">＋ 新建对话</button>
             </template>
           </div>
         </div>
@@ -750,26 +751,6 @@
   <!-- include:file_preview.html -->
 
   <!-- ============ Modal 1：项目设置 ============ -->
-  <div v-if="backupProject && active?.Project===backupProject" class="modalVeil" @click.self="closeBackups" @keydown.esc="closeBackups">
-    <section class="modalCard ctxModal" role="dialog" aria-modal="true" aria-label="加密草稿箱">
-      <header class="modalHead"><div><h3>{{project?.Name || '独立对话'}} · 草稿箱</h3>
-        <p class="modalSub">输入停顿后由 Windows 当前用户加密保存，全部项目共 50 条。仅保存文字，恢复后 Codex 默认使用审核模式。</p></div>
-        <button class="textBtn" @click="closeBackups">关闭</button></header>
-      <div class="draftList">
-        <p v-if="!backups.length" class="modalSub">当前项目暂无已保存的草稿。</p>
-        <section v-for="b in backups" :key="b.ID">
-          <div class="rowBetween">
-            <small class="muted">{{new Date(b.Updated).toLocaleString()}}</small>
-            <div class="rowGapSm">
-              <button class="subtleBtn xs" @click="restoreBackup(b)">恢复到输入框</button>
-              <button class="textBtn danger" @click="removeBackup(b)">删除</button>
-            </div>
-          </div>
-          <pre>{{b.Text}}</pre>
-        </section>
-      </div>
-    </section>
-  </div>
   <!-- include:task_center.html -->
   <div v-if="settingsOpen && settingsDraft" class="modalVeil" @click.self="closeProjectSettings">
     <section class="modalCard settingsModal" role="dialog" aria-modal="true" aria-label="项目设置">
@@ -1043,11 +1024,13 @@
           <div v-if="totals.calls" class="usageMetrics">
             <div><span>Token 消耗</span><strong>{{ totals.total }}</strong><small>压缩节省 {{ totals.compactSaved.toLocaleString() }}</small></div>
             <div><span>调用次数</span><strong>{{ totals.calls.toLocaleString() }}</strong><small>{{ totals.known }} 次上报 Token</small></div>
-            <div><span>预估费用</span><strong>{{ totals.cost }}</strong><small>{{ totals.costs ? totals.costs + ' 次上报 · 非账单' : '暂无费用数据' }}</small></div>
+            <div title="优先使用上报费用，缺失时按已知模型的标准 API 价格估算，仅供参考"><span>预估费用</span><strong>{{ totals.cost }}</strong><small>{{ totals.costs ? '计入 ' + totals.costs + '/' + totals.calls + ' 次 · ' + (totals.estimated ? '含估算' : '已上报') : totals.known ? '未上报费用或缺少适用单价' : '暂无费用或 Token 数据' }}</small></div>
           </div>
           <div v-if="totals.known" class="usageBreakdown">
             <span>输入 <b>{{ totals.input }}</b></span><span>输出 <b>{{ totals.output }}</b></span>
-            <span>缓存 <b>{{ totals.cache }}</b></span><span>推理 <b>{{ totals.thinking }}</b></span>
+            <span>缓存 <b>{{ totals.cache }}</b></span>
+            <span title="缓存读取 Token ÷ 输入 Token">缓存占比 <b>{{ totals.cacheRatio }}</b></span>
+            <span>推理 <b>{{ totals.thinking }}</b></span>
           </div>
           <div v-if="!totals.calls" class="usageEmpty">
             <svg aria-hidden="true" viewBox="0 0 64 40"><path d="M3 36h58"/><rect x="10" y="20" width="9" height="16" rx="3"/><rect x="27" y="5" width="9" height="31" rx="3"/><rect x="44" y="13" width="9" height="23" rx="3"/></svg>
@@ -1099,13 +1082,13 @@
           <small>{{ quotaForecast || '显示官方接口最近一次返回的额度' }}</small>
         </div>
         <div v-else class="usageHistory">
-          <div class="rowBetween"><strong>最近调用</strong><small>每个会话保留 256 条 · 最多显示 100 条</small></div>
-          <div v-if="!filtered.length" class="emptyBox">当前范围内无调用记录。</div>
+          <div class="rowBetween"><strong>最近调用</strong><small>每个会话保留 256 条 · 最多显示 {{ recentCallLimit }} 条</small></div>
+          <div v-if="!recentCalls.length" class="emptyBox">当前范围内无调用记录。</div>
           <div v-else class="tableCard">
             <table class="dataTable">
               <thead><tr><th>时间</th><th>Agent / 模型</th><th>阶段</th><th>耗时</th><th>Token</th></tr></thead>
-              <tbody>
-                <tr v-for="(r, idx) in filtered.slice(0, 100)" :key="idx">
+              <tbody v-memo="[recentCalls]">
+                <tr v-for="(r, idx) in recentCalls" :key="idx">
                   <td>{{ new Date(r.At).toLocaleString() }}</td>
                   <td>
                     <div class="rowGap">
@@ -1138,9 +1121,9 @@
         <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题">
       </div>
       <div class="paletteList">
-        <button v-for="(hit, i) in hits" :key="i" class="paletteRow" :class="{ chosen: i === pick }" @mouseenter="pick = i" @click="palette = false; hit.run()">
+        <button v-for="(hit, i) in hits" :key="hit.id" class="paletteRow" :class="{ chosen: i === pick }" @click="palette = false; hit.run()">
           <span v-if="hit.group" class="paletteGroup">{{ hit.group }}</span>
-          <span class="paletteLabel">{{ hit.label }}</span>
+          <span class="paletteLabel" :title="hit.label"><template v-for="(part, j) in hit.parts" :key="j"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         </button>
         <p v-if="!hits.length" class="sideEmpty">未找到匹配的历史对话</p>
       </div>

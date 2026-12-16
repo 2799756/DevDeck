@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -28,7 +27,6 @@ import (
 
 type object = map[string]any
 type dashboard struct {
-	draftMu            sync.Mutex
 	port, sessionToken string
 	app                *App
 	window             *workbenchWindow
@@ -193,14 +191,21 @@ func (d *dashboard) chatImage(ctx context.Context, id string) string {
 	d.mu.Lock()
 	db, selected := d.history, d.latest.Selected
 	var messages []chatMessage
+	var follows []followEntry
 	for _, s := range d.latest.Chats {
 		if s.ID == selected {
-			messages = s.Messages
+			messages, follows = s.Messages, s.Follows
 			break
 		}
 	}
 	d.mu.Unlock()
-	for _, m := range messages {
+	for n := 0; n < len(messages)+len(follows); n++ {
+		var m chatImages
+		if n < len(messages) {
+			m = messages[n].chatImages
+		} else {
+			m = follows[n-len(messages)].chatImages
+		}
 		for i, key := range m.ImageIDs {
 			if key != id {
 				continue
@@ -255,6 +260,12 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if path == "/api/chat-preview" && r.Method == "GET" {
+		if !d.serveChatPreview(out, r) {
+			fail(404, "图片已失效或不可访问")
+		}
+		return
+	}
 	if path == "/api/chat-image" && r.Method == "GET" {
 		head, data, _ := strings.Cut(d.chatImage(r.Context(), r.URL.Query().Get("id")), ",")
 		if head != "data:image/png;base64" && head != "data:image/jpeg;base64" {
@@ -265,7 +276,8 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		io.Copy(out, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
 		return
 	}
-	if path == "/" || path == "/ui.js" || path == "/events" {
+	switch path {
+	case "/", "/ui.js", "/ui.css", "/mascot.png", "/wallpaper.jpg", "/events":
 		if r.Method != "GET" {
 			fail(405, "请求方法无效")
 			return
@@ -274,24 +286,7 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			d.events(out, r)
 			return
 		}
-		js, err := workbenchFiles.ReadFile("workbench/assets/ui.js")
-		if err != nil {
-			fail(500, "缺少工作台资源")
-			return
-		}
-		if path == "/ui.js" {
-			h.Set("Content-Type", "application/javascript; charset=utf-8")
-			out.Write(js)
-			return
-		}
-		html, err := workbenchFiles.ReadFile("workbench/assets/index.html")
-		if err != nil {
-			fail(500, "缺少工作台页面")
-			return
-		}
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-		out.Write(bytes.Replace(html, []byte("/*BUNDLE*/"), js, 1))
+		d.serveAsset(out, path)
 		return
 	}
 	limit := int64(8 << 20)
@@ -358,15 +353,6 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch r.URL.Path {
 	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
-	case "/api/drafts":
-		var q struct {
-			Op, Project, Text string
-			ID                int
-		}
-		if err := decodeBody(r, &q); err != nil {
-			return nil, err
-		}
-		return d.draftAPI(q.Op, q.Project, q.ID, q.Text)
 	case "/api/command", "/api/privacy/cleanup":
 		var q chatCommand
 		if r.URL.Path == "/api/privacy/cleanup" {
@@ -375,17 +361,6 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 				return nil, err
 			}
 			switch cleanup.Target {
-			case "drafts":
-				d.draftMu.Lock()
-				defer d.draftMu.Unlock()
-				dir := filepath.Dir(d.app.file)
-				if err := atomicWrite(filepath.Join(dir, "draft-backups.json"), []byte("[]")); err != nil {
-					return nil, err
-				}
-				if err := os.Remove(filepath.Join(dir, "drafts.dpapi")); err != nil && !os.IsNotExist(err) {
-					return nil, err
-				}
-				return ok, nil
 			case "archived":
 				q.Action = "pruneArchived"
 			default:
@@ -618,9 +593,9 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	case "/api/files/read":
 		return readProjectFilePreview(p.Dir, q.Path)
 	case "/api/projects/reveal-file":
-		return object{"ok": true}, revealProjectFile(p, q.Path)
+		return object{"ok": true}, revealProjectFile(p, projectLinkPath(p.Dir, q.Path))
 	case "/api/projects/open-file":
-		return object{"ok": true}, openFileAtLine(p, q.Path, q.Line)
+		return object{"ok": true}, openFileAtLine(p, projectLinkPath(p.Dir, q.Path), q.Line)
 	case "/api/git/status":
 		return readGitQuickStatus(ctx, p.Dir), nil
 	case "/api/git/worktrees":

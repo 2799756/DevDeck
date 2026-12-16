@@ -1,0 +1,258 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfcfe, #13161f);
+  --bg-subtle: light-dark(#f4f6fb, #181c27);
+  --side: light-dark(#f1f4f9, #0f121a);
+  --surface: light-dark(#ffffff, #1d2230);
+  --surface-2: light-dark(#eceff6, #252b3c);
+  --surface-hover: light-dark(#e4e8f2, #2d3448);
+  --selected: light-dark(#e8eaff, rgba(129, 140, 248, .18));
+  --line: light-dark(#e4e8f1, rgba(255, 255, 255, .072));
+  --line-strong: light-dark(#cfd6e5, rgba(255, 255, 255, .145));
+  --ink: light-dark(#151926, #f1f3f9);
+  --ink-2: light-dark(#424c63, #c3c9da);
+  --muted: light-dark(#6b758d, #8c96ae);
+  --accent: light-dark(#4f46e5, #818cf8);
+  --accent-hover: light-dark(#4338ca, #98a2ff);
+  --accent-fg: light-dark(#ffffff, #0d1018);
+  --brand: light-dark(#4f46e5, #a5b4fc);
+  --brand-soft: light-dark(#eef0ff, rgba(129, 140, 248, .15));
+  --blue: light-dark(#245fbc, #90baff);
+  --blue-soft: rgba(37, 99, 235, .10);
+  --green: light-dark(#13754c, #74d6a5);
+  --green-soft: light-dark(#e0f3e9, #213e34);
+  --amber: light-dark(#975210, #f1be78);
+  --amber-soft: light-dark(#fdf0d9, #453725);
+  --red: light-dark(#ba393a, #ff9692);
+  --red-soft: light-dark(#fce9e9, #492e33);
+  --dock-bg: light-dark(#f8fafe, #0f1118);
+  --dock-bar: light-dark(#eef1f8, #151822);
+  --dock-ink: light-dark(#1e2330, #e4e7f2);
+  --dock-muted: light-dark(#6b758d, #7f869c);
+  --code-bg: light-dark(#151822, #0d0f15);
+  --code-bar: light-dark(#1d212e, #161923);
+  --code-ink: #e8ecf5;
+  --code-line: light-dark(#dce4e7, #343d45);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, .04), 0 1px 1px rgba(15, 23, 42, .02);
+  --shadow-card: 0 6px 24px rgba(15, 23, 42, .06), 0 1px 3px rgba(15, 23, 42, .04);
+  --shadow-pop: 0 12px 36px rgba(15, 23, 42, .12), 0 2px 8px rgba(15, 23, 42, .05);
+  --shadow-modal: 0 24px 68px rgba(15, 23, 42, .20), 0 4px 16px rgba(15, 23, 42, .08);
+  --font-sans: "Segoe UI Variable Text", "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  --fs-base: 14px;
+  --fs-sm: 12px;
+  --fs-xs: 11.5px;
+  --fs-msg: 15px;
+  --fs-code: 12.5px;
+  --row-h: 31px;
+  --pad-main: 22px;
+  --gap-msg: 18px;
+  /* 对话与文件预览使用相同的语法色。 */
+  --tok-kw: light-dark(#7642af, #caabfa);
+  --tok-str: light-dark(#207049, #94d6a3);
+  --tok-num: light-dark(#99521b, #f2c37e);
+  --tok-com: light-dark(#586b77, #9aa9b5);
+  --tok-fn: light-dark(#205db0, #8bbdff);
+  --tok-type: light-dark(#096c69, #76d6cc);
+  --tok-op: light-dark(#475569, #b3c2d2);
+  --tok-prop: light-dark(#a42b65, #e9a0cc);
+  --tok-add: light-dark(#147341, #82daa5);
+  --tok-del: light-dark(#b32f39, #ff9393);
+  /* 浅色背景高可读 ANSI 色 */
+  --ansi-black: #52525b;
+  --ansi-red: #dc2626;
+  --ansi-green: #047857;
+  --ansi-yellow: #b45309;
+  --ansi-blue: #1d4ed8;
+  --ansi-magenta: #7c3aed;
+  --ansi-cyan: #0e7490;
+  --ansi-white: #3f3f46;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .28);
+    --shadow-card: 0 10px 30px rgba(0, 0, 0, .36), 0 1px 0 rgba(255, 255, 255, .045) inset;
+    --shadow-pop: 0 16px 44px rgba(0, 0, 0, .54), 0 1px 0 rgba(255, 255, 255, .05) inset;
+    --shadow-modal: 0 28px 76px rgba(0, 0, 0, .64), 0 1px 0 rgba(255, 255, 255, .06) inset;
+    --ansi-black: #71717a;
+    --ansi-red: #f87171;
+    --ansi-green: #4ade80;
+    --ansi-yellow: #facc15;
+    --ansi-blue: #60a5fa;
+    --ansi-magenta: #c084fc;
+    --ansi-cyan: #22d3ee;
+    --ansi-white: #e4e4e7;
+  }
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, .28);
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, .36), 0 1px 0 rgba(255, 255, 255, .045) inset;
+  --shadow-pop: 0 16px 44px rgba(0, 0, 0, .54), 0 1px 0 rgba(255, 255, 255, .05) inset;
+  --shadow-modal: 0 28px 76px rgba(0, 0, 0, .64), 0 1px 0 rgba(255, 255, 255, .06) inset;
+  --ansi-black: #71717a;
+  --ansi-red: #f87171;
+  --ansi-green: #4ade80;
+  --ansi-yellow: #facc15;
+  --ansi-blue: #60a5fa;
+  --ansi-magenta: #c084fc;
+  --ansi-cyan: #22d3ee;
+  --ansi-white: #e4e4e7;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-font-size=sm] { --fs-base: 12.5px; --fs-sm: 11.5px; --fs-xs: 10.5px; --fs-msg: 13px; --fs-code: 12px; }
+:root[data-font-size=lg] { --fs-base: 15px; --fs-sm: 13px; --fs-xs: 12px; --fs-msg: 16px; --fs-code: 13.5px; }
+:root[data-density=compact] { --row-h: 26px; --pad-main: 14px; --gap-msg: 14px; }
+:root[data-density=comfortable] { --row-h: 34px; --pad-main: 26px; --gap-msg: 24px; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--fs-base)/1.55 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--blue) 65%, transparent);
+  outline-offset: 1px;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; border: none; cursor: pointer; padding: 0; transition: background-color .13s ease, color .13s ease, border-color .13s ease, opacity .13s ease, transform .1s ease, box-shadow .13s ease; }
+button:active:not(:disabled) { transform: scale(.985); }
+button:disabled { opacity: .38; cursor: not-allowed; }
+svg { display: block; flex: none; }
+
+.mono, .monoText { font-family: var(--font-mono); }
+.flex1 { flex: 1; min-width: 0; }
+.minW0 { min-width: 0; }
+.textLeft { text-align: left; }
+.muted, .mutedText { color: var(--muted); }
+.dangerText { color: var(--red) !important; }
+.doneText { text-decoration: line-through; color: var(--muted); }
+.rowGap { display: flex; align-items: center; gap: 8px; }
+.rowGapSm { display: flex; align-items: center; gap: 4px; }
+.rowBetween { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.topLeft, .topRight { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.subtlePill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px;
+  font-size: 11px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line);
+  white-space: nowrap; flex: none;
+}
+
+/* 极细隐形滚动条 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+*:hover::-webkit-scrollbar-thumb { background: var(--line-strong); }
+
+.appShell { display: flex; flex-direction: column; height: 100vh; background: var(--bg); }
+.layoutSplit { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+.connBanner {
+  flex: none;
+  padding: 5px 14px;
+  font-size: 12px;
+  text-align: center;
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-bottom: 1px solid var(--line);
+}
+.connBanner.unauthorized { background: var(--red-soft); color: var(--red); }
+
+/* 通用极简按钮 */
+.iconBtn {
+  width: 30px; height: 30px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-2);
+}
+.iconBtn.sm { width: 28px; height: 28px; border-radius: 7px; }
+.iconBtn.xs { width: 24px; height: 24px; border-radius: 6px; font-size: 12px; }
+.iconBtn svg { width: 15px; height: 15px; }
+.iconBtn.xs svg { width: 13.5px; height: 13.5px; }
+.iconBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+
+.tinyBtn {
+  min-width: 22px; height: 22px; padding: 0 5px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  font-size: 11.5px; color: var(--muted); white-space: nowrap; flex: none;
+}
+.tinyBtn svg { width: 12px; height: 12px; }
+.tinyBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.tinyBtn.play { color: var(--green); }
+.tinyBtn.play:hover:not(:disabled) { background: var(--green-soft); }
+.tinyBtn.stop { color: var(--amber); background: var(--amber-soft); }
+.tinyBtn.stop:hover:not(:disabled) { background: var(--amber); color: #fff; }
+.tinyBtn.danger { color: var(--red); }
+.tinyBtn.danger:hover:not(:disabled) { background: var(--red-soft); }
+
+.textBtn {
+  padding: 3px 7px; border-radius: 6px; font-size: 12px; color: var(--muted);
+  white-space: nowrap;
+}
+.textBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.textBtn.on { color: var(--blue); background: var(--blue-soft); font-weight: 500; }
+.textBtn.brand { color: var(--brand); background: var(--brand-soft); font-weight: 500; }
+.textBtn.danger { color: var(--red); }
+.textBtn.danger:hover:not(:disabled) { background: var(--red-soft); }
+
+.primaryBtn, .subtleBtn, .ghostBtn, .dangerBtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 8px; font-weight: 500; white-space: nowrap;
+}
+.primaryBtn { background: var(--accent); color: var(--accent-fg); padding: 7px 14px; font-size: 13px; }
+.primaryBtn:hover:not(:disabled) { background: var(--accent-hover); }
+.primaryBtn.sm { padding: 5px 12px; font-size: calc(var(--fs-sm) + .5px); height: 30px; }
+.primaryBtn.xs { padding: 3px 9px; font-size: 12px; height: 26px; border-radius: 6px; }
+.subtleBtn, .ghostBtn { background: var(--surface); color: var(--ink-2); border: 1px solid var(--line-strong); padding: 5px 11px; font-size: calc(var(--fs-sm) + .5px); height: 30px; }
+.subtleBtn:hover:not(:disabled), .ghostBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); border-color: var(--muted); }
+.subtleBtn.sm, .ghostBtn.sm { padding: 4px 10px; font-size: 12px; height: 28px; }
+.subtleBtn.xs, .ghostBtn.xs { padding: 2px 8px; font-size: 12px; height: 25px; border-radius: 6px; }
+.dangerBtn { background: var(--red); color: #fff; padding: 5px 11px; font-size: calc(var(--fs-sm) + .5px); height: 30px; }
+.dangerBtn:hover:not(:disabled) { filter: brightness(1.06); }
+.dangerBtn.sm { height: 28px; padding: 4px 10px; font-size: 12px; }
+.dangerBtn.xs { height: 25px; padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+
+.softSelect, .selectCtrl {
+  height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px;
+  background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); outline: none;
+}
+.softSelect option, .selectCtrl option, select option { background: var(--surface); color: var(--ink); }
+.softSelect:focus, .selectCtrl:focus { border-color: var(--muted); box-shadow: 0 0 0 2px var(--brand-soft); }
+.softSelect.xs, .selectCtrl.xs { height: 24px; padding: 0 6px; font-size: 11.5px; border-color: var(--line); }
+
+/* 通用悬浮菜单 */
+.popAnchor { position: relative; }
+.menuPopover {
+  position: absolute; top: calc(100% + 5px); right: 0; min-width: 172px;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 11px; padding: 4px; box-shadow: var(--shadow-pop); z-index: 40;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.mainTop .menuPopover, .filterPopover { max-height: min(420px, 55vh); max-width: min(360px, 90vw); overflow: auto; }
+.menuItem > span { overflow-wrap: anywhere; }
+.menuItem small { flex: none; }
+/* 菜单脱离项目树滚动范围，靠近窗口底部时向上移动。 */
+.projectTree .popAnchor:has(> .menuPopover) { anchor-name: --side-menu; }
+.projectTree .menuPopover {
+  position: fixed; position-anchor: --side-menu; right: auto;
+  left: min(36vw, var(--side-w, 256px)); top: 15vh;
+  left: anchor(right); top: clamp(48px, anchor(top), calc(100vh - 342px));
+  width: 208px; max-height: min(330px, 80vh); overflow: auto; overscroll-behavior: contain;
+}
+.projectTree .menuItem, .projectTree .menuDivider, .menuSearch { flex: none; }
+.projectTree .menuItem { font-weight: 400; }
+.projectTree .menuItem.checked { font-weight: 600; }
+.menuSearch {
+  width: 100%; border: none; outline: none; background: var(--surface-2);
+  border-radius: 7px; padding: 6px 9px; font-size: 12px; margin-bottom: 2px;
+}
+.menuItem {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 9px; border-radius: 7px; font-size: 12.5px; color: var(--ink); text-align: left;
+}
+.menuItem:hover:not(:disabled) { background: var(--surface-hover); }
+.menuItem.checked { background: var(--selected); font-weight: 600; }
+.menuItem.danger { color: var(--red); }
+.menuItem small { color: var(--muted); font-size: 11px; }
+.menuDivider { height: 1px; background: var(--line); margin: 4px 2px; }

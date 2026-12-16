@@ -350,7 +350,7 @@ func TestStage2Activity(t *testing.T) {
 // TestStage2Attachments 验证附件的项目边界与用户消息隔离。
 func TestStage2Attachments(t *testing.T) {
 	dir := t.TempDir()
-	for path, data := range map[string]string{"a.txt": "正文", ".env": "不可读", "big.txt": strings.Repeat("x", 32769), "binary": "a\x00b"} {
+	for path, data := range map[string]string{"a.txt": "正文", ".env": "不可读", "big.txt": strings.Repeat("x", (maxTextKiB<<10)+1), "binary": "a\x00b"} {
 		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -393,17 +393,21 @@ func TestCommentarySequence(t *testing.T) {
 func TestLocalAttachments(t *testing.T) {
 	dir := t.TempDir()
 	store := &chatStore{}
-	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", UploadedFiles: []uploadedFile{{"folder/a.txt", "本地内容"}}}
+	content := strings.Repeat("x", maxTextKiB<<10)
+	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", UploadedFiles: []uploadedFile{{"folder/a.txt", content}}}
 	if err := store.handle(chatCommand{ID: 1, Action: "send", Request: q}, map[string]string{"p": dir}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(store.queue[0].Prompt, "本地内容") || !strings.Contains(store.items[0].Messages[0].Label, "folder/a.txt") {
+	if err := store.queue[0].validate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(store.queue[0].Prompt, content) || !strings.Contains(store.items[0].Messages[0].Label, "folder/a.txt") {
 		t.Fatal("缺少本地附件")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := attachmentBlock(dir, []string{"b.txt"}, []uploadedFile{{"a", strings.Repeat("x", 32768)}}); err == nil {
+	if _, err := attachmentBlock(dir, []string{"b.txt"}, q.UploadedFiles); err == nil {
 		t.Fatal("合计超限")
 	}
 	q.ID = 2

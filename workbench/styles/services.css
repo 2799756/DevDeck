@@ -1,0 +1,97 @@
+/* ============ 服务总览页 ============ */
+.servicesBody { flex: 1; overflow-y: auto; padding: 20px 24px 36px; }
+.serviceCardsGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 14px; max-width: 1120px; margin: 0 auto; }
+.serviceProjectCard {
+  container: service / inline-size;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 13px;
+  box-shadow: var(--shadow-sm); overflow: hidden; display: flex; flex-direction: column;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.serviceProjectCard:hover { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
+.spcHead { gap: 8px; padding: 11px 14px; background: var(--bg-subtle); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; }
+.spcHead .rowGap { min-width: 0; }
+.spcHead strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spcHead .rowGapSm { flex: none; }
+.spcRow > .rowGapSm { flex-wrap: wrap; justify-content: flex-end; max-width: 54%; }
+@container service (max-width: 520px) {
+  .spcList .spcRow { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 3px; }
+  .spcRow > .rowGapSm { grid-column: 2; justify-content: flex-start; max-width: none; }
+}
+.emptyStage { min-height: 100%; display: grid; justify-items: center; align-content: center; gap: 14px; text-align: center; }
+.emptyStage h2 { margin: 0; font-size: 20px; }
+.heroBlock > button { margin-top: 16px; }
+.spcList { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.spcEmpty { padding: 14px 8px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.spcRow { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 8px; }
+.spcRow:hover { background: var(--bg-subtle); }
+.spcTaskInfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.spcTaskName { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spcMeta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.spcMeta.err { color: var(--red); }
+
+/* ============ 底部一体化抽屉（与主题完全协调！） ============ */
+.dockPanel {
+  flex: none; display: flex; flex-direction: column;
+  background: var(--dock-bg); color: var(--dock-ink);
+  border-top: 1px solid var(--line-strong);
+  min-height: 130px; max-height: 60%;
+}
+.dockPanel.expanded { flex: 1; max-height: none; }
+.dockGrip { height: 4px; cursor: ns-resize; touch-action: none; flex: none; }
+.dockGrip:hover { background: var(--brand); }
+.dockBar {
+  height: 36px; flex: none; padding: 0 10px 0 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--dock-bar); border-bottom: 1px solid var(--line);
+}
+.dockTabs { display: flex; gap: 2px; }
+.dockTab { padding: 4px 9px; border-radius: 6px; font-size: 12px; color: var(--dock-muted); }
+.dockTab:hover { color: var(--dock-ink); background: var(--surface-hover); }
+.dockTab.active { color: var(--ink); background: var(--surface); font-weight: 600; box-shadow: var(--shadow-sm); }
+.dockTaskCtrl, .dockBarRight { display: flex; align-items: center; gap: 4px; }
+
+.logGrid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.logGrid.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.logPane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.secondPane { border-left: 1px solid var(--line); }
+.logSubBar {
+  height: 30px; flex: none; padding: 0 10px;
+  display: flex; align-items: center; gap: 6px;
+  border-bottom: 1px solid var(--line); background: var(--dock-bg);
+}
+.searchSm { width: 13px; height: 13px; color: var(--dock-muted); }
+.logFilterField {
+  width: 130px; border: none; outline: none; background: transparent;
+  font-size: 12px; color: var(--dock-ink);
+}
+.logMetaNum { font-size: 11px; color: var(--dock-muted); font-family: var(--font-mono); }
+.logSubRight { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.secondSel { max-width: 160px; }
+
+.logCanvas {
+  flex: 1; min-height: 0; overflow: auto;
+  padding: 8px 14px; font: var(--fs-term, 12px)/1.6 var(--font-mono); color: var(--dock-ink); user-select: text;
+}
+.logPlaceholder { color: var(--dock-muted); font-family: var(--font-sans); font-size: 12px; padding: 4px 0; }
+.logLine { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 4px 0 6px; border-left: 2px solid transparent; }
+.logLine.log-err { background: var(--red-soft); border-left-color: var(--red); }
+.logLine.log-warn { background: var(--amber-soft); border-left-color: var(--amber); }
+.logHit { background: rgba(245, 158, 11, .35); border-radius: 2px; padding: 0 1px; }
+
+.ansi-bold { font-weight: 700; }
+.ansi-dim { opacity: .65; }
+.ansi-black, .ansi-bright-black { color: var(--ansi-black); }
+.ansi-red, .ansi-bright-red { color: var(--ansi-red); }
+.ansi-green, .ansi-bright-green { color: var(--ansi-green); }
+.ansi-yellow, .ansi-bright-yellow { color: var(--ansi-yellow); }
+.ansi-blue, .ansi-bright-blue { color: var(--ansi-blue); }
+.ansi-magenta, .ansi-bright-magenta { color: var(--ansi-magenta); }
+.ansi-cyan, .ansi-bright-cyan { color: var(--ansi-cyan); }
+.ansi-white, .ansi-bright-white { color: var(--ansi-white); }
+
+.shellBar {
+  height: 36px; flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 0 12px; background: var(--dock-bar); border-top: 1px solid var(--line);
+}
+.shellPrompt { color: var(--green); font: 700 15px var(--font-mono); }
+.shellInputField { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font: 12.5px var(--font-mono); color: var(--dock-ink); }

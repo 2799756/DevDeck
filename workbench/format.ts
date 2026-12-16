@@ -29,7 +29,7 @@ export function escapeHtml(s: string): string {
 }
 
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
-function renderInline(raw: string): string {
+function inlineMarkdown(raw: string, session: number): string {
   const tokens: string[] = []
   const stash = (html: string) => {
     const id = `\x00T${tokens.length}\x00`
@@ -39,10 +39,17 @@ function renderInline(raw: string): string {
   let text = escapeHtml(raw)
   // 先保护行内代码，避免内部符号被二次格式化。
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => stash(`<code class="inlineCode">${code}</code>`))
-  // 项目文件只生成定位按钮，不向浏览器传递本地文件协议。
-  text = text.replace(/\[([^\]\n]+)\]\((?:\.\/)?([^\s():\\?#]+)\)/g, (raw, label: string, path: string) => {
-    if (path.split('/').some((part:string)=>!part || part==='.' || part==='..') || !path.includes('.')) return raw
-    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="在资源管理器中定位 ${path}">${label}</button>`)
+  // 识别本地路径，保留代码和网络链接，图片只通过受控接口加载。
+  text = text.replace(/!?\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (original, label: string, value: string) => {
+    const path = value.replace(/\\/g, '/').replace(/^\.\//, '')
+    const relative = path.replace(/^[a-z]:\//i, '')
+    if (/[:?#\x00]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..') || !relative.includes('.')) return original
+    const caption = label || relative.split('/').pop()
+    if (/\.(png|jpe?g|gif|webp)$/i.test(path)) {
+      const encoded = encodeURIComponent(path.replace(/&#39;/g, "'").replace(/&amp;/g, '&'))
+      return stash(`<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="/api/chat-preview?session=${session}&amp;path=${encoded}" alt="${caption}"><span>${caption}</span></button>`)
+    }
+    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="打开或定位 ${path}">${caption}</button>`)
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
@@ -143,7 +150,8 @@ export function highlightCode(raw: string, lang: string): string {
 }
 
 // 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string, session = 0): string {
+  const renderInline = (raw: string) => inlineMarkdown(raw, session)
   if (!source) return ''
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
@@ -279,7 +287,9 @@ export function renderMarkdown(source: string): string {
       para.push(lines[i])
       i++
     }
-    out.push(`<p class="mdP">${para.map(renderInline).join('<br>')}</p>`)
+    // 连续预览并排显示，窄窗口自动换行。
+    const body = para.map(renderInline).join('<br>').replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
+    out.push(`<p class="mdP">${body}</p>`)
   }
 
   return out.join('')
@@ -477,6 +487,9 @@ export function renderAnsiLogs(
   const nowMs = opts.nowMs ?? Date.now()
   const cutoffMs = sinceMinutes ? nowMs - sinceMinutes * 60_000 : 0
   let lastTimeInRange = true
+  // 复制和检索保留全部匹配文本，渲染信息只保留最后一屏的行。
+  const plain: string[] = []
+  const capacity = maxLines > 0 ? maxLines : allLines.length
   const kept: { raw: string; clean: string; level: '' | 'err' | 'warn'; repeat: number }[] = []
   const groupMap = new Map<string, ErrorGroup>()
   let errorCount = 0
@@ -505,15 +518,17 @@ export function renderAnsiLogs(
     if (q && !clean.toLowerCase().includes(q)) continue
     const level: '' | 'err' | 'warn' = isErr ? 'err' : isWarn ? 'warn' : ''
     if (foldDuplicates && kept.length > 0 && clean.trim() !== '') {
-      const prev = kept[kept.length - 1]
+      const prev = kept[(plain.length - 1) % capacity]
       if (prev.level === level && errorSignature(prev.clean) === errorSignature(clean)) {
         prev.repeat++
         continue
       }
     }
-    kept.push({ raw: line, clean, level, repeat: 1 })
+    kept[plain.length % capacity] = { raw: line, clean, level, repeat: 1 }
+    plain.push(clean)
   }
-  const sliced = kept.length > maxLines ? kept.slice(-maxLines) : kept
+  const start = plain.length > capacity ? plain.length % capacity : 0
+  const sliced = start ? kept.slice(start).concat(kept.slice(0,start)) : kept
   const html = sliced
     .map(item => {
       const cls = item.level ? `logLine log-${item.level}` : 'logLine'
@@ -524,9 +539,9 @@ export function renderAnsiLogs(
   const errorGroups = [...groupMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
   return {
     html,
-    plain: kept.map(item => item.clean).join('\n'),
+    plain: plain.join('\n'),
     total: allLines.length,
-    matched: kept.length,
+    matched: plain.length,
     errorCount,
     warnCount,
     errorGroups,

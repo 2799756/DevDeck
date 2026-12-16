@@ -1,0 +1,146 @@
+/* ============ 统一美观增强组件样式（对话、活动轨迹、模型中心、文件、Git、任务与设置） ============ */
+
+/* 顶部全局等待审批提醒横幅 */
+.replyStatus {font-size:12px;color:var(--brand);max-width:18em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.approvalHistory { font-size: 12px; color: var(--muted); }
+.approvalHistory > div { padding: 8px 12px; border-left: 2px solid var(--line); }
+.approvalHistory pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.approvalHistory button { float: right; }
+.approvalHistory .highlightJump { background: var(--amber-soft); }
+.navBadge.danger { background: var(--red-soft); color: var(--red); font-weight: 650; }
+
+/* 会话内搜索条与定位高亮 */
+.chatSearchBar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 11px;
+  border-radius: 10px; background: color-mix(in srgb, var(--bg-subtle) 92%, transparent);
+  backdrop-filter: blur(8px); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-sm);
+}
+.chatSearchBar input[type="search"], .chatSearchBar input[type="text"] {
+  flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+  font-size: 12.5px; color: var(--ink);
+}
+.chatSearchBar label {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
+  color: var(--muted); cursor: pointer; white-space: nowrap; user-select: none;
+}
+.chatSearchBar label input { accent-color: var(--accent); margin: 0; }
+.chatSearchCount { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msgItem.highlightJump .userBubble,
+.msgItem.highlightJump .mdBody {
+  box-shadow: 0 0 0 2px var(--amber); border-radius: 12px; transition: box-shadow .25s ease;
+}
+
+/* 对话区回到底部与自动滚动控制 */
+.chatScrollWrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chatScrollWrap:has(.turnNav) .chatScroll {padding-right:28px}
+.turnNav {position:absolute;right:7px;top:50%;transform:translateY(-50%);z-index:2;max-height:60%;display:flex}
+.turnRail {overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.turnDot {width:22px;height:20px;display:grid;place-items:center;padding:0}
+.turnDot::before {content:"";width:5px;height:5px;border-radius:50%;background:var(--muted);opacity:.55}
+.turnDot[aria-current]::before,.turnDot:hover::before,.turnDot:focus-visible::before {opacity:1;background:var(--brand);transform:scale(1.55)}
+.turnDot:focus-visible {outline-offset:-2px}
+.turnPreview {display:none;position:absolute;right:100%;top:50%;transform:translateY(-50%);width:max-content;max-width:min(280px,40vw);padding:8px 11px;background:var(--surface);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow-pop);color:var(--ink);font-size:12px;line-height:1.6;text-align:left;white-space:normal;overflow-wrap:anywhere;pointer-events:none}
+.turnDot:is(:hover,:focus-visible) .turnPreview {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.scrollFloatBar {
+  position: absolute; right: 24px; bottom: 14px; z-index: 15;
+  display: flex; align-items: center; gap: 6px;
+}
+.scrollBottomBtn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px;
+  border-radius: 99px; font-size: 12px; font-weight: 500;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-pop);
+}
+.scrollBottomBtn:hover { background: var(--surface-hover); transform: translateY(-1px); }
+.scrollBottomBtn.locked { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
+
+/* 轻量代码语法高亮与长代码块折叠 */
+.tok-kw { color: var(--tok-kw); font-weight: 500; }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); }
+.tok-com { color: var(--tok-com); font-style: italic; }
+.tok-fn { color: var(--tok-fn); }
+.tok-type { color: var(--tok-type); }
+.tok-op { color: var(--tok-op); }
+.tok-prop { color: var(--tok-prop); }
+.tok-add { color: var(--tok-add); }
+.tok-del { color: var(--tok-del); }
+.codeBlock.isCollapsed pre { max-height: 240px; overflow-y: hidden; position: relative; }
+.codeBlock.isCollapsed pre::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--code-bg));
+}
+
+/* 输入框增强：多图预览条、文件附件、全屏模式、上下文状态芯片 */
+.composerCard.fullscreen {
+  position: fixed; inset: 56px 10vw 28px; z-index: 65;
+  display: flex; flex-direction: column; padding: 16px 18px 12px;
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 100vmax rgba(15, 16, 22, .42), var(--shadow-modal);
+}
+.composerCard.fullscreen .composerInput { flex: 1; max-height: none; min-height: 240px; }
+.attachStrip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+}
+.attachThumb {
+  position: relative; width: 58px; height: 58px; border-radius: 9px; overflow: hidden;
+  border: 1px solid var(--line-strong); background: var(--surface-2); flex: none; cursor: zoom-in;
+}
+.attachThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attachThumbRm {
+  position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 99px;
+  background: rgba(17, 17, 20, .78); color: #fff; font-size: 11px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.attachThumbRm:hover { background: var(--red); }
+.attachFileChip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
+  padding: 3px 6px 3px 8px; border-radius: 8px; font-size: 11.5px; font-family: var(--font-mono);
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
+}
+.attachFileChip button {
+  width: 16px; height: 16px; border-radius: 99px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--muted);
+}
+.attachFileChip button:hover { background: var(--red-soft); color: var(--red); }
+.composerUsage {display:flex;align-items:center;gap:4px;padding:6px 6px 0;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;container-type:inline-size}
+.composerUsage button {display:inline-flex;align-items:center;gap:6px;background:transparent;color:inherit;border:0;border-radius:7px;padding:4px 7px;font:inherit;min-height:26px}
+.composerUsage button:hover:not(:disabled) {background:var(--surface-hover);color:var(--ink)}
+.composerUsage .ctxMiniChip:disabled {opacity:1}
+.composerUsage .ctxMiniChip {flex:none;white-space:nowrap;margin-right:auto}
+.ctxMiniChip .ctxBarTrack {display:block;width:48px;height:4px;background:var(--line)}
+.ctxMiniChip .ctxBarFill {display:block}
+.composerUsage .usageDetails {flex-wrap:wrap;justify-content:flex-end;gap:4px 8px;min-width:0;overflow-wrap:anywhere}
+.usageDetails strong {font-weight:600;color:var(--ink-2)}
+.usageDetails .quotaTime {margin-left:3px;font-size:11px}
+.usageWindow + .usageWindow {border-left:1px solid var(--line-strong);padding-left:8px}
+@container (max-width:640px) { .usageDetails .quotaTime {display:none} }
+@container (max-width:400px) { .ctxMiniChip .ctxBarTrack,.usageDetails svg {display:none} }
+.usageDetails .low {color:var(--amber)}
+.composerUsage .quotaRefresh {flex:none;padding:5px}
+.composerUsage .quotaRefresh:disabled {opacity:.5}
+.ctxMiniChip:hover { color: var(--ink); border-color: var(--line-strong); }
+.ctxMiniChip.tier70 { background: var(--blue-soft); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 28%, transparent); }
+.ctxMiniChip.tier85 { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 34%, transparent); font-weight: 600; }
+.ctxMiniChip.tier95 { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); font-weight: 650; }
+
+/* 图片放大灯箱 */
+.lightboxVeil {
+  position: fixed; inset: 0; z-index: 130; background: rgba(10, 12, 16, .82); backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center; padding: 32px; cursor: zoom-out;
+}
+.lightboxImg {
+  max-width: min(92vw, 1200px); max-height: 86vh; border-radius: 12px;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .14);
+}
+
+/* Agent 执行过程可视化时间线卡片 */
+.activityDetail {
+  margin: 2px 0 0 23px; padding: 6px 9px; border-radius: 6px;
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  font: 11.5px/1.5 var(--font-mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 150px; overflow-y: auto;
+}

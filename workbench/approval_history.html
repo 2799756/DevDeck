@@ -1,0 +1,7 @@
+<div v-if="approvals" class="approvalHistory">
+  <div v-for="row in approvals" :key="row.i" :data-message="row.i" :class="{highlightJump:highlightJump===row.i}"
+       @contextmenu.prevent.stop="openMessageContextMenu($event, row.m, row.i)">
+    <button class="textBtn" @click="copyPlainText(row.m.Body,'已复制',true)">复制</button>
+    <pre>{{ row.m.Body }}</pre>
+  </div>
+</div>

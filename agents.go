@@ -62,6 +62,7 @@ type agentRequest struct {
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string
 	UploadedFiles                 []uploadedFile
+	attachmentBytes               int // 后端拼入的附件块长度，单独计入附件额度。
 	parallel                      bool
 	Plan                          bool
 	ClaudeEffort, AgyEffort       string
@@ -155,8 +156,8 @@ func (q agentRequest) validate(dir string) error {
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
 	}
-	if len(q.images()) > 4 || q.fileCount() > 5 || q.Compact && q.fileCount() > 0 {
-		return fmt.Errorf("最多附加 4 张图片和 5 个文件，压缩时不可附文件")
+	if len(q.images()) > 4 || q.fileCount() > maxTextFiles || q.Compact && q.fileCount() > 0 {
+		return fmt.Errorf("最多附加 4 张图片和 %d 个文件，压缩时不可附文件", maxTextFiles)
 	}
 	for _, file := range q.UploadedFiles {
 		if !reviewable(file.Name) || len(file.Name) > 1024 {
@@ -202,7 +203,7 @@ func (q agentRequest) validate(dir string) error {
 	if q.AgyModel != "" && !validSlug(q.AgyModel) {
 		return fmt.Errorf("Antigravity 模型无效")
 	}
-	if strings.TrimSpace(q.Prompt) == "" || len(q.Prompt) > 128*1024 {
+	if strings.TrimSpace(q.Prompt) == "" || len(q.Prompt)-q.attachmentBytes > 128*1024 {
 		return fmt.Errorf("消息为空或上下文过长")
 	}
 	return nil
@@ -221,6 +222,10 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			return "", false
 		}
 		start := agentEvent{ID: q.ID, Agent: name, Stage: stage, Model: q.choice(name)}
+		// 等待原生协议确认就绪，最终消息和用量仍沿用回答阶段。
+		if stage == "回答" && (name == "Codex" || name == "Antigravity") {
+			start.Stage = "正在启动"
+		}
 		if q.Helper != "" {
 			a := beginActivity(stage+name, "stage", stage+" · "+name)
 			start.ActivityItem = &a

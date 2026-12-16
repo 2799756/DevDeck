@@ -1,0 +1,77 @@
+/* 连接管理和对话账号切换使用同一组主题色。 */
+.agentPage .instancePane {max-width:100%}
+.agentPage .instancePane .profile {gap:9px;margin:12px 0}
+.profile>p {margin:0}
+.relayModel,.diagMore summary {font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.diagMore summary {cursor:pointer;padding:6px 4px}
+.instancePane .profile .tools .primary {margin-right:auto}
+.relayInfo {display:flex;align-items:center;gap:8px;padding:5px 10px;font-size:12px;color:var(--muted)}
+.relayInfo span {margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.relayChoice select,.instancePick .selectCtrl {font:inherit;font-size:12px;max-width:190px;color:var(--ink-2);background:var(--bg-subtle);border:1px solid var(--line);border-radius:8px;padding:5px}
+.composerLeft .instancePick select {padding-inline:7px;color:var(--brand);background:var(--brand-soft)}
+.relayPane .fields label {display:grid;gap:6px}
+.relayPane .fields .wide {grid-column:1/-1}
+.relayPane .agentHubCard {padding:18px;background:var(--surface)}
+.relayPane .relayModel {font-family:var(--font-mono)}
+@media(max-width:760px){.relayPane .fields{grid-template-columns:1fr}}
+
+/* 提供商导航和账号列表，表单与模型共用内容栏。 */
+.hubLayout {display:grid;grid-template-columns:196px minmax(0,1fr);flex:1;min-height:0;background:var(--bg)}
+.providerRail {background:var(--side);padding:18px 10px;border-right:1px solid var(--line);overflow:auto}
+.providerRail>small {display:block;margin:0 10px 12px;font-weight:600;color:var(--muted)}
+.providerRail button {display:flex;width:100%;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;margin-bottom:4px;text-align:left;color:var(--ink-2)}
+.providerRail button:hover {background:var(--surface-hover)}
+.providerRail button[aria-pressed=true] {background:var(--selected);color:var(--brand);font-weight:600}
+.providerRail button small {margin-left:auto;font-variant-numeric:tabular-nums}
+.providerRail button>svg {width:26px}
+.providerBody {overflow:auto;overscroll-behavior:contain;padding:24px clamp(18px,2.5vw,32px);min-width:0;container-type:inline-size}
+.providerBody>* {max-width:1160px;margin-inline:auto}
+.providerBody>.instancePane {max-width:1160px;margin:0 auto}
+.providerTitle {display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.providerTitle h2 {font-size:21px;margin:0}
+.providerTitle>span:last-child:not(.diagBadge) {margin-left:auto;font-size:12px;color:var(--muted)}
+.hubNav button {padding:0 0 10px;color:var(--muted);border-bottom:2px solid transparent}
+.hubNav button.active {color:var(--brand);border-color:var(--brand)}
+.providerModels {display:grid;gap:18px}
+.providerModels .twoCol {gap:20px}
+.providerModels .agentHubModelBox {max-height:min(48vh,540px);background:transparent;padding:0;border:0}
+.providerModels .modelOption {border-bottom:1px solid var(--line);padding:10px 6px;border-radius:0}
+.hubSearch {max-width:200px}
+.providerBody>.diagMore {padding-top:12px;border-top:1px solid var(--line);margin-top:22px}
+.accountToolbar {margin-bottom:16px}
+.accountEntry {padding:16px 18px;margin-bottom:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow-wrap:anywhere}
+.accountEntry.inUse {border-color:var(--brand)}
+.accountName,.accountMeta,.accountActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.accountName strong {font-size:15px}
+.accountName i {flex:none;width:10px;height:10px;border-radius:50%}
+.accountName small {color:var(--brand);background:var(--brand-soft);padding:1px 6px;border-radius:5px}
+.accountLogin {margin-left:auto;color:var(--ink-2);font-size:12px}
+.accountPath {margin:6px 0 12px;color:var(--muted);font:12px var(--font-mono)}
+.accountMeta {column-gap:22px;color:var(--ink-2);font-size:12px}
+.accountActions {margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.accountActions button.primary {margin-left:auto}
+.instancePane .accountActions button:not(.primary) {padding:4px 8px;border-color:transparent;color:var(--ink-2)}
+.providerRail button+small {margin-top:18px}
+.accountExtra {padding:12px;margin:10px 0;background:var(--bg-subtle);color:var(--ink-2);display:grid;gap:10px;font-size:12px}
+.apiEntry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 24px}
+.apiEntry .tools:last-child {grid-column:2;grid-row:1/3}
+.apiEntry .relayModel {color:var(--muted)}
+@container(max-width:670px){
+  .instancePane .fields {grid-template-columns:minmax(0,1fr)}
+  .accountEntry {padding:12px}
+  .apiEntry {display:flex;flex-direction:column}
+}
+@media(max-width:860px){
+  .hubLayout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .providerModels .twoCol{grid-template-columns:minmax(0,1fr);gap:12px}
+  .providerRail{display:flex;gap:4px;padding:6px;white-space:nowrap}
+  .providerRail button{width:auto;flex:none;margin:0}
+  .providerRail>small{display:none}
+  .providerBody{padding:18px}
+}
+.pickerAccounts {display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px}
+.pickerAccounts:empty {display:none}
+.pickerAccounts .instancePick {padding:0}
+.pickerAccounts .instancePick label {gap:4px;color:var(--muted)}
+.pickerAccounts select {max-width:120px}
+.accountHint {max-width:85px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--muted)}

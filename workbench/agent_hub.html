@@ -1,34 +1,36 @@
-<!-- ========== 全屏覆盖：Agent 与模型管理中心 ========== -->
-<section class="fullOverlay agentPage" v-if="agentHubOpen" role="dialog" aria-modal="true" aria-label="Agent 与模型管理中心">
-  <header class="overlayHead">
-    <div class="topLeft">
-      <button class="ghostBtn sm" type="button" @click="agentHubOpen = false">← 返回工作台</button>
-      <h3>Agent 管理</h3>
-    </div>
-    <div class="topRight" v-if="!relay.open">
-      <button class="ghostBtn sm" type="button" :disabled="diagnosing" @click="diagnoseCLI()">
-        {{ diagnosing ? '诊断中…' : '检测连接' }}
+<!-- Agent 管理弹框保留工作台上下文，编辑期间不响应遮罩点击。 -->
+<div v-if="agentHubOpen" class="modalVeil" @click.self="!hubLocked && (agentHubOpen = false)">
+<section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 与模型管理中心">
+  <header class="modalHead">
+    <h3>Agent 管理</h3>
+    <div class="topRight">
+      <button v-if="!relay.open" class="ghostBtn sm" type="button" :disabled="diagnosing" @click="diagnoseCLI()">
+        {{ diagnosing ? '诊断中…' : '诊断全部 CLI' }}
       </button>
-      <button class="ghostBtn sm" type="button" :disabled="checking" @click="refreshAgentHub()">
-        {{ checking ? '刷新中…' : '刷新' }}
+      <button v-if="!relay.open" class="ghostBtn sm" type="button" :disabled="checking" @click="refreshAgentHub()">
+        {{ checking ? '刷新中…' : '刷新模型与额度' }}
+      </button>
+      <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" @click="agentHubOpen=false">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
       </button>
     </div>
   </header>
 
   <div class="hubLayout">
     <nav class="providerRail" aria-label="提供商">
-      <small>提供商</small>
+      <small>本地 CLI</small>
       <button v-for="c in agentHubCards" :key="c.name" :disabled="hubLocked" :aria-pressed="!relay.open && hubProvider===c.name" @click="chooseProvider(c.name)">
         <span class="agentIcon md" :data-agent="c.name" v-html="agentIconSvg(c.name)"></span>{{c.name}}
         <small v-if="instances.agents.includes(c.name)">{{instances.configs.filter(p=>!!p.Claude===(c.name==='Claude Code')).length}}</small>
       </button>
+      <small>在线服务</small>
       <button :aria-pressed="relay.open" :disabled="hubLocked" @click="chooseProvider('API')"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14v10H5zM2 10h3m-3 4h3m14-4h3m-3 4h3M9 4v3m6-3v3M9 17v3m6-3v3"/></svg>API 账号<small>{{relay.accounts.length}}</small></button>
     </nav>
     <main class="providerBody" :key="relay.open?'API':hubProvider">
       <template v-if="relay.open"><!-- include:relay_accounts.html --></template>
       <template v-else v-for="card in agentHubCards.filter(c=>c.name===hubProvider)" :key="card.name">
-        <div class="providerTitle"><h2>{{card.name}}</h2><span class="diagBadge" :class="card.badgeClass">{{card.statusLabel}}</span>
-          <span v-if="card.quotaText">{{card.quotaText}}</span>
+        <div class="providerTitle"><h2>{{card.name}}</h2><span v-if="!instances.open" class="diagBadge" :class="card.badgeClass">{{card.statusLabel}}</span>
+          <span v-if="!instances.open && card.quotaText">{{card.quotaText}}</span>
         </div>
         <div class="hubNav">
           <button v-if="instances.ready && instances.agents.includes(card.name)" :class="{active:instances.open}" @click="instances.open=true">账号</button>
@@ -102,7 +104,7 @@
 
 
         </div>
-        <details v-if="!hubLocked" class="diagMore"><summary>连接详情</summary><dl class="diagMetaGrid">
+        <details v-if="!hubLocked" class="diagMore"><summary>CLI 诊断 · {{card.statusLabel}}</summary><dl class="diagMetaGrid">
           <dt>安装状态</dt>
           <dd>{{ card.installedLabel }}</dd>
           <dt>CLI 版本</dt>
@@ -129,3 +131,4 @@
     </main>
   </div>
 </section>
+</div>

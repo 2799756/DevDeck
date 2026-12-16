@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	w "github.com/lxn/win"
@@ -31,6 +32,7 @@ const (
 	shellMinMsg      = 0x8025
 	shellToggleMsg   = 0x8026
 	shellSyncMsg     = 0x8027
+	shellPaintedMsg  = 0x8028
 
 	// 裁剪 WebView2 后台特性与独立 GPU 进程，显著降低工作台内存占用。
 	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
@@ -50,6 +52,7 @@ var (
 	procGetSysMetricsForDpi = user32.NewProc("GetSystemMetricsForDpi")
 	procReleaseCapture      = user32.NewProc("ReleaseCapture")
 	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	procDrawMascot          = user32.NewProc("DrawIconEx")
 	procFillRectShell       = user32.NewProc("FillRect")
 	procCreateSolidBrushSh  = gdi32DLL.NewProc("CreateSolidBrush")
 )
@@ -277,21 +280,24 @@ type shellHandler struct {
 }
 
 type uiShell struct {
-	parent      w.HWND
-	hwnd        w.HWND
-	dark        bool
-	url         string
-	origin      string
-	dpi         int32
-	controller  *shellComObj
-	controller2 *shellComObj
-	webview     *shellComObj
-	webview19   *shellComObj
-	envHandler  *shellHandler
-	ctrlHandler *shellHandler
-	msgHandler  *shellHandler
-	permHandler *shellHandler
-	newWinHandl *shellHandler
+	parent        w.HWND
+	hwnd          w.HWND
+	dark          bool
+	url           string
+	origin        string
+	dpi           int32
+	viewHidden    bool
+	splash        w.HICON
+	splashTimeout *time.Timer
+	controller    *shellComObj
+	controller2   *shellComObj
+	webview       *shellComObj
+	webview19     *shellComObj
+	envHandler    *shellHandler
+	ctrlHandler   *shellHandler
+	msgHandler    *shellHandler
+	permHandler   *shellHandler
+	newWinHandl   *shellHandler
 }
 
 var currentShell *uiShell
@@ -391,7 +397,12 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 	syscall.SyscallN(wv.vtbl[44], wvPtr, uintptr(unsafe.Pointer(s.newWinHandl)), uintptr(unsafe.Pointer(&token))) // add_NewWindowRequested
 
 	s.resizeWebView()
-	syscall.SyscallN(ctrl.vtbl[4], ctrlPtr, 1) // put_IsVisible(true)
+	s.setViewHidden(w.IsIconic(s.hwnd))
+	if s.splash != 0 {
+		// 连接或页面脚本异常时仍允许用户看到错误页和窗口控件。
+		hwnd := s.hwnd
+		s.splashTimeout = time.AfterFunc(10*time.Second, func() { w.PostMessage(hwnd, shellPaintedMsg, 0, 0) })
+	}
 	syscall.SyscallN(wv.vtbl[5], wvPtr, uintptr(unsafe.Pointer(u(s.url))))
 	syscall.SyscallN(ctrl.vtbl[12], ctrlPtr, 0) // MoveFocus(PROGRAMMATIC)
 	return 0
@@ -460,6 +471,19 @@ func onNewWindowRequested(this *shellHandler, sender uintptr, args *shellComObj)
 	return 0
 }
 
+// setViewHidden 通知 WebView2 暂停不可见页面的合成和前台刷新，保留后台任务连接。
+func (s *uiShell) setViewHidden(hidden bool) {
+	if s.controller == nil {
+		return
+	}
+	visible := uintptr(1)
+	if hidden {
+		visible = 0
+	}
+	syscall.SyscallN(s.controller.vtbl[4], uintptr(unsafe.Pointer(s.controller)), visible)
+	s.viewHidden = hidden
+}
+
 // onWebMessageReceived 将前端窗口操作转交宿主消息线程。
 func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj) uintptr {
 	s := this.shell
@@ -497,6 +521,8 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	}
 	// 所有窗口操作异步投递到宿主消息循环，避免在 COM 回调内触发模态拖拽或重入。
 	switch q.Op {
+	case "painted":
+		w.PostMessage(s.hwnd, shellPaintedMsg, 0, 0)
 	case "drag":
 		w.PostMessage(s.hwnd, shellDragMsg, 0, 0)
 	case "minimize":
@@ -557,6 +583,7 @@ func (s *uiShell) applyDwm() {
 	procDwmExtendFrame.Call(uintptr(s.hwnd), uintptr(unsafe.Pointer(&m)))
 }
 
+// resizeWebView 启动时在客户区外按实际尺寸布局，首帧完成后原位显示。
 func (s *uiShell) resizeWebView() {
 	if s.controller == nil || s.hwnd == 0 {
 		return
@@ -573,6 +600,10 @@ func (s *uiShell) resizeWebView() {
 			rc.Right -= pad
 			rc.Bottom -= pad
 		}
+	}
+	if s.splash != 0 {
+		rc.Left -= rc.Right
+		rc.Right = 0
 	}
 	syscall.SyscallN(s.controller.vtbl[6], uintptr(unsafe.Pointer(s.controller)), uintptr(unsafe.Pointer(&rc)))
 }
@@ -711,7 +742,12 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 				w.DeleteObject(w.HGDIOBJ(mainBrush))
 			}
 			sideW := s.px(256)
-			if sideW < rc.Right {
+			if s.splash != 0 {
+				size := min(s.px(152), rc.Right, rc.Bottom)
+				if size > 0 {
+					procDrawMascot.Call(uintptr(hdc), uintptr((rc.Right-size)/2), uintptr((rc.Bottom-size)/2), uintptr(s.splash), uintptr(size), uintptr(size), 0, 0, 3)
+				}
+			} else if sideW < rc.Right {
 				sideRect := w.RECT{Left: 0, Top: 0, Right: sideW, Bottom: rc.Bottom}
 				sideBrush, _, _ := procCreateSolidBrushSh.Call(sideCol)
 				if sideBrush != 0 {
@@ -722,12 +758,27 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		w.EndPaint(h, &ps)
 		return 0
+	case w.WM_SHOWWINDOW:
+		if s != nil {
+			s.setViewHidden(a == 0 || w.IsIconic(h))
+		}
 	case w.WM_SIZE:
 		if s != nil {
+			const sizeMinimized = 1 // WM_SIZE 的 SIZE_MINIMIZED 通知。
+			minimized := a == sizeMinimized
+			if minimized != s.viewHidden {
+				s.setViewHidden(minimized)
+			}
+			if minimized {
+				return 0
+			}
 			if procGetDpiForWindow.Find() == nil {
 				if d, _, _ := procGetDpiForWindow.Call(uintptr(h)); d > 0 {
 					s.dpi = int32(d)
 				}
+			}
+			if s.splash != 0 {
+				w.InvalidateRect(h, nil, false)
 			}
 			s.resizeWebView()
 			s.notifyMaximized()
@@ -775,6 +826,13 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			w.ShowWindow(h, w.SW_MAXIMIZE)
 		}
 		return 0
+	case shellPaintedMsg:
+		if s != nil && s.splash != 0 {
+			s.clearSplash()
+			s.resizeWebView()
+			w.InvalidateRect(h, nil, false)
+		}
+		return 0
 	case shellSyncMsg:
 		if s != nil {
 			s.notifyMaximized()
@@ -808,6 +866,18 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		return 0
 	}
 	return w.DefWindowProc(h, msg, a, uintptr(b))
+}
+
+// clearSplash 在界面就绪或窗口关闭时释放启动图和一次性超时保护。
+func (s *uiShell) clearSplash() {
+	if s.splashTimeout != nil {
+		s.splashTimeout.Stop()
+		s.splashTimeout = nil
+	}
+	if s.splash != 0 {
+		w.DestroyIcon(s.splash)
+		s.splash = 0
+	}
 }
 
 // runUIShell 在独立子进程运行工作台，向调用方报告 WebView2 异步初始化失败。
@@ -903,6 +973,8 @@ func runUIShell() error {
 			s.dpi = int32(d)
 		}
 	}
+	s.splash = mascotIcon(s.px(152))
+	defer s.clearSplash()
 	s.applyDwm()
 	w.SetWindowPos(hwnd, 0, 0, 0, 0, 0, w.SWP_FRAMECHANGED|w.SWP_NOMOVE|w.SWP_NOSIZE|w.SWP_NOZORDER)
 	w.ShowWindow(hwnd, w.SW_SHOW)

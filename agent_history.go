@@ -14,11 +14,14 @@ import (
 	"unicode/utf8"
 )
 
+type chatImages struct {
+	ImageIDs   []string `json:",omitempty"`
+	ImageBytes int      `json:",omitempty"`
+	images     []string
+}
 type chatMessage struct {
-	Tasks         []agentTask `json:",omitempty"`
-	ImageIDs      []string    `json:",omitempty"`
-	ImageBytes    int         `json:",omitempty"`
-	images        []string
+	chatImages
+	Tasks         []agentTask     `json:",omitempty"`
 	At            int64           `json:",omitempty"`
 	Millis        int64           `json:",omitempty"`
 	Activities    []agentActivity `json:",omitempty"`
@@ -28,7 +31,7 @@ type chatMessage struct {
 }
 
 // setImages 仅向工作台推送图片摘要，原图留在本地按需读取。
-func (m *chatMessage) setImages(images []string) {
+func (m *chatImages) setImages(images []string) {
 	m.images = slices.Clone(images)
 	m.ImageIDs = nil
 	m.ImageBytes = 0
@@ -43,6 +46,7 @@ type planStep struct {
 	Done bool
 }
 type followEntry struct {
+	chatImages
 	Full                                                          bool `json:",omitempty"`
 	ID                                                            int64
 	Prompt                                                        string
@@ -340,7 +344,9 @@ func (store *chatStore) update(e agentEvent) {
 		if r.id != 0 && r.id == s.steering {
 			s.SteerID, s.steering, s.SteerError = r.id, 0, r.problem
 			if r.problem == "" {
-				s.append(chatMessage{Label: "你 · 引导", Body: r.text, User: true, Context: true})
+				msg := chatMessage{Label: "你 · 引导", Body: r.text, User: true, Context: true}
+				msg.setImages(r.images)
+				s.append(msg)
 			}
 			s.saved = false
 		}
@@ -592,8 +598,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || text == "" || len(text) > 16000 || strings.HasPrefix(text, "/") {
 				return fmt.Errorf("当前轮次无法引导，请检查会话状态和消息内容")
 			}
+			q := agentRequest{ID: s.ID, Project: s.Project, Lead: s.Lead, Helper: s.Helper, Prompt: text, ImageURLs: cmd.Request.images()}
+			if err := q.validate(s.Dir); err != nil {
+				return err
+			}
 			select {
-			case job.steer <- steerInput{cmd.FollowID, text}:
+			case job.steer <- steerInput{id: cmd.FollowID, text: text, images: q.images()}:
 				s.steering = cmd.FollowID
 				s.SteerError = ""
 				return nil
@@ -607,7 +617,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if q.Review || !full && (q.Write || q.Permission != "") {
 				return fmt.Errorf("追加权限与当前任务不符，请等待本轮结束后重新发送")
 			}
-			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.FastTier != "" || len(q.images()) > 0 || q.fileCount() > 0 || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
+			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.FastTier != "" || q.fileCount() > 0 || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
 				return fmt.Errorf("追加任务已失效、队列已满或请求无效")
 			}
 			for _, f := range s.Follows {
@@ -619,7 +629,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if err := q.validate(s.Dir); err != nil {
 				return err
 			}
-			s.Follows = append(s.Follows, followEntry{ID: cmd.FollowID, Full: full, Prompt: q.Prompt, Plan: q.Plan, Model: q.Model, Effort: q.Effort, ClaudeModel: q.ClaudeModel, AgyModel: q.AgyModel, ClaudeEffort: q.ClaudeEffort, AgyEffort: q.AgyEffort})
+			entry := followEntry{ID: cmd.FollowID, Full: full, Prompt: q.Prompt, Plan: q.Plan, Model: q.Model, Effort: q.Effort, ClaudeModel: q.ClaudeModel, AgyModel: q.AgyModel, ClaudeEffort: q.ClaudeEffort, AgyEffort: q.AgyEffort}
+			entry.setImages(q.images())
+			s.Follows = append(s.Follows, entry)
 		case "cancelFollow", "resumeFollow":
 			// 按编号移除任意待发消息，恢复操作仍限定为队首。
 			index := slices.IndexFunc(s.Follows, func(f followEntry) bool { return f.ID == cmd.FollowID })
@@ -853,6 +865,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if err != nil {
 			return err
 		}
+		q.attachmentBytes = len(block)
 		q.Prompt = block + q.Prompt
 	}
 	if s != nil {
@@ -1013,6 +1026,19 @@ func (store *chatStore) sendFollow(s *chatSession) error {
 		}
 	}
 	q := agentRequest{Project: s.Project, Lead: s.Lead, Helper: s.Helper, Second: s.Second, Prompt: f.Prompt, Plan: f.Plan, Model: f.Model, Effort: f.Effort, ClaudeModel: f.ClaudeModel, AgyModel: f.AgyModel, ClaudeEffort: f.ClaudeEffort, AgyEffort: f.AgyEffort}
+	q.ImageURLs = f.images
+	if len(f.ImageIDs) > 0 && len(q.ImageURLs) == 0 {
+		if store.db == nil || len(f.ImageIDs) > 4 {
+			return fmt.Errorf("追加图片不可用")
+		}
+		for _, id := range f.ImageIDs {
+			var url string
+			if err := store.db.QueryRow("SELECT url FROM chat_images WHERE session_id=? AND id=?", s.ID, id).Scan(&url); err != nil {
+				return fmt.Errorf("读取追加图片失败：%w", err)
+			}
+			q.ImageURLs = append(q.ImageURLs, url)
+		}
+	}
 	if f.Full {
 		if !s.fullAccess {
 			return fmt.Errorf("完全访问已失效，请编辑后重新发送")
@@ -1022,9 +1048,12 @@ func (store *chatStore) sendFollow(s *chatSession) error {
 	if err := store.handle(chatCommand{Action: "send", ID: s.ID, SendID: max(s.SendID+1, f.ID), Request: q}, dirs); err != nil {
 		return err
 	}
-	s.Follows = s.Follows[1:]
+	s.Follows = slices.Delete(s.Follows, 0, 1)
 	return nil
 }
+
+const maxTextFiles = 20
+const maxTextKiB = 512
 
 // attachmentBlock 对项目文件和上传文本共用容量限制。
 func attachmentBlock(dir string, paths []string, uploads []uploadedFile) (string, error) {
@@ -1051,8 +1080,8 @@ func attachmentBlock(dir string, paths []string, uploads []uploadedFile) (string
 	total := 0
 	for _, file := range append(files, uploads...) {
 		total += len(file.Text)
-		if total > 32<<10 || !utf8.ValidString(file.Text) || strings.ContainsRune(file.Text, 0) {
-			return "", fmt.Errorf("附件必须是 UTF-8 文本文件，合计不超过 32 KiB")
+		if total > maxTextKiB<<10 || !utf8.ValidString(file.Text) || strings.ContainsRune(file.Text, 0) {
+			return "", fmt.Errorf("附件必须是 UTF-8 文本文件，合计不超过 %d KiB", maxTextKiB)
 		}
 		fmt.Fprintf(&b, "文件 %q：\n%s\n", file.Name, file.Text)
 	}

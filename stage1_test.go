@@ -60,7 +60,8 @@ func TestBackendFollowQueue(t *testing.T) {
 	if err := store.handle(chatCommand{Action: "send", ID: 10, SendID: 100, Request: agentRequest{Project: "p1", Lead: "Codex", Prompt: "第一轮"}}, dirs); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.handle(chatCommand{Action: "enqueueFollow", ID: 10, SendID: 100, FollowID: 101, Request: agentRequest{Project: "p1", Prompt: "追加一"}}, dirs); err != nil {
+	const pic = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
+	if err := store.handle(chatCommand{Action: "enqueueFollow", ID: 10, SendID: 100, FollowID: 101, Request: agentRequest{Project: "p1", Prompt: "追加一", ImageURLs: []string{pic, pic}}}, dirs); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.handle(chatCommand{Action: "enqueueFollow", ID: 10, SendID: 100, FollowID: 102, Request: agentRequest{Project: "p1", Prompt: "追加二"}}, dirs); err != nil {
@@ -76,11 +77,15 @@ func TestBackendFollowQueue(t *testing.T) {
 		t.Fatal("可写追加未被拒绝")
 	}
 
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
 	// 模拟第一轮执行完成后（即使前台已切到其他会话），后台自动入队第一条追加任务。
 	store.queue = nil
 	store.update(agentEvent{ID: 10, Agent: "Codex", Stage: "回答", Body: "完成一", Done: true})
 	s := store.find(10)
-	if s.Status != "等待中" || len(s.Follows) != 2 || len(store.queue) != 1 || store.queue[0].Write {
+	if s.Status != "等待中" || len(s.Follows) != 2 || len(store.queue) != 1 || store.queue[0].Write || len(store.queue[0].images()) != 2 || store.queue[0].images()[0] != pic {
 		t.Fatalf("自动推进追加失败: status=%s follows=%d queue=%d", s.Status, len(s.Follows), len(store.queue))
 	}
 

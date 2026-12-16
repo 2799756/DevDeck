@@ -1,7 +1,7 @@
 <section class="instancePane">
 
     <div v-if="notice" class="warning">{{notice}}</div>
-    <div v-if="instances.feedback || instances.groupError" role="status" class="warning">{{instances.groupError || instances.feedback}}</div>
+    <div v-if="instances.feedback || instances.groupError" role="status" class="checkline">{{instances.groupError || instances.feedback}}</div>
     <div v-if="instances.preview" class="profile agentHubCard">
       <h2>核对实例模板</h2>
       <p>{{instances.preview.Provider}} · {{instances.preview.Label || '未命名'}} · {{instances.preview.Model || '跟随 CLI'}} · {{instances.preview.Effort || '默认推理'}}</p>
@@ -20,32 +20,38 @@
       <div class="tools accountToolbar">
         <strong>账号 · {{instances.group.length}}</strong>
         <small v-if="!instances.claudeTab && instances.allowed" :title="instances.allowed.map(a=>a.Name).join('、')">本机已限制账号</small>
-        <button @click="instances.dialog('import')" :disabled="instances.dialogBusy || !!instances.saving">导入</button>
+        <button @click="instances.dialog('import')" :disabled="instances.dialogBusy || !!instances.saving">导入模板</button>
         <button class="primary" @click="instances.editProfile()" :disabled="!!instances.saving || !!instances.groupError || !instances.canAdd">＋ 添加账号</button>
       </div>
-      <div v-if="!instances.group.length && !instances.groupError" class="emptyBox">暂无账号</div>
+      <div v-if="!instances.group.length && !instances.groupError" class="emptyBox">选择已有的 CLI 配置目录添加账号，每个账号需要独立目录。</div>
       <div v-if="instances.group.length" class="accountTable">
-        <div class="accountGrid accountLabels"><span>名称</span><span>模型</span><span>登录状态</span><span>并发</span><span>操作</span></div>
-        <article v-for="p in instances.group" :key="p.Name" class="accountEntry">
-          <div class="accountGrid">
-            <div class="accountName" :title="p.Name"><i :style="{background:p.Color || '#5856dc'}"></i><strong>{{p.Label||p.Name}}</strong><small v-if="p.Name===instances.defaultName">默认</small></div>
-            <span :title="p.Model">{{p.Model||'自动'}}</span>
-            <span :title="instances.health[p.Name]?.Checked">{{p.Disabled?'已禁用':instances.health[p.Name]?.Login || (instances.health[p.Name]?.Checking?'检测中…':'未检测')}}</span>
-            <span>{{instances.running[p.Name]||0}} / {{p.Limit||3}}</span>
-            <div class="accountActions">
-              <button v-if="!p.Disabled" @click="command('probeProfile',0,{Profile:p.Name})" :disabled="instances.health[p.Name]?.Checking">检测</button>
-              <button v-if="!p.Claude && !p.Disabled" :disabled="instances.health[p.Name]?.Checking || !!instances.running[p.Name]" @click="command('loginProfile',0,{Profile:p.Name})">登录</button>
-              <button @click="instances.editProfile(p)" :disabled="!!instances.saving">编辑</button>
-              <button :aria-expanded="instances.expanded===p.Name" :aria-label="p.Name+' 更多操作'" @click="instances.expanded=instances.expanded===p.Name?'':p.Name">•••</button>
-            </div>
+        <article v-for="p in instances.group" :key="p.Name" class="accountEntry" :class="{inUse:instances.currentAccount===p.Name}">
+          <div class="accountName">
+            <i :style="{background:p.Color || '#5856dc'}"></i><strong :title="p.Name">{{p.Label||p.Name}}</strong>
+            <small v-if="instances.currentAccount===p.Name">当前会话</small>
+            <small v-if="p.Name===instances.defaultName">默认</small>
+            <span class="accountLogin" :title="instances.health[p.Name]?.Checked">{{p.Disabled?'已禁用':instances.health[p.Name]?.Login || (instances.health[p.Name]?.Checking?'检测中…':'登录状态未检测')}}</span>
+          </div>
+          <div class="accountPath" :title="p.Home">{{p.Home}}</div>
+          <div class="accountMeta">
+            <span>模型　{{p.Model||'跟随 CLI'}}</span><span>并发　{{instances.running[p.Name]||0}} / {{p.Limit||3}}</span>
+            <span v-if="instances.health[p.Name]?.Quota">{{instances.health[p.Name].Quota}}</span>
+          </div>
+          <div class="accountActions">
+            <button v-if="!p.Disabled" @click="command('probeProfile',0,{Profile:p.Name})" :disabled="instances.health[p.Name]?.Checking">检测登录</button>
+            <button v-if="!p.Claude && !p.Disabled" :disabled="instances.health[p.Name]?.Checking || !!instances.running[p.Name]" @click="command('loginProfile',0,{Profile:p.Name})">登录</button>
+            <button @click="instances.editProfile(p)" :disabled="!!instances.saving">编辑</button>
+            <button :aria-expanded="instances.expanded===p.Name" @click="instances.expanded=instances.expanded===p.Name?'':p.Name">{{instances.expanded===p.Name?'收起':'更多'}}</button>
+            <button v-if="!p.Disabled && instances.defaultName!==p.Name" @click="instances.changeProfile('defaultProfile',p)" :disabled="!!instances.saving" title="后续新会话默认使用此账号">设为默认</button>
+            <button v-if="!p.Disabled && instances.currentAccount!==p.Name" class="primary" :disabled="!active || active.Detached || busy(active) || !!instances.saving" @click="useHubAccount(p.Name,hubProvider)">{{pickerLocked?'用此账号新建会话':'使用此账号'}}</button>
           </div>
           <div v-if="instances.expanded===p.Name" class="accountExtra">
             <div>{{instances.usage(p.Name)}} · 推理 {{p.Effort || '自动'}} · {{p.Timeout || 30}} 分钟</div>
-            <div v-if="instances.health[p.Name]?.Quota">{{instances.health[p.Name].Quota}}</div>
+
             <div class="tools">
           <button :disabled="!!instances.saving || (!instances.canAdd && instances.group.length<2)" @click="instances.stageTemplate({...p,Provider:p.Claude?'Claude Code':'Codex'},p.Name)">复制设置</button>
           <button :disabled="!!instances.saving || instances.dialogBusy" @click="instances.exporting=p.Name; instances.includeRole=false; instances.removing=''">导出</button>
-          <button v-if="!p.Disabled && instances.defaultName!==p.Name" @click="instances.changeProfile('defaultProfile',p)" :disabled="!!instances.saving">设为默认</button>
+
           <button @click="instances.changeProfile('saveProfile',{...p, Disabled:!p.Disabled})" :disabled="!!instances.saving || !!instances.running[p.Name]">{{p.Disabled?'启用':'禁用'}}</button>
           <button class="danger" @click="instances.removing=p.Name" :disabled="!!instances.saving || !!instances.running[p.Name]">移除</button>
 
@@ -77,8 +83,9 @@
     </template>
     <form v-else @submit.prevent="instances.changeProfile(instances.adding?'addProfile':'saveProfile',instances.form)">
       <h2>{{instances.adding?'添加账号':'编辑账号'}}</h2>
+      <p v-if="instances.adding">选择独立的 {{instances.claudeTab?'Claude Code 配置目录（通常为 .claude），请先通过 CLI 登录。':'Codex 配置目录（通常为 .codex），保存后可在账号卡片登录。'}}</p>
       <div class="fields">
-        <label>固定标识
+        <label>账号标识（保存后不可改）
           <select v-if="!instances.claudeTab && instances.allowed && instances.adding" v-model="instances.form.Name" @change="instances.form.Home=instances.allowed.find(p=>p.Name===instances.form.Name).Home">
             <option v-for="p in instances.addable" :key="p.Name">{{p.Name}}</option>
           </select>

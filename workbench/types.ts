@@ -306,9 +306,9 @@ declare global {
   }
 }
 
-export type Backup = { ID:number; Text:string; Updated:number }
 
 export type FollowItem = {
+  ImageIDs?: string[]
   ID: number; Prompt: string; Plan: boolean; Paused: boolean; Full?: boolean
   Model: string; Effort: string; ClaudeModel: string; AgyModel: string; ClaudeEffort: string; AgyEffort: string
 }
@@ -326,13 +326,13 @@ export interface ChatActions {
   visible(id: string): Session[]
   select(s: Session): void
   create(id: string): void
+  newSession(id: string): void
   openContext(s: Session): void
   closeDraft(s: Session): void
   forkAt(index: number): Promise<void>
   togglePalette(): void
   openGit(): void
   findMessages(): void
-  listBackups(): void
   resetSession(): void
   relink(id: string): void
 }
@@ -362,6 +362,10 @@ export type GlobalSettings = {
   privacy: { maxSessions: number; historyRetentionDays: number }
   advanced: { pollIntervalMs: number; diagnosticLevel: string }
 }
+
+// 上传文本和项目文件共用同一条消息的附件额度。
+export const maxTextFiles = 20
+export const maxTextKiB = 512
 
 // 内部对话归属标识，与后端保持一致，不加入项目列表。
 export const standaloneChat = ':chat'

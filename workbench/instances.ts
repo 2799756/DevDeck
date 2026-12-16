@@ -164,6 +164,12 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    else{s.Profile=name;d.model=p.Model||'';d.effort=p.Effort||'';d.fast=false}
  }
  const selected=computed(()=>active.value?.Profile||profiles.value[0]||'')
+ // 仅标记主 Agent 实际使用的账号，区分新会话默认值。
+ const currentAccount=computed(()=>{
+   const s=active.value
+   if(!s||s.Lead!==agents[Number(claudeTab.value)])return ''
+   return claudeTab.value?s.ClaudeProfile||defaultName.value:selected.value
+ })
  // 即时清除旧实例的模型选项，随后按当前实例加载。
  function refresh(){
    const name=selected.value
@@ -183,5 +189,5 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    if(team.includes('Claude Code')&&!claudes.value.some(p=>p.Name===name))return 'Claude Code 实例不可用，请在实例管理中恢复或添加实例。'
    return ''
  }
- return reactive({open:false,expanded:"",ready,problem,refresh,agents,receive,choose,selected,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, changeProfile, profiles, profileError, modelProfile, modelError})
+ return reactive({open:false,expanded:"",ready,problem,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, changeProfile, profiles, profileError, modelProfile, modelError})
 }

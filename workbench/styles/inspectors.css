@@ -1,0 +1,154 @@
+/* 自定义可搜索模型选择器 & Agent 管理中心 */
+.modelPicker :focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.modelSearchInput {
+  width: 100%; height: 28px; padding: 0 9px; border-radius: 7px;
+  border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font-size: 12px; outline: none;
+}
+.modelOptionList { max-height: 185px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.modelOption {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 7px; font-size: 12px; text-align: left; color: var(--ink-2);
+}
+.modelOption:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.modelOption.active { background: var(--selected); color: var(--ink); font-weight: 600; }
+.modelOptionMain { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.modelOptionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capRow { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.capBadge {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 600;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
+}
+.capBadge.img { color: var(--blue); background: var(--blue-soft); border-color: transparent; }
+.capBadge.fast { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
+.capBadge.ctx { font-family: var(--font-mono); }
+
+.agentHubCard {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 15px 16px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 11px;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.agentHubCard:hover { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
+.diagBadge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; }
+.diagBadge.ok { background: var(--green-soft); color: var(--green); }
+.diagBadge.warn { background: var(--amber-soft); color: var(--amber); }
+.diagBadge.err { background: var(--red-soft); color: var(--red); }
+.diagBadge.unknown { background: var(--surface-2); color: var(--muted); }
+.diagMetaGrid { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 5px 10px; font-size: 12px; }
+.diagMetaGrid dt { color: var(--muted); }
+.diagMetaGrid dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11.5px; }
+.diagAdvice {
+  padding: 8px 10px; border-radius: 8px; background: var(--amber-soft); color: var(--amber);
+  font-size: 12px; line-height: 1.5;
+}
+
+/* 上下文分级进度条与组成清单 */
+.ctxMeterWrap { display: flex; flex-direction: column; gap: 6px; }
+.ctxBarTrack { height: 7px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.ctxBarFill { height: 100%; border-radius: 99px; background: var(--blue); transition: width .2s ease; }
+.ctxBarFill.tier70 { background: var(--blue); }
+.ctxBarFill.tier85 { background: var(--amber); }
+.ctxBarFill.tier95 { background: var(--red); }
+.ctxPartsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.ctxPartBox {
+  padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-subtle);
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 500;
+}
+.ctxPartBox small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.ruleChipsRow { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+/* 轻量项目文件树与只读代码预览抽屉 */
+.fileDrawer {
+  width: 284px; flex: none; border-left: 1px solid var(--line); background: var(--side);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.fileDrawerHead {
+  height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.fileTreeScroll { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: light-dark(#f7f8fc, var(--side)); }
+.fileTreeRow {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px;
+  font-size: 12px; color: light-dark(#344054, var(--ink-2)); text-align: left;
+}
+.fileTreeRow:has(.dir) { color: light-dark(#273449, var(--ink)); }
+.fileTreeRow:hover { background: light-dark(#ebeef5, var(--surface-hover)); color: light-dark(#1e293b, var(--ink)); }
+.fileTreeRow.active { background: light-dark(#dce9ff, var(--selected)); color: light-dark(#1855b8, var(--ink)); font-weight: 500; }
+.fileTreeRow[data-git="已添加"] .fileTreeName { color: light-dark(#16723a, #80cd84); }
+.fileTreeRow[data-git="已修改"] .fileTreeName { color: light-dark(#155bb1, #80baff); }
+.fileTreeRow[data-git="未跟踪"] .fileTreeName { color: light-dark(#964a32, #e69c80); }
+.fileTreeRow[data-git="冲突"] .fileTreeName { color: light-dark(#bc202e, #ff808c); }
+.fileTreeRow[data-git="已忽略"] .fileTreeName { color: light-dark(#707c90, #99a2b2); }
+.fileTreeName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codeLine.targetLine { background: var(--amber-soft); outline: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); }
+
+/* 日志错误聚合与可点击堆栈链接 */
+.logErrBanner {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--red-soft);
+  font-size: 11.5px; color: var(--red); flex: none;
+}
+.logErrChip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 260px;
+  padding: 1px 8px; border-radius: 99px; font-size: 11px; font-family: var(--font-mono);
+  background: var(--surface); color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 30%, transparent);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.logErrChip:hover { background: var(--red); color: #fff; }
+.logRepeatTag {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 99px;
+  font-size: 10.5px; font-weight: 600; background: var(--amber-soft); color: var(--amber);
+}
+.logFileLink {
+  color: var(--blue); text-decoration: underline; text-decoration-style: dotted; cursor: pointer;
+}
+.logFileLink:hover { color: var(--brand); text-decoration-style: solid; }
+
+/* 终端增强标签栏与收藏命令条 */
+.termTabBar {
+  display: flex; align-items: center; gap: 4px; padding: 4px 10px;
+  background: var(--dock-bar); border-bottom: 1px solid var(--line); overflow-x: auto; flex: none;
+}
+.termTab {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border-radius: 6px; font-size: 11.5px; color: var(--dock-muted); white-space: nowrap;
+}
+.termTab:hover { background: var(--surface-hover); color: var(--dock-ink); }
+.termTab.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+.favCmdStrip {
+  display: flex; align-items: center; gap: 5px; padding: 4px 10px; overflow-x: auto; flex: none;
+  background: var(--dock-bg); border-bottom: 1px solid var(--line);
+}
+.favCmdChip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px;
+  font-size: 11px; font-family: var(--font-mono); color: var(--ink-2);
+  background: var(--surface); border: 1px solid var(--line); white-space: nowrap;
+}
+.favCmdChip:hover { border-color: var(--line-strong); color: var(--ink); background: var(--surface-hover); }
+
+/* Git 增强区（分支折叠、远程操作、Worktree、行级评注、多轮检查点） */
+.reviewSection {
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden;
+}
+.reviewSection summary {
+  padding: 7px 10px; font-size: 12px; font-weight: 600; color: var(--ink-2);
+  cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
+}
+.reviewSection summary:hover { background: var(--surface-hover); color: var(--ink); }
+.reviewSectionBody {
+  padding: 8px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px;
+}
+.reviewListScroll { max-height: 22vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.diffCommentBar {
+  margin: 4px 12px 6px 88px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-subtle); border: 1px solid var(--line-strong);
+  display: flex; flex-direction: column; gap: 6px; max-width: 560px; white-space: normal;
+}
+.diffCommentItem {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+  font-size: 12px; font-family: var(--font-sans);
+}
+.worktreeRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-subtle);
+  font-size: 12px;
+}

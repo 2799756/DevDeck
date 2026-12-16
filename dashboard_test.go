@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +44,33 @@ func callDashboard(t *testing.T, d *dashboard, path string, body any, status int
 	return w.Body.Bytes()
 }
 
+// TestDashboardWallpaper 验证自定义背景优先，文件损坏时恢复内置图。
+func TestDashboardWallpaper(t *testing.T) {
+	d := testDashboard(t)
+	path := filepath.Join(filepath.Dir(d.app.file), "wallpaper.jpg")
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	d.serveAsset(w, "/wallpaper.jpg")
+	if !bytes.Equal(w.Body.Bytes(), data.Bytes()) {
+		t.Fatal("未使用自定义背景")
+	}
+	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	d.serveAsset(w, "/wallpaper.jpg")
+	want, err := workbenchFiles.ReadFile("workbench/assets/wallpaper.jpg")
+	if err != nil || !bytes.Equal(w.Body.Bytes(), want) {
+		t.Fatal("未恢复内置背景")
+	}
+}
+
 // TestDashboardAuth 校验令牌换取 Cookie、来源限制以及地址白名单。
 func TestDashboardAuth(t *testing.T) {
 	d := testDashboard(t)
@@ -66,10 +95,22 @@ func TestDashboardAuth(t *testing.T) {
 		t.Fatal("未清理令牌")
 	}
 	c := w.Result().Cookies()[0]
+	if logo := request("/mascot.png", "", host, c); logo.Code != 200 || logo.Header().Get("Content-Type") != "image/png" || !strings.HasPrefix(logo.Body.String(), "\x89PNG") {
+		t.Fatal("无法加载工作台图标")
+	}
+	if bg := request("/wallpaper.jpg", "", host, c); bg.Code != 200 || bg.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatal("无法加载工作台背景")
+	}
 	if c.Name != "devdeck_session" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
 		t.Fatal(c)
 	}
-	if request("/ui.js", "", host, c).Code != 200 || request("/", "", host, c).Code != 200 {
+	page := request("/", "", host, c)
+	css := request("/ui.css", "", host, c)
+	if css.Code != 200 || !strings.HasPrefix(css.Header().Get("Content-Type"), "text/css") || !strings.Contains(css.Body.String(), "/wallpaper.jpg") ||
+		!strings.Contains(page.Body.String(), `href="/ui.css"`) || !strings.Contains(page.Body.String(), `src="/ui.js"`) {
+		t.Fatal("工作台静态资源引用异常")
+	}
+	if request("/ui.js", "", host, c).Code != 200 || page.Code != 200 {
 		t.Fatal("资源不可用")
 	}
 	if request("/events", "https://example.com", host, c).Code != 403 || request("/events", "", "example.com", c).Code != 403 {
@@ -274,41 +315,6 @@ func TestDashboardLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	ln.Close()
-}
-
-// TestEncryptedDrafts 验证用户加密、项目隔离、过期删除和损坏保护。
-func TestEncryptedDrafts(t *testing.T) {
-	d := testDashboard(t)
-	d.app.projects = []Project{{ID: "p", Dir: "original"}, {ID: "q", Dir: "other"}}
-	path := filepath.Join(filepath.Dir(d.app.file), "drafts.dpapi")
-	api := func(op, p, body string, status int) string {
-		return string(callDashboard(t, d, "/api/drafts", object{"Op": op, "Project": p, "ID": 1, "Text": body}, status))
-	}
-	api("save", "p", "private-note", 200)
-	raw, e := os.ReadFile(path)
-	if e != nil || len(raw) == 0 || bytes.Contains(raw, []byte("private-note")) {
-		t.Fatal("草稿没有加密")
-	}
-	if !strings.Contains(api("list", "p", "", 200), "private-note") || strings.Contains(api("list", "q", "", 200), "private-note") {
-		t.Fatal("项目隔离异常")
-	}
-	d.app.projects[0].Dir = "moved"
-	if strings.Contains(api("list", "p", "", 200), "private-note") {
-		t.Fatal("目录变更后草稿串用")
-	}
-	d.app.projects[0].Dir = "original"
-	api("remove", "p", "old", 400)
-	api("remove", "p", "private-note", 200)
-	if _, e = os.Stat(path); !os.IsNotExist(e) {
-		t.Fatal("空草稿文件未清理")
-	}
-	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	api("save", "p", "new", 400)
-	if after, _ := os.ReadFile(path); string(after) != "broken" {
-		t.Fatal("损坏原件被覆盖")
-	}
 }
 
 // TestDashboardSettings 验证设置持久化、主题和诊断脱敏。

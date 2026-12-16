@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,19 +108,12 @@ func TestLocalCommitSuggest(t *testing.T) {
 	}
 }
 
-// TestPrivacyCleanup 验证两类草稿清空及归档清理不会删除运行任务。
+// TestPrivacyCleanup 验证归档清理不会删除运行任务。
 func TestPrivacyCleanup(t *testing.T) {
 	d := testDashboard(t)
 	d.window = &workbenchWindow{commands: make(chan chatCommand, 1)}
-	d.app.projects = []Project{{ID: "p", Dir: t.TempDir()}}
 	path := "/api/privacy/cleanup"
 	callDashboard(t, d, path, object{"target": "all"}, 400)
-	callDashboard(t, d, "/api/drafts", object{"project": "p", "op": "save", "id": 1, "text": "draft"}, 200)
-	callDashboard(t, d, path, object{"target": "drafts"}, 200)
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(d.app.file), "draft-backups.json"))
-	if err != nil || string(raw) != "[]" || strings.Contains(string(callDashboard(t, d, "/api/drafts", object{"project": "p", "op": "list"}, 200)), "draft") {
-		t.Fatal("草稿清理失败", err)
-	}
 	callDashboard(t, d, path, object{"target": "archived"}, 200)
 	store := &chatStore{file: filepath.Join(t.TempDir(), "agent-sessions.json"), items: []*chatSession{{ID: 1, Status: "已归档"}, {ID: 2, Status: "已完成"}, {ID: 3, Status: "已归档"}}, jobs: agentSessions{3: {}}}
 	if err := store.save(); err != nil {

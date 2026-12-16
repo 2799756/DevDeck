@@ -180,6 +180,9 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 			if validSlug(frame.Init.Model) {
 				stat.Model = frame.Init.Model
 			}
+			if q.Helper == "" && !q.Compact {
+				emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: "正在工作中"})
+			}
 		case "step_update":
 			if kind := frame.Step.Kind; kind != "" && kind != stepKind {
 				finishStep(nil)

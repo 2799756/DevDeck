@@ -1,3 +1,4 @@
+import { confirmAction } from './confirm'
 import { standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Change, GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
@@ -180,7 +181,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     const branch=op==='branch'||op==='switch'
     if(branch&&(!name.trim()||!r.Git.Clean))return
     const label=branch?(op==='branch'?'新建并切换到 ':'切换到 ')+name+'？将更新工作区。':op==='commit'?'提交全部 '+r.Files?.length+' 个暂存文件到本地分支 '+r.Git.Branch+'？\n'+subject+'\n将执行仓库配置的 Git 钩子，不推送。':(op==='stage'?'暂存整个文件（包括尚未暂存的改动）':'取消整个文件的暂存，保留工作区')+'？\n'+r.Path
-    if(!window.confirm(label))return
+    if (!await confirmAction('确认 Git 操作', label) || review.value !== r || r.Session !== current.value || waiting.value) return
     waiting.value=true
     try{
       await window.workbenchCommand({Action:'gitAction',ID:r.Session,Review:{Project:r.Project,Path:r.Path,Mode:r.Mode,Token:'',Stamp:r.Git.Stamp,Op:op,Subject:branch?name:op==='commit'?subject:''}})
@@ -329,7 +330,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
 
   // 只接收当前项目最后一次查询结果。
   async function refreshGitQuickStatus(project = projectID.value) {
-    if (!project || project !== projectID.value || state.mockHost) return
+    if (!project || project !== projectID.value || state.mockHost || (typeof document !== 'undefined' && document.hidden)) return
     const version = ++statusVersion
     try {
       const result = await apiRequest<GitRemoteStatus>('/api/git/status?project=' + encodeURIComponent(project))
@@ -359,7 +360,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
       resolveConflict: '确认已解决冲突并暂存此文件？\n' + path,
       pull: '从远端拉取并更新工作区？', push: '将本地提交推送到远端？',
     }
-    if (op !== 'fetch' && !window.confirm(prompts[op])) return
+    if (op !== 'fetch' && (!await confirmAction(op === 'discardFile' ? '丢弃修改' : '确认 Git 操作', prompts[op], op === 'discardFile') || project !== reviewProject())) return
     gitRemoteBusy.value = true
     try {
       const result = await apiRequest<{ status: GitRemoteStatus; output: string }>('/api/git/op', 'POST', { project, op, path })
@@ -417,11 +418,11 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
 
   // 确认后向远端创建 PR。
-  function submitCreatePR() {
+  async function submitCreatePR() {
     const project = reviewProject()
     const form = { ...prForm.value, title: prForm.value.title.trim(), base: prForm.value.base.trim() }
     if (!project || !form.title || prLoading.value || prCreating.value || prInfo.value?.GHAvailable === false) return
-    if (!window.confirm('确认向远端创建' + (form.draft ? '草稿' : '') + ' PR？\n' + form.title + '\n目标：' + (form.base || '默认分支'))) return
+    if (!await confirmAction('创建 PR', '确认向远端创建' + (form.draft ? '草稿' : '') + ' PR？\n' + form.title + '\n目标：' + (form.base || '默认分支')) || project !== reviewProject()) return
     return requestSection(prCreating, () => apiRequest<PRInfo>('/api/git/pr', 'POST', { project, ...form }), result => {
       prInfo.value = result
       if (!result.GHAvailable || result.Error) return showToast(result.Error || 'GitHub CLI 不可用')
@@ -546,21 +547,23 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
 
   // 核对分支与目标目录后创建工作树。
-  function submitCreateWorktree() {
+  async function submitCreateWorktree() {
+    const project = reviewProject()
     const branch = worktreeForm.value.branch.trim()
     const newBranch = worktreeForm.value.newBranch
     if (!branch || worktreeLoading.value || !reviewProject()) return
     const targetDir = worktreeForm.value.targetDir.trim() || defaultTreePath(branch)
     if (!targetDir) return showToast('无法推导安全路径，请填写目标目录')
-    if (window.confirm('确认创建工作树？\n' + (newBranch ? '新建分支 ' : '使用分支 ') + branch + '\n' + targetDir)) {
+    if (await confirmAction('创建工作树', '确认创建工作树？\n' + (newBranch ? '新建分支 ' : '使用分支 ') + branch + '\n' + targetDir) && project === reviewProject()) {
       return changeTree({ op: 'create', targetDir, branch, newBranch })
     }
   }
 
   // 禁止删除主工作树或当前列表之外的目录。
-  function removeWorktree(wt: GitWorktree) {
+  async function removeWorktree(wt: GitWorktree) {
+    const project = reviewProject()
     if (wt.IsMain || worktreeLoading.value || !worktrees.value.some(w => w.Path === wt.Path && !w.IsMain)) return
-    if (window.confirm('确认移除工作树及其目录？\n' + wt.Path)) return changeTree({ op: 'remove', targetDir: wt.Path })
+    if (project && await confirmAction('移除工作树', '确认移除工作树及其目录？\n' + wt.Path, true) && project === reviewProject()) return changeTree({ op: 'remove', targetDir: wt.Path })
   }
 
   // 将工作树交给会话创建入口，缺少接线时不宣称创建成功。

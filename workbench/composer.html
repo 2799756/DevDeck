@@ -2,7 +2,7 @@
               <div v-if="unavailable.length" class="composerNote warn">未在 PATH 找到 {{ unavailable.join('、') }} CLI，请安装后重启工作台。</div>
               <div v-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }}</div>
               <div v-if="agyError && team.includes('Antigravity')" class="composerNote warn">{{ agyError }}</div>
-              <div v-if="modelChanged" class="composerNote info">下次发送将切换模型 · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
+              <div v-if="modelChanged" class="composerNote info">{{ busy(active) ? '新模型用于后续排队或发送，当前任务保持原模型' : '下次发送将切换模型' }} · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="sharedFileNotice" class="composerNote info sharedFileNote" role="status">
                 <span>其他会话也修改了 {{ sharedFileNotice }}</span>
@@ -24,8 +24,7 @@
                   <span v-else class="followIndex">{{ index + 1 }}</span>
                   <details class="followText">
                     <summary title="展开或收起消息">
-                      <span>{{ item.Full ? '完全访问' : '只读' }} · {{ item.Prompt }}</span>
-                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                      <span>{{ item.Full ? '完全访问' : '只读' }} · {{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ item.Prompt }}</span>
                     </summary>
                   </details>
                   <button class="iconBtn xs" :disabled="!!draft.text || !!draft.image || !!draft.files.length || draft.loading"
@@ -51,14 +50,14 @@
                   <div v-for="(v, i) in options" :key="v" class="suggestRow" :class="{ chosen: cursor === i }" @click="choose(v)">
                     <span class="suggestVal">{{ v }}</span>
                     <span class="suggestDesc">{{ commandHints[v] || (!suffix && promptOptions[Number(v.slice(3))-1]?.slice(0,40)) || '' }}</span>
-                    <button v-if="suffix && paths?.includes(v)" :disabled="draft.files.length>=5||draft.files.includes(v)" class="textBtn" @click.stop="attachFile(v);draft.text=draft.text.slice(0,draft.text.lastIndexOf('@'))">附文件</button>
+                    <button v-if="suffix && paths?.includes(v)" :disabled="draft.files.length>=maxTextFiles||draft.files.includes(v)" class="textBtn" @click.stop="attachFile(v);draft.text=draft.text.slice(0,draft.text.lastIndexOf('@'))">附文件</button>
                   </div>
                 </template>
                 <div v-else class="suggestEmpty">暂无匹配 · 输入关键字搜索项目文件和目录</div>
               </div>
 
               <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" :style="pickerStyle"
-                       role="dialog" aria-label="选择模型" @keydown.stop="modelKeysDown">
+                       role="dialog" aria-label="选择模型和权限" @keydown.stop="modelKeysDown">
                 <nav v-if="!pickerQuery.trim()" class="pickerRail" aria-label="模型提供商">
                   <button title="收藏模型" aria-label="收藏模型" :aria-pressed="pickerTab==='favorites'" @click="browseModels('favorites')">★</button>
                   <hr>
@@ -95,7 +94,7 @@
                   </label>
                   <div class="pickerList">
                     <div class="pickerRow" v-for="m in pickerRows" :key="m.agent+'|'+m.id">
-                      <button class="modelOption" :disabled="busy(active)" :class="{active:active.Lead===m.agent && draft[keyOf(m.agent)]===m.id}"
+                      <button class="modelOption" :class="{active:active.Lead===m.agent && draft[keyOf(m.agent)]===m.id}"
                               :title="[m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
                               @click="pickModel(m.agent,m.id)">
                         <span v-if="pickerQuery.trim() || pickerTab==='favorites'" class="agentIcon xs" :data-agent="m.agent" v-html="agentIconSvg(m.agent)"></span>
@@ -108,11 +107,18 @@
                     </div>
                     <p v-if="!pickerRows.length">{{ pickerQuery.trim() ? '没有匹配的模型' : '点击模型旁的星标即可收藏' }}</p>
                   </div>
+                  <div v-if="!draft.plan && active.Lead!=='API'" class="pickerPermissions" role="group" :aria-label="active.Lead+' 权限'">
+                    <span>权限</span>
+                    <button v-for="item in permissionOptions" :key="item.id" type="button" :disabled="busy(active)"
+                            :title="item.hint" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
+                      {{ item.label }}
+                    </button>
+                  </div>
                 </div>
                 <aside class="pickerEffort" aria-label="推理强度">
                   <div>推理强度</div>
                   <button v-for="level in ['', ...effortOptions(active.Lead,draft[keyOf(active.Lead)])]" :key="level"
-                          :disabled="busy(active)" :aria-pressed="activeEffort(active.Lead)===level"
+                          :aria-pressed="activeEffort(active.Lead)===level"
                           @click="pickEffort(level)">
                     {{ level ? formatEffortLabel(level, false) : '默认' }}<span v-if="activeEffort(active.Lead)===level">✓</span>
                   </button>
@@ -134,8 +140,8 @@
                   maxlength="4000"
                   rows="2"
                   aria-label="消息输入框"
-                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
-                  @input="suggest(); scheduleBackup()" @blur="flushBackup(current)"
+                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
+                  @input="suggest()"
                   @paste="pasteImage"
                   @dragover.prevent
                   @drop.prevent="attachFiles(($event.dataTransfer as DataTransfer).files)"
@@ -143,6 +149,17 @@
                 ></textarea>
                 <div class="composerBar">
                   <div class="composerLeft">
+                    <template v-if="!active.SendID && !active.Messages?.length && active.Project!==standaloneChat && !busy(active)">
+                      <span class="directoryPick">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
+                        <button v-if="!treeChoices.length" class="chipBtn" @click="chooseTree(active)" title="选择本地目录或独立工作树">{{ active.WorktreeDir ? '工作树 · ' + worktreeLabel(active.WorktreeDir) : '本地目录' }}</button>
+                        <select v-else v-model="active.WorktreeDir" class="chipBtn" aria-label="本次会话工作树">
+                          <option value="">本地目录</option>
+                          <option v-for="wt in treeChoices" :key="wt.Path" :value="wt.Path">工作树 · {{ wt.Branch || wt.Path }}</option>
+                        </select>
+                        <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                      </span>
+                    </template>
               <div v-if="active.Lead==='API'" class="relayChoice">
                   <select aria-label="切换 API 账号" :disabled="busy(active)" :value="active.RelayID || ''" @change="relay.choose($event.target.value)">
                     <option value="" disabled>API 账号</option>
@@ -160,50 +177,31 @@
                       <small class="accountHint" v-if="active.Lead==='Codex' && instances.selected">{{ instances.config(instances.selected)?.Label || instances.selected }}</small>
                       <small class="accountHint" v-if="active.Lead==='Claude Code'">{{active.ClaudeProfile||instances.claudes[0]?.Name}}</small>
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
+                      <span v-if="!draft.plan" class="permissionBadge" :class="{full:selectedPermission.id==='full'}"
+                            :title="composerAction.kind === 'append' && !defaultSteer ? composerAction.title : selectedPermission.hint">
+                        {{ composerAction.kind === 'append' && !defaultSteer ? '排队' + queueMode : selectedPermission.label }}
+                      </span>
                       <span v-if="team.length>1" class="miniNum">+{{ team.length-1 }}</span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
-                    <button v-if="fastTier" type="button" class="chipBtn" :class="{on:draft.fast}"
+                    <button v-if="fastTier" type="button" class="chipBtn speedPick" :class="{on:draft.fast}"
                             :disabled="busy(active)" :aria-pressed="!!draft.fast" aria-label="Fast 快速模式"
                             :title="draft.fast ? '切换到标准模式' : '切换到 Fast 模式'" @click="draft.fast=!draft.fast">
                       {{ draft.fast ? '⚡ Fast' : '标准' }}
                     </button>
-                    <template v-if="!active.SendID && !active.Messages?.length && active.Project!==standaloneChat && !busy(active)">
-                      <button v-if="!treeChoices.length" class="chipBtn" @click="chooseTree(active)" title="选择本地目录或独立工作树">{{ active.WorktreeDir ? '工作树 · ' + worktreeLabel(active.WorktreeDir) : '本地目录' }} ▾</button>
-                      <select v-else v-model="active.WorktreeDir" class="chipBtn" aria-label="本次会话工作树" style="max-width:140px">
-                        <option value="">本地目录</option>
-                        <option v-for="wt in treeChoices" :key="wt.Path" :value="wt.Path">工作树 · {{ wt.Branch || wt.Path }}</option>
-                      </select>
-                    </template>
                     <button v-if="draft.plan" class="chipBtn" :disabled="busy(active)" title="退出本轮只读计划" @click="draft.plan=false">只读计划 ×</button>
-                    <template v-else-if="active.Lead !== 'API'">
-                    <button type="button" class="chipBtn permissionPick" :class="{on:draft.write}"
-                      popovertarget="permissionMenu" :disabled="busy(active)" :aria-label="active.Lead+' 权限：'+selectedPermission.label"
-                      :title="composerAction.kind === 'append' && !defaultSteer ? composerAction.title : selectedPermission.hint">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>
-                      <span>{{ composerAction.kind === 'append' && !defaultSteer ? '排队' + queueMode : selectedPermission.label }}</span>
-                      <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-                    </button>
-                    <div v-if="!busy(active)" :key="active.ID" id="permissionMenu" popover="auto" class="menuPopover permissionMenu">
-                      <button v-for="item in permissionOptions" :key="item.id" type="button" class="menuItem"
-                        popovertarget="permissionMenu" popovertargetaction="hide" :title="item.hint"
-                        :class="{checked:item.id===selectedPermission.id}" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
-                        {{ item.label }}<span v-if="item.id===selectedPermission.id" aria-hidden="true">✓</span>
-                      </button>
-                    </div>
-                    </template>
                     <span v-else-if="active.Lead==='API'" class="chipBtn">仅聊天</span>
 
                   </div>
                   <div class="composerRight">
                     <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.filter(m=>m.User).slice(-1).some(m=>!m.Maintenance)" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.files.length" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
                     <div v-if="active.Lead!=='API'" class="popAnchor attachmentMenu" @click.stop>
-                      <input hidden type="file" multiple ref="attachment" @change="readSelection($event)">
+                      <input hidden type="file" multiple ref="attachment" :accept="busy(active) ? 'image/png,image/jpeg' : undefined" @change="readSelection($event)">
                       <input hidden type="file" webkitdirectory multiple ref="folderInput" @change="readSelection($event)">
-                      <button type="button" class="iconBtn xs" title="添加附件" aria-label="添加附件" :aria-expanded="filePicker" :disabled="busy(active)||draft.loading" @click="pickFiles">
+                      <button type="button" class="iconBtn xs" title="添加附件" aria-label="添加附件" :aria-expanded="filePicker" :disabled="draft.loading || (busy(active) && !canImage)" @click="busy(active) ? attachment?.click() : pickFiles()">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-9.3 9.3a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7l-10 10a2 2 0 0 1-2.8-2.8l9.2-9.2"/></svg>
                       </button>
-                      <div v-if="filePicker" class="menuPopover" style="top:auto;bottom:calc(100% + 6px);min-width:132px">
+                      <div v-if="filePicker && !busy(active)" class="menuPopover" style="top:auto;bottom:calc(100% + 6px);min-width:132px">
                         <button type="button" class="menuItem" @click="filePicker=false;attachment?.click()">上传文件</button>
                         <button type="button" class="menuItem" @click="filePicker=false;folderInput?.click()">上传文件夹</button>
                       </div>
@@ -234,13 +232,14 @@
                     {{ contextMeter.percent }}%
                   </template>
                 </button>
-                <button type="button" class="usageDetails" title="打开用量中心" @click="scope=''; showUsage(true)">
+                <button type="button" class="usageDetails" :title="topUsage.title" @click="scope=''; showUsage(true)">
                   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m6 7V4m6 16V9m5 11H2"/></svg>
-                  <span v-if="!agentUsage.windows.length">{{ agentUsage.tokens ? '本会话 '+agentUsage.tokens+' Token' : '用量中心' }}</span>
+                  <span v-if="!agentUsage.windows.length && agentUsage.tokens">本会话 {{ agentUsage.tokens }}</span>
                   <span v-for="q in agentUsage.windows" :key="q.name" class="usageWindow" :title="active.Lead+' · '+q.name+(q.time?' · '+q.time+' 重置':'')">
                     {{ q.name }} <strong :class="{low:q.low}">余 {{ q.remaining }}%</strong>
                     <span v-if="q.time" class="quotaTime">{{ q.time }} 重置</span>
                   </span>
+                  <span>{{ agentUsage.windows.length || agentUsage.tokens ? '· ' : '' }}{{ topUsage.todayLabel }}</span>
                 </button>
                 <button v-if="agentUsage.refresh" type="button" class="quotaRefresh" :disabled="checking"
                         title="刷新额度" aria-label="刷新额度" @click="command('refreshUsage')">

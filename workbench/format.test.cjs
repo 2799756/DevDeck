@@ -95,6 +95,15 @@ test('renderAnsiLogs 支持 Python 堆栈定位与按时间窗口筛选（保留
   assert.match(recent.html, /data-open-line="88"/)
 })
 
+test('本地图片支持两种链接、Windows 路径和并排预览', () => {
+  const { renderMarkdown } = loadFormat()
+  const html = renderMarkdown('[浅色](C:/Temp/demo.png) · ![深色](C:\\Temp\\a b (2).PNG)\n![](./图片.jpg)', 7)
+  assert.equal((html.match(/class="chatPreview"/g) || []).length, 3)
+  assert.match(html, /session=7&amp;path=C%3A%2FTemp%2Fdemo.png/)
+  assert.doesNotMatch(html, /<br>| · /)
+  assert.doesNotMatch(renderMarkdown('`![代码](a.png)` [外部](../bad.png) [网址](https://example.org/x.png)'), /<img/)
+})
+
 test('项目链接保留可读名称并拒绝越界路径',()=>{
  const {renderMarkdown}=loadFormat()
  const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')
@@ -110,4 +119,13 @@ test('renderAnsiLogs 忽略大小写筛选日志并从纯文本中去除 ANSI �
   const result = renderAnsiLogs(raw, ' ERROR ')
   assert.equal(result.matched, 2)
   assert.equal(result.plain, 'ERROR Port 8080 occupied\nerror Failed')
+})
+
+test('renderAnsiLogs 限制渲染行数并保留完整复制文本和末行折叠', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const result = renderAnsiLogs('first\nsecond\nthird\nthird', '', false, 2, {foldDuplicates:true})
+  assert.equal(result.matched,3)
+  assert.equal(result.plain,'first\nsecond\nthird')
+  assert.doesNotMatch(result.html,/first/)
+  assert.match(result.html,/second.*third.*×2/)
 })

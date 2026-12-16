@@ -1,0 +1,92 @@
+/* 工作台共用选中态与键盘焦点。服务颜色独立于导航。 */
+button:focus-visible,summary:focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+.brandLogo img,.startSymbol img {display:block;width:100%;height:100%}
+.sideSectionHead {letter-spacing:.035em;font-size:var(--fs-sm)}
+.sessionList {gap:2px;margin:3px 0 6px 9px}
+.topCrumb .crumbTitle {font-size:14px;font-weight:600;max-width:none}
+.gitToggle {position:relative}
+.gitToggle .badgeDot {position:absolute;right:3px;top:3px;box-shadow:0 0 0 1px var(--surface)}
+.mainTop .menuItem, .mainTop .menuDivider {flex:none}
+@media(max-width:1100px) { .mainTop .actionLabel {display:none} }
+.topCrumb .crumbSlash {color:var(--line-strong)}
+.topRightActs .topBtn:hover svg {color:var(--brand)}
+.topRightActs .topBtn:active {transform:scale(.96)}
+.navItem small,.liveTask small,.replyTime {font-variant-numeric:tabular-nums}
+.emptyCenterStage {justify-content:safe center}
+.emptyCenterStage>* {flex-shrink:0}
+.startSymbol {width:48px;height:48px;margin:0 auto 16px;filter:drop-shadow(0 5px 9px color-mix(in srgb,var(--brand) 13%,transparent))}
+.composerInput::placeholder {color:var(--muted);font-size:.94em}
+.composerLeft .chipBtn {border-radius:8px;min-height:28px}
+.iconBtn.on,.chipBtn.open {background:var(--brand-soft);color:var(--brand)}
+.modelTrigger {background:var(--bg-subtle);border:1px solid var(--line)}
+.sendBtn {height:31px;width:31px}
+.sendBtn:disabled {opacity:1;background:var(--surface-2);color:var(--muted)}
+.chatCanvas .userBubble {background:var(--brand-soft);border-radius:17px 17px 5px 17px;padding:11px 17px}
+.chatCanvas .agentName {font-size:13.5px;font-weight:600}
+.chatCanvas .msgHoverBar {gap:2px;margin-top:0}
+.msgHoverBar time,.msgHoverBar span {margin-right:6px}
+.msgHoverBar .iconBtn.xs svg {width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.msgHoverBar .iconBtn:hover:not(:disabled) {color:var(--brand);background:var(--brand-soft)}
+@media (hover: none) { .msgHoverBar {opacity:1} }
+.dockBar .dockTab.active,.settingsTabBtn.active {color:var(--brand)}
+.settingGroupCard {background:var(--surface);padding:16px 18px;border-radius:14px;box-shadow:var(--shadow-sm)}
+.settingsBody {padding:20px 24px}
+.settingsSecTitle {font-size:16px;margin-bottom:5px}
+.settingsTabBtn {display:flex;align-items:center;gap:9px;min-height:35px;font-size:13px;white-space:nowrap}
+.settingsNav {overflow:auto}
+.settingsTabBtn svg {width:16px;height:16px;flex:none}
+.globalSettingsModal .modalHead {align-items:center;padding-block:12px}
+.globalSettingsModal .modalHead h3 {font-size:16px}
+.settingsSearch {display:flex;align-items:center;gap:7px;width:min(244px,42vw);padding:6px 10px;background:var(--bg-subtle);border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+.settingsSearch:focus-within {border-color:var(--brand);background:var(--surface)}
+.settingsSearch input {min-width:0;flex:1;background:transparent;border:0;outline:none;font-size:12px;color:var(--ink)}
+.globalSettingsLayout .settingsNav {gap:2px;padding:10px}
+.settingsSection {padding:9px 10px 4px;font-size:11px;color:var(--muted);font-weight:600}
+.globalSettingsLayout .settingsTabBtn {min-height:32px;padding:5px 10px;flex:none}
+.settingsChanged {margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--brand)}
+.settingsPending {font-size:12px;color:var(--brand);margin-right:6px}
+.settingsEmpty {display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted)}
+.globalSettingsLayout .settingsBody {min-width:0;background:var(--bg-subtle)}
+.globalSettingsLayout .settingGroupCard {border-radius:10px;box-shadow:none}
+.globalSettingsLayout .settingsSecDesc {margin-bottom:2px}
+.globalSettingsLayout .generalGroup {padding:0 18px;gap:0}
+.generalGroup h5 {margin:0;padding:13px 0 0;color:var(--brand);font-size:12px;font-weight:600}
+.generalGroup .settingRow {padding:15px 0}
+.generalGroup .selectCtrl {width:178px;max-width:100%;flex:none}
+.generalGroup .ghostBtn {flex:none}
+.globalSettingsModal .toggleSwitch input:checked + .toggleTrack {background:var(--accent)}
+.globalSettingsModal .toggleSwitch input:disabled + .toggleTrack {opacity:.5;cursor:not-allowed}
+@media(max-width:920px){.settingsSection{display:none}.globalSettingsLayout .settingsNav{padding:6px 10px}}
+@media(max-width:600px){
+  .globalSettingsLayout .settingRow:has(>.selectCtrl,>.ghostBtn,>.segTabs) {flex-direction:column;align-items:flex-start;gap:8px}
+  .generalGroup .selectCtrl {width:100%}
+  .settingsPending {display:none}
+  .globalSettingsModal .modalFoot {padding:10px;flex-wrap:wrap}
+}
+@media(max-width:920px){.settingsTabBtn svg{display:none}.settingsTabBtn{flex-shrink:0}.globalSettingsLayout{grid-template-rows:auto minmax(0,1fr)}}
+@media(max-height:700px){.settingsBody .settingGroupCard{padding:10px 15px;gap:7px}.settingsBody .settingRow+.settingRow{padding-top:7px}}
+.settingLabel small,.settingsSecDesc,.modalSub {font-size:var(--fs-sm);line-height:1.65}
+.settingLabel {gap:4px}
+.settingRow+.settingRow {padding-top:14px}
+.agentPage {width:min(1080px,100%);height:min(740px,88vh);max-height:100%;background:var(--bg)}
+.agentPage .modalHead {background:var(--surface);gap:8px;flex-wrap:wrap}
+.agentPage .modalHead .topRight {margin-left:auto}
+.agentPage .providerTitle {flex-wrap:wrap;gap:8px 12px;margin-bottom:16px}
+.agentPage .providerTitle h2 {font-size:19px}
+.hubNav {display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.hubNav .ghostBtn {background:none;border:0;border-bottom:2px solid transparent;padding:0 2px 12px;height:auto;font-size:14px;border-radius:0}
+.hubNav .active {border-color:var(--brand);color:var(--brand);font-weight:600}
+.instancePane {max-width:100%}
+.instancePane>p,.instancePane .profile>p,.instancePane small {color:var(--muted);line-height:1.65}
+.instancePane .profile {background:var(--surface);padding:18px 20px;border-radius:14px}
+.instancePane .tools strong {font-size:15px}
+.instancePane button {font-size:12.5px;min-height:30px;line-height:1.4}
+.instancePane button.primary {border-color:transparent}
+.instancePane button.primary:enabled:hover {background:var(--accent-hover)}
+.instanceBlank {display:flex;flex-direction:column;align-items:center;gap:10px;padding:44px 20px;border-radius:15px;background:var(--surface);border:1px solid var(--line);color:var(--muted)}
+.instanceBlank .agentIcon {width:38px;height:38px;border-radius:12px}
+.instanceBlank .agentIcon svg {width:21px;height:21px}
+.instanceBlank strong {font-size:15px;color:var(--ink)}
+@media(max-width:1000px){.agentPage .subtlePill{display:none}.settingsBody{padding:16px}}
+@media(max-height:640px){.startSymbol{display:none}.heroBlock{margin-bottom:12px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after {animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

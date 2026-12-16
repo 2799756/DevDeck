@@ -1,4 +1,4 @@
-<div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note)"></div>
+<div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note, active.ID)"></div>
 <component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.steps.some(a=>a.Status==='failed') ? 'failed' : group.steps[0].Status">
   <component :is="group.expandable ? 'summary' : 'div'" class="workHeading">
     <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

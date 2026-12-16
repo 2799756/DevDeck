@@ -69,10 +69,6 @@
               </select>
             </div>
           </section>
-          <section class="settingGroupCard generalGroup">
-            <h5>窗口行为</h5>
-            <p class="settingsSecDesc">最小化到任务栏。关闭窗口将退出 DevDeck，并停止由它管理的本地服务。</p>
-          </section>
         </div>
 
         <!-- 2. 外观 -->
@@ -113,14 +109,20 @@
               </div>
             </div>
             <div class="twoCol" style="padding-top:6px">
-              <label class="fieldGroup">
-                <span>正文字体（可选）</span>
-                <input class="textField xs" v-model="globalDraft.appearance.fontSans" placeholder="留空使用 Segoe UI Variable">
-              </label>
-              <label class="fieldGroup">
-                <span>等宽代码字体（可选）</span>
-                <input class="textField xs" v-model="globalDraft.appearance.fontMono" placeholder="留空使用 Cascadia Code">
-              </label>
+              <div v-for="field in fontFields" :key="field.key" class="fieldGroup">
+                <label :for="field.key">{{ field.label }}</label>
+                <select class="selectCtrl" :id="field.key"
+                  :value="customFont[field.key] ? 'custom' : globalDraft.appearance[field.key]"
+                  @change="selectFont(field.key, $event.target.value)">
+                  <option value="">应用默认</option>
+                  <option v-for="name in field.options" :key="name" :value="name" :style="{fontFamily:name}">{{ name }}</option>
+                  <option v-if="globalDraft.appearance[field.key] && !field.options.includes(globalDraft.appearance[field.key]) && !customFont[field.key]"
+                    :value="globalDraft.appearance[field.key]">{{ globalDraft.appearance[field.key] }}</option>
+                  <option value="custom">自定义…</option>
+                </select>
+                <input v-if="customFont[field.key]" class="textField xs" v-model="globalDraft.appearance[field.key]"
+                  :aria-label="'自定义'+field.label" placeholder="输入已安装的字体名称">
+              </div>
             </div>
           </div>
         </div>
@@ -197,12 +199,12 @@
             </div>
             <div class="settingRow">
               <div class="settingLabel">
-                <strong>任务运行时发送消息</strong>
-                <small>Enter 或点击发送使用默认方式，Alt + Enter 或 Alt + 点击可临时切换。当前任务不支持引导时自动排队，本轮成功后只读发送。</small>
+                <strong>任务运行时点击发送</strong>
+                <small>Enter 排队 · Ctrl + Enter 立即补充。Alt + 点击可临时切换按钮行为。任务不支持立即补充时，点击发送会排队。</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.steerByDefault" aria-label="运行中默认发送方式">
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.steerByDefault" aria-label="运行中点击发送的默认方式">
                 <option :value="false">排队发送</option>
-                <option :value="true">立即引导</option>
+                <option :value="true">立即补充</option>
               </select>
             </div>
             <div class="settingRow">
@@ -459,16 +461,15 @@
             <div class="runtimeCard">
               <strong>本地加密与凭据保护</strong>
               <span class="mutedText">
-                会话记录、草稿与每日用量统计均仅存储于本机用户目录，并优先通过 Windows DPAPI 保护；DevDeck 不保存任何 Agent 登录凭据或外部环境变量密文。
+                会话记录与每日用量统计均仅存储于本机用户目录，并优先通过 Windows DPAPI 保护；DevDeck 不保存任何 Agent 登录凭据或外部环境变量密文。
               </span>
             </div>
             <div class="dangerZone">
               <div>
                 <strong>清理本地临时数据</strong>
-                <p>按需清理已归档会话、失效草稿或终端输入历史，不影响项目源码。</p>
+                <p>按需清理已归档会话或终端输入历史，不影响项目源码。</p>
               </div>
               <div class="rowGap">
-                <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('drafts')">清空草稿备份</button>
                 <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('history')">清空终端历史</button>
                 <button class="dangerBtn sm" type="button" @click="runPrivacyCleanup('archived')">清理归档会话</button>
               </div>

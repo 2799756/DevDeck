@@ -25,7 +25,7 @@ func TestLiveSteer(t *testing.T) {
 	go func() {
 		// 等待请求被取走，再模拟交错的通知和回执。
 		select {
-		case q.steer <- steerInput{7, "先检查"}:
+		case q.steer <- steerInput{id: 7, text: "先检查", images: []string{"data:image/png;base64,abc"}}:
 		case <-ctx.Done():
 			return
 		}
@@ -34,7 +34,7 @@ func TestLiveSteer(t *testing.T) {
 `)
 	}()
 	f, err := read()
-	if err != nil || f.Method != "turn/completed" || ack.id != 7 || ack.problem != "" || !strings.Contains(output.String(), `"expectedTurnId":"turn"`) || !strings.Contains(output.String(), `"method":"turn/steer"`) {
+	if err != nil || f.Method != "turn/completed" || ack.id != 7 || !strings.Contains(output.String(), `"type":"image"`) || ack.problem != "" || !strings.Contains(output.String(), `"expectedTurnId":"turn"`) || !strings.Contains(output.String(), `"method":"turn/steer"`) {
 		t.Fatalf("%v %+v %s", err, ack, output.String())
 	}
 }

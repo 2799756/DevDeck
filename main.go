@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	w "github.com/lxn/win"
@@ -119,40 +118,18 @@ func storeSettings(s globalSettings) {
 	}
 }
 
-// buildAppIcon 生成窗口图标。
+// buildAppIcon 从工作台共用的透明 PNG 创建原生图标。
 func buildAppIcon() w.HICON {
-	const sz = 32
-	dib := make([]byte, 40+sz*sz*4+sz*4)
-	binary.LittleEndian.PutUint32(dib[0:], 40)
-	binary.LittleEndian.PutUint32(dib[4:], sz)
-	binary.LittleEndian.PutUint32(dib[8:], sz*2)
-	binary.LittleEndian.PutUint16(dib[12:], 1)
-	binary.LittleEndian.PutUint16(dib[14:], 32)
-	for y := 0; y < sz; y++ {
-		for x := 0; x < sz; x++ {
-			col := uint32(0x00000000)
-			if x >= 2 && x <= 29 && y >= 2 && y <= 29 {
-				corner := (x <= 3 || x >= 28) && (y <= 3 || y >= 28)
-				if !corner {
-					col = 0xff181b20
-					if x >= 7 && x <= 14 && y >= 7 && y <= 14 {
-						col = 0xffeceef2
-					} else if x >= 17 && x <= 24 && y >= 7 && y <= 14 {
-						col = 0xff6b7280
-					} else if x >= 7 && x <= 14 && y >= 17 && y <= 24 {
-						col = 0xff6b7280
-					} else if x >= 17 && x <= 24 && y >= 17 && y <= 24 {
-						col = 0xff22c55e
-					}
-				}
-			}
-			row := sz - 1 - y
-			off := 40 + (row*sz+x)*4
-			binary.LittleEndian.PutUint32(dib[off:], col)
-		}
-	}
-	h, _, _ := procCreateIconRes.Call(uintptr(unsafe.Pointer(&dib[0])), uintptr(len(dib)), 1, 0x00030000, sz, sz, 0)
+	return mascotIcon(32)
+}
 
+// mascotIcon 让 Windows 按目标像素尺寸解码头像。
+func mascotIcon(size int32) w.HICON {
+	data, err := workbenchFiles.ReadFile("workbench/assets/mascot.png")
+	if err != nil || len(data) == 0 {
+		return 0
+	}
+	h, _, _ := procCreateIconRes.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 1, 0x00030000, uintptr(size), uintptr(size), 0)
 	return w.HICON(h)
 }
 
