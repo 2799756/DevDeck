@@ -28,6 +28,20 @@ export function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
+// 仅解码本机盘符 URI，避免 URL 规范化吞掉越界路径段。
+function localFilePath(value: string): string {
+  const match = /^file:\/\/(?:localhost)?\/([a-z]:\/[^?#]+)$/i.exec(value.replace(/&#39;/g, "'"))
+  if (!match) return ''
+  try {
+    const path = decodeURIComponent(match[1].replace(/&amp;/g, '&'))
+    const parts = path.slice(3).split('/')
+    if (parts.some(part => !part || /[ .]$|[\\:*?"<>|\x00-\x1f]/.test(part))) return ''
+    return escapeHtml(path)
+  } catch {
+    return ''
+  }
+}
+
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
 function inlineMarkdown(raw: string, session: number): string {
   const tokens: string[] = []
@@ -41,6 +55,11 @@ function inlineMarkdown(raw: string, session: number): string {
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => stash(`<code class="inlineCode">${code}</code>`))
   // 识别本地路径，保留代码和网络链接，图片只通过受控接口加载。
   text = text.replace(/!?\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (original, label: string, value: string) => {
+    if (/^file:/i.test(value)) {
+      const local = localFilePath(value)
+      if (!local) return original
+      return stash(`<button type="button" class="projectLink" data-local-file="${local}" title="打开或定位 ${local}">${label || local.split('/').pop()}</button>`)
+    }
     const path = value.replace(/\\/g, '/').replace(/^\.\//, '')
     const relative = path.replace(/^[a-z]:\//i, '')
     if (/[:?#\x00]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..') || !relative.includes('.')) return original

@@ -26,7 +26,7 @@
                   <span v-else class="followIndex">{{ index + 1 }}</span>
                   <details class="followText">
                     <summary title="展开或收起消息">
-                      <span>{{ item.Full ? '完全访问' : '只读' }} · {{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ item.Prompt }}</span>
+                      <span>{{ permissionOptions.find(p=>p.id===item.Mode)?.label || (item.Full ? '完全访问' : '只读') }} · {{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ (item.AttachedFiles?.length || 0) + (item.UploadedFiles?.length || 0) ? '含文件 · ' : '' }}{{ item.Prompt }}</span>
                     </summary>
                   </details>
                   <button class="iconBtn xs" :disabled="!!draft.text || !!draft.image || !!draft.files.length || draft.loading"
@@ -117,8 +117,8 @@
                   </div>
                   <div v-if="!draft.plan && active.Lead!=='API'" class="pickerPermissions" role="group" :aria-label="active.Lead+' 权限'">
                     <span>权限</span>
-                    <button v-for="item in permissionOptions" :key="item.id" type="button" :disabled="busy(active)"
-                            :title="item.hint" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
+                    <button v-for="item in permissionOptions" :key="item.id" type="button"
+                            :title="item.hint + (busy(active) ? '（仅影响后续新任务，立即补充沿用当前权限）' : '')" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
                       {{ item.label }}
                     </button>
                   </div>
@@ -190,7 +190,7 @@
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
                       <span v-if="!draft.plan" class="permissionBadge" :class="{full:selectedPermission.id==='full'}"
                             :title="composerAction.kind === 'append' && !defaultSteer ? composerAction.title : selectedPermission.hint">
-                        {{ composerAction.kind === 'append' && !defaultSteer ? '排队' + queueMode : selectedPermission.label }}
+                        {{ selectedPermission.label }}
                       </span>
                       <span v-if="team.length>1" class="miniNum">+{{ team.length-1 }}</span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
@@ -210,12 +210,12 @@
                   <div class="composerRight">
                     <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.filter(m=>m.User).slice(-1).some(m=>!m.Maintenance)" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.files.length" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
                     <div v-if="active.Lead!=='API'" class="popAnchor attachmentMenu" @click.stop>
-                      <input hidden type="file" multiple ref="attachment" :accept="busy(active) ? 'image/png,image/jpeg' : undefined" @change="readSelection($event)">
+                      <input hidden type="file" multiple ref="attachment" @change="readSelection($event)">
                       <input hidden type="file" webkitdirectory multiple ref="folderInput" @change="readSelection($event)">
-                      <button type="button" class="iconBtn xs" title="添加附件" aria-label="添加附件" :aria-expanded="filePicker" :disabled="draft.loading || (busy(active) && !canImage)" @click="busy(active) ? attachment?.click() : pickFiles()">
+                      <button type="button" class="iconBtn xs" title="添加附件" aria-label="添加附件" :aria-expanded="filePicker" :disabled="draft.loading" @click="pickFiles()">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-9.3 9.3a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7l-10 10a2 2 0 0 1-2.8-2.8l9.2-9.2"/></svg>
                       </button>
-                      <div v-if="filePicker && !busy(active)" class="menuPopover" style="top:auto;bottom:calc(100% + 6px);min-width:132px">
+                      <div v-if="filePicker" class="menuPopover" style="top:auto;bottom:calc(100% + 6px);min-width:132px">
                         <button type="button" class="menuItem" @click="filePicker=false;attachment?.click()">上传文件</button>
                         <button type="button" class="menuItem" @click="filePicker=false;folderInput?.click()">上传文件夹</button>
                       </div>

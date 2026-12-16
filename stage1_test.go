@@ -11,7 +11,42 @@ import (
 	"time"
 )
 
-// TestFollowFullAccess 验证连续排队继承完全访问，且不能从只读或计划任务提权。
+// TestFollowModes 验证运行中选择下轮权限不会改变本轮，每条排队消息独立生效。
+func TestFollowModes(t *testing.T) {
+	store := &chatStore{file: filepath.Join(t.TempDir(), "sessions.json"), jobs: agentSessions{}}
+	dirs := map[string]string{"p": t.TempDir()}
+	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "开始"}
+	if err := store.handle(chatCommand{Action: "send", ID: 10, SendID: 100, Request: q}, dirs); err != nil {
+		t.Fatal(err)
+	}
+	modes := []string{"review", "full", "auto"}
+	for i, mode := range modes {
+		q.Review = mode == "review"
+		q.Write = !q.Review
+		if q.Write {
+			q.Permission = mode
+		}
+		if err := store.handle(chatCommand{Action: "enqueueFollow", ID: 10, SendID: 100, FollowID: int64(i + 101), NextPermission: mode, Request: q}, dirs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.find(10).Write || store.queue[0].Write {
+		t.Fatal("改变了当前任务权限")
+	}
+	for _, mode := range modes {
+		store.queue = nil
+		store.update(agentEvent{ID: 10, Agent: "Codex", Stage: "回答", Body: "完成", Done: true})
+		if len(store.queue) != 1 {
+			t.Fatal("未调度", mode)
+		}
+		got := store.queue[0]
+		if !got.Write || got.Review != (mode == "review") || !got.Review && got.Permission != mode {
+			t.Fatal(mode, got.Permission)
+		}
+	}
+}
+
+// TestFollowFullAccess 验证旧请求只能继承完全访问，计划任务不得提权。
 func TestFollowFullAccess(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		store := &chatStore{file: filepath.Join(t.TempDir(), "agent-sessions.json"), jobs: agentSessions{}}
@@ -174,6 +209,30 @@ func TestCodexServiceHost(t *testing.T) {
 		if got := codexServiceHost(c); got != tt.want {
 			t.Errorf("服务主机不匹配，期望 %q", tt.want)
 		}
+	}
+}
+
+// TestSteerQueuedFollow 验证追加失败保留原队列，成功只移除对应消息。
+func TestSteerQueuedFollow(t *testing.T) {
+	dir := t.TempDir()
+	s := &chatSession{ID: 10, Lead: "Codex", Project: "p", Dir: dir, Status: "进行中", CanSteer: true, SendID: 5, Follows: []followEntry{{ID: 6, Prompt: "之前"}, {ID: 7, Prompt: "刚排队"}}}
+	job := &agentJob{steer: make(chan steerInput, 1)}
+	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{10: job}}
+	dirs := map[string]string{"p": dir}
+	cmd := chatCommand{Action: "steer", ID: 10, SendID: 5, FollowID: 8, QueuedID: 7}
+	for _, problem := range []string{"失败", ""} {
+		if err := store.handle(cmd, dirs); err != nil {
+			t.Fatal(err)
+		}
+		input := <-job.steer
+		if input.text != "刚排队" || len(s.Follows) != 2 {
+			t.Fatal("追加内容或队列异常")
+		}
+		store.update(agentEvent{ID: 10, steering: &steerResult{steerInput: input, ready: true, problem: problem}})
+		cmd.FollowID++
+	}
+	if len(s.Follows) != 1 || s.Follows[0].ID != 6 || store.handle(cmd, dirs) == nil {
+		t.Fatal("追加成功后未正确移除或仍能重复追加")
 	}
 }
 

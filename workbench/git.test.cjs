@@ -217,16 +217,34 @@ test('编译并渲染真实审查模板', async () => {
   const { g } = await fixture()
   g.prInfo.value = { GHAvailable: false }
   g.review.value.Files = [{ Path: 'src/a.ts', Kind: 'M', Counted: true, Added: 2, Removed: 1 }]
-  const html = await renderToString(vue.createSSRApp({ render, setup: () => ({
+  const view = () => renderToString(vue.createSSRApp({ render, setup: () => ({
     ...g, project: null, hasFork: false, globalSettings: { git: {} },
   }) }))
-  assert.match(html, /未检测到 GitHub CLI/)
-  assert.match(html, /新建并切换/)
+  const html = await view()
+  assert.doesNotMatch(html, /未检测到 GitHub CLI|新建并切换|丢弃修改|<code>@@/)
+  assert.match(html, /hunkRule/)
+  g.gitPanel.value = 'branch'
+  assert.match(await view(), /新建并切换/)
+  g.gitPanel.value = 'pr'
+  assert.match(await view(), /未检测到 GitHub CLI/)
+  g.gitPanel.value = ''
+  g.gitMenu.value = 'file'
+  assert.match(await view(), /丢弃修改/)
+  g.gitMenu.value = 'repo'
+  assert.match(await view(), /PR 与检查/)
   assert.match(html, /会话快照/)
   assert.match(html, /folderRow/)
   assert.match(html, /src\/a.ts · 修改/)
-  assert.doesNotMatch(html, /更多 Git 操作/)
+  assert.match(html, /更多 Git 操作/)
   assert.match(html, /diffPair/)
   assert.match(html, /<code>old<\/code>/)
   assert.match(html, /<code>new<\/code>/)
+  g.review.value.Patch = '@@ -1 +1 @@\n-前😀后\n+前😁后\n'
+  assert.match(await view(), /<code>前<mark>😁<\/mark>后/)
+  g.diffLayout.value = 'inline'
+  assert.match(await view(), /<code>-前<mark>😀<\/mark>后/)
+  g.diffLayout.value = 'raw'
+  const raw = await view()
+  assert.match(raw, /<code>@@ -1/)
+  assert.doesNotMatch(raw, /<mark>|hunkRule/)
 })

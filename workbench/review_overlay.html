@@ -1,52 +1,173 @@
 <!-- Git 大弹窗保留文件树与差异双栏。 -->
 <div v-if="review" class="modalVeil" @click.self="closeChanges()">
-<section class="modalCard reviewModal" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
+<section class="modalCard reviewModal" @click="gitMenu = ''" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
   <header class="modalHead reviewHead">
     <div class="topLeft">
       <h3>Git · {{ project?.Name || review.Project }}</h3>
-      <span class="topBranchPill" :title="review.Git?.Branch" v-if="review.Git?.Branch" :class="{ conflict: (gitQuickStatus?.Conflicts?.length || 0) > 0, dirty: (gitQuickStatus?.Dirty || 0) > 0 }">
+      <button type="button" class="topBranchPill" title="分支管理" v-if="review.Git" :disabled="review.Mode === 'round'" @click="gitPanel = gitPanel === 'branch' ? '' : 'branch'" :class="{ conflict: (gitQuickStatus?.Conflicts?.length || 0) > 0, dirty: (gitQuickStatus?.Dirty || 0) > 0 }">
         <span class="badgeDot" :class="(gitQuickStatus?.Conflicts?.length || 0) > 0 ? 'err' : (gitQuickStatus?.Dirty || 0) > 0 ? 'warn' : ''"></span>
-        <span class="branchLabel">{{ review.Git.Branch }}</span>
+        <span class="branchLabel">{{ review.Git.Branch || '分离头指针' }}</span>
         <template v-if="gitQuickStatus && (gitQuickStatus.Ahead || gitQuickStatus.Behind)">
           ↑{{ gitQuickStatus.Ahead }} ↓{{ gitQuickStatus.Behind }}
         </template>
-      </span>
+        <span v-if="review.Mode !== 'round'">▾</span>
+      </button>
     </div>
     <div class="topRight">
       <div class="segTabs">
-        <button v-for="t in tabs" :key="t[0]" :title="t[2]" type="button" :class="{ active: review.Mode === t[0] }" :disabled="waiting || review.Busy" @click="openChanges(t[0])">
-          {{ t[1] }}
+        <button v-for="t in tabs" :key="t[0]" :title="t[2]" type="button" :class="{ active: review.Mode === t[0] }" :disabled="waiting || review.Busy" @click="gitPanel = ''; openChanges(t[0])">
+          {{ t[1] }}<span v-if="gitQuickStatus?.IsRepo && t[0] !== 'round'"> {{ t[0] === 'work' ? gitQuickStatus.Dirty : gitQuickStatus.Staged }}</span>
         </button>
       </div>
       <div class="gitOpsRow" v-if="review.Mode !== 'round' && review.Git">
-        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('fetch')">Fetch</button>
-        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('pull')">Pull</button>
-        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('push')">Push</button>
+        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('pull')">↓ 拉取</button>
+        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('push')">↑ 推送</button>
       </div>
-      <button v-if="hasFork && project" class="ghostBtn sm" type="button" @click="desktop('fork', project.ID)">Fork ↗</button>
       <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy" @click="refreshReviewAndGit()">刷新</button>
+      <button v-if="hasFork && project" class="ghostBtn sm" type="button" title="在 Fork 中打开当前项目" @click="desktop('fork', project.ID)">Fork ↗</button>
+      <div class="gitMenu" v-if="review.Git?.Recent?.length || (review.Git && review.Mode !== 'round')">
+        <button type="button" class="ghostBtn sm" title="更多 Git 操作" :aria-expanded="gitMenu === 'repo'" @click.stop="gitMenu = gitMenu === 'repo' ? '' : 'repo'">···</button>
+        <div class="gitMenuList" v-if="gitMenu === 'repo'">
+          <button type="button" v-if="review.Git?.Recent?.length" @click="gitPanel = 'history'">提交记录</button>
+          <template v-if="review.Mode !== 'round' && review.Git">
+            <button type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('fetch')">获取</button>
+            <button type="button" @click="gitPanel = 'pr'">PR 与检查</button>
+            <button type="button" @click="gitPanel = 'trees'">工作树</button>
+          </template>
+        </div>
+      </div>
     </div>
     <button class="iconBtn sm reviewClose" type="button" aria-label="关闭 Git 弹窗" title="关闭 (Esc)" @click="closeChanges()">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
     </button>
   </header>
 
-  <div class="reviewSubbar">
-    <template v-if="review.Mode === 'round'">本轮任务开始前与结束后比较{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}</template>
-    <template v-else-if="review.Mode === 'work'">未暂存 · 暂存区 → 工作区</template>
-    <template v-else>已暂存 · HEAD → 暂存区</template>
-    <span v-if="fileSummary"> · {{ fileSummary }}</span>
-    <span v-if="diffTotals.known"> · <b class="numAdd">+{{ diffTotals.add }}</b>  <b class="numDel">−{{ diffTotals.remove }}</b></span>
-    <span v-if="review.Message" style="color:var(--amber)"> · {{ review.Message }}</span>
-    <span class="gitStatusGroup" v-if="gitQuickStatus?.IsRepo" aria-label="Git 工作区状态">
-      <span class="gitStatusChip" :class="{ attention: gitQuickStatus.Dirty > 0 }" :title="gitQuickStatus.Dirty + ' 个工作区变更'">工作区 {{ gitQuickStatus.Dirty }}</span>
-      <span class="gitStatusChip" :class="{ staged: gitQuickStatus.Staged > 0 }" :title="gitQuickStatus.Staged + ' 个已暂存变更'">已暂存 {{ gitQuickStatus.Staged }}</span>
-      <span class="gitStatusChip conflict" v-if="gitQuickStatus.Conflicts?.length" :title="gitQuickStatus.Conflicts.join('\n')">冲突 {{ gitQuickStatus.Conflicts.length }}</span>
-      <span class="gitStatusChip remote" v-if="gitQuickStatus.Upstream && (gitQuickStatus.Ahead || gitQuickStatus.Behind)" :title="'领先 ' + gitQuickStatus.Ahead + '，落后 ' + gitQuickStatus.Behind">↑ {{ gitQuickStatus.Ahead }} · ↓ {{ gitQuickStatus.Behind }}</span>
-    </span>
+  <div class="reviewSubbar" v-if="review.Message || review.Mode === 'round'">
+    <span v-if="review.Mode === 'round'">会话快照{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}</span>
+    <span v-if="review.Message" style="color:var(--amber)">{{ review.Message }}</span>
   </div>
 
-  <div class="reviewGrid">
+  <div class="gitSections" v-if="gitPanel && review.Git" :key="review.Mode">
+    <button class="ghostBtn sm" type="button" @click="gitPanel = ''">← 返回变更</button>
+    <!-- 分支管理 -->
+    <details open class="reviewSection" v-if="gitPanel === 'branch' && review.Mode !== 'round' && review.Git">
+      <summary @click.prevent>分支管理</summary>
+      <div class="reviewSectionBody">
+        <div class="rowGap">
+          <input class="textField xs" style="flex:1" v-model="branchName" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '新分支名'">
+          <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.Clean || !branchName.trim()" @click="gitAction('branch', branchName.trim())">新建并切换</button>
+        </div>
+        <div class="mutedText" v-if="!review.Git.Clean" style="font-size:11px">工作区存在未提交修改，切分支前请先提交或清理。</div>
+        <div class="reviewListScroll">
+          <button
+            class="fileRow"
+            v-for="b in review.Git.Branches"
+            :key="b"
+            type="button"
+            :class="{ active: b === review.Git.Branch.split(' · ')[0] }"
+            :disabled="waiting || review.Busy || !review.Git.Clean || b === review.Git.Branch.split(' · ')[0]"
+            @click="gitAction('switch', b)"
+          >
+            <span class="filePath monoText">{{ b }}</span>
+            <span class="mutedText" v-if="b === review.Git.Branch.split(' · ')[0]">当前</span>
+          </button>
+        </div>
+      </div>
+    </details>
+
+    <!-- 近期提交（点击复制短哈希） -->
+    <details open class="reviewSection" v-if="gitPanel === 'history' && review.Git?.Recent?.length">
+      <summary @click.prevent>提交记录 · 点击复制编号</summary>
+      <div class="reviewSectionBody">
+        <div class="reviewListScroll">
+          <button v-for="line in review.Git.Recent" :key="line" class="fileRow" type="button" :title="line" @click="copyPlainText(line.split(' ')[0], '已复制提交编号')">
+            <span class="filePath monoText">{{ line }}</span>
+          </button>
+        </div>
+      </div>
+    </details>
+
+    <!-- Pull Request 与检查 状态 -->
+    <details open class="reviewSection" v-if="gitPanel === 'pr' && review.Mode !== 'round' && review.Git" @toggle="onPRSectionToggle($event)">
+      <summary @click.prevent>Pull Request 与检查</summary>
+      <div class="reviewSectionBody">
+        <div class="rowBetween">
+          <span class="mutedText" style="font-size:11.5px">GitHub CLI (gh) 状态</span>
+          <button class="tinyBtn" type="button" :disabled="prLoading" @click="loadGitPR()">{{ prLoading ? '查询中…' : '刷新 PR' }}</button>
+        </div>
+        <div class="prCard" v-if="prInfo && prInfo.Number">
+          <div class="rowBetween">
+            <strong>#{{ prInfo.Number }} {{ prInfo.Title }}</strong>
+            <span class="prCheckPill" :class="prInfo.State === 'OPEN' ? 'pass' : ''">{{ prInfo.Draft ? '草稿' : prInfo.State }}</span>
+          </div>
+          <div class="mutedText" v-if="prInfo.ChecksSummary">CI 检查：{{ prInfo.ChecksSummary }}</div>
+          <div class="gitOpsRow" v-if="prInfo.Checks?.length">
+            <span
+              class="prCheckPill"
+              v-for="c in prInfo.Checks.slice(0, 6)"
+              :key="c.Name"
+              :class="prCheckClass(c)"
+              :title="c.Name + ' · ' + (c.Conclusion || c.State)"
+            >{{ c.Name }}</span>
+          </div>
+          <div class="rowGap">
+            <button class="ghostBtn sm" type="button" v-if="prInfo.URL" @click="copyPlainText(prInfo.URL, '已复制 PR 链接')">复制链接</button>
+          </div>
+        </div>
+        <div v-else-if="prInfo && !prInfo.GHAvailable" class="mutedText" style="font-size:11.5px">
+          未检测到 GitHub CLI (<code>gh</code>)，安装并登录后可在此查看和创建 PR。
+        </div>
+        <div v-else-if="prInfo" class="formStack" style="gap:7px">
+          <div class="mutedText" style="font-size:11.5px">{{ prInfo.Error || '当前分支尚未关联 PR，可直接创建：' }}</div>
+          <input class="textField xs" v-model="prForm.title" placeholder="PR 标题">
+          <textarea class="textField xs" v-model="prForm.body" rows="2" placeholder="PR 变更说明（可选）"></textarea>
+          <div class="rowBetween">
+            <input class="textField xs" style="width:110px" v-model="prForm.base" placeholder="目标分支 (可选)">
+            <label class="rowGap" style="font-size:11.5px"><input type="checkbox" v-model="prForm.draft"> 草稿 PR</label>
+          </div>
+          <button class="primaryBtn sm" type="button" :disabled="prCreating || !prForm.title.trim()" @click="submitCreatePR()">
+            {{ prCreating ? '创建中…' : '创建 PR' }}
+          </button>
+        </div>
+      </div>
+    </details>
+
+    <!-- Git Worktree 多 Agent 隔离目录 -->
+    <details open class="reviewSection" v-if="gitPanel === 'trees' && review.Mode !== 'round' && review.Git" @toggle="onWorktreeSectionToggle($event)">
+      <summary @click.prevent>工作树</summary>
+      <div class="reviewSectionBody">
+        <div class="rowBetween">
+          <span class="mutedText" style="font-size:11px">为多 Agent 分配独立分支与目录，避免修改冲突</span>
+          <button class="tinyBtn" type="button" :disabled="worktreeLoading" @click="loadWorktrees()">刷新</button>
+        </div>
+        <div class="reviewListScroll">
+          <div class="worktreeRow" v-for="wt in worktrees" :key="wt.Path">
+            <div style="min-width:0;flex:1">
+              <div class="rowGap">
+                <strong class="monoText" style="font-size:11.5px">{{ wt.Branch || (wt.Detached ? '分离头指针' : '主目录') }}</strong>
+                <span class="subtlePill" v-if="wt.IsMain">主工作树</span>
+              </div>
+              <div class="mutedText monoText" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="wt.Path">{{ wt.Path }}</div>
+            </div>
+            <div class="rowGap">
+              <button class="tinyBtn" type="button" title="在此工作树新建独立 Agent 会话" @click="createWorktreeSession(wt)">建会话</button>
+              <button class="tinyBtn danger" type="button" v-if="!wt.IsMain" :disabled="worktreeLoading" @click="removeWorktree(wt)">移除</button>
+            </div>
+          </div>
+        </div>
+        <div class="formStack" style="gap:6px;padding-top:4px;border-top:1px solid var(--line)">
+          <input class="textField xs" v-model="worktreeForm.branch" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '分支名'">
+          <input class="textField xs" v-model="worktreeForm.targetDir" placeholder="目标目录（留空按设置自动生成）">
+          <div class="rowBetween">
+            <label class="rowGap" style="font-size:11.5px"><input type="checkbox" v-model="worktreeForm.newBranch"> 创建新分支</label>
+            <button class="ghostBtn sm" type="button" :disabled="worktreeLoading || !worktreeForm.branch.trim()" @click="submitCreateWorktree()">创建工作树</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
+  </div>
+  <div class="reviewGrid" v-show="!gitPanel">
     <aside class="reviewSide">
       <div class="reviewSearch">
         <input class="textField xs" type="search" v-model="findPath" placeholder="筛选变更文件…" aria-label="筛选变更文件">
@@ -98,7 +219,7 @@
 
       <!-- 批量暂存 / 取消暂存 -->
       <div class="rowBetween fileTools">
-        <strong>变更文件 · {{ visibleFiles.length }}</strong>
+        <strong :title="fileSummary">文件 {{ visibleFiles.length }} <span v-if="diffTotals.known && !findPath"><b class="numAdd">+{{ diffTotals.add }}</b> <b class="numDel">−{{ diffTotals.remove }}</b></span></strong>
         <template v-if="review.Git && fileList.length">
         <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work'" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('stageAll')">全部暂存</button>
         <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index'" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('unstageAll')">全部取消暂存</button>
@@ -136,142 +257,7 @@
       </div>
       <div v-if="review.Skipped" class="inlineAlert warn" style="border-radius:8px;border:1px solid var(--line)">快照跳过 {{ review.Skipped }} 项</div>
 
-      <!-- 提交到本地分支 -->
-      <details class="reviewSection" v-if="review.Mode === 'index' && review.Git" open>
-        <summary>提交暂存变更</summary>
-        <div class="reviewSectionBody">
-          <div class="rowBetween">
-            <span class="mutedText" style="font-size:11.5px">目标分支：{{ review.Git.Branch || '分离头指针' }}</span>
-            <button class="tinyBtn" type="button" :disabled="aiCommitBusy || !review.Git.CanCommit" @click="generateCommitMessage()">
-              {{ aiCommitBusy ? '生成中…' : '生成提交标题' }}
-            </button>
-          </div>
-          <input class="textField xs" v-model="commitSubjects[review.Project]" placeholder="输入提交标题，如 feat: 优化终端体验">
-          <button class="primaryBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.CanCommit || !(commitSubjects[review.Project] || '').trim()" @click="gitAction('commit')">
-            提交暂存（{{ fileList.length }}）
-          </button>
-        </div>
-      </details>
 
-      <div class="gitSections" v-if="review.Git && (review.Mode !== 'round' || review.Git.Recent?.length)" :key="review.Mode">
-        <!-- 分支管理 -->
-        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git">
-          <summary>分支管理</summary>
-          <div class="reviewSectionBody">
-            <div class="rowGap">
-              <input class="textField xs" style="flex:1" v-model="branchName" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '新分支名'">
-              <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.Clean || !branchName.trim()" @click="gitAction('branch', branchName.trim())">新建并切换</button>
-            </div>
-            <div class="mutedText" v-if="!review.Git.Clean" style="font-size:11px">工作区存在未提交修改，切分支前请先提交或清理。</div>
-            <div class="reviewListScroll">
-              <button
-                class="fileRow"
-                v-for="b in review.Git.Branches"
-                :key="b"
-                type="button"
-                :class="{ active: b === review.Git.Branch.split(' · ')[0] }"
-                :disabled="waiting || review.Busy || !review.Git.Clean || b === review.Git.Branch.split(' · ')[0]"
-                @click="gitAction('switch', b)"
-              >
-                <span class="filePath monoText">{{ b }}</span>
-                <span class="mutedText" v-if="b === review.Git.Branch.split(' · ')[0]">当前</span>
-              </button>
-            </div>
-          </div>
-        </details>
-
-        <!-- 近期提交（点击复制短哈希） -->
-        <details name="gitSection" class="reviewSection" v-if="review.Git?.Recent?.length">
-          <summary>提交记录 · 点击复制编号</summary>
-          <div class="reviewSectionBody">
-            <div class="reviewListScroll">
-              <button v-for="line in review.Git.Recent" :key="line" class="fileRow" type="button" :title="line" @click="copyPlainText(line.split(' ')[0], '已复制提交编号')">
-                <span class="filePath monoText">{{ line }}</span>
-              </button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Pull Request 与检查 状态 -->
-        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onPRSectionToggle($event)">
-          <summary>Pull Request 与检查</summary>
-          <div class="reviewSectionBody">
-            <div class="rowBetween">
-              <span class="mutedText" style="font-size:11.5px">GitHub CLI (gh) 状态</span>
-              <button class="tinyBtn" type="button" :disabled="prLoading" @click="loadGitPR()">{{ prLoading ? '查询中…' : '刷新 PR' }}</button>
-            </div>
-            <div class="prCard" v-if="prInfo && prInfo.Number">
-              <div class="rowBetween">
-                <strong>#{{ prInfo.Number }} {{ prInfo.Title }}</strong>
-                <span class="prCheckPill" :class="prInfo.State === 'OPEN' ? 'pass' : ''">{{ prInfo.Draft ? '草稿' : prInfo.State }}</span>
-              </div>
-              <div class="mutedText" v-if="prInfo.ChecksSummary">CI 检查：{{ prInfo.ChecksSummary }}</div>
-              <div class="gitOpsRow" v-if="prInfo.Checks?.length">
-                <span
-                  class="prCheckPill"
-                  v-for="c in prInfo.Checks.slice(0, 6)"
-                  :key="c.Name"
-                  :class="prCheckClass(c)"
-                  :title="c.Name + ' · ' + (c.Conclusion || c.State)"
-                >{{ c.Name }}</span>
-              </div>
-              <div class="rowGap">
-                <button class="ghostBtn sm" type="button" v-if="prInfo.URL" @click="copyPlainText(prInfo.URL, '已复制 PR 链接')">复制链接</button>
-              </div>
-            </div>
-            <div v-else-if="prInfo && !prInfo.GHAvailable" class="mutedText" style="font-size:11.5px">
-              未检测到 GitHub CLI (<code>gh</code>)，安装并登录后可在此查看和创建 PR。
-            </div>
-            <div v-else-if="prInfo" class="formStack" style="gap:7px">
-              <div class="mutedText" style="font-size:11.5px">{{ prInfo.Error || '当前分支尚未关联 PR，可直接创建：' }}</div>
-              <input class="textField xs" v-model="prForm.title" placeholder="PR 标题">
-              <textarea class="textField xs" v-model="prForm.body" rows="2" placeholder="PR 变更说明（可选）"></textarea>
-              <div class="rowBetween">
-                <input class="textField xs" style="width:110px" v-model="prForm.base" placeholder="目标分支 (可选)">
-                <label class="rowGap" style="font-size:11.5px"><input type="checkbox" v-model="prForm.draft"> 草稿 PR</label>
-              </div>
-              <button class="primaryBtn sm" type="button" :disabled="prCreating || !prForm.title.trim()" @click="submitCreatePR()">
-                {{ prCreating ? '创建中…' : '创建 PR' }}
-              </button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Git Worktree 多 Agent 隔离目录 -->
-        <details name="gitSection" class="reviewSection" v-if="review.Mode !== 'round' && review.Git" @toggle="onWorktreeSectionToggle($event)">
-          <summary>工作树 · Worktree</summary>
-          <div class="reviewSectionBody">
-            <div class="rowBetween">
-              <span class="mutedText" style="font-size:11px">为多 Agent 分配独立分支与目录，避免修改冲突</span>
-              <button class="tinyBtn" type="button" :disabled="worktreeLoading" @click="loadWorktrees()">刷新</button>
-            </div>
-            <div class="reviewListScroll">
-              <div class="worktreeRow" v-for="wt in worktrees" :key="wt.Path">
-                <div style="min-width:0;flex:1">
-                  <div class="rowGap">
-                    <strong class="monoText" style="font-size:11.5px">{{ wt.Branch || (wt.Detached ? '分离头指针' : '主目录') }}</strong>
-                    <span class="subtlePill" v-if="wt.IsMain">主工作树</span>
-                  </div>
-                  <div class="mutedText monoText" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="wt.Path">{{ wt.Path }}</div>
-                </div>
-                <div class="rowGap">
-                  <button class="tinyBtn" type="button" title="在此工作树新建独立 Agent 会话" @click="createWorktreeSession(wt)">建会话</button>
-                  <button class="tinyBtn danger" type="button" v-if="!wt.IsMain" :disabled="worktreeLoading" @click="removeWorktree(wt)">移除</button>
-                </div>
-              </div>
-            </div>
-            <div class="formStack" style="gap:6px;padding-top:4px;border-top:1px solid var(--line)">
-              <input class="textField xs" v-model="worktreeForm.branch" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '分支名'">
-              <input class="textField xs" v-model="worktreeForm.targetDir" placeholder="目标目录（留空按设置自动生成）">
-              <div class="rowBetween">
-                <label class="rowGap" style="font-size:11.5px"><input type="checkbox" v-model="worktreeForm.newBranch"> 创建新分支</label>
-                <button class="ghostBtn sm" type="button" :disabled="worktreeLoading || !worktreeForm.branch.trim()" @click="submitCreateWorktree()">创建 Worktree</button>
-              </div>
-            </div>
-          </div>
-        </details>
-
-      </div>
 
       <!-- 行级审查评论汇总 -->
       <details class="reviewSection" v-if="diffComments.length" open>
@@ -294,6 +280,22 @@
           </div>
         </div>
       </details>
+      <!-- 提交到本地分支 -->
+      <details class="reviewSection commitSection" v-if="review.Mode === 'index' && review.Git" open>
+        <summary>提交暂存变更</summary>
+        <div class="reviewSectionBody">
+          <div class="rowBetween">
+            <span class="mutedText" style="font-size:11.5px">目标分支：{{ review.Git.Branch || '分离头指针' }}</span>
+            <button class="tinyBtn" type="button" :disabled="aiCommitBusy || !review.Git.CanCommit" @click="generateCommitMessage()">
+              {{ aiCommitBusy ? '生成中…' : 'AI 生成' }}
+            </button>
+          </div>
+          <input class="textField xs" v-model="commitSubjects[review.Project]" placeholder="输入提交标题，如 feat: 优化终端体验">
+          <button class="primaryBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.CanCommit || !(commitSubjects[review.Project] || '').trim()" @click="gitAction('commit')">
+            提交暂存（{{ fileList.length }}）
+          </button>
+        </div>
+      </details>
     </aside>
 
     <!-- 主 Diff 展示区 -->
@@ -301,13 +303,13 @@
       <div class="patchHead">
         <div class="rowGap" style="min-width:0">
           <strong class="monoText" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ review.Path || '请选择左侧变更文件' }}</strong>
+          <span class="diffNums" v-if="selectedFile?.Counted"><i class="numAdd">+{{ selectedFile.Added }}</i> <i class="numDel">−{{ selectedFile.Removed }}</i></span>
           <span class="mutedText" v-if="selectedFile?.Undone">（已撤销）</span>
         </div>
         <div class="rowGap">
           <div class="segTabs" v-if="firstHunk >= 0">
             <button type="button" :class="{ active: splitDiff }" @click="diffLayout = 'split'">并排</button>
             <button type="button" :class="{ active: !splitDiff && diffLayout !== 'raw' }" @click="diffLayout = 'inline'">单栏</button>
-            <button type="button" :class="{ active: diffLayout === 'raw' }" @click="diffLayout = 'raw'">补丁</button>
           </div>
           <div class="segTabs" v-if="review.Mode === 'round'">
             <button type="button" :class="{ active: side === 'Patch' }" @click="side = 'Patch'">差异</button>
@@ -315,7 +317,13 @@
             <button type="button" v-if="review.After != null" :class="{ active: side === 'After' }" @click="side = 'After'">修改后</button>
           </div>
           <button class="primaryBtn sm" type="button" v-if="review.Mode === 'work' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('stage')">暂存文件</button>
-          <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work' && review.Path && review.Git" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('discardFile', review.Path)">丢弃修改</button>
+          <div class="gitMenu" v-if="firstHunk >= 0 || (review.Mode === 'work' && review.Path && review.Git)">
+            <button type="button" class="ghostBtn sm" title="更多文件操作" :aria-expanded="gitMenu === 'file'" @click.stop="gitMenu = gitMenu === 'file' ? '' : 'file'">{{ firstHunk >= 0 && diffLayout === 'raw' ? '补丁 ···' : '···' }}</button>
+            <div class="gitMenuList" v-if="gitMenu === 'file'">
+              <button type="button" v-if="firstHunk >= 0" @click="diffLayout = 'raw'">原始补丁</button>
+              <button class="discardChange" type="button" v-if="review.Mode === 'work' && review.Path && review.Git" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('discardFile', review.Path)">丢弃修改</button>
+            </div>
+          </div>
           <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('unstage')">取消暂存</button>
           <button class="dangerBtn xs" type="button" v-if="review.Mode === 'round' && review.Token && !confirming" :disabled="waiting || review.Busy" @click="confirming = review.Token">
             {{ selectedFile?.Undone ? '重做该文件' : '撤销该文件' }}
@@ -343,18 +351,19 @@
           <div v-for="(row, ri) in diffRows" :key="ri" :class="{ diffPair: row.length === 2 }">
             <div v-for="(idx, col) in row" :key="col" :class="{ diffGap: idx < 0 }">
               <template v-for="line in idx < 0 ? [] : [diffLines[idx]]">
-                <div class="codeLine" :class="line.kind">
+                <div v-if="side === 'Patch' && diffLayout !== 'raw' && line.kind === 'meta' && line.text.startsWith('@@ ')" class="hunkRule" :title="line.text"></div>
+                <div v-else class="codeLine" :class="line.kind">
                   <template v-if="splitDiff && row.length === 2">
                     <span class="lineRef" title="引用到对话" @click="quoteLine(idx)">{{ col ? line.right : line.left }}</span>
                     <span v-if="col || line.kind !== 'context'" class="commentRef" title="添加行级评注" @click="openDiffCommentBox(idx)">＋</span>
                     <span v-else class="commentRef"></span>
-                    <code>{{ line.text.slice(1) }}</code>
                   </template>
                   <template v-else>
                     <span class="lineRef" title="引用到对话" @click="quoteLine(idx)">{{ line.left }}</span>
-                    <span class="lineRef commentRef" title="添加行级评注" @click="openDiffCommentBox(idx)">{{ line.right || (line.left ? '＋' : '') }}</span>
-                    <code>{{ line.text }}</code>
+                    <span class="lineRef commentRef" :class="{ commentPlus: !line.right }" title="添加行级评注" @click="openDiffCommentBox(idx)">{{ line.right || (line.left ? '＋' : '') }}</span>
                   </template>
+                  <code v-if="diffMarks[idx]">{{ splitDiff ? '' : line.text[0] }}{{ diffMarks[idx][0] }}<mark>{{ diffMarks[idx][1] }}</mark>{{ diffMarks[idx][2] }}</code>
+                  <code v-else>{{ splitDiff && row.length === 2 ? line.text.slice(1) : line.text }}</code>
                 </div>
                 <template v-if="col || idx !== row[1]">
                   <!-- 行级评注输入框 -->

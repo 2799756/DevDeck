@@ -115,3 +115,35 @@ func TestRelayReject(t *testing.T) {
 		}
 	}
 }
+
+// TestRelayRotation 验证多密钥加密、轮询、编辑保留和会话隔离。
+func TestRelayRotation(t *testing.T) {
+	s := &chatStore{file: filepath.Join(t.TempDir(), "sessions")}
+	a := relayAccount{relayInfo: relayInfo{Name: "team", Base: "https://example.invalid", Model: "m", Protocol: "chat", Rotate: true}, Key: "fake-a", ExtraKeys: []string{"fake-b"}}
+	if err := s.changeRelay("saveRelay", a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadRelays(); err != nil {
+		t.Fatal(err)
+	}
+	info := s.relayList()[0]
+	snap, _ := json.Marshal(info)
+	if info.KeyCount != 2 || strings.Contains(string(snap), "fake-") {
+		t.Fatal("公开摘要错误")
+	}
+	if err := s.changeRelay("saveRelay", relayAccount{relayInfo: info}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"fake-a", "fake-b", "fake-a"} {
+		q := agentRequest{Lead: "API", RelayID: info.ID}
+		if s.bindRelay(&q, nil) != nil || q.relay.Key != want || len(q.relay.ExtraKeys) > 0 {
+			t.Fatal("密钥选择错误")
+		}
+		if s.bindRelay(&q, &chatSession{Lead: "API", RelayID: "other"}) == nil {
+			t.Fatal("跨账号复用会话")
+		}
+	}
+	if s.changeRelay("saveRelay", relayAccount{relayInfo: info, ExtraKeys: []string{"fake-a"}}) == nil {
+		t.Fatal("重复密钥")
+	}
+}

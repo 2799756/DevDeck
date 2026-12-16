@@ -17,14 +17,30 @@ import (
 )
 
 // relayInfo 是可发给界面的连接摘要，密钥只进入加密文件和授权请求头。
-type relayInfo struct{ ID, Name, Base, Model, Protocol string }
+type relayInfo struct {
+	ID, Name, Base, Model, Protocol string
+	Rotate                          bool
+	KeyCount                        int
+}
 type relayAccount struct {
 	relayInfo
-	Key string
+	Key       string
+	ExtraKeys []string `json:",omitempty"`
+	nextKey   int
 }
 
 // validate 拒绝在非本机明文连接、URL 凭据及重定向中传递密钥。
 func (a relayAccount) validate() error {
+	if len(a.ExtraKeys) > 15 || a.Rotate && len(a.ExtraKeys) == 0 {
+		return fmt.Errorf("轮询需配置 2 至 16 个密钥")
+	}
+	seen := map[string]bool{a.Key: true}
+	for _, key := range a.ExtraKeys {
+		if key == "" || len(key) > 4096 || strings.ContainsAny(key, " \r\n\t") || seen[key] {
+			return fmt.Errorf("请检查额外密钥是否重复、为空或格式无效")
+		}
+		seen[key] = true
+	}
 	u, e := url.Parse(a.Base)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(a.Base, "#\\ \r\n") || len(a.Base) > 1024 || u.Scheme != "https" && !(u.Scheme == "http" && (net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost")) {
 		return fmt.Errorf("请使用 HTTPS 接口根地址，不含凭据、查询或片段。本机可用 HTTP")
@@ -70,7 +86,9 @@ func (s *chatStore) loadRelays() error {
 func (s *chatStore) relayList() []relayInfo {
 	out := []relayInfo{}
 	for _, a := range s.relays {
-		out = append(out, a.relayInfo)
+		info := a.relayInfo
+		info.KeyCount = 1 + len(a.ExtraKeys)
+		out = append(out, info)
 	}
 	return out
 }
@@ -100,6 +118,9 @@ func (s *chatStore) changeRelay(action string, a relayAccount) error {
 		if i >= 0 {
 			if a.Base != list[i].Base || a.Protocol != list[i].Protocol {
 				return fmt.Errorf("更换地址或协议请添加新账号")
+			}
+			if a.ExtraKeys == nil {
+				a.ExtraKeys = list[i].ExtraKeys
 			}
 			if a.Key == "" {
 				a.Key = list[i].Key
@@ -153,8 +174,16 @@ func (s *chatStore) bindRelay(q *agentRequest, c *chatSession) error {
 		}
 		q.RelayID = c.RelayID
 	}
-	for _, a := range s.relays {
+	for i, a := range s.relays {
 		if a.ID == q.RelayID {
+			// 同一账号按发送顺序选密钥，任务副本不携带其余密钥。
+			if a.Rotate && len(a.ExtraKeys) > 0 {
+				if a.nextKey > 0 {
+					a.Key = a.ExtraKeys[a.nextKey-1]
+				}
+				s.relays[i].nextKey = (a.nextKey + 1) % (len(a.ExtraKeys) + 1)
+			}
+			a.ExtraKeys = nil
 			q.relay = a
 			q.Model = a.Model
 			q.timeout = 5

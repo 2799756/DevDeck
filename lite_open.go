@@ -215,6 +215,49 @@ func availableOpeners() ([]openerInfo, bool) {
 	return list, fork
 }
 
+// chatLocalPath 只接受本机磁盘上的普通文件，逐级检查链接和特殊路径。
+func chatLocalPath(name string) (string, error) {
+	path := filepath.ToSlash(name)
+	if len(path) < 4 || path[1:3] != ":/" || !strings.Contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", path[:1]) || !reviewable(path[3:]) {
+		return "", fmt.Errorf("无效的本地文件路径")
+	}
+	dir := filepath.FromSlash(path[:3])
+	drive, err := windows.UTF16PtrFromString(dir)
+	if err != nil || windows.GetDriveType(drive) != windows.DRIVE_FIXED {
+		return "", fmt.Errorf("仅支持本机固定磁盘")
+	}
+	root, err := openProjectRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, path[3:])
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("请选择普通文件")
+	}
+	return filepath.FromSlash(path), nil
+}
+
+// openChatLocalFile 仅直接打开常用图片和 PDF，其他类型只在资源管理器中选中。
+func openChatLocalFile(name string) error {
+	path, err := chatLocalPath(name)
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf":
+		file, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), file, nil, nil, windows.SW_SHOWNORMAL)
+	}
+	return revealLocalFile(path)
+}
+
 // revealProjectFile 只定位已校验的项目文件，避免执行消息中的程序。
 func revealProjectFile(p Project, rel string) error {
 	root, err := openProjectRoot(p.Dir)
@@ -229,11 +272,16 @@ func revealProjectFile(p Project, rel string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("请选择普通文件")
 	}
+	return revealLocalFile(filepath.Join(p.Dir, rel))
+}
+
+// revealLocalFile 在资源管理器中选中已校验的文件。
+func revealLocalFile(path string) error {
 	dir, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return fmt.Errorf("获取 Windows 目录失败：%w", err)
 	}
-	return startExternal(filepath.Join(dir, "explorer.exe"), "/select,", filepath.Join(p.Dir, rel))
+	return startExternal(filepath.Join(dir, "explorer.exe"), "/select,", path)
 }
 
 // openFileAtLine 校验项目内普通文件，使用配置的编辑器定位行号。

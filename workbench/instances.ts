@@ -1,4 +1,5 @@
 import {computed,ref,reactive,watch} from 'vue'
+import {confirmAction} from './confirm'
 import type {Packet,Profile,Session,Template} from './types'
 import type {PanelState} from './panel'
 import type {createApi} from './api'
@@ -23,8 +24,32 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   const allowed = ref<Profile[] | null>(null)
   const addable = computed(() => allowed.value?.filter(a => !configs.value.some(c => c.Name===a.Name)))
   const health = ref<NonNullable<Packet["Health"]>>({})
+  const autoSwitch = ref(false)
+  const switchKey = 'devdeck.codex.newSessionFallback'
+  try { autoSwitch.value = window.localStorage?.getItem(switchKey)==='1' } catch {}
+  watch(autoSwitch,on=>{
+    try { window.localStorage?.setItem(switchKey,on?'1':'0') } catch { feedback.value='仅本次启动生效' }
+  })
+
+  // 仅对新建会话使用近期检测的有效额度，不沿用已重置的窗口。
+  function newSessionProfile() {
+    const first = profiles.value[0]
+    if (!first || !autoSwitch.value) return first
+    const now = Date.now()/1000
+    const remaining = (name:string) => {
+      const h=health.value[name]
+      if (!h?.CheckedAt || now-h.CheckedAt>300 || h.CheckedAt>now || !h.Login.startsWith('已登录') ||
+          !h.Windows?.length || h.Windows.some(w=>w.ResetsAt>0 && w.ResetsAt<=now)) return -1
+      return Math.min(...h.Windows.map(w=>w.Remaining))
+    }
+    if (remaining(first)!==0) return first
+    return profiles.value.find(name=>remaining(name)>0 && (running.value[name]||0)<(config(name)?.Limit||3)) || first
+  }
+
   const running = ref<Record<string,number>>({})
   const form = ref<Profile>()
+  const loginAfterSave = ref(false)
+  let original = ''
   const adding = ref(false)
   const removing = ref('')
   const saving = ref(0)
@@ -96,6 +121,21 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
       .sort((a,b)=>Number(a.Status==='失败')-Number(b.Status==='失败') || (b.Started||0)-(a.Started||0))
   }
 
+  // 汇总账号状态，待确认和异常任务在折叠时也保留提示。
+  const accountRows = computed(() => group.value.map(p => {
+    const list = tasks(p)
+    const status = health.value[p.Name]
+    const count = running.value[p.Name] || 0
+    const pending = list.filter(s => s.Status==='待确认').length
+    const errors = list.filter(s => s.Status==='失败' || s.Status==='超时').length
+    const login = status?.Checking ? (status.Login || '检测中…') : status?.Login
+    return {
+      p, list, count, pending, errors, login,
+      needsLogin: !p.Disabled && !p.Claude && !status?.Checking && login==='未登录',
+      loggedIn: login?.startsWith('已登录'),
+    }
+  }))
+
   // 定位原会话，解除不匹配的筛选。
   function openTask(s:Session) {
     filter.value='全部'
@@ -122,17 +162,31 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
 
   // 编辑独立副本，取消操作不会修改会话。
   function editProfile(p?:Profile) {
+    loginAfterSave.value=false
     adding.value = !p
     const seed = p || (claudeTab.value ? undefined : addable.value?.[0])
     form.value = {Name:'', Home:'', Label:'', Role:'', Model:'', Effort:'', Disabled:false,
       ...seed, Claude:claudeTab.value, Color:seed?.Color || (claudeTab.value?'#bf6342':'#365bce'), Limit:seed?.Limit || 3, Timeout:seed?.Timeout || 30}
-    feedback.value = removing.value = ''
+    original = JSON.stringify(form.value)
+    feedback.value = removing.value = exporting.value = ''
     if (p && !p.Claude && !p.Disabled) void command('instanceModels',0,{Profile:p.Name})
+  }
+
+  // 退出编辑时仅对已修改的草稿确认，保留底层账号列表。
+  async function closeEditor() {
+    if (saving.value || dialogBusy.value) return
+    const draft = form.value
+    if (draft && JSON.stringify(draft) !== original) {
+      if (!await confirmAction('放弃修改', '账号设置尚未保存，确定放弃本次修改？', true)) return
+      if (form.value !== draft || saving.value || dialogBusy.value) return
+    }
+    form.value = preview.value = undefined
+    feedback.value = original = ''
   }
 
   // 保存操作由后台确认，保留未通过校验的表单。
   async function changeProfile(Action:string, Config:Profile) {
-    if (saving.value) return
+    if (saving.value || dialogBusy.value) return
     saving.value = ++serial
     feedback.value = ''
     try { await window.workbenchCommand({Action, Config, ID:0, SendID:saving.value}) }
@@ -153,7 +207,11 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   catalogs.value=p.Catalogs||{}
   if(saving.value&&saving.value===p.Changed){
     saving.value=0;feedback.value=p.ChangeError||'已保存'
-    if(!p.ChangeError){form.value=undefined;removing.value=''}
+    if(!p.ChangeError){
+      const login = adding.value && loginAfterSave.value && form.value && !form.value.Claude && form.value.Name
+      form.value=undefined;removing.value=''
+      if(login) void command('loginProfile',0,{Profile:login})
+    }
   }
  }
  // 选择不同实例时重置对应的可选模型，不更改另一提供方。
@@ -189,5 +247,5 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    if(team.includes('Claude Code')&&!claudes.value.some(p=>p.Name===name))return 'Claude Code 实例不可用，请在实例管理中恢复或添加实例。'
    return ''
  }
- return reactive({open:false,expanded:"",ready,problem,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, changeProfile, profiles, profileError, modelProfile, modelError})
+ return reactive({expanded:"",autoSwitch,loginAfterSave,newSessionProfile,accountRows,ready,problem,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, closeEditor, changeProfile, profiles, profileError, modelProfile, modelError})
 }

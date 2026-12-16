@@ -80,6 +80,11 @@ func reviewable(name string) bool {
 
 // readImage 逐层拒绝链接及特殊文件，读取后再次核对文件身份与修改时间。
 func readImage(root *os.Root, name string) (fileImage, error) {
+	return readLimitedImage(root, name, maxReviewFile)
+}
+
+// readLimitedImage 按用途限制读取大小，保留路径与文件一致性检查。
+func readLimitedImage(root *os.Root, name string, limit int) (fileImage, error) {
 	var zero fileImage
 	if !reviewable(name) {
 		return zero, fmt.Errorf("路径不在可预览范围")
@@ -97,8 +102,8 @@ func readImage(root *os.Root, name string) (fileImage, error) {
 		if info.IsDir() {
 			continue
 		}
-		if info.Size() > maxReviewFile {
-			return zero, fmt.Errorf("文件超过 1 MiB")
+		if info.Size() > int64(limit) {
+			return zero, fmt.Errorf("文件超过 %d MiB", limit>>20)
 		}
 	}
 	f, err := root.Open(path)
@@ -110,8 +115,8 @@ func readImage(root *os.Root, name string) (fileImage, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return zero, fmt.Errorf("不是普通文件")
 	}
-	if info.Size() > maxReviewFile {
-		return zero, fmt.Errorf("文件超过 1 MiB")
+	if info.Size() > int64(limit) {
+		return zero, fmt.Errorf("文件超过 %d MiB", limit>>20)
 	}
 	data := make([]byte, int(info.Size()))
 	_, err = io.ReadFull(f, data)
@@ -119,7 +124,7 @@ func readImage(root *os.Root, name string) (fileImage, error) {
 		return zero, err
 	}
 	end, err := root.Lstat(path)
-	if err != nil || !os.SameFile(info, end) || !info.ModTime().Equal(end.ModTime()) || int64(len(data)) != end.Size() || len(data) > maxReviewFile {
+	if err != nil || !os.SameFile(info, end) || !info.ModTime().Equal(end.ModTime()) || int64(len(data)) != end.Size() || len(data) > limit {
 		return zero, fmt.Errorf("文件读取期间已变化")
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {

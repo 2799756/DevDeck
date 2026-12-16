@@ -10,6 +10,23 @@ import (
 	"testing"
 )
 
+// TestChatLocalPath 验证独立聊天中的本机文件和非法路径。
+func TestChatLocalPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "长图 (1).png")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := chatLocalPath(filepath.ToSlash(path)); err != nil || got != path {
+		t.Fatalf("%q: %v", got, err)
+	}
+	for _, bad := range []string{dir, path + ".missing", "//server/share/x.png", "C:/../x.png", "x.png", path + ":stream"} {
+		if _, err := chatLocalPath(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
 // TestChatPreview 验证项目图片、临时截图、会话隔离和无效文件处理。
 func TestChatPreview(t *testing.T) {
 	dir := t.TempDir()

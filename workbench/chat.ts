@@ -1,11 +1,11 @@
 import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
-import { maxTextFiles, maxTextKiB, standaloneChat } from './types'
+import { maxTextFiles, maxTextMiB, standaloneChat } from './types'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, ref, shallowReactive, watch } from 'vue'
-import type { FollowItem, Session, GitWorktree } from './types'
+import type { Draft, FollowItem, Session, GitWorktree } from './types'
 import { agentIconSvg, agentMeta, renderMarkdown } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -135,7 +135,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     query.value = ''
     closePopovers()
     const previous = !entering && sessions.value.find(s => s.ID === beforeArchive && s.Status !== '已归档')
-    if (previous) select(previous)
+    if (previous) select(previous, false)
     else reconcile()
     if (active.value) collapsed.value[active.value.Project] = false
   }
@@ -175,7 +175,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  const relay=createRelays(state,usage.agentHubOpen,id=>create(id))
+  const relay=createRelays(state,usage.agentHubOpen,id=>create(id,'','',false))
   const agents = ['Codex', 'Claude Code', 'Antigravity']
   // 仅识别本轮明确点名的协作者，忽略代码、文件引用和普通模型讨论。
   const team = computed(() => {
@@ -396,8 +396,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     nextTick(()=>editor.value?.focus())
   }
 
-  // 切换会话时重置定位状态和附件候选。
-  function select(s: Session) {
+  // 只记录执行中和完成后尚未打开的会话，首次加载不提醒旧历史。
+  const pendingView = shallowReactive(new Set<number>())
+  const viewKey = 'devdeck.pendingView.v1'
+  try {
+    const ids = JSON.parse(window.localStorage?.getItem(viewKey) || '[]')
+    if (Array.isArray(ids)) for (const id of ids) if (Number.isSafeInteger(id)) pendingView.add(id)
+  } catch { /* 存储不可用时仍可在当前窗口跟踪。 */ }
+  // 仅在待查看列表变化时写入本地。
+  function savePendingView() {
+    try { window.localStorage?.setItem(viewKey, JSON.stringify([...pendingView])) }
+    catch { /* 保留内存状态。 */ }
+  }
+  // 主动打开完成结果时标记已查看，自动切换保留提醒。
+  function select(s: Session, viewed = true) {
+    if (viewed && s.Status === '已完成' && pendingView.delete(s.ID)) savePendingView()
     if(current.value!==s.ID){
       scrollLocked.value=false;atBottom.value=true;highlightJump.value=-1
       lightbox.value='';filePicker.value=false;directories.value=[]
@@ -444,7 +457,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function reconcile() {
     const list = [...visible(standaloneChat), ...projects.value.flatMap(p => visible(p.ID)), ...detached.value]
     if (!list.some(s => s.ID === current.value)) {
-      if (list.length) select(list[0])
+      if (list.length) select(list[0], false)
       else {
         current.value = 0
         dock.value = false
@@ -470,10 +483,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     nextTick(() => editor.value?.focus())
   }
 
-  // 新会话按项目、全局、官方默认顺序解析偏好。
-  function create(id: string, worktreeDir = '', branch = '') {
+  // 新会话先选账号再解析项目和模型偏好，手动切换跳过额度策略。
+  function create(id: string, worktreeDir = '', branch = '', useDefault = true) {
     const p=projects.value.find(p=>p.ID===id), pref=globalSettings.value.agent
-    const instanceFor=(a:string)=>a==='Codex'?instances.config(instances.profiles[0]):a==='Claude Code'?instances.claudes[0]:undefined
+    const codexProfile=useDefault && pref.defaultLead==='Codex'?instances.newSessionProfile():instances.profiles[0]
+    const instanceFor=(a:string)=>a==='Codex'?instances.config(codexProfile):a==='Claude Code'?instances.claudes[0]:undefined
     const model=(a:string)=>p?.DefaultModels?.[a]||instanceFor(a)?.Model||pref.defaultModels[a]||''
     const effort=(a:string)=>{
       const v=p?.DefaultEfforts?.[a]||instanceFor(a)?.Effort||pref.defaultEfforts[a]||''
@@ -486,7 +500,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     query.value = ''
     const s: Session = {
       ID: ++serial,
-      Profile:instances.profiles[0],ClaudeProfile:instances.claudes[0]?.Name,
+      Profile:codexProfile,ClaudeProfile:instances.claudes[0]?.Name,
       Project: id,
       Title: worktreeDir ? (branch ? 'Worktree · ' + branch : 'Worktree 会话') : id === standaloneChat ? '新对话' : '新会话',
       WorktreeDir: worktreeDir,
@@ -509,6 +523,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     empty.value.unshift(s)
     select(s)
+    if(codexProfile && codexProfile!==instances.profiles[0]) notice.value='默认账号额度已用完，新会话使用 '+codexProfile
     draft.value.write = !worktreeDir && id !== standaloneChat && s.Lead === 'Codex' && pref.defaultWrite
     nextTick(() => editor.value?.focus())
   }
@@ -754,15 +769,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       paths.value = MentionFiles ?? []
       directories.value = (MentionDirs ?? []).map(p => p.endsWith('/') ? p : p + '/')
     }
-    const previous=new Map(saved.value.map(s=>[s.ID,s.Status]))
+    const previous=new Map(saved.value.map(s=>[s.ID,s]))
+    let viewChanged=false
     for(const s of Chats){
-      const before=previous.get(s.ID)
+      const old=previous.get(s.ID)
+      const before=old?.Status
+      // 快速完成时可能跳过运行快照，用轮次变化补上提醒。
+      if (['等待中','进行中','待确认'].includes(s.Status) || (s.Status==='已完成' && old && old.SendID!==s.SendID)) {
+        if (!pendingView.has(s.ID)) {
+          pendingView.add(s.ID)
+          viewChanged=true
+        }
+      } else if (s.Status!=='已完成' && pendingView.delete(s.ID)) viewChanged=true
       if(before && before!==s.Status && ['等待中','进行中','待确认'].includes(before) &&
         ['待确认','已完成','失败','超时'].includes(s.Status)){
         settings.playNotificationTone(s.Status==='待确认'?'approval':s.Status==='已完成'?'complete':'failure')
       }
     }
-    const restored = Chats.find(s => s.ID === current.value && previous.get(s.ID) === '已归档' && s.Status !== '已归档')
+    if (viewChanged) savePendingView()
+    const restored = Chats.find(s => s.ID === current.value && previous.get(s.ID)?.Status === '已归档' && s.Status !== '已归档')
     if (restored && filter.value === '已归档') {
       filter.value = '全部'
       query.value = ''
@@ -776,9 +801,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const accepted = request.steer ? replied && !s.SteerError : s.Follows?.some(f => f.ID === request.id) || s.SendID === request.id
       if (accepted || replied || Notice || !busy(s)) submitting.delete(s.ID)
       if (replied && s.SteerError) showToast(s.SteerError)
-      if (request.steer && !replied && !busy(s)) showToast('本轮已结束，引导未确认，已保留草稿')
+      if (request.steer && !replied && !busy(s)) showToast(request.queued ? '本轮已结束，追加未确认' : '本轮已结束，引导未确认，已保留草稿')
+      if (request.queued) continue
       const draft = drafts.value[s.ID]
       if (accepted && draft) {
+        draft.files = draft.files.filter(file => !request.files.includes(file))
         for (const image of request.images) {
           const index = draft.images.indexOf(image)
           if (index >= 0) draft.images.splice(index, 1)
@@ -786,6 +813,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
       if (accepted && draft?.text === request.text) {
         drafts.value[s.ID].text = ''
+      }
+      if (request.promoteTurn === s.SendID && request.promoteTurn && s.Follows?.some(f => f.ID === request.id)) {
+        void steerQueued(s, request.id)
       }
     }
     missing.value = MissingCLI ?? []
@@ -850,7 +880,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         return
       }
       const target = last?.Project === id ? last : visible(id)[0]
-      if (target) select(target)
+      if (target) select(target, false)
       else create(id)
       if(startServices) servicesOpen.value=true
     } else if (
@@ -902,7 +932,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const s=active.value
     if(!s||busy(s)||!name)return
     if(providers.value.has(s.ID)){
-      create(s.Project)
+      create(s.Project,'','',false)
       if(!active.value||active.value.ID===s.ID)return
       selectLead(active.value,agent)
     }
@@ -951,14 +981,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     const batch=Array.from(files)
     const texts=batch.filter(f=>!['image/png','image/jpeg'].includes(f.type))
-    if (busy(active.value) && texts.length) {
-      notice.value = '运行中只能追加 PNG / JPEG 图片'
-      return
-    }
     const encoder=new TextEncoder()
     const bytes=d.files.reduce((n,f)=>n+(typeof f==='string'?0:encoder.encode(f.Text).length),0)
-    if(d.files.length+texts.length>maxTextFiles || bytes+texts.reduce((n,f)=>n+f.size,0)>maxTextKiB*1024){
-      notice.value=`最多附加 ${maxTextFiles} 个 UTF-8 文本文件，合计不超过 ${maxTextKiB} KiB`
+    if(d.files.length+texts.length>maxTextFiles || bytes+texts.reduce((n,f)=>n+f.size,0)>maxTextMiB*1024*1024){
+      notice.value=`最多附加 ${maxTextFiles} 个 UTF-8 文本文件，合计不超过 ${maxTextMiB} MiB`
       return
     }
     d.loading=true
@@ -1069,9 +1095,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     closePopovers()
     filePicker.value=!filePicker.value
   }
-  // 捕获阶段处理外部点击，避免其他控件阻止冒泡。
+  // 捕获外部点击，收起搜索栏和输入区菜单。
   function dismissComposerMenus(event:PointerEvent){
     const target=event.target as Element
+    if(findOpen.value && !target?.closest('.chatSearchBar')) toggleFind(false)
     if(filePicker.value && !target?.closest('.attachmentMenu')) filePicker.value=false
     if(agentPopover.value && !target?.closest('.modelPicker, .modelTrigger')) agentPopover.value=false
   }
@@ -1425,9 +1452,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         Plan: !!d.plan,
         Model: s.Lead==='API'?'':d.model,
         Effort: s.Lead==='API'?'':d.effort,
-        Write: permission.value === 'auto' || permission.value === 'full',
-        Review: permission.value === 'review',
-        Permission: permission.value === 'auto' || permission.value === 'full' ? permission.value : '',
+        ...requestPermission(),
       },
       undefined,
       seq,
@@ -1478,7 +1503,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       e.preventDefault()
       if (e.repeat) return
       if (menu.length) acceptSuggestion(menu[cursor.value] || menu[0])
-      else if (busy(active.value)) appendDuringTurn(active.value, e.ctrlKey || (!!e.altKey && !defaultSteer.value))
+      else if (busy(active.value)) {
+        if (e.ctrlKey && tryQueuedShortcut(active.value)) return
+        appendDuringTurn(active.value, e.ctrlKey || (!!e.altKey && !defaultSteer.value))
+      }
       else send(active.value)
     }
   }
@@ -1568,7 +1596,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     // Git 弹窗打开后即接管快捷键，先取消撤销确认再关闭弹窗。
     if (review.value) {
       if (e.key === 'Escape' && !e.repeat) {
-        if (confirming.value) confirming.value = ''
+        // 先收起 Git 菜单或管理视图，再处理撤销与弹窗。
+        if (git.gitMenu.value) git.gitMenu.value = ''
+        else if (git.gitPanel.value) git.gitPanel.value = ''
+        else if (confirming.value) confirming.value = ''
         else git.closeChanges()
       }
       return
@@ -1652,7 +1683,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  const submitting = shallowReactive(new Map<number, { id: number; text: string; images: string[]; steer: boolean }>())
+  const submitting = shallowReactive(new Map<number, { id: number; text: string; images: string[]; files: Draft['files']; steer: boolean; promoteTurn?: number; queued?: boolean }>())
   // 按会话和轮次记录已关闭的文件，避免状态推送后重复提示。
   const dismissedFiles = ref(new Map<number, { send: number; paths: Set<string> }>())
   const sharedFileNotice = computed(() => {
@@ -1698,11 +1729,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return { 'data-agent': agent, title, 'aria-label': title, innerHTML: agentIconSvg(agent) }
   }
 
-  // 权限按钮只切换当前草稿，计划模式由 /plan 单独控制。
+  // 普通发送和新排队任务共用权限映射，立即补充沿用当前轮次。
+  function requestPermission() {
+    const mode = permission.value
+    const write = mode === 'auto' || mode === 'full'
+    return {Write:write, Review:mode === 'review', Permission:write ? mode : ''}
+  }
+
+  // 运行期间允许为后续任务选择权限，不修改已有排队项。
   function chooseMode(mode: string) {
     const d = draft.value
     const s = active.value
-    if (!s || busy(s) || d.plan || s.Lead === 'API' || !permissionOptions.value.some(item => item.id === mode)) return
+    if (!s || d.plan || s.Lead === 'API' || !permissionOptions.value.some(item => item.id === mode)) return
     d.readOnly = mode === 'read'
     d.write = mode === 'auto' || mode === 'full'
     d.fullFor = mode === 'full' ? s.Lead : undefined
@@ -1732,7 +1770,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (pending.value.has(s.ID) || !s.SendID) return '等待本轮发送确认'
     if (d.text.length > 4000) return '消息最多 4000 字'
     if (d.loading) return '正在加载附件'
-    if (d.files.length) return '含文件附件的消息请在本轮结束后发送'
     if (d.image && !canImage.value) return '请选择支持图片的独立 Codex 模型'
     if (d.text.trimStart().startsWith('/') || suffix.value) return '请先完成命令或引用'
     return ''
@@ -1746,7 +1783,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const defaultSteer = computed(() => !!active.value?.CanSteer && globalSettings.value.agent.steerByDefault !== false)
   // 发送后按实际提交方式提示，等待后台确认时保留原稿。
-  const queueMode = computed(() => permission.value === 'full' ? '完全访问' : '只读')
+  const queueMode = computed(() => selectedPermission.value.label)
   const followKeys = computed(() => active.value?.CanSteer ? 'Enter 排队 · Ctrl + Enter 立即补充' : 'Enter 排队 · Shift + Enter 换行')
   const followHint = computed(() => {
     const s = active.value
@@ -1793,25 +1830,60 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     appendDuringTurn(s, event.altKey ? !defaultSteer.value : defaultSteer.value)
   }
 
+  // 空稿取最新排队项，连续按键时等原消息入队再追加。
+  function tryQueuedShortcut(s: Session) {
+    const d = draft.value
+    if (!s.CanSteer || steerBlock.value || d.loading) return false
+    const request = submitting.get(s.ID)
+    if (request) {
+      if (!request.steer && d.text === request.text && d.images.length === request.images.length &&
+          d.files.length === request.files.length && d.files.every((file, i) => file === request.files[i]) &&
+          d.images.every((image, i) => image === request.images[i])) request.promoteTurn = s.SendID
+      return true
+    }
+    const queue = s.Follows
+    if (d.text.trim() || d.images.length || d.files.length || !queue?.length || queue[0].Paused) return false
+    void steerQueued(s, queue[queue.length - 1].ID)
+    return true
+  }
+
+  // 由后台按编号读取原消息，保留用户正在编辑的新草稿。
+  async function steerQueued(s: Session, QueuedID: number) {
+    if (!s.CanSteer || s.Detached || s.Progress === '正在停止' || submitting.has(s.ID)) return
+    const FollowID = ++serial
+    submitting.set(s.ID, {id:FollowID, text:'', images:[], files:[], steer:true, queued:true})
+    try {
+      await window.workbenchCommand({Action:'steer', ID:s.ID, SendID:s.SendID, FollowID, QueuedID, Request:{Project:s.Project}})
+    } catch (err) {
+      if (submitting.get(s.ID)?.id === FollowID) submitting.delete(s.ID)
+      notice.value = String(err)
+    }
+  }
+
   // 等待后台确认入队后再清空对应草稿，切换会话不改变执行状态。
   async function enqueueFollow(s: Session, steer = false) {
     const d = draft.value
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
         s.Progress === '正在停止' || !d.text.trim() || (steer ? !s.CanSteer || steerBlock.value : followBlock.value)) return
     const FollowID = ++serial
-    const ImageURLs = [...d.images]
-    submitting.set(s.ID, { id: FollowID, text: d.text, images: ImageURLs, steer })
+    const files = [...d.files]
+    const attachments = {
+      ImageURLs: [...d.images],
+      AttachedFiles: files.filter(f => typeof f === 'string'),
+      UploadedFiles: files.filter(f => typeof f !== 'string')
+    }
+    submitting.set(s.ID, { id: FollowID, text: d.text, images: attachments.ImageURLs, files, steer })
     try {
       if (steer) {
         await window.workbenchCommand({Action:'steer',ID:s.ID,FollowID,SendID:s.SendID,
-          Request:{Project:s.Project,Prompt:d.text.trim(),ImageURLs}})
+          Request:{Project:s.Project,Prompt:d.text.trim(),...attachments}})
         return
       }
       await window.workbenchCommand({
-        Action: 'enqueueFollow', ID: s.ID, FollowID, SendID: s.SendID,
+        Action: 'enqueueFollow', ID: s.ID, FollowID, SendID: s.SendID, NextPermission:permission.value,
         Request: {
-          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), ImageURLs, Plan: !!d.plan,
-          Write: permission.value === 'full', Permission: permission.value === 'full' ? 'full' : '',
+          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), ...attachments, Plan: !!d.plan,
+          ...requestPermission(),
           WorktreeDir: s.WorktreeDir || '',
           Model: d.model, Effort: d.effort, ClaudeModel: d.claude, AgyModel: d.agy,
           ClaudeEffort: d.ce, AgyEffort: d.ae,
@@ -1847,6 +1919,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           d.loading = false
         }
       }
+      d.files = [...(item.AttachedFiles ?? []), ...(item.UploadedFiles ?? [])]
       Object.assign(d, { text: item.Prompt, write: false, fast: false, plan: item.Plan })
       nextTick(() => { if (current.value === id) editor.value?.focus() })
     }
@@ -1916,6 +1989,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const preview = target?.closest?.('.chatPreview')?.querySelector('img')
     if (preview) {
       lightbox.value = preview.src
+      return
+    }
+    // 本机 URI 只响应用户点击，独立聊天也能打开桌面文件。
+    const local = target?.closest<HTMLElement>('[data-local-file]')?.dataset.localFile
+    if (local) {
+      void apiRequest('/api/chat/open-local', 'POST', { path: local }).catch(err => showToast(String(err)))
       return
     }
     const file = target?.closest?.('[data-project-file]') as HTMLElement | null
@@ -2035,7 +2114,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   return {
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, pickEffort, modelKeysDown},
-    maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, taskCenter, sharedFileNotice, dismissSharedFile,
+    pendingView, maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, taskCenter, sharedFileNotice, dismissSharedFile,
     instances, filteredProjects, relink, agents, team,
     toggleAgentPopover, visible,
     messageQuery, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,

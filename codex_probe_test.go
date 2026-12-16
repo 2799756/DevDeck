@@ -12,12 +12,12 @@ import (
 // TestCodexProbeStatus 验证仅发出握手和查询请求，显示脱敏后的双窗口额度。
 func TestCodexProbeStatus(t *testing.T) {
 	const replies = `{"id":1,"result":{}}
-{"id":2,"result":{"account":{"type":"chatgpt","email":"private@example.invalid"}}}
+{"id":2,"result":{"account":{"type":"chatgpt","planType":"plus","email":"private@example.invalid"}}}
 {"id":3,"result":{"rateLimits":{"limitId":"private","primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":100,"windowDurationMins":10080}}}}`
 	var out strings.Builder
 	got, err := readCodexHealth(strings.NewReader(replies), &out)
 	want := "5 小时剩余 76%（" + time.Unix(1800000000, 0).Format("01-02 15:04") + " 重置） · 7 天剩余 0%"
-	if err != nil || got.Login != "已登录（ChatGPT）" || got.Quota != want {
+	if err != nil || got.Login != "已登录（ChatGPT）" || got.Quota != want || got.Plan != "plus" || len(got.Windows) != 2 || got.Windows[1].Remaining != 0 || got.CheckedAt == 0 {
 		t.Fatalf("状态异常：%+v %v", got, err)
 	}
 	var methods []string

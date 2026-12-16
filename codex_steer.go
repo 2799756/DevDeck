@@ -7,9 +7,10 @@ import (
 )
 
 type steerInput struct {
-	id     int64
-	text   string
-	images []string
+	id           int64
+	text         string
+	block, label string
+	images       []string
 }
 
 type steerResult struct {
@@ -49,7 +50,7 @@ func (c *codexRPC) steerReader(ctx context.Context, q agentRequest, thread, turn
 			case msg := <-q.steer:
 				requestID = fmt.Sprintf("steer-%d", msg.id)
 				pending = msg
-				params := rpcFields{"threadId": thread, "expectedTurnId": turn, "input": codexInput(msg.text, msg.images)}
+				params := rpcFields{"threadId": thread, "expectedTurnId": turn, "input": codexInput(msg.block+msg.text, msg.images)}
 				if err := c.out.Encode(rpcFields{"id": requestID, "method": "turn/steer", "params": params}); err != nil {
 					return codexFrame{}, fmt.Errorf("发送引导失败：%w", err)
 				}

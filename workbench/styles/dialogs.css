@@ -252,17 +252,16 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   padding: 8px 18px; font-size: 12px; color: var(--muted);
   border-bottom: 1px solid var(--line); background: var(--bg-subtle);
 }
-.gitStatusGroup { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; vertical-align: middle; }
-.gitStatusChip {
-  display: inline-flex; align-items: center; min-height: 20px; padding: 1px 8px;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
-  color: var(--ink-2); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
+.gitMenu { position: relative; }
+.gitMenuList {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 12; min-width: 138px;
+  display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 9px; box-shadow: 0 6px 22px #0002;
 }
-.gitStatusChip.attention { border-color: color-mix(in srgb, var(--amber) 38%, var(--line)); color: var(--amber); background: var(--amber-soft); }
-.gitStatusChip.staged { border-color: color-mix(in srgb, var(--green) 36%, var(--line)); color: var(--green); background: var(--green-soft); }
-.gitStatusChip.conflict { border-color: color-mix(in srgb, var(--red) 42%, var(--line)); color: var(--red); background: var(--red-soft); }
-.gitStatusChip.remote { font-family: var(--font-mono); }
-
+.gitMenuList button { text-align: left; padding: 7px 10px; border-radius: 6px; color: var(--ink); background: transparent; border: none; }
+.gitMenuList button:hover { background: var(--surface-hover); }
+.gitMenuList .discardChange { color: var(--red); }
+.reviewSide .commitSection { position: sticky; bottom: 0; background: var(--surface); margin-top: auto; }
 .reviewGrid { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(240px, 25vw, 336px) minmax(0, 1fr); }
 .reviewSide { border-right: 1px solid var(--line); background: var(--side); display: flex; flex-direction: column; padding: 10px; gap: 8px; min-height: 0; overflow-y: auto; }
 .reviewSide > :not(.reviewFiles) { flex: none; }
@@ -300,11 +299,12 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .reviewFiles .folderRow { color: var(--ink-2); font-weight: 600; }
 .folderRow svg { width: 24px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .reviewFiles .diffNums { margin-left: auto; }
-.gitSections { border-top: 1px solid var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
-.gitSections .reviewSection { border: 1px solid transparent; background: transparent; border-radius: var(--radius-sm); }
-.gitSections .reviewSection[open] { background: var(--surface); border-color: var(--line); }
-.gitSections .reviewSectionBody { max-height: 32vh; overflow: auto; }
-.gitSections .reviewSectionBody > * { flex-shrink: 0; }
+.gitSections { min-height: 0; overflow: auto; padding: 16px; width: min(100%, 820px); margin: 0 auto; }
+.gitSections .reviewSection { margin-top: 12px; }
+.gitSections .reviewSection summary { cursor: default; }
+.gitSections .reviewSection summary::after { display: none; }
+.gitSections .reviewListScroll { max-height: 55vh; }
+.gitSections .fileRow { flex-shrink: 0; }
 .gitSections input { min-width: 0; }
 .patchHead > .rowGap { flex-wrap: wrap; }
 .patchHead > .rowGap:first-child { flex: 1 1 150px; }
@@ -319,7 +319,12 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .diffPair .commentRef { flex: none; width: 18px; text-align: center; color: var(--brand); opacity: 0; cursor: pointer; user-select: none; font-weight: 600; }
 .diffPair .codeLine:hover .commentRef { opacity: 1; }
 .diffGap { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--line) 4px 5px); opacity: .55; }
-.reviewMain .codeLine.meta { background: var(--brand-soft); color: var(--muted); font-size: 11.5px; }
+.hunkRule { height: 9px; background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
+.patchInner > :first-child .hunkRule { height: 4px; background: none; }
+.reviewMain .codeLine:not(:hover) .commentPlus { color: transparent; }
+.codeLine mark { color: inherit; background: color-mix(in srgb, var(--green) 23%, transparent); border-radius: 2px; }
+.codeLine.del mark { background: color-mix(in srgb, var(--red) 23%, transparent); }
+.reviewMain .codeLine.meta { background: var(--bg-subtle); color: var(--muted); font-size: 11.5px; }
 .reviewMain .codeLine.add { background: light-dark(rgba(16, 185, 129, .09), rgba(52, 211, 153, .11)); box-shadow: inset 3px 0 var(--green); }
 .reviewMain .codeLine.del { background: light-dark(rgba(239, 68, 68, .09), rgba(248, 113, 113, .11)); box-shadow: inset 3px 0 var(--red); }
 .reviewMain .codeLine:hover { outline: 1px solid var(--line-strong); outline-offset: -1px; }

@@ -104,6 +104,17 @@ test('本地图片支持两种链接、Windows 路径和并排预览', () => {
   assert.doesNotMatch(renderMarkdown('`![代码](a.png)` [外部](../bad.png) [网址](https://example.org/x.png)'), /<img/)
 })
 
+test('本机文件 URI 显示可点击标题且不会自动加载外部图片', () => {
+  const { renderMarkdown } = loadFormat()
+  const html = renderMarkdown('[点击查看高清长图](file:///C:/Users/27997/Desktop/222.png)')
+  assert.match(html, /data-local-file="C:\/Users\/27997\/Desktop\/222.png"[^>]*>点击查看高清长图<\/button>/)
+  assert.doesNotMatch(html, /file:|<img|href=/)
+  assert.match(renderMarkdown('[打开](file://localhost/D:/%E5%9B%BE%20(1)%26.pdf)'), /data-local-file="D:\/图 \(1\)&amp;.pdf"/)
+  for (const path of ['//server/share/a.png', '///C:/%2E%2E/a.png', '///C:/%22x.png', '///C:/%ZZ.png']) {
+    assert.doesNotMatch(renderMarkdown('[打开](file:' + path + ')'), /<button|href=|<img/)
+  }
+})
+
 test('项目链接保留可读名称并拒绝越界路径',()=>{
  const {renderMarkdown}=loadFormat()
  const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')

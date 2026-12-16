@@ -353,6 +353,12 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch r.URL.Path {
 	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
+	case "/api/chat/open-local":
+		var q struct{ Path string }
+		if err := decodeBody(r, &q); err != nil {
+			return nil, err
+		}
+		return ok, openChatLocalFile(q.Path)
 	case "/api/command", "/api/privacy/cleanup":
 		var q chatCommand
 		if r.URL.Path == "/api/privacy/cleanup" {

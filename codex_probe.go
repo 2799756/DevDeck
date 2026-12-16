@@ -12,8 +12,18 @@ import (
 )
 
 type agentHealth struct {
-	Login string
-	Quota string
+	Login     string
+	Quota     string
+	Plan      string
+	Windows   []accountQuota
+	CheckedAt int64
+}
+
+// accountQuota 仅传递官方返回的有效额度窗口。
+type accountQuota struct {
+	Label     string
+	Remaining int
+	ResetsAt  int64
 }
 
 type codexQuotaWindow struct {
@@ -53,10 +63,12 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 	if string(result.Account) == "null" {
 		return h, nil
 	}
-	var account struct{ Type string }
+	var account struct{ Type, PlanType string }
 	if json.Unmarshal(result.Account, &account) != nil || account.Type == "" {
 		return agentHealth{}, errors.New("登录状态无效")
 	}
+	h.CheckedAt = time.Now().Unix()
+	h.Plan = account.PlanType
 	h.Login = "已登录"
 	switch account.Type {
 	case "chatgpt":
@@ -86,6 +98,7 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 				label = fmt.Sprintf("%d 分钟", mins)
 			}
 		}
+		h.Windows = append(h.Windows, accountQuota{label, 100 - *window.UsedPercent, window.ResetsAt})
 		part := fmt.Sprintf("%s剩余 %d%%", label, 100-*window.UsedPercent)
 		if window.ResetsAt > 0 {
 			part += "（" + time.Unix(window.ResetsAt, 0).Format("01-02 15:04") + " 重置）"

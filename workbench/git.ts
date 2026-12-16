@@ -22,6 +22,15 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   const findPath = ref('')
   const confirming = ref('')
   const waiting = ref(false)
+  const gitMenu = ref<'' | 'repo' | 'file'>('')
+  const gitPanel = ref<'' | 'branch' | 'history' | 'pr' | 'trees'>('')
+  // 切换审查范围时收起旧菜单与管理视图。
+  watch([current, () => review.value?.Project, () => review.value?.Mode, () => review.value?.Git?.Branch], () => {
+    gitMenu.value = ''
+    gitPanel.value = ''
+  })
+  watch(() => review.value?.Path, () => { gitMenu.value = '' })
+
   const tabs = [
     ['work', '工作区', '比较暂存区与工作区，查看尚未暂存的修改'],
     ['index', '暂存区', '比较 HEAD 与暂存区，查看将要提交的修改'],
@@ -146,13 +155,14 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     (!diffLayout.value && diffLines.value.some(l => l.left) && diffLines.value.some(l => l.right))))
 
   // 只配对相邻的删除和新增行，保留原补丁索引供引用和评注使用。
-  const diffRows = computed(() => {
+  const diffStart = computed(() => diffLayout.value === 'raw' ? 0 : Math.max(0, firstHunk.value))
+  const pairedRows = computed(() => {
     const lines = diffLines.value
     const rows: number[][] = []
-    const start = diffLayout.value === 'raw' ? 0 : Math.max(0, firstHunk.value)
-    for (let i = start; i < lines.length;) {
+    if (firstHunk.value < 0 || diffLayout.value === 'raw') return rows
+    for (let i = diffStart.value; i < lines.length;) {
       const kind = lines[i].kind
-      if (!splitDiff.value || kind === 'meta') {
+      if (kind === 'meta') {
         rows.push([i++])
       } else if (kind === 'context') {
         rows.push([i, i])
@@ -168,6 +178,31 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
       }
     }
     return rows
+  })
+
+  // 单栏按补丁原始顺序展示，保留替换配对供字符高亮使用。
+  const diffRows = computed(() => splitDiff.value ? pairedRows.value :
+    Array.from({ length: diffLines.value.length - diffStart.value }, (_, i) => [diffStart.value + i]))
+
+  // 按 Unicode 码点剔除相同前后缀，整行替换沿用行底色。
+  const diffMarks = computed(() => {
+    const marks: Record<number, string[]> = {}
+    for (const [left, right] of pairedRows.value) {
+      if (left < 0 || right == null || right < 0 || left === right) continue
+      const a = Array.from(diffLines.value[left].text.slice(1))
+      const b = Array.from(diffLines.value[right].text.slice(1))
+      let start = 0, end = 0
+      const limit = Math.min(a.length, b.length)
+      while (start < limit && a[start] === b[start]) start++
+      while (end < limit - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+      if (!start && !end) continue
+      for (const idx of [left, right]) {
+        const chars = idx === left ? a : b
+        const stop = chars.length - end
+        if (stop > start) marks[idx] = [chars.slice(0, start).join(''), chars.slice(start, stop).join(''), chars.slice(stop).join('')]
+      }
+    }
+    return marks
   })
 
   const branchName=ref('')
@@ -592,7 +627,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
-    diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
+    gitMenu, gitPanel, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }
 }

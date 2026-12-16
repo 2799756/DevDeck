@@ -279,6 +279,44 @@ function setup() {
     files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
   })))
   const hubProvider=ref('Codex'), hubSearch=ref('')
+  const hubTab=ref<'accounts'|'models'|'diagnostics'>('models')
+  const addProvider=ref('')
+  // 统一索引只使用公开账号字段，保留供应商和会话绑定标识。
+  const directory=computed(()=>{
+    const i=chat.instances, api=chat.controls.relay
+    const query=hubSearch.value.trim().toLowerCase()
+    const groups=i.agents.map(provider=>{
+      const profiles=i.configs.filter(p=>!!p.Claude===(provider==='Claude Code'))
+      const preferred=profiles.find(p=>!p.Disabled)
+      return {provider,label:provider,items:profiles.map(p=>({
+        id:p.Name,name:p.Label||p.Name,model:p.Model||'跟随 CLI',disabled:p.Disabled,
+        current:state.active.value?.Lead===provider && (p.Claude?state.active.value?.ClaudeProfile:state.active.value?.Profile)===p.Name,
+        preferred:p===preferred,info:p.Disabled?'已禁用':i.health[p.Name]?.Login||'待检测',
+        quota:i.health[p.Name]?.Quota||'',running:i.running[p.Name]||0
+      }))}
+    })
+    for(const g of api.groups)groups.push({provider:'API',label:g.label,items:g.items.map(a=>({
+      id:a.ID,name:a.Name,model:a.Model,disabled:false,current:api.selected?.ID===a.ID,
+      preferred:false,info:a.Rotate?'密钥轮询':'API',quota:'',running:state.saved.value.filter(s=>s.RelayID===a.ID && state.busy(s)).length
+    }))})
+    return groups.map(g=>({...g,items:g.items.filter(a=>[g.label,a.name,a.id,a.model].join(' ').toLowerCase().includes(query))})).filter(g=>g.items.length)
+  })
+  // 选定接入方式后复用原有目录校验和保存流程。
+  function startAccount(method:string){
+    const provider=addProvider.value
+    addProvider.value=''
+    chooseProvider(provider)
+    if(provider==='API'){chat.controls.relay.edit();return}
+    if(method==='template'){void chat.instances.dialog('import');return}
+    chat.instances.editProfile()
+    chat.instances.loginAfterSave=method==='login'
+  }
+  // 从总览进入对应供应商的独立编辑器。
+  function editDirectoryAccount(provider:string,id:string){
+    chooseProvider(provider)
+    if(provider==='API')chat.controls.relay.edit(chat.controls.relay.accounts.find(a=>a.ID===id))
+    else chat.instances.editProfile(chat.instances.config(id))
+  }
   const hubLocked=computed(()=>!!(chat.instances.form||chat.instances.preview||chat.instances.saving||chat.instances.dialogBusy||chat.controls.relay.form))
   // 切换提供商时同步实例类型，避免跨提供商沿用表单。
   function chooseProvider(name:string){
@@ -287,15 +325,16 @@ function setup() {
     hubProvider.value=name
     chat.controls.relay.open=name==='API'
     chat.instances.claudeTab=name==='Claude Code'
-    chat.instances.open=chat.instances.ready && chat.instances.agents.includes(name)
+    hubTab.value=chat.instances.ready && chat.instances.agents.includes(name)?'accounts':'models'
+    chat.instances.expanded=''
     chat.instances.feedback=chat.instances.removing=chat.instances.exporting=''
   }
   // 导入模板可能由用户选择另一个提供商。
   watch(()=>chat.instances.claudeTab,claude=>{
-    if(chat.instances.open)hubProvider.value=claude?'Claude Code':'Codex'
+    if(hubTab.value==='accounts' && chat.instances.preview)hubProvider.value=claude?'Claude Code':'Codex'
   })
   watch(usage.agentHubOpen,open=>{
-    if(!open)hubSearch.value=''
+    if(!open){hubSearch.value='';addProvider.value=''}
     else if(!hubLocked.value)chooseProvider(state.active.value?.Lead||'Codex')
   },{flush:'sync'})
   // 模型名称和服务端标识均可搜索。
@@ -311,7 +350,7 @@ function setup() {
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
+    directory, addProvider, startAccount, editDirectoryAccount, hubProvider, hubTab, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
     replyRows, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,

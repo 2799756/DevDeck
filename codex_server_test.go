@@ -423,3 +423,45 @@ func TestLocalAttachments(t *testing.T) {
 		t.Fatal("敏感文件未拒绝")
 	}
 }
+
+// TestRunningAttachments 验证直接引导、排队转引导和正常出队均发送附件正文。
+func TestRunningAttachments(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "p.txt"), []byte(strings.Repeat("a", 2<<20)+"项目内容"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{"p": dir}
+	for _, mode := range []string{"steer", "promote", "queue"} {
+		s := &chatSession{ID: 10, Lead: "Codex", Project: "p", Dir: dir, Status: "进行中", CanSteer: true, SendID: 5}
+		job := &agentJob{steer: make(chan steerInput, 1)}
+		store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{10: job}}
+		cmd := chatCommand{Action: "enqueueFollow", ID: 10, SendID: 5, FollowID: 6, Request: agentRequest{Project: "p", Prompt: "检查", AttachedFiles: []string{"p.txt"}, UploadedFiles: []uploadedFile{{"a.txt", "上传内容"}}}}
+		if mode == "steer" {
+			cmd.Action = "steer"
+		}
+		if err := store.handle(cmd, dirs); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "promote" {
+			if err := store.handle(chatCommand{Action: "steer", ID: 10, SendID: 5, FollowID: 7, QueuedID: 6}, dirs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var body string
+		if mode == "queue" {
+			delete(store.jobs, 10)
+			s.Status = "已完成"
+			if err := store.sendFollow(s); err != nil {
+				t.Fatal(err)
+			}
+			body = store.queue[0].Prompt
+		} else {
+			input := <-job.steer
+			body = input.block + input.text
+			store.update(agentEvent{ID: 10, steering: &steerResult{steerInput: input, ready: true}})
+		}
+		if !strings.Contains(body, "项目内容") || !strings.Contains(body, "上传内容") || s.Messages[0].Body != "检查" || !strings.Contains(s.Messages[0].Label, "a.txt") {
+			t.Fatal(mode)
+		}
+	}
+}

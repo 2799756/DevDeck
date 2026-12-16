@@ -17,7 +17,7 @@
 
 .providerBody { overflow: auto; overscroll-behavior: contain; padding: 22px clamp(18px, 2.5vw, 30px); min-width: 0; container-type: inline-size; background: var(--bg-subtle); }
 .providerBody > * { max-width: 1160px; margin-inline: auto; }
-.providerTitle { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.providerTitle { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
 .providerTitle h2 { font-size: 19px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
 .providerTitle > span:last-child:not(.diagBadge) { margin-left: auto; font-size: 12px; color: var(--muted); }
 
@@ -27,16 +27,9 @@
 .providerModels .modelOption { border-bottom: 1px solid var(--line); padding: 9px 8px; border-radius: 7px; }
 .providerModels .modelOption:last-child { border-bottom: 0; }
 .hubSearch { max-width: 210px; }
-.providerBody > .diagMore { padding-top: 14px; border-top: 1px solid var(--line); margin-top: 20px; }
-.diagMore summary { font-size: 12.5px; font-weight: 600; color: var(--ink-2); cursor: pointer; padding: 6px 4px; list-style: none; display: inline-flex; align-items: center; gap: 6px; }
-.diagMore summary:hover { color: var(--ink); }
-.diagMore summary::before {
-  content: ""; width: 12px; height: 12px; flex: none;
-  background: currentColor; opacity: .65;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4l4 4-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform .14s ease;
-}
-.diagMore[open] summary::before { transform: rotate(90deg); }
+.providerDiagnostics { background: var(--surface); padding: 20px; border: 1px solid var(--line); border-radius: 12px; }
+.providerDiagnostics .diagMetaGrid { gap: 16px; margin-bottom: 0; }
+.providerDiagnostics .diagAdvice { margin-top: 12px; }
 
 /* 统一实例与 API 表单及操作按钮体系 */
 .instancePane { max-width: 100%; font-size: 13px; color: var(--ink); }
@@ -82,7 +75,25 @@
   width: 56px; height: 32px; padding: 3px; border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer;
 }
-.instancePane .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+/* 编辑器只滚动表单区，操作栏始终可见。 */
+.accountEditor {
+  margin: auto; padding: 0; width: min(600px, 94vw); max-height: 90dvh; color: var(--ink);
+  container-type: inline-size;
+}
+.accountEditor:not([open]) { display: none; }
+.accountEditor::backdrop { background: rgb(10 17 32 / 36%); }
+.accountEditor .editorClose { font-size: 20px; width: 30px; padding: 0; border: none; box-shadow: none; color: var(--muted); }
+.editorBody { padding: 16px 20px; overflow: auto; overscroll-behavior: contain; min-height: 0; }
+.editorBody fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.templatePreview { display: grid; gap: 12px; }
+.templatePreview p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.templatePreview label { display: grid; gap: 6px; }
+.accountIdentity { padding: 10px 12px; background: var(--bg-subtle); border-radius: 8px; overflow-wrap: anywhere; }
+.accountIdentity small { margin-left: 10px; }
+.accountIdentity div { font: 12px var(--font-mono); color: var(--muted); margin-top: 4px; user-select: text; }
+.accountEditor .modalFoot span { flex: 1; min-width: 0; max-height: 14vh; overflow: auto; overflow-wrap: anywhere; font-size: 12px; }
+.accountEditor .fields textarea { resize: vertical; min-height: 70px; }
+.instancePane .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0 0; }
 .instancePane .fields label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
 .instancePane .path input { flex: 1; }
 .instancePane .wide { grid-column: 1 / -1; }
@@ -91,52 +102,68 @@
   border-radius: 9px; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12.5px; margin-bottom: 12px;
 }
 
-.instancePane .taskList { max-height: 220px; overflow: auto; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.instancePane .task { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--bg-subtle); border: 1px solid var(--line); }
-.instancePane .taskTitle { flex: 1; display: grid; text-align: left; min-width: 0; background: transparent; border: 0; box-shadow: none; height: auto; padding: 2px 4px; }
-.instancePane .taskTitle:hover { background: transparent; }
+.instancePane .taskList { margin-top: 12px; max-height: 250px; overflow: auto; border-top: 1px solid var(--line); }
+.instancePane .task { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 0; }
+.instancePane .task + .task { border-top: 1px solid var(--line); }
+.instancePane .taskTitle {
+  flex: 1 1 120px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px;
+  text-align: left; line-height: 1.4; color: var(--ink); background: transparent;
+  border: 0; box-shadow: none; height: auto; padding: 3px 0; font-size: 13px;
+}
+.instancePane .taskTitle:hover:enabled { color: var(--brand); background: transparent; }
 .instancePane .taskTitle > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.instancePane .taskTitle small { font-size: 12px; font-weight: 400; }
+.taskStatus { color: var(--amber); font-size: 12px; }
+.taskStatus[data-status="进行中"] { color: var(--green); }
+.taskStatus:is([data-status="失败"], [data-status="超时"]) { color: var(--red); }
+.instancePane .taskStop { background: transparent; box-shadow: none; border-color: transparent; }
 .instancePane .task .warning { width: 100%; }
 
-/* 账号卡片与内联确认条 */
-.accountToolbar { margin-bottom: 14px; }
+.accountToolbar { display: flex; gap: 8px; margin-left: auto; }
+.accountTable { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .accountEntry {
-  padding: 16px 18px; margin-bottom: 12px;
-  border: 1px solid var(--line); border-radius: 13px;
-  background: var(--surface); box-shadow: var(--shadow-sm);
+  padding: 15px 18px;
   overflow-wrap: anywhere;
-  transition: border-color .14s ease, box-shadow .14s ease;
 }
-.accountEntry:hover { border-color: var(--line-strong); }
-.accountEntry.inUse { border-color: color-mix(in srgb, var(--brand) 60%, var(--line)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 16%, transparent), var(--shadow-sm); }
-.accountName, .accountMeta, .accountActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.accountEntry + .accountEntry { border-top: 1px solid var(--line); }
+.accountEntry.current { background: color-mix(in srgb, var(--brand) 4%, var(--surface)); box-shadow: inset 3px 0 var(--brand); }
+.accountInfo { flex: 1 1 250px; min-width: 0; }
+.accountEntry:has(.taskList) { padding-bottom: 5px; }
+.accountHeader, .accountName, .accountMeta, .accountActions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.accountActions { margin-left: auto; gap: 4px; }
 .accountName strong { font-size: 14.5px; font-weight: 650; }
 .accountName i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .accountName small, .apiEntry .tools small {
   color: var(--brand); background: var(--brand-soft);
   padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600;
 }
-.accountLogin {
-  margin-left: auto; color: var(--ink-2); font-size: 11.5px;
-  padding: 2px 8px; border-radius: 99px; background: var(--bg-subtle); border: 1px solid var(--line);
+.accountName .defaultLabel { background: var(--bg-subtle); color: var(--muted); }
+.accountPath { font: 12px var(--font-mono); }
+.accountMeta, .accountQuota { margin-top: 5px; gap: 4px 16px; color: var(--muted); font-size: 12px; }
+.accountMeta .signedIn { color: var(--green); }
+.accountMeta .needsLogin { color: var(--amber); }
+.accountMeta .taskError { color: var(--red); }
+.instancePane .accountMeta button, .instancePane .accountActions > button:not(.primary) {
+  border: 0; background: transparent; box-shadow: none; color: var(--ink-2); padding: 0 8px;
 }
-.accountPath {
-  margin: 8px 0 10px; color: var(--muted); font: 11.5px var(--font-mono);
-  padding: 5px 9px; border-radius: 7px; background: var(--bg-subtle); border: 1px solid var(--line);
+.instancePane .accountMeta button {
+  color: var(--brand); height: auto; min-height: 22px; padding: 0; font-size: 12px; flex-wrap: wrap; line-height: 1.5;
 }
-.accountMeta { column-gap: 18px; row-gap: 4px; color: var(--ink-2); font-size: 12px; }
-.accountActions { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line); }
-.accountActions button.primary { margin-left: auto; }
-.instancePane .accountActions button:not(.primary) {
-  height: 28px; padding: 0 9px; border-color: transparent; background: transparent;
-  box-shadow: none; color: var(--ink-2);
+.instancePane .accountMeta button:hover:enabled { background: transparent; color: var(--brand); text-decoration: underline; }
+.taskToggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.instancePane .accountActions > button:not(.primary):hover:enabled { background: var(--surface-hover); }
+.accountMenu {
+  position: fixed; inset: auto; top: anchor(bottom); right: anchor(right); position-try-fallbacks: flip-block;
+  margin: 5px 0; width: min(268px, 90vw); max-height: min(440px, 48vh); overflow: auto;
+  padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  color: var(--ink); box-shadow: 0 8px 30px rgb(0 0 0 / 14%);
 }
-.instancePane .accountActions button:not(.primary):hover:enabled { background: var(--surface-hover); color: var(--ink); border-color: transparent; }
-.accountExtra {
-  padding: 12px 14px; margin: 12px 0 0; border-radius: 9px;
-  background: var(--bg-subtle); border: 1px solid var(--line);
-  color: var(--ink-2); display: grid; gap: 10px; font-size: 12px;
-}
+.accountDetails { padding: 8px 10px 12px; color: var(--muted); font-size: 12px; line-height: 1.7; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.accountDetails strong { color: var(--ink); font-size: 13px; }
+.accountDetails .accountPath { margin: 4px 0; user-select: text; }
+.instancePane .accountMenu button { width: 100%; justify-content: flex-start; border: 0; box-shadow: none; font-weight: 500; }
 .accountInlinePanel {
   margin-top: 12px; padding: 12px 14px; border-radius: 9px;
   background: var(--bg-subtle); border: 1px solid var(--line-strong);
@@ -176,8 +203,10 @@
 .pickerAccounts select { max-width: 132px; }
 .accountHint { max-width: 88px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted); }
 
+@container (max-width: 460px) {
+  .accountEditor .fields { grid-template-columns: minmax(0, 1fr); }
+}
 @container (max-width: 670px) {
-  .instancePane .fields { grid-template-columns: minmax(0, 1fr); }
   .accountEntry { padding: 13px; }
   .apiEntry { display: flex; flex-direction: column; align-items: stretch; }
 }
@@ -190,3 +219,18 @@
   .providerBody { padding: 16px; }
   .relayPane .fields { grid-template-columns: 1fr; }
 }
+
+/* 统一账号目录、额度窗口和接入设置 */
+.directory h3 { font-size: 13px; color: var(--muted); margin: 20px 0 8px; overflow-wrap: anywhere; }
+.directory input[type=search] { width: min(240px, 100%); }
+.routingOption { display: block; margin-bottom: 14px; line-height: 1.7; }
+.routingOption small { display: block; margin-left: 20px; }
+.quotaWindow { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.quotaWindow meter { width: 94px; }
+.accountAdvanced summary, .keySettings summary { cursor: pointer; color: var(--ink-2); font-weight: 550; }
+.keySettings { margin: 16px 0; }
+.keySettings > * + * { margin-top: 10px; }
+.keySettings label, .keySettings small { display: block; }
+.keySettings .tools input { flex: 1; }
+.directory button.groupLink { background: transparent; border: 0; padding: 0; height: auto; line-height: 1.6; box-shadow: none; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+.directory button.groupLink:hover:enabled { background: transparent; color: var(--brand); }

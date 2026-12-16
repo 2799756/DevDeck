@@ -89,7 +89,7 @@ export type Review = ReviewRound & {
   Patch: string
   At: number
 }
-export type Relay={ID:string;Name:string;Model:string;Base:string;Protocol:string}
+export type Relay={Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
   RelayID?:string
   AwaitingInput?:boolean
@@ -160,7 +160,7 @@ export type Profile = {
   Disabled:boolean; Limit:number; Timeout:number
 }
 export type Template = Pick<Profile,'Label'|'Color'|'Role'|'Model'|'Effort'|'Limit'|'Timeout'> & {Provider:string}
-type Health = { Login:string; Quota:string; Checking:boolean; Checked:string }
+type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Checked:string }
 
 export type Packet = {
  Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
@@ -265,10 +265,12 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
- Relay?:Partial<Relay>&{Key?:string}
+ Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
   Answers?:string[]
  Config?:Profile
   FollowID?: number
+  QueuedID?: number
+  NextPermission?: string
   Action: string
   Desktop?: {
     Op: string
@@ -310,8 +312,11 @@ declare global {
 
 
 export type FollowItem = {
+  AttachedFiles?: string[]
+  UploadedFiles?: {Name:string; Text:string}[]
   ImageIDs?: string[]
   ID: number; Prompt: string; Plan: boolean; Paused: boolean; Full?: boolean
+  Mode?: string
   Model: string; Effort: string; ClaudeModel: string; AgyModel: string; ClaudeEffort: string; AgyEffort: string
 }
 export type DailyBucket = {
@@ -366,8 +371,8 @@ export type GlobalSettings = {
 }
 
 // 上传文本和项目文件共用同一条消息的附件额度。
-export const maxTextFiles = 20
-export const maxTextKiB = 512
+export const maxTextFiles = 100
+export const maxTextMiB = 8
 
 // 内部对话归属标识，与后端保持一致，不加入项目列表。
 export const standaloneChat = ':chat'

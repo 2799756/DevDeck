@@ -132,7 +132,11 @@
 }
 .sessionDone { display: inline-flex; flex: none; color: var(--muted); }
 .sessionDone svg { width: 12.5px; height: 12.5px; }
-.sessionRow:has(.sessionPin) .sessionDone { display: none; }
+.sessionRow:has(.sessionPin) .sessionDone[data-unread="false"] { display: none; }
+.sessionRow .sessionDone[data-unread="true"] { display: inline-flex; color: var(--brand); }
+.sessionDone[data-unread="true"] circle { fill: currentColor; }
+.sessionDone[data-unread="true"] path { stroke: white; stroke-width: 2; }
+.sessionDone[data-unread="true"] ~ .sessionTitle { font-weight: 600; }
 .sessionDot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .sessionDot[data-status="进行中"] { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }
