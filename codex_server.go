@@ -144,8 +144,12 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	}
 	config := rpcFields{"features": features}
 	params["config"] = config
-	if q.codex.Role != "" {
-		params["developerInstructions"] = q.codex.Role
+	role := q.codex.Role
+	if !q.Plan && !q.Compact && q.Lead == "Codex" {
+		role = strings.TrimSpace(role + "\n" + taskGuidance + " 使用 update_plan。")
+	}
+	if role != "" {
+		params["developerInstructions"] = role
 	}
 	if q.Helper != "" {
 		params["ephemeral"] = true
@@ -158,7 +162,11 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 
 	}
 	expected := "readOnly"
-	if q.Write && q.Review {
+	if q.Write && q.Permission == "full" {
+		expected = "dangerFullAccess"
+		params["sandbox"] = "danger-full-access"
+		params["approvalPolicy"] = "never"
+	} else if q.Write && q.Review {
 		params["approvalPolicy"] = "untrusted"
 	} else if q.Write {
 		// Windows 未设置沙箱时会静默退回只读。只补当前线程，尊重已有配置。
@@ -237,6 +245,13 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	if response.Turn.ID == "" {
 		return "", fmt.Errorf("Codex 未返回轮次编号")
 	}
+	read := c.read
+	if q.steer != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		read = c.steerReader(ctx, q, thread, response.Turn.ID, emit)
+		defer emit(agentEvent{ID: q.ID, steering: &steerResult{}})
+	}
 	// 仅缓存当前轮未结束的项目，输出增量按项目合并。
 	pendingItems := map[string]agentActivity{}
 	// 分片可能把凭证标记和值拆开，保留有界原始行供下一次脱敏。
@@ -255,7 +270,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		last = time.Now()
 	}
 	for {
-		f, err := c.read()
+		f, err := read()
 		if err != nil {
 			return "", err
 		}
@@ -308,6 +323,11 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		switch f.Method {
+		case "turn/plan/updated":
+			var update struct{ Plan []agentTask }
+			if p.TurnID == response.Turn.ID && !q.Plan && json.Unmarshal(f.Params, &update) == nil && update.Plan != nil {
+				emitTasks(q.ID, "Codex", update.Plan, emit)
+			}
 		case "error":
 			// 由服务端决定是否重试，客户端绝不重发同一轮的工具操作。
 			if p.TurnID != response.Turn.ID || p.WillRetry == nil || p.Error == nil {
@@ -449,6 +469,20 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			}
 			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
 				q.report(p.Item.Changes)
+				// 只传递路径用于并行会话提示，避免复制补丁正文。
+				var paths []string
+				for _, change := range p.Item.Changes {
+					paths = append(paths, change.Path)
+					if change.Kind.MovePath != nil {
+						paths = append(paths, *change.Kind.MovePath)
+					}
+					if len(paths) >= 1024 {
+						break
+					}
+				}
+				if len(paths) > 0 {
+					emit(agentEvent{ID: q.ID, Agent: "Codex", edited: paths})
+				}
 			}
 			if p.Item.Type == "agentMessage" && p.Item.Phase != "commentary" {
 				if p.Item.Phase == "final_answer" {

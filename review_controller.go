@@ -83,6 +83,10 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			message = "已重做此文件的变更，暂存区未修改"
 		}
 	}
+	var previous *reviewView
+	if cmd.Action == "review" && req.FileOnly {
+		previous = p.Review
+	}
 	c.close(p)
 	seq := c.serial
 	c.round = round
@@ -106,7 +110,12 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			message = applyGit(ctx, dir, req, cmd.ID)
 			req.Path = ""
 		}
-		result := inspectReview(ctx, dir, req, cmd.ID, snapshot)
+		var result reviewView
+		if req.Mode == "work" || req.Mode == "index" {
+			result = previewGit(ctx, dir, req, cmd.ID, previous)
+		} else {
+			result = inspectReview(ctx, dir, req, cmd.ID, snapshot)
+		}
 		if message != "" {
 			result.Message = message + " " + result.Message
 		}

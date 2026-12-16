@@ -1,8 +1,8 @@
-<!-- ========== 全屏覆盖：代码变更审查、Git 工作流、Worktree 与多轮检查点 ========== -->
-<section class="fullOverlay" v-if="review" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流" @keydown.esc="confirming ? confirming = '' : closeChanges()">
-  <header class="overlayHead reviewHead">
+<!-- Git 大弹窗保留文件树与差异双栏。 -->
+<div v-if="review" class="modalVeil" @click.self="closeChanges()">
+<section class="modalCard reviewModal" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
+  <header class="modalHead reviewHead">
     <div class="topLeft">
-      <button class="ghostBtn sm" type="button" @click="closeChanges()">← 返回对话</button>
       <h3>Git · {{ project?.Name || review.Project }}</h3>
       <span class="topBranchPill" :title="review.Git?.Branch" v-if="review.Git?.Branch" :class="{ conflict: (gitQuickStatus?.Conflicts?.length || 0) > 0, dirty: (gitQuickStatus?.Dirty || 0) > 0 }">
         <span class="badgeDot" :class="(gitQuickStatus?.Conflicts?.length || 0) > 0 ? 'err' : (gitQuickStatus?.Dirty || 0) > 0 ? 'warn' : ''"></span>
@@ -26,6 +26,7 @@
       <button v-if="hasFork && project" class="ghostBtn sm" type="button" @click="desktop('fork', project.ID)">Fork ↗</button>
       <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy" @click="refreshReviewAndGit()">刷新</button>
     </div>
+    <button class="iconBtn sm reviewClose" type="button" aria-label="关闭 Git 弹窗" title="关闭 (Esc)" @click="closeChanges()">×</button>
   </header>
 
   <div class="reviewSubbar">
@@ -103,7 +104,7 @@
       </div>
 
       <!-- 文件列表 -->
-      <div class="reviewFiles">
+      <div class="reviewFiles" v-memo="[reviewRows, review.Mode, review.Path, waiting || review.Busy, groupByDirectory, findPath]">
         <template v-for="row in reviewRows" :key="row.path">
           <button v-if="'folded' in row" class="fileRow folderRow" type="button" :title="row.path"
             :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
@@ -119,7 +120,7 @@
             :disabled="waiting || review.Busy"
             type="button"
             :class="{ active: review.Path === row.file.Path }"
-            @click="openChanges(review.Mode, row.file.Path)"
+            @click="review.Path !== row.file.Path && openChanges(review.Mode, row.file.Path, 'review', '', true)"
           >
             <span class="fileKind" :class="'kind' + row.file.Kind">{{ row.file.Undone ? '撤' : row.file.Kind }}</span>
             <span class="fileName">{{ row.file.Path.slice(row.file.Path.lastIndexOf('/') + 1) }}</span>
@@ -383,3 +384,4 @@
     </section>
   </div>
 </section>
+</div>

@@ -16,15 +16,19 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const dailyBuckets = ref<DailyBucket[]>([])
   const rows = ref<Stat[]>([])
   const limits = ref<Quota[]>([])
+  const profileLimits = ref<Record<string,Quota[]>>({})
   // ============ 用量中心 ============
   const dashboard = ref(false)
+  const usageTab = ref('概览')
   const checking = ref(false)
   const range = ref('本月')
   const provider = ref('')
   const scope = ref('')
   const modelFilter = ref('')
   const providers = computed(() => new Set(saved.value.map(s => s.ID)))
-  const lastCall = computed(() => active.value?.Stats?.at(-1))
+  // 多 Agent 协作时只展示主 Agent 的上下文。
+  const activeStats = computed(() => active.value?.Stats?.filter(s=>!s.Agent || s.Agent===active.value?.Lead) ?? [])
+  const lastCall = computed(() => activeStats.value.at(-1))
 
   const agentHubOpen=ref(false), diagnostics=ref<CLIDiagnostic[]>([]), missing=ref<string[]>([])
   const modelSearch=ref<Record<string,string>>({})
@@ -78,6 +82,21 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   // 缺失官方数据时不推算额度。
   function validQuota(q:Quota){return Number.isFinite(q.Remaining)&&q.Remaining>=0&&q.Remaining<=100}
   const knownLimits=computed(()=>limits.value.filter(validQuota))
+  // 按当前账号隔离额度，未上报时展示会话内已记录的消耗。
+  function composerUsage(defaultProfile:string) {
+    const agent=active.value?.Lead, profile=active.value?.Profile
+    const separate=agent==='Codex' && profile && profile!==defaultProfile
+    const source=separate ? profileLimits.value[profile] ?? [] : limits.value
+    const windows=source.filter(q=>q.Agent===agent && validQuota(q)).map(q=>{
+      const reset=new Date(q.Reset)
+      const time=q.Reset>0 && Number.isFinite(reset.getTime())
+        ? reset.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}) : ''
+      return {name:q.Name, remaining:Math.round(q.Remaining*10)/10, time,
+        low:q.Remaining<=globalSettings.value.usage.quotaLowPercent}
+    })
+    const tokens=activeStats.value.reduce((sum,s)=>sum+(s.Tokens?.totalTokens??0),0)
+    return {windows, tokens:tokens?formatCompactTokens(tokens):'', refresh:agent==='Antigravity'||(agent==='Codex'&&!separate)}
+  }
   const quotaForecast=computed(()=>knownLimits.value.filter(q=>q.Reset>Date.now()&&spending.value.agents.has(q.Agent))
     .map(q=>q.Agent+' '+q.Name+' 余 '+q.Remaining+'%，距重置约 '+Math.ceil((q.Reset-Date.now())/60000)+' 分钟').join(' · '))
   // 根据目录数据生成选择器和管理中心共用的能力标签。
@@ -235,6 +254,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     if (ctx > 0) parts.push(`上下文 ${ctx}%`)
     if (minQuota !== null) parts.push(`余量 ${minQuota}%`)
     const label = parts.length ? parts.join(' · ') : '今日 0'
+    // 侧栏只展示首项，保留次数单位并单独突出数值。
+    const [summaryName, ...summaryParts] = (parts[0] || label).split(' ')
     const tip = [
       `今日调用 ${calls} 次`,
       knownCalls ? 'Token '+tokens.toLocaleString()+'（已上报 '+knownCalls+'/'+calls+'）':'Token 暂无上报',
@@ -246,6 +267,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       .filter(Boolean)
       .join(' · ')
     return {
+      summaryName,
+      summaryValue: summaryParts.join(' '),
       calls,
       tokens,
       ctx,
@@ -341,6 +364,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     const top = Math.max(1, ...days.map(d => byCalls ? d.calls : d.count))
     return days.map(d => ({
       ...d,
+      shortLabel: byCalls ? formatCompactTokens(d.calls) : d.calls && !d.known ? '—' : formatCompactTokens(d.count) + (d.known < d.calls ? '*' : ''),
       height: ((byCalls ? d.calls : d.count) * 100) / top,
       label: byCalls ? d.calls.toLocaleString() : d.calls && !d.known ? '—' : d.count.toLocaleString() + (d.known < d.calls ? '*' : ''),
     }))
@@ -348,6 +372,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
 
   // 打开面板只读取工作台快照，避免启动外部进程。
   function showUsage(open: boolean) {
+    if (open) usageTab.value = '概览'
     dashboard.value = open
     void command(open || agentHubOpen.value || monthlyReporting.value ? 'usage' : 'hideUsage')
   }
@@ -371,13 +396,13 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     ].sort((x, y) => Number(favorite(a, y)) - Number(favorite(a, x)))
   }
   return {
-    dailyBuckets, rows, limits, dashboard, checking, range, provider,
+    dailyBuckets, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
     filtered, totals, trend, trendMetric, showUsage, keyOf, favorite,
     pickerQuery,
     choices, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, rules, ruleStatus, loadRules, contextMeter, compactions,
-    compactSaved, attachmentCount, quotaForecast, knownLimits,
+    compactSaved, attachmentCount, quotaForecast, knownLimits, profileLimits, composerUsage,
     setGlobalDefaultModel:(a:string,v:string)=>setGlobal(a,v,true),
     setGlobalDefaultEffort:(a:string,v:string)=>setGlobal(a,v,false),
     setProjectDefaultModel:(a:string,v:string)=>setProject(a,v,true),

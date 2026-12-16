@@ -83,7 +83,21 @@ func TestDashboardAuth(t *testing.T) {
 // TestDashboardEvents 验证首次订阅、增量广播和断线后的完整正文。
 func TestDashboardEvents(t *testing.T) {
 	d := testDashboard(t)
+	// 模拟历史尚未就绪，页面仍立即可用，取消订阅不会发送空快照。
+	ready := make(chan struct{})
+	d.ready = ready
+	if !bytes.Contains(callDashboard(t, d, "/", nil, 200), []byte("<html")) {
+		t.Fatal("加载期间工作台页面不可用")
+	}
+	waitCtx, stop := context.WithCancel(context.Background())
+	stop()
+	out := httptest.NewRecorder()
+	d.events(out, httptest.NewRequestWithContext(waitCtx, "GET", "/events", nil))
+	if out.Body.Len() != 0 {
+		t.Fatal("启动时发出了空快照")
+	}
 	d.publish(workspacePacket{Selected: 7, Chats: []chatSession{{ID: 7}}})
+	close(ready)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { r.Host = "127.0.0.1:" + d.port; d.ServeHTTP(w, r) }))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

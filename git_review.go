@@ -21,6 +21,7 @@ type reviewFile struct {
 	Counted, Undone, Binary bool
 }
 type reviewView struct {
+	cache                                      *gitPreviewCache
 	RoundID                                    string              `json:",omitempty"`
 	Checkpoints                                []checkpointSummary `json:",omitempty"`
 	Git                                        *gitSummary
@@ -33,6 +34,7 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	FileOnly                   bool
 	RoundID                    string `json:",omitempty"`
 	Stamp, Op, Subject         string
 	Project, Mode, Path, Token string
@@ -193,6 +195,11 @@ func pairDiff(ctx context.Context, a, b fileImage) (string, error) {
 
 // inspectReview 路径必须先在服务端清单中出现，前端不能指定任意文件读取。
 func inspectReview(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges) (v reviewView) {
+	return inspectWithCache(ctx, dir, req, session, round, nil)
+}
+
+// inspectWithCache 完整加载清单，仅为交互式 Git 预览保留首个差异。
+func inspectWithCache(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges, cache *gitPreviewCache) (v reviewView) {
 	if req.Mode == "work" || req.Mode == "index" {
 		overview := startGitOverview(ctx, dir)
 		defer func() { v.Git = overview(v) }()
@@ -235,6 +242,18 @@ func inspectReview(ctx context.Context, dir string, req reviewRequest, session i
 		v.Message = "不支持的比较模式"
 		return v
 	}
+	if cache != nil && len(v.Files) > 0 {
+		if req.Path == "" {
+			req.Path = v.Files[0].Path
+		}
+		return cache.read(ctx, req, v)
+	}
+	return readReviewFile(ctx, dir, req, round, v)
+}
+
+// readReviewFile 仅在已校验的变更清单中读取指定文件。
+func readReviewFile(ctx context.Context, dir string, req reviewRequest, round *roundChanges, v reviewView) reviewView {
+	var err error
 	if len(v.Files) == 0 {
 		return v
 	}

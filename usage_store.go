@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +18,7 @@ type dailyBucket struct {
 type usageStore struct {
 	rows  []dailyBucket
 	index map[[4]string]int
-	dirty bool
+	dirty map[int]bool
 	err   error
 }
 
@@ -35,7 +34,7 @@ func (store *chatStore) initUsage() {
 		return
 	}
 	u.index = make(map[[4]string]int)
-	if store.file != "" {
+	if store.file != "" && store.db == nil {
 		data, err := os.ReadFile(store.usagePath())
 		if err == nil {
 			if u.err = json.Unmarshal(data, &u.rows); u.err != nil {
@@ -65,7 +64,14 @@ func (store *chatStore) initUsage() {
 			}
 		}
 	}
-	u.dirty = true
+}
+
+// markDirty 每次只写入变动的日期和模型，提交失败时保留标记。
+func (u *usageStore) markDirty(i int) {
+	if u.dirty == nil {
+		u.dirty = make(map[int]bool)
+	}
+	u.dirty[i] = true
 }
 
 // recordUsage 按本地自然日、原项目及模型累计，未知费用与零费用分开计数。
@@ -102,7 +108,7 @@ func (store *chatStore) recordUsage(v callStat, prior []callStat) {
 		b.USD += *v.USD
 	}
 	b.CompactSaved += int64(compactDelta(v, prior))
-	u.dirty = true
+	u.markDirty(i)
 }
 
 // compactDelta 兼容历史记录中压缩调用直接返回用量的情形。
@@ -164,7 +170,7 @@ func (store *chatStore) addCompactSaved(c callStat, saved int) {
 	key := [4]string{time.UnixMilli(c.At).Format(time.DateOnly), c.OriginProject, c.Agent, c.Model}
 	if i, ok := u.index[key]; ok {
 		u.rows[i].CompactSaved += int64(saved)
-		u.dirty = true
+		u.markDirty(i)
 	}
 }
 
@@ -172,25 +178,4 @@ func (store *chatStore) addCompactSaved(c callStat, saved int) {
 func (store *chatStore) dailyBuckets() []dailyBucket {
 	store.initUsage()
 	return slices.Clone(store.usage.rows)
-}
-
-// saveUsage 只在累计值有变化时原子替换，写入失败保留待保存标记。
-func (store *chatStore) saveUsage() error {
-	store.initUsage()
-	u := &store.usage
-	if u.err != nil {
-		return fmt.Errorf("读取每日用量：%w", u.err)
-	}
-	if !u.dirty || store.file == "" {
-		return nil
-	}
-	data, err := json.Marshal(u.rows)
-	if err != nil {
-		return err
-	}
-	if err = atomicWrite(store.usagePath(), data); err != nil {
-		return fmt.Errorf("保存每日用量：%w", err)
-	}
-	u.dirty = false
-	return nil
 }

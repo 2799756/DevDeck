@@ -160,6 +160,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	ctx, cancel := context.WithTimeout(withInstances(context.Background(), q.codex.Home, q.claude.Home), time.Duration(q.timeout)*time.Minute)
 	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
+	if q.Lead == "Codex" && q.Helper == "" && !q.Compact {
+		job.steer = make(chan steerInput, 1)
+		q.steer = job.steer
+	}
 	sessions[q.ID] = job
 	go func() {
 		defer cancel()
@@ -229,7 +233,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if name == "API" {
 				return q.relay.turn(ctx, prompt, &stat)
 			}
-			args, err := sessionArgs(name, q)
+			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
+			turn := q
+			turn.Write = q.canWrite(name, stage)
+			turn.Review = turn.Write && q.Review
+			if !turn.Write {
+				turn.Permission = ""
+			}
+			args, err := sessionArgs(name, turn)
 			if err != nil {
 				return "", err
 			}
@@ -251,19 +262,50 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
+			if turn.Write && name != "Codex" {
+				// 两种 CLI 不提供可核验的完整补丁，只记录差异供预览。
+				before := boundedTree(ctx, dir)
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				defer func() { changes = compareRound(dir, q, before, boundedTree(context.Background(), dir)) }()
+			}
 			switch name {
 			case "Antigravity":
 				if q.AgyModel != "" {
 					args = append(args, "--model", q.AgyModel)
 				}
-				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return agyTurn(r, w, q, prompt, &stat, emit) })
+				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return agyTurn(r, w, turn, prompt, &stat, emit) })
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
-				if q.claude.Role != "" {
-					args = append(args, "--append-system-prompt", q.claude.Role)
+				role := q.claude.Role
+				stream := turn.Write && !q.Plan && name == q.Lead
+				if stream {
+					role = strings.TrimSpace(role + "\n" + taskGuidance)
+					for i, arg := range args {
+						if arg == "--output-format" {
+							args[i+1] = "stream-json"
+							break
+						}
+					}
+					args = append(args, "--verbose")
+				}
+				if role != "" {
+					args = append(args, "--append-system-prompt", role)
 				}
 				if q.ClaudeModel != "" {
 					args = append(args, "--model", q.ClaudeModel)
+				}
+				if stream {
+					return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
+						sent := make(chan error, 1)
+						go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
+						answer, err := claudeTaskStream(r, turn, &stat, emit)
+						if err != nil {
+							return "", err
+						}
+						return answer, <-sent
+					})
 				}
 				body, err := runAgentCLI(ctx, args, dir, prompt)
 				if err != nil {
@@ -271,9 +313,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}
 				return parseClaude(body, &stat)
 			default:
-				turn := q
-				turn.Write = q.canWrite(name, stage)
-				turn.Review = turn.Write && q.Review
 				if turn.Write {
 					before := boundedTree(ctx, dir)
 					reports, record := changeReports(dir)

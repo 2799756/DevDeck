@@ -167,14 +167,14 @@ func TestDetachedAndRestore(t *testing.T) {
 	}
 }
 
-// TestQueueIsolation 使用模拟执行器验证并发限制、写入互斥、目录变化与停止。
+// TestQueueIsolation 验证同目录并行、并发限制、目录变化与停止。
 func TestQueueIsolation(t *testing.T) {
 	dir := t.TempDir()
 	dirs := map[string]string{"p": dir, "q": dir}
 	store := &chatStore{jobs: agentSessions{}, limit: 2}
 	for i := 1; i <= 4; i++ {
 		project := "p"
-		if i == 2 {
+		if i == 3 {
 			project = "q"
 		}
 		err := store.handle(chatCommand{Action: "send", ID: i, Request: agentRequest{Project: project, Lead: "Codex", Prompt: "任务", Write: i <= 2}}, dirs)
@@ -187,7 +187,7 @@ func TestQueueIsolation(t *testing.T) {
 		return nil
 	}
 	store.schedule(dirs, start)
-	if len(store.jobs) != 2 || store.jobs[1] == nil || store.jobs[3] == nil || len(store.queue) != 2 {
+	if len(store.jobs) != 2 || store.jobs[1] == nil || store.jobs[2] == nil || len(store.queue) != 2 {
 		t.Fatal(store.queue)
 	}
 	delete(store.jobs, 1)
@@ -197,7 +197,7 @@ func TestQueueIsolation(t *testing.T) {
 	}
 	dirs["q"] = "changed"
 	store.schedule(dirs, start)
-	if store.find(2).Status != "已停止" || store.jobs[4] == nil {
+	if store.find(3).Status != "已停止" || store.jobs[4] == nil {
 		t.Fatal("排队项目变化后启动错误")
 	}
 }
@@ -226,9 +226,7 @@ func TestSaveOnlyChanged(t *testing.T) {
 	if err != nil || store.capacity() != 5 {
 		t.Fatal(err)
 	}
-	f := store.sessionPath(1)
-	prev, err := os.Stat(f)
-	if err != nil {
+	if _, err := store.db.Exec("CREATE TRIGGER guard BEFORE UPDATE ON sessions WHEN OLD.id=1 BEGIN SELECT RAISE(ABORT,'重写了无关会话'); END"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ensureBody(store.find(2)); err != nil {
@@ -238,9 +236,8 @@ func TestSaveOnlyChanged(t *testing.T) {
 	if err := store.save(); err != nil {
 		t.Fatal(err)
 	}
-	next, err := os.Stat(f)
-	if err != nil || !os.SameFile(prev, next) || !store.find(1).lazy {
-		t.Fatal("重写了无关会话")
+	if !store.find(1).lazy {
+		t.Fatal("加载了无关会话")
 	}
 }
 
@@ -272,8 +269,7 @@ func TestBrokenIndexIsolation(t *testing.T) {
 	if err := store.save(); err != nil {
 		t.Fatal(err)
 	}
-	bad := store.sessionPath(2)
-	if err := os.WriteFile(bad, []byte("broken"), 0600); err != nil {
+	if _, err := store.db.Exec("UPDATE sessions SET header='broken' WHERE id=2"); err != nil {
 		t.Fatal(err)
 	}
 	s, err := loadChats(store.file)
@@ -293,7 +289,8 @@ func TestBrokenIndexIsolation(t *testing.T) {
 	if err != nil || len(again.items) != 3 || again.skippedSessions != 1 {
 		t.Fatal(again, err)
 	}
-	if raw, e := os.ReadFile(bad); e != nil || string(raw) != "broken" {
+	var raw string
+	if e := again.db.QueryRow("SELECT header FROM sessions WHERE id=2").Scan(&raw); e != nil || raw != "broken" {
 		t.Fatal("坏记录被覆盖")
 	}
 }

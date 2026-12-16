@@ -42,11 +42,11 @@ type Project struct {
 	Tasks          []Task            `json:"tasks"`
 }
 type App struct {
-	mu         sync.Mutex
-	trayNotify func(int)
-	projects   []Project
-	runs       map[string]*run
-	file       string
+	mu sync.Mutex
+
+	projects []Project
+	runs     map[string]*run
+	file     string
 }
 
 // Detect 识别项目中的构建和启动命令。
@@ -154,7 +154,7 @@ func (a *App) change(k string, p *Project) error {
 		return e
 	}
 	a.projects = list
-	a.notifyTrayLocked()
+
 	if a == deck {
 		updateWorkbenchLocked("", false)
 	}

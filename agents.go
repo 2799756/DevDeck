@@ -52,6 +52,8 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	Permission                    string
+	steer                         chan steerInput
 	RelayID                       string
 	relay                         relayAccount
 	Profile, ClaudeProfile        string
@@ -59,6 +61,7 @@ type agentRequest struct {
 	timeout                       int
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string
+	UploadedFiles                 []uploadedFile
 	parallel                      bool
 	Plan                          bool
 	ClaudeEffort, AgyEffort       string
@@ -73,7 +76,16 @@ type agentRequest struct {
 	Write, Review                 bool
 }
 
+const taskGuidance = "复杂任务或包含多个独立目标时，请使用可用的原生任务清单工具列出简短步骤，开始和完成每一步时更新状态。简单请求直接处理。遵循用户对计划的要求，无需为列计划额外等待确认。"
+
+type agentTask struct {
+	Step, Status string
+}
+
 type agentEvent struct {
+	tasks                                  []agentTask
+	edited                                 []string
+	steering                               *steerResult
 	Interaction                            *codexInteraction
 	ActivityItem                           *agentActivity
 	Activity                               string
@@ -113,12 +125,22 @@ func agentArgs(name string) []string {
 	return nil
 }
 
+// uploadedFile 的名称仅用于展示，不用于打开本地路径。
+type uploadedFile struct {
+	Name, Text string
+}
+
+// fileCount 合并统计项目文件和本地文本。
+func (q agentRequest) fileCount() int {
+	return len(q.AttachedFiles) + len(q.UploadedFiles)
+}
+
 // validate 校验会话、项目归属与协作角色。
 func (q agentRequest) validate(dir string) error {
 	if q.ID <= 0 || q.Project == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("项目已移除或目录无效")
 	}
-	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || len(q.AttachedFiles) > 0 || q.Thread != "") {
+	if q.Lead == "API" && (q.RelayID == "" || q.Helper != "" || q.Second != "" || q.Write || q.Compact || q.fileCount() > 0 || q.Thread != "") {
 		return fmt.Errorf("API 连接仅支持独立文本对话")
 	}
 	if (q.Lead != "API" && agentArgs(q.Lead) == nil) || q.Helper != "" && (agentArgs(q.Helper) == nil || q.Helper == q.Lead) {
@@ -133,8 +155,13 @@ func (q agentRequest) validate(dir string) error {
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
 	}
-	if len(q.images()) > 4 || len(q.AttachedFiles) > 5 || q.Compact && len(q.AttachedFiles) > 0 {
+	if len(q.images()) > 4 || q.fileCount() > 5 || q.Compact && q.fileCount() > 0 {
 		return fmt.Errorf("最多附加 4 张图片和 5 个文件，压缩时不可附文件")
+	}
+	for _, file := range q.UploadedFiles {
+		if !reviewable(file.Name) || len(file.Name) > 1024 {
+			return fmt.Errorf("本地附件名称不可用")
+		}
 	}
 	for _, path := range q.AttachedFiles {
 		if !reviewable(path) {
@@ -155,8 +182,12 @@ func (q agentRequest) validate(dir string) error {
 	if q.Plan && (q.Write || q.Compact) {
 		return fmt.Errorf("规划模式只能只读执行")
 	}
-	if q.Write && q.Lead != "Codex" {
-		return fmt.Errorf("仅 Codex 主 Agent 可写入项目")
+	if q.Permission != "" {
+		if (q.Permission != "auto" && q.Permission != "full") || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
+			return fmt.Errorf("当前请求不支持所选权限")
+		}
+	} else if q.Write && q.Lead != "Codex" {
+		return fmt.Errorf("请明确选择主 Agent 的写入权限")
 	}
 	for _, level := range []string{q.ClaudeEffort, q.AgyEffort} {
 		switch level {
@@ -177,9 +208,9 @@ func (q agentRequest) validate(dir string) error {
 	return nil
 }
 
-// canWrite 只有显式选择写入的 Codex 主角色能在最终阶段写项目。
+// canWrite 只让获得写入权限的主角色在最终阶段修改项目。
 func (q agentRequest) canWrite(name, stage string) bool {
-	return q.Write && q.Lead == "Codex" && name == q.Lead && ((q.Helper == "" && stage == "回答") || (q.Helper != "" && stage == "汇总"))
+	return q.Write && name == q.Lead && ((q.Helper == "" && stage == "回答") || (q.Helper != "" && stage == "汇总"))
 }
 
 // runAgentFlow 单独回答，或由主 Agent 制定委派任务并复核协作者的结果。
@@ -240,6 +271,8 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
+	edited          map[string]bool
+	steer           chan steerInput
 	profile, claude string
 	parallel        bool
 	stopping        bool

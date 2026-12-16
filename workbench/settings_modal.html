@@ -54,7 +54,7 @@
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>开机自启</strong>
-                <small>{{ autostartSupported ? '登录 Windows 后在后台启动 DevDeck。' : '当前环境不支持设置开机自启。' }}</small>
+                <small>{{ autostartSupported ? '登录 Windows 后启动 DevDeck。' : '当前环境不支持设置开机自启。' }}</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" aria-label="开机自启" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
             </div>
@@ -70,24 +70,8 @@
             </div>
           </section>
           <section class="settingGroupCard generalGroup">
-            <h5>窗口与托盘</h5>
-            <div class="settingRow">
-              <div class="settingLabel">
-                <strong>关闭窗口时</strong>
-                <small>{{ globalDraft.general.closeBehavior === 'tray' ? '保留后台任务，点击托盘图标可重新打开窗口。' : '退出 DevDeck 并停止由它管理的本地服务。' }}</small>
-              </div>
-              <select class="selectCtrl" aria-label="关闭窗口时" v-model="globalDraft.general.closeBehavior">
-                <option value="tray">最小化到托盘</option>
-                <option value="exit">直接退出 DevDeck</option>
-              </select>
-            </div>
-            <div class="settingRow">
-              <div class="settingLabel">
-                <strong>系统托盘图标</strong>
-                <small>DevDeck 运行时始终显示图标，提示任务和审批状态。</small>
-              </div>
-              <button class="ghostBtn sm" @click="settingsQuery = ''; globalTab = 'notifications'">管理托盘通知 →</button>
-            </div>
+            <h5>窗口行为</h5>
+            <p class="settingsSecDesc">最小化到任务栏。关闭窗口将退出 DevDeck，并停止由它管理的本地服务。</p>
           </section>
         </div>
 
@@ -213,6 +197,16 @@
             </div>
             <div class="settingRow">
               <div class="settingLabel">
+                <strong>任务运行时发送消息</strong>
+                <small>Enter 或点击发送使用默认方式，Alt + Enter 或 Alt + 点击可临时切换。当前任务不支持引导时自动排队，本轮成功后只读发送。</small>
+              </div>
+              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.steerByDefault" aria-label="运行中默认发送方式">
+                <option :value="false">排队发送</option>
+                <option :value="true">立即引导</option>
+              </select>
+            </div>
+            <div class="settingRow">
+              <div class="settingLabel">
                 <strong>并行任务上限（1–8）</strong>
                 <small>同时允许并发执行的 Agent 任务数量参考上限</small>
               </div>
@@ -223,12 +217,16 @@
           <div class="settingGroupCard">
             <div class="rowBetween">
               <div class="settingLabel">
-                <strong>自定义快捷提示词</strong>
-                <small>在对话输入框输入 <code>/</code> 或快捷入口一键插入</small>
+                <strong>常用提示词</strong>
+                <small>在对话输入框输入 <code>/</code> 搜索并插入</small>
               </div>
               <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">+ 新增提示词</button>
             </div>
-            <div class="emptyBox" v-if="!globalDraft.agent.customPrompts.length" style="padding:14px">暂无自定义快捷提示词</div>
+            <div v-for="(text,i) in customPrompts" :key="i" class="rowBetween">
+              <span style="white-space:pre-wrap;overflow-wrap:anywhere">{{ text }}</span>
+              <button class="tinyBtn danger" type="button" @click="deletePrompt(i)">删除本地提示词</button>
+            </div>
+            <div class="emptyBox" v-if="!customPrompts.length && !globalDraft.agent.customPrompts.length" style="padding:14px">暂无常用提示词</div>
             <div class="taskEditCard" v-for="(p, idx) in globalDraft.agent.customPrompts" :key="p.id || idx" style="padding:9px 11px">
               <div class="rowGap" style="margin-bottom:6px">
                 <input class="textField xs" style="flex:1" v-model="p.name" placeholder="快捷名称（如：代码审查）">
@@ -378,15 +376,8 @@
 
         <!-- 9. 通知 -->
         <div class="formStack" v-if="globalTab === 'notifications'">
-          <div><h4 class="settingsSecTitle">系统通知与审批提醒</h4><p class="settingsSecDesc">精细控制审批请求、任务完成/失败与服务异常的提醒渠道</p></div>
+          <div><h4 class="settingsSecTitle">系统通知与审批提醒</h4><p class="settingsSecDesc">设置审批请求和任务完成、失败时的提示音</p></div>
           <div class="settingGroupCard">
-            <div class="settingRow">
-              <div class="settingLabel">
-                <strong>启用 Windows 系统托盘通知</strong>
-                <small>仅用于本地服务异常退出，会话状态显示在对应会话中</small>
-              </div>
-              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.trayEnabled"><span class="toggleTrack"></span></label>
-            </div>
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>等待审批提示音</strong>
@@ -407,13 +398,6 @@
                 <small>开启轻提示音后，任务失败或超时时播放</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onFailure"><span class="toggleTrack"></span></label>
-            </div>
-            <div class="settingRow">
-              <div class="settingLabel">
-                <strong>本地服务异常退出提醒</strong>
-                <small>监控中的开发服务非正常退出或端口冲突时提醒</small>
-              </div>
-              <label class="toggleSwitch"><input type="checkbox" v-model="globalDraft.notifications.onServiceExit"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">

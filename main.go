@@ -10,34 +10,22 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
 var (
-	user32              = windows.NewLazySystemDLL("user32.dll")
-	procRegisterHotKey  = user32.NewProc("RegisterHotKey")
-	procCreatePopupMenu = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW     = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu  = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu     = user32.NewProc("DestroyMenu")
-	procCreateIconRes   = user32.NewProc("CreateIconFromResourceEx")
+	user32             = windows.NewLazySystemDLL("user32.dll")
+	procRegisterHotKey = user32.NewProc("RegisterHotKey")
+	procCreateIconRes  = user32.NewProc("CreateIconFromResourceEx")
 )
 
 var (
 	wnd     w.HWND
 	deck    *App
-	tray    w.NOTIFYICONDATA
 	appIcon w.HICON
 
-	lastTrayCnt               int
-	trayActive, trayApprovals int
-	serviceFailed             atomic.Bool
-
-	badgeIcon    w.HICON
-	lastBadge    uint32
 	settingsMu   sync.RWMutex
 	appSettings  = defaultGlobalSettings()
 	prefFile     string
@@ -47,13 +35,9 @@ var (
 
 const (
 	shellUserCloseMsg = 0x8016
-	agentCountMsg     = 0x8015
 	folderMsg         = 0x8013
 	profileDialogMsg  = 0x8017
-	serviceAlertMsg   = 0x8014
-	trayCountMsg      = 0x8012
 	wakeMsg           = 0x8005
-	trayMsg           = 0x8002
 )
 
 type folderRequest struct {
@@ -66,22 +50,6 @@ var folders = make(chan folderRequest, 1)
 
 // u 将 Go 字符串转为 Windows UTF-16 指针。
 func u(s string) *uint16 { v, _ := syscall.UTF16PtrFromString(s); return v }
-
-// setTrayText 写入托盘固定缓冲区，截断时保留结束符和完整的代理对。
-func setTrayText(dst []uint16, text string) {
-	if len(dst) == 0 {
-		return
-	}
-	clear(dst)
-	value, err := syscall.UTF16FromString(text)
-	if err != nil {
-		return
-	}
-	n := copy(dst[:len(dst)-1], value)
-	if n > 0 && dst[n-1] >= 0xd800 && dst[n-1] <= 0xdbff {
-		dst[n-1] = 0
-	}
-}
 
 // warn 弹出简短错误提示。
 func warn(e error) {
@@ -151,59 +119,8 @@ func storeSettings(s globalSettings) {
 	}
 }
 
-// updateTrayTip 保留最近的会话计数。
-func updateTrayTip(activeCount int) { updateTrayStatus(activeCount, trayActive, trayApprovals) }
-
-// updateTrayStatus 在消息线程替换托盘图标并释放旧徽标。
-func updateTrayStatus(serviceCount, agentActive, agentApprovals int) {
-	if wnd == 0 {
-		return
-	}
-	if lastTrayCnt == serviceCount && trayActive == agentActive && trayApprovals == agentApprovals && (lastBadge == 0xffef4444) == serviceFailed.Load() {
-		return
-	}
-	lastTrayCnt, trayActive, trayApprovals = serviceCount, agentActive, agentApprovals
-	tip := fmt.Sprintf("DevDeck · %d 服务", serviceCount)
-	if agentActive > 0 {
-		tip += fmt.Sprintf(" · %d 任务", agentActive)
-	}
-	if agentApprovals > 0 {
-		tip += fmt.Sprintf(" · %d 待审批", agentApprovals)
-	}
-	var badge uint32
-	switch {
-	case serviceFailed.Load():
-		badge = 0xffef4444
-		tip += " · 服务异常"
-	case agentApprovals > 0:
-		badge = 0xfff59e0b
-	case serviceCount+agentActive > 0:
-		badge = 0xff10b981
-	}
-	old := badgeIcon
-	if badge != lastBadge {
-		badgeIcon = 0
-		if badge != 0 {
-			badgeIcon = buildBadgeAppIcon(badge)
-		}
-		tray.HIcon = badgeIcon
-		if badgeIcon == 0 {
-			tray.HIcon = appIcon
-		}
-		lastBadge = badge
-	}
-	setTrayText(tray.SzTip[:], tip)
-	w.Shell_NotifyIcon(w.NIM_MODIFY, &tray)
-	if old != 0 && old != badgeIcon {
-		w.DestroyIcon(old)
-	}
-}
-
-// buildAppIcon 生成窗口和托盘共用的基础图标。
-func buildAppIcon() w.HICON { return buildBadgeAppIcon(0) }
-
-// buildBadgeAppIcon 在图标右下角绘制可选状态点。
-func buildBadgeAppIcon(badge uint32) w.HICON {
+// buildAppIcon 生成窗口图标。
+func buildAppIcon() w.HICON {
 	const sz = 32
 	dib := make([]byte, 40+sz*sz*4+sz*4)
 	binary.LittleEndian.PutUint32(dib[0:], 40)
@@ -228,9 +145,6 @@ func buildBadgeAppIcon(badge uint32) w.HICON {
 						col = 0xff22c55e
 					}
 				}
-			}
-			if badge != 0 && (x-25)*(x-25)+(y-25)*(y-25) <= 36 {
-				col = badge
 			}
 			row := sz - 1 - y
 			off := 40 + (row*sz+x)*4
@@ -257,41 +171,11 @@ func stopAllManagedJobs() {
 	}
 }
 
-// showTrayMenu 弹出原生托盘右键菜单。
-func showTrayMenu(h w.HWND) {
-	menu, _, _ := procCreatePopupMenu.Call()
-	if menu == 0 {
-		return
-	}
-	defer procDestroyMenu.Call(menu)
-
-	procAppendMenuW.Call(menu, 0, 1001, uintptr(unsafe.Pointer(u("打开 DevDeck (Ctrl+Alt+D)"))))
-
-	procAppendMenuW.Call(menu, 0, 1002, uintptr(unsafe.Pointer(u("在浏览器标签页打开"))))
-	procAppendMenuW.Call(menu, 0x0800, 0, 0)
-	procAppendMenuW.Call(menu, 0, 1003, uintptr(unsafe.Pointer(u("停止全部本地服务"))))
-	procAppendMenuW.Call(menu, 0, 1004, uintptr(unsafe.Pointer(u("退出并停止所有任务"))))
-	var pt w.POINT
-	w.GetCursorPos(&pt)
-	w.SetForegroundWindow(h)
-	cmd, _, _ := procTrackPopupMenu.Call(menu, 0x0100|0x0002, uintptr(pt.X), uintptr(pt.Y), 0, uintptr(h), 0)
-	w.PostMessage(h, 0, 0, 0)
-	switch cmd {
-	case 1001:
-		openDashboard(false)
-	case 1002:
-		openDashboard(true)
-	case 1003:
-		go func() { warn(deck.desktopAction(desktopRequest{Op: "stopAll"})) }()
-	case 1004:
-		w.PostQuitMessage(0)
-	}
-}
-
 // main 初始化单实例、后台服务及 STA 消息循环。
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == uiShellFlag {
 		if err := runUIShell(); err != nil {
+			warn(fmt.Errorf("工作台初始化失败：%w", err))
 			os.Exit(1)
 		}
 		return
@@ -332,7 +216,8 @@ func main() {
 		warn(e)
 		return
 	}
-	openers = detectOpeners()
+	// 编辑器探测可能遍历多个磁盘目录，后台预热供工作台复用。
+	go openers()
 	loadPrefs(filepath.Join(dir, "ui.json"))
 	settings, loadErr := loadGlobalSettings(filepath.Join(dir, "settings.json"))
 	if loadErr != nil {
@@ -340,7 +225,7 @@ func main() {
 	}
 	storeSettings(settings)
 
-	deck = &App{trayNotify: func(n int) { w.PostMessage(wnd, trayCountMsg, uintptr(n), 0) }, projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
+	deck = &App{projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
 	if b, e := os.ReadFile(deck.file); e == nil {
 		if e = decodeProjects(b, &deck.projects); e != nil {
 			warn(e)
@@ -387,20 +272,10 @@ func main() {
 		return
 	}
 	defer stop()
-	tray = w.NOTIFYICONDATA{HWnd: wnd, UID: 1, UFlags: 7, UCallbackMessage: trayMsg, HIcon: appIcon}
-	tray.CbSize = uint32(unsafe.Sizeof(tray))
-	setTrayText(tray.SzTip[:], "DevDeck")
-	w.Shell_NotifyIcon(w.NIM_ADD, &tray)
-	defer func() {
-		if badgeIcon != 0 {
-			w.DestroyIcon(badgeIcon)
-		}
-	}()
-	defer w.Shell_NotifyIcon(w.NIM_DELETE, &tray)
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
-	openDashboard(false)
+	openDashboard()
 	if ok == 0 {
-		warn(fmt.Errorf("Ctrl+Alt+D 已占用，可从托盘打开"))
+		warn(fmt.Errorf("Ctrl+Alt+D 已被占用，仍可从任务栏打开窗口"))
 	} else {
 		defer user32.NewProc("UnregisterHotKey").Call(uintptr(wnd), 1)
 	}
@@ -411,27 +286,11 @@ func main() {
 	}
 }
 
-// proc 在消息线程处理热键、托盘和目录对话框。
+// proc 在消息线程处理热键、窗口退出和目录对话框。
 func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 	switch m {
 	case wakeMsg, 0x0312:
-		openDashboard(false)
-	case trayMsg:
-		if b == w.WM_LBUTTONUP {
-			openDashboard(false)
-		} else if b == w.WM_RBUTTONUP {
-			showTrayMenu(h)
-		}
-	case serviceAlertMsg:
-		n := tray
-		n.UFlags = w.NIF_INFO
-		setTrayText(n.SzInfoTitle[:], "DevDeck")
-		setTrayText(n.SzInfo[:], "本地服务异常退出")
-		w.Shell_NotifyIcon(w.NIM_MODIFY, &n)
-	case agentCountMsg:
-		updateTrayStatus(lastTrayCnt, int(a), int(b))
-	case trayCountMsg:
-		updateTrayTip(int(a))
+		openDashboard()
 	case profileDialogMsg:
 		select {
 		case q := <-profileDialogs:
@@ -445,11 +304,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 			q.result <- pickFolders(q.title, q.multi)
 		default:
 		}
-	case shellUserCloseMsg:
-		if currentSettings().General.CloseBehavior == "exit" {
-			w.PostQuitMessage(0)
-		}
-	case w.WM_CLOSE:
+	case shellUserCloseMsg, w.WM_CLOSE:
 		w.PostQuitMessage(0)
 	default:
 		return w.DefWindowProc(h, m, a, b)
@@ -457,14 +312,13 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 	return 0
 }
 
-// openDashboard 优先使用按需拉起的无边框 WebView2 壳窗口，标签页模式直接交由默认浏览器。
-func openDashboard(tab bool) {
+// openDashboard 打开或恢复工作台，启动失败时提示并退出主消息循环。
+func openDashboard() {
 	go func() {
-		if tab {
-			warn(openURL(dashboardURL))
-			return
+		if err := openShellWindow(); err != nil {
+			warn(err)
+			w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
 		}
-		warn(openShellWindow())
 	}()
 }
 
@@ -475,34 +329,4 @@ func openURL(url string) error {
 		return err
 	}
 	return startExternal(filepath.Join(root, "explorer.exe"), url)
-}
-
-// alertServiceExit 在启用服务异常通知时交由托盘线程提示。
-func alertServiceExit() {
-	n := currentSettings().Notifications
-	if wnd != 0 && n.TrayEnabled && n.OnServiceExit {
-		w.PostMessage(wnd, serviceAlertMsg, 0, 0)
-	}
-}
-
-// notifyTrayLocked 在任务生命周期变化时推送计数，隐藏窗口无需轮询。
-func (a *App) notifyTrayLocked() {
-	if a.trayNotify == nil {
-		return
-	}
-	n := 0
-	failed := false
-	for _, p := range a.projects {
-		for _, t := range p.Tasks {
-			if r := a.runs[t.ID]; t.Service && r != nil {
-				if r.active() {
-					n++
-				} else if r.Status == "failed" {
-					failed = true
-				}
-			}
-		}
-	}
-	serviceFailed.Store(failed)
-	a.trayNotify(n)
 }

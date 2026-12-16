@@ -72,6 +72,7 @@ type workspacePacket struct {
 	Stars, AgyModels        []string
 	AgyError                string
 	Limits                  []allowance
+	ProfileLimits           map[string][]allowance
 	Rows                    []reportRow
 	Checking                bool
 	Delta                   string `json:",omitempty"`
@@ -163,6 +164,10 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 
 // runWorkspaceLoop 串行处理项目变更、窗口重连和 Agent 事件，窗口生命周期独立于会话。
 func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState, open func() (*workbenchWindow, error), modelsForWindow func(context.Context) ([]codexModel, error)) {
+	if store.db != nil {
+		store.db.SetMaxIdleConns(1)
+		defer store.db.Close()
+	}
 	var packet workspacePacket
 	if store.file != "" {
 		if store.loadRelays() != nil {
@@ -392,7 +397,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		if len(e.limits) > 0 {
 			// 汇总页展示默认实例额度，其他实例的实时消息不能覆盖它。
 			job := store.jobs[e.ID]
-			if job == nil || !store.profiles.matchesCodex(job.profile, base.codex) {
+			if job == nil {
+				return
+			}
+			if !store.profiles.matchesCodex(job.profile, base.codex) {
+				// 非默认实例的额度单独交给会话状态栏，保持已发布快照不变。
+				for _, p := range store.profiles {
+					if !p.Claude && !p.Disabled && p.Name == job.profile {
+						next := make(map[string][]allowance)
+						maps.Copy(next, packet.ProfileLimits)
+						next[p.Name] = mergeCodexLimits(next[p.Name], e.limits)
+						packet.ProfileLimits = next
+						break
+					}
+				}
 				return
 			}
 			if packet.Checking {
@@ -421,7 +439,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 		store.update(e)
-		if e.Done || e.Thread != "" || e.Approval != "" {
+		if e.Done || e.Thread != "" || e.Approval != "" || e.steering != nil && e.steering.id != 0 {
 			save()
 		}
 	}
@@ -553,6 +571,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							modelsForWindow = helper.models
 							lastModels = time.Time{}
 							packet.Models, packet.Diagnostics, packet.Limits, pendingLimits = nil, nil, nil, nil
+							packet.ProfileLimits = nil
 							loading, packet.Diagnosing, packet.Checking = false, false, false
 						}
 						check(name)
@@ -585,6 +604,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							modelsForWindow = helper.models
 							lastModels = time.Time{}
 							packet.Diagnostics, packet.Models, packet.Limits, pendingLimits = nil, nil, nil, nil
+							packet.ProfileLimits = nil
 							packet.Diagnosing, packet.Checking, loading = false, false, false
 						}
 					}
@@ -658,7 +678,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				reporting = true
 				// 打开面板仅汇总本地数据，外部查询由刷新按钮显式触发。
 			case "refreshUsage":
-				if reporting && !packet.Checking {
+				// 输入框状态栏也可手动刷新，无需开启用量报表。
+				if !packet.Checking {
 					packet.Checking = true
 					current, h := profileCtx, helper
 					go func() {

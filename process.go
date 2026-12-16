@@ -201,7 +201,6 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 	r := &run{Info: Info{Status: "running", PID: int(pi.ProcessId), Ports: []int{}}, job: job, start: time.Now(), done: make(chan struct{})}
 	fmt.Fprintf(r, "[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, "命令参数已隐藏")
 	a.runs[t.ID] = r
-	a.notifyTrayLocked()
 
 	ioDone := make(chan struct{})
 	go func() {
@@ -270,7 +269,7 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			r.Error = runErr.Error()
 			if t.Service {
 				r.PortConflict, r.ConflictPID = port, owner
-				alertServiceExit()
+
 				if t.AutoRestart && r.RestartCount < restartLimit(t) {
 					time.AfterFunc(time.Second<<(1+min(2, r.RestartCount)), func() {
 						if err := a.runTask(p.ID, t.ID, r); err != nil {
@@ -288,7 +287,7 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			r.log = bytes.Clone(r.log)
 		}
 		r.mu.Unlock()
-		a.notifyTrayLocked()
+
 		close(r.done)
 	}()
 	return nil

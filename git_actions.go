@@ -16,6 +16,7 @@ type gitSummary struct {
 	Clean     bool
 	Recent    []string
 	Stamp     string
+	Version   string
 	CanCommit bool
 }
 
@@ -86,11 +87,20 @@ func startGitOverview(ctx context.Context, dir string) func(reviewView) *gitSumm
 			g.CanCommit = len(v.Files) > 0
 		}
 		hash := sha256.New()
-		for _, part := range []string{string(status), string(refs), string(raw), v.Mode, v.Path, v.Patch} {
+		for _, part := range []string{string(status), string(refs), string(raw), v.Mode} {
 			fmt.Fprintf(hash, "%d:%s", len(part), part)
 		}
-		g.Stamp = fmt.Sprintf("%x", hash.Sum(nil))
+		g.Version = fmt.Sprintf("%x", hash.Sum(nil))
+		g.bindPreview(v)
 		return g
+	}
+}
+
+// bindPreview 将仓库摘要与当前文件绑定，写入前仍由 applyGit 完整复核。
+func (g *gitSummary) bindPreview(v reviewView) {
+	g.Stamp = ""
+	if g.Version != "" && v.Message == "" {
+		g.Stamp = fmt.Sprintf("%x", sha256.Sum256([]byte(g.Version+"\x00"+v.Path+"\x00"+v.Patch)))
 	}
 }
 

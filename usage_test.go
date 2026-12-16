@@ -266,3 +266,31 @@ func TestHelperSlots(t *testing.T) {
 		}
 	}
 }
+
+// TestPermissionModes 校验命令行权限与协作隔离。
+func TestPermissionModes(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct{ name, mode, flag string }{
+		{"Claude Code", "auto", "--permission-mode auto"},
+		{"Claude Code", "full", "--permission-mode bypassPermissions"},
+		{"Antigravity", "auto", "--mode auto --sandbox"},
+		{"Antigravity", "full", "--dangerously-skip-permissions"},
+	} {
+		q := agentRequest{ID: 1, Project: "p", Lead: tt.name, Prompt: "test", Write: true, Permission: tt.mode}
+		if err := q.validate(dir); err != nil {
+			t.Fatal(err)
+		}
+		args, err := sessionArgs(q.Lead, q)
+		if err != nil || !strings.Contains(strings.Join(args, " "), tt.flag) {
+			t.Fatal(args, err)
+		}
+		q.Helper = "Codex"
+		if q.canWrite("Codex", "协作") || q.canWrite(q.Lead, "分派") || !q.canWrite(q.Lead, "汇总") {
+			t.Fatal("主角色权限错误")
+		}
+		q.Plan = true
+		if q.validate(dir) == nil {
+			t.Fatal("计划接受写入")
+		}
+	}
+}

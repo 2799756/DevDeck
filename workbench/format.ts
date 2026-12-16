@@ -39,6 +39,11 @@ function renderInline(raw: string): string {
   let text = escapeHtml(raw)
   // 先保护行内代码，避免内部符号被二次格式化。
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => stash(`<code class="inlineCode">${code}</code>`))
+  // 项目文件只生成定位按钮，不向浏览器传递本地文件协议。
+  text = text.replace(/\[([^\]\n]+)\]\((?:\.\/)?([^\s():\\?#]+)\)/g, (raw, label: string, path: string) => {
+    if (path.split('/').some((part:string)=>!part || part==='.' || part==='..') || !path.includes('.')) return raw
+    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="在资源管理器中定位 ${path}">${label}</button>`)
+  })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
     stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),

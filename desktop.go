@@ -101,7 +101,7 @@ func (a *App) desktopAction(q desktopRequest) error {
 				key = q.Opener
 			}
 			if key != "" && key != "editor" {
-				for _, o := range openers {
+				for _, o := range openers() {
 					if o.key == key {
 						p.Opener = key
 						return openWithTool(p)

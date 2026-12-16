@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,10 +37,12 @@ type dashboard struct {
 	extraShells        [4]terminalSet
 	mu                 sync.Mutex
 	latest             workspacePacket
+	ready              <-chan struct{}
+	history            *sql.DB
 	clients            map[chan []byte]bool
 }
 
-// startDashboard 将本地监听器与唯一的会话循环绑定到托盘生命周期。
+// startDashboard 将本地监听器与唯一的会话循环绑定到主进程生命周期。
 func startDashboard() (func(), error) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -55,12 +60,16 @@ func startDashboard() (func(), error) {
 	deck.mu.Unlock()
 	dir := filepath.Dir(deck.file)
 	loopDone := make(chan struct{})
+	ready := make(chan struct{})
+	d.ready = ready
 	go func() {
 		defer close(loopDone)
 		store, e := loadChats(filepath.Join(dir, "agent-sessions.json"))
+		d.mu.Lock()
+		d.history = store.db
+		d.mu.Unlock()
 		runWorkspaceLoop(store, e, updates, func() (*workbenchWindow, error) { return win, nil }, nil)
 	}()
-	ready := make(chan struct{})
 	var once sync.Once
 	go func() {
 		defer close(win.done)
@@ -69,7 +78,6 @@ func startDashboard() (func(), error) {
 			once.Do(func() { close(ready) })
 		}
 	}()
-	<-ready
 	srv := &http.Server{Handler: d, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -122,9 +130,6 @@ func (d *dashboard) publish(p workspacePacket) {
 		d.latest.appendDelta(p.Selected, p.Delta)
 		d.broadcastLocked("delta", object{"id": p.Selected, "delta": p.Delta})
 	} else {
-		if d.app == deck && deck != nil {
-			d.publishTray(p)
-		}
 		d.latest = p
 		d.broadcastLocked("workspace", p)
 	}
@@ -132,6 +137,14 @@ func (d *dashboard) publish(p workspacePacket) {
 
 // events 注册订阅并在同一锁内取得初始工作区，避免丢失增量。
 func (d *dashboard) events(out http.ResponseWriter, r *http.Request) {
+	// 页面可以立即打开，首帧等待真实数据，避免空快照覆盖上次选择。
+	if d.ready != nil {
+		select {
+		case <-d.ready:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	h := out.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
@@ -175,6 +188,36 @@ func (d *dashboard) matches(token string) bool {
 	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(d.sessionToken)) == 1
 }
 
+// chatImage 只在当前会话快照中查找，释放锁后再解码原图。
+func (d *dashboard) chatImage(ctx context.Context, id string) string {
+	d.mu.Lock()
+	db, selected := d.history, d.latest.Selected
+	var messages []chatMessage
+	for _, s := range d.latest.Chats {
+		if s.ID == selected {
+			messages = s.Messages
+			break
+		}
+	}
+	d.mu.Unlock()
+	for _, m := range messages {
+		for i, key := range m.ImageIDs {
+			if key != id {
+				continue
+			}
+			if i < len(m.images) {
+				return m.images[i]
+			}
+			var url string
+			if db != nil && db.QueryRowContext(ctx, "SELECT url FROM chat_images WHERE session_id=? AND id=?", selected, id).Scan(&url) == nil {
+				return url
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // ServeHTTP 统一验证主机、来源和会话，再分发静态资源与本地接口。
 func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	h := out.Header()
@@ -206,10 +249,20 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		if path == "/" {
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			out.WriteHeader(401)
-			io.WriteString(out, "请从系统托盘或按 Ctrl+Alt+D 重新打开 DevDeck。")
+			io.WriteString(out, "请按 Ctrl+Alt+D 重新打开 DevDeck。")
 		} else {
 			fail(401, "会话已失效")
 		}
+		return
+	}
+	if path == "/api/chat-image" && r.Method == "GET" {
+		head, data, _ := strings.Cut(d.chatImage(r.Context(), r.URL.Query().Get("id")), ",")
+		if head != "data:image/png;base64" && head != "data:image/jpeg;base64" {
+			fail(404, "图片不可用")
+			return
+		}
+		h.Set("Content-Type", strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64"))
+		io.Copy(out, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
 		return
 	}
 	if path == "/" || path == "/ui.js" || path == "/events" {
@@ -303,7 +356,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("请求方法无效")
 	}
 	switch r.URL.Path {
-	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file":
+	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
 	case "/api/drafts":
 		var q struct {
@@ -564,6 +617,8 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		return rows, err
 	case "/api/files/read":
 		return readProjectFilePreview(p.Dir, q.Path)
+	case "/api/projects/reveal-file":
+		return object{"ok": true}, revealProjectFile(p, q.Path)
 	case "/api/projects/open-file":
 		return object{"ok": true}, openFileAtLine(p, q.Path, q.Line)
 	case "/api/git/status":
@@ -593,18 +648,4 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		return createGitPR(ctx, p.Dir, q.Title, q.Body, q.Base, q.Draft)
 	}
 	return nil, fmt.Errorf("不支持的项目操作")
-}
-
-// publishTray 仅同步任务计数，会话状态由工作台展示。
-func (d *dashboard) publishTray(p workspacePacket) {
-	active, approvals := 0, 0
-	for _, c := range p.Chats {
-		switch c.Status {
-		case "进行中", "等待中":
-			active++
-		case "待确认":
-			approvals++
-		}
-	}
-	w.PostMessage(wnd, agentCountMsg, uintptr(active), uintptr(approvals))
 }

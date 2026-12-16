@@ -7,16 +7,16 @@ import type { PanelState } from './panel'
 // 与 Go 默认配置保持一致，每次独立分配可编辑集合。
 export function defaultGlobalSettings(): GlobalSettings {
   return {
-    general: { autostart:false, trayResident:true, closeBehavior:'tray', startView:'chat' },
+    general: { autostart:false, trayResident:false, closeBehavior:'exit', startView:'chat' },
     appearance: { theme:'system', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
     workbench: { sidebarOpen:true, sidebarWidth:256, dockOpen:false, dockHeight:220, fileDrawerOpen:false,
       windowW:0, windowH:0, windowX:0, windowY:0, rememberLayout:true },
-    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultWrite:false, parallelLimit:3, customPrompts:[], recentModels:{} },
+    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultWrite:false, steerByDefault:true, parallelLimit:3, customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
     git: { branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
     terminal: { defaultShell:'cmd', fontSize:12, historyLimit:100, persistHistory:true, favoriteCommands:[] },
-    notifications: { trayEnabled:false, onApproval:true, onComplete:true, onFailure:true, onServiceExit:true, soundEnabled:false },
+    notifications: { onApproval:true, onComplete:true, onFailure:true, soundEnabled:false },
     shortcuts: { enabled:true, bindings:{ palette:'Ctrl+K', tasks:'Ctrl+Shift+J', dock:'Ctrl+L', settings:'Ctrl+,', newSession:'Ctrl+N', files:'Ctrl+B' } },
     privacy: { maxSessions:100, historyRetentionDays:0 },
     advanced: { pollIntervalMs:1200, diagnosticLevel:'normal' },
@@ -26,10 +26,10 @@ export function defaultGlobalSettings(): GlobalSettings {
 const defaults = defaultGlobalSettings()
 // 仅索引设置名称与常用别名，避免读取用户的命令、路径和提示词内容。
 const settingsCategories = [
-  ['general','通用','应用','Windows 开机自启动 登录 后台 默认启动视图 托盘常驻 关闭窗口 退出 服务'],
+  ['general','通用','应用','Windows 开机自启动 登录 后台 默认启动视图 最小化 任务栏 关闭窗口 退出 服务'],
   ['appearance','外观','应用','主题模式 深色 浅色 跟随系统 字号 字体 排版 密度 等宽'],
   ['workbench','工作台','应用','记忆布局 左侧边栏 宽度 文件树 终端 日志 抽屉 高度 窗口'],
-  ['notifications','通知','应用','托盘 审批 完成 失败 超时 服务退出 提示音 声音 提醒'],
+  ['notifications','通知','应用','审批 完成 失败 超时 提示音 声音 提醒'],
   ['shortcuts','快捷键','应用','键盘 组合键 绑定 搜索历史对话 任务中心 新建会话 项目文件'],
   ['agent','Agent 与提示词','开发','模型 Codex 权限 自动 审核 写入 只读 并行任务 并发 快捷提示词 模板'],
   ['context','上下文','开发','阈值 占用 压缩 提醒 项目规则文件'],

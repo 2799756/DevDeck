@@ -388,3 +388,27 @@ func TestCommentarySequence(t *testing.T) {
 		t.Fatal(err, body, s.Activities)
 	}
 }
+
+// TestLocalAttachments 验证本地附件无需项目路径，且与项目文件共享容量限制。
+func TestLocalAttachments(t *testing.T) {
+	dir := t.TempDir()
+	store := &chatStore{}
+	q := agentRequest{Project: "p", Lead: "Codex", Prompt: "问题", UploadedFiles: []uploadedFile{{"folder/a.txt", "本地内容"}}}
+	if err := store.handle(chatCommand{ID: 1, Action: "send", Request: q}, map[string]string{"p": dir}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(store.queue[0].Prompt, "本地内容") || !strings.Contains(store.items[0].Messages[0].Label, "folder/a.txt") {
+		t.Fatal("缺少本地附件")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attachmentBlock(dir, []string{"b.txt"}, []uploadedFile{{"a", strings.Repeat("x", 32768)}}); err == nil {
+		t.Fatal("合计超限")
+	}
+	q.ID = 2
+	q.UploadedFiles[0].Name = "folder/.env"
+	if q.validate(dir) == nil {
+		t.Fatal("敏感文件未拒绝")
+	}
+}

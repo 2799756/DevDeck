@@ -17,13 +17,13 @@ func TestSettingsDefaults(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(s, d) {
 		t.Fatal("零值未恢复默认设置", err)
 	}
-	if !s.General.TrayResident || s.General.CloseBehavior != "tray" || s.General.StartView != "chat" || s.Appearance.Theme != "system" || s.Appearance.FontSize != "md" || s.Appearance.Density != "normal" || !s.Workbench.RememberLayout || !s.Workbench.SidebarOpen || s.Workbench.SidebarWidth != 256 || s.Workbench.DockHeight != 220 {
+	if s.General.TrayResident || s.General.CloseBehavior != "exit" || s.General.StartView != "chat" || s.Appearance.Theme != "system" || s.Appearance.FontSize != "md" || s.Appearance.Density != "normal" || !s.Workbench.RememberLayout || !s.Workbench.SidebarOpen || s.Workbench.SidebarWidth != 256 || s.Workbench.DockHeight != 220 {
 		t.Fatal("界面默认值异常")
 	}
-	if s.Agent.DefaultLead != "Codex" || s.Agent.DefaultWrite || s.Agent.ParallelLimit != 3 || s.Context.Warn70 != 70 || s.Context.Warn85 != 85 || s.Context.Warn95 != 95 || !s.Context.AutoCompactHint || !s.Context.DetectRuleFiles || s.Usage.DefaultRange != "本月" || s.Usage.QuotaLowPercent != 20 || s.Git.BranchPrefix != "feat/" {
+	if s.Agent.DefaultLead != "Codex" || !s.Agent.SteerByDefault || s.Agent.DefaultWrite || s.Agent.ParallelLimit != 3 || s.Context.Warn70 != 70 || s.Context.Warn85 != 85 || s.Context.Warn95 != 95 || !s.Context.AutoCompactHint || !s.Context.DetectRuleFiles || s.Usage.DefaultRange != "本月" || s.Usage.QuotaLowPercent != 20 || s.Git.BranchPrefix != "feat/" {
 		t.Fatal("工作流默认值异常")
 	}
-	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || !s.Notifications.OnServiceExit || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 6 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
+	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 6 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
 		t.Fatal("系统默认值异常")
 	}
 	s.Shortcuts.Bindings["dock"] = "Alt+D"
@@ -91,11 +91,11 @@ func TestSettingsStorage(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(s, defaultGlobalSettings()) {
 		t.Fatal("缺失文件应使用默认值", err)
 	}
-	if err = os.WriteFile(path, []byte(`{"general":{"trayResident":false},"future":1}`), 0600); err != nil {
+	if err = os.WriteFile(path, []byte(`{"general":{"trayResident":true,"closeBehavior":"tray"},"future":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s, err = loadGlobalSettings(path)
-	if err != nil || s.General.TrayResident || !s.Workbench.RememberLayout {
+	if err != nil || s.General.TrayResident || s.General.CloseBehavior != "exit" || !s.Workbench.RememberLayout {
 		t.Fatal("部分配置加载失败", err)
 	}
 	s.Workbench.WindowX = -1920

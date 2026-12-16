@@ -1,14 +1,24 @@
-<div v-if="group.note" class="workNote">{{ group.note }}</div>
-<div v-else-if="group.steps.length===1 && !group.steps[0].Detail" class="workNote briefStep" :class="group.steps[0].Status">{{workLabel(group.steps)}}</div>
-<details v-else class="workSteps" :class="{working:group.steps.some(a=>a.Status==='running'), issue:group.steps.some(a=>a.Status==='failed')}">
-  <summary><span>{{ workLabel(group.steps) }}</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
-  <pre v-if="group.steps.length===1 && group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
-  <div v-else class="workTree">
+<div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note)"></div>
+<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.steps.some(a=>a.Status==='failed') ? 'failed' : group.steps[0].Status">
+  <component :is="group.expandable ? 'summary' : 'div'" class="workHeading">
+    <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path v-if="group.icon" :d="group.icon"/>
+      <circle v-else cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+    </svg>
+    <span>{{ workLabel(group.steps) }}</span>
+    <small v-if="group.steps.some(a=>a.Status==='running')">执行中</small>
+    <small v-if="group.steps.some(a=>a.Status==='waiting')">待确认</small>
+    <small v-if="group.steps.some(a=>a.Status==='failed')">失败</small>
+    <svg v-if="group.expandable" class="workChevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </component>
+  <pre v-if="group.steps.length===1 && group.steps[0].Kind!=='command' && group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
+  <div v-else-if="group.steps.length>1 || group.steps[0].Kind==='command'" class="workTree">
     <div v-for="a in group.steps" :key="a.ID" class="workStep">
-      <span class="activityState" :class="a.Status">{{ ({running:'●',done:'✓',waiting:'…',failed:'×'})[a.Status] }}</span>
       <details v-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
       <span v-else>{{a.Title}}</span>
+      <small v-if="a.Status==='failed'">失败</small>
+      <small v-else-if="a.Status==='running'">执行中</small>
       <small v-if="a.Millis">{{ (a.Millis/1000).toFixed(1) }}s</small>
     </div>
   </div>
-</details>
+</component>

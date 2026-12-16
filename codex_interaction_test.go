@@ -39,7 +39,8 @@ func TestInputRoundTrip(t *testing.T) {
 		if err := store.save(); err != nil {
 			t.Fatal(err)
 		}
-		raw, err := os.ReadFile(store.sessionPath(1))
+		var raw string
+		err := store.db.QueryRow("SELECT header || COALESCE((SELECT group_concat(data) FROM messages WHERE session_id=1),'') FROM sessions WHERE id=1").Scan(&raw)
 		if err != nil || strings.Contains(string(raw), "choose") {
 			t.Fatal("问题不应写入会话文件")
 		}

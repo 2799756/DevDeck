@@ -19,6 +19,7 @@ import (
 
 	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -79,42 +80,29 @@ var (
 	activeProc    *shellProcess
 )
 
-// webviewLoaderPath 仅从当前可执行文件同目录定位官方加载器，避免搜索不安全目录。
-func webviewLoaderPath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
+// webviewRuntimePath 从系统或当前用户的稳定版注册信息定位对应架构的客户端。
+func webviewRuntimePath() (string, error) {
+	const key = `SOFTWARE\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+	arch := map[string]string{"amd64": "x64", "386": "x86", "arm64": "arm64"}[runtime.GOARCH]
+	if arch == "" {
+		return "", fmt.Errorf("不支持的 WebView2 架构 %s", runtime.GOARCH)
 	}
-	dll := filepath.Join(filepath.Dir(exe), "WebView2Loader.dll")
-	info, err := os.Stat(dll)
-	if err != nil || info.IsDir() {
-		return "", fmt.Errorf("未找到 WebView2Loader.dll")
+	for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
+		k, err := registry.OpenKey(root, key, registry.QUERY_VALUE|registry.WOW64_32KEY)
+		if err != nil {
+			continue
+		}
+		dir, _, err := k.GetStringValue("EBWebView")
+		k.Close()
+		if err != nil || !filepath.IsAbs(dir) || strings.HasPrefix(dir, `\`) || strings.HasPrefix(dir, "/") {
+			continue
+		}
+		path := filepath.Join(dir, "EBWebView", arch, "EmbeddedBrowserWebView.dll")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, nil
+		}
 	}
-	return dll, nil
-}
-
-// checkWebView2Available 检查加载器与本机 WebView2 Runtime 是否就绪。
-func checkWebView2Available() (string, error) {
-	dllPath, err := webviewLoaderPath()
-	if err != nil {
-		return "", err
-	}
-	dll, err := windows.LoadDLL(dllPath)
-	if err != nil {
-		return "", err
-	}
-	defer dll.Release()
-	proc, err := dll.FindProc("GetAvailableCoreWebView2BrowserVersionString")
-	if err != nil {
-		return "", err
-	}
-	var ver *uint16
-	hr, _, _ := proc.Call(0, uintptr(unsafe.Pointer(&ver)))
-	if int32(hr) < 0 || ver == nil {
-		return "", fmt.Errorf("未检测到 WebView2 Runtime")
-	}
-	defer windows.CoTaskMemFree(unsafe.Pointer(ver))
-	return dllPath, nil
+	return "", fmt.Errorf("未检测到 WebView2 Runtime")
 }
 
 // shellBrowserEnv 为渲染子进程注入精简后的 Chromium 启动参数，不影响主进程。
@@ -130,7 +118,7 @@ func shellBrowserEnv(base []string) []string {
 	return append(out, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="+webviewTrimArgs)
 }
 
-// openShellWindow 优先复用或按需拉起无边框 WebView2 子进程；不可用时回退默认浏览器。
+// openShellWindow 复用或启动桌面工作台，将启动错误交给主进程处理。
 func openShellWindow() error {
 	shellLaunchMu.Lock()
 	defer shellLaunchMu.Unlock()
@@ -149,41 +137,47 @@ func openShellWindow() error {
 	}
 	shellHostMu.Unlock()
 
-	if _, err := checkWebView2Available(); err != nil {
-		return openURL(dashboardURL)
+	if _, err := webviewRuntimePath(); err != nil {
+		return fmt.Errorf("无法使用 WebView2 运行时：%w", err)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return openURL(dashboardURL)
+		return fmt.Errorf("获取工作台程序路径失败：%w", err)
 	}
 	cmd := exec.Command(exe, uiShellFlag)
 	cmd.Env = shellBrowserEnv(os.Environ())
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return openURL(dashboardURL)
+		return fmt.Errorf("创建工作台通信管道失败：%w", err)
 	}
 	if err := cmd.Start(); err != nil {
 		_ = in.Close()
-		return openURL(dashboardURL)
+		return fmt.Errorf("启动工作台进程失败：%w", err)
 	}
 	job := attachKillOnCloseJob(cmd.Process.Pid)
 	p := &shellProcess{cmd: cmd, in: in, job: job, done: make(chan struct{})}
+	if err := p.send(shellDirective{Op: "init", Parent: wnd, URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
+		_ = in.Close()
+		if job != 0 {
+			_ = windows.CloseHandle(job)
+		}
+		_ = cmd.Wait()
+		return fmt.Errorf("发送工作台初始化指令失败：%w", err)
+	}
 	shellHostMu.Lock()
 	activeProc = p
 	shellHostMu.Unlock()
-
-	if err := p.send(shellDirective{Op: "init", Parent: wnd, URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
-		closeShellWindow()
-		return openURL(dashboardURL)
-	}
 	go func() {
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		if p.job != 0 {
 			_ = windows.CloseHandle(p.job)
 		}
 		shellHostMu.Lock()
 		if activeProc == p {
 			activeProc = nil
+			if err != nil {
+				w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
+			}
 		}
 		shellHostMu.Unlock()
 		close(p.done)
@@ -328,6 +322,7 @@ func initShellVtbls() {
 	})
 }
 
+// onEnvCompleted 创建窗口控制器，同步和异步初始化错误均通知消息循环退出。
 func onEnvCompleted(this *shellHandler, hr uintptr, env *shellComObj) uintptr {
 	s := this.shell
 	if int32(hr) < 0 || env == nil {
@@ -335,7 +330,10 @@ func onEnvCompleted(this *shellHandler, hr uintptr, env *shellComObj) uintptr {
 		return 0
 	}
 	// ICoreWebView2Environment::CreateCoreWebView2Controller (vtable[3])
-	syscall.SyscallN(env.vtbl[3], uintptr(unsafe.Pointer(env)), uintptr(s.hwnd), uintptr(unsafe.Pointer(s.ctrlHandler)))
+	result, _, _ := syscall.SyscallN(env.vtbl[3], uintptr(unsafe.Pointer(env)), uintptr(s.hwnd), uintptr(unsafe.Pointer(s.ctrlHandler)))
+	if int32(result) < 0 {
+		w.PostQuitMessage(1)
+	}
 	return 0
 }
 
@@ -794,7 +792,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		return 0
 	case w.WM_CLOSE:
-		// 用户关闭时交由主进程读取最新设置，管道关闭不触发应用退出。
+		// 用户关闭时通知主进程退出，管道关闭不触发应用退出。
 		if s != nil && s.parent != 0 {
 			w.PostMessage(s.parent, shellUserCloseMsg, 0, 0)
 		}
@@ -812,7 +810,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	return w.DefWindowProc(h, msg, a, uintptr(b))
 }
 
-// runUIShell 在独立子进程运行无边框 WebView2 窗口，关闭窗口即彻底退出并释放全部渲染内存。
+// runUIShell 在独立子进程运行工作台，向调用方报告 WebView2 异步初始化失败。
 func runUIShell() error {
 	runtime.LockOSThread()
 	if procSetProcessDpiCtx.Find() == nil {
@@ -835,16 +833,16 @@ func runUIShell() error {
 		return err
 	}
 
-	dllPath, err := webviewLoaderPath()
+	dllPath, err := webviewRuntimePath()
 	if err != nil {
 		return err
 	}
-	dll, err := windows.LoadDLL(dllPath)
+	dll, err := windows.LoadLibraryEx(dllPath, 0, windows.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if err != nil {
-		return err
+		return fmt.Errorf("加载 WebView2 Runtime: %w", err)
 	}
-	defer dll.Release()
-	createEnvProc, err := dll.FindProc("CreateCoreWebView2EnvironmentWithOptions")
+	// COM 回调可能持续到线程反初始化，由独立窗口进程退出时释放模块。
+	createEnvProc, err := windows.GetProcAddress(dll, "CreateWebViewEnvironmentWithOptionsInternal")
 	if err != nil {
 		return err
 	}
@@ -911,7 +909,8 @@ func runUIShell() error {
 	w.UpdateWindow(hwnd)
 	w.SetForegroundWindow(hwnd)
 
-	hr, _, _ := createEnvProc.Call(0, uintptr(unsafe.Pointer(u(dataDir))), 0, uintptr(unsafe.Pointer(s.envHandler)))
+	// 内部入口的前两个参数分别为接口版本标志和已安装运行时类型。
+	hr, _, _ := syscall.SyscallN(createEnvProc, 1, 0, uintptr(unsafe.Pointer(u(dataDir))), 0, uintptr(unsafe.Pointer(s.envHandler)))
 	if int32(hr) < 0 {
 		w.DestroyWindow(hwnd)
 		return fmt.Errorf("创建 WebView2 环境失败: 0x%x", uint32(hr))
@@ -949,6 +948,9 @@ func runUIShell() error {
 	for w.GetMessage(&msg, 0, 0, 0) > 0 {
 		w.TranslateMessage(&msg)
 		w.DispatchMessage(&msg)
+	}
+	if msg.WParam != 0 {
+		return fmt.Errorf("无法初始化 WebView2 控件")
 	}
 	return nil
 }

@@ -48,7 +48,8 @@ export type Model = {
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number }
-export type Message = { At?:number; Millis?:number; Activities?:Activity[]; Context?: boolean; Maintenance?: boolean; Label: string; Body: string; User: boolean }
+export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
+export type Message = { At?:number; Millis?:number; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Label: string; Body: string; User: boolean }
 export type Stat = {
   Agent: string
   Model: string
@@ -72,7 +73,7 @@ export type Stat = {
 export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number }
 export type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
 export type Review = ReviewRound & {
-  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; CanCommit:boolean}
+  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; Version?:string; CanCommit:boolean}
   Skipped?: number
   Before?: string | null
   After?: string | null
@@ -96,6 +97,7 @@ export type Session = {
   Pinned?: boolean; LastMessageAt?: number
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
+  Tasks?: AgentTask[]
   Follows?: FollowItem[] | null
   ForkOf?: number
   PlanID?: string
@@ -121,6 +123,10 @@ export type Session = {
   Effort: string
   Write: boolean
   SendID: number
+  CanSteer?: boolean
+  SharedFile?: string
+  SteerID?: number
+  SteerError?: string
   ApprovalID: string
   Actual: string
   Progress: string
@@ -129,11 +135,13 @@ export type Session = {
   Messages: Message[] | null
 }
 export type Draft = {
+  readOnly?: boolean
+  fullFor?: string
   plan?: boolean
   ce: string
   ae: string
   images: string[]
-  files: string[]
+  files: (string | {Name:string; Text:string})[]
   image?: string
   fast?: boolean
   loading?: boolean
@@ -173,6 +181,7 @@ export type Packet = {
   AgyModels?: string[]
   AgyError?: string
   Limits?: Quota[]
+  ProfileLimits?: Record<string,Quota[]>
   Rows?: Stat[]
   Checking?: boolean
   Limit?: number
@@ -281,7 +290,7 @@ export type WorkbenchCmd = {
   ApprovalID?: string
   SendID?: number
   IDs?: number[]
-  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string }
+  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean }
 }
 
 declare global {
@@ -300,7 +309,7 @@ declare global {
 export type Backup = { ID:number; Text:string; Updated:number }
 
 export type FollowItem = {
-  ID: number; Prompt: string; Plan: boolean; Paused: boolean
+  ID: number; Prompt: string; Plan: boolean; Paused: boolean; Full?: boolean
   Model: string; Effort: string; ClaudeModel: string; AgyModel: string; ClaudeEffort: string; AgyEffort: string
 }
 export type DailyBucket = {
@@ -321,6 +330,11 @@ export interface ChatActions {
   closeDraft(s: Session): void
   forkAt(index: number): Promise<void>
   togglePalette(): void
+  openGit(): void
+  findMessages(): void
+  listBackups(): void
+  resetSession(): void
+  relink(id: string): void
 }
 
 type ReviewRound = { RoundID?: string; Checkpoints?: { ID: string; At: number; Files: number; Undone: number }[] }
@@ -338,12 +352,12 @@ export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
-  agent: { defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  agent: { defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { branchPrefix: string; commitTemplate: string; worktreeDir: string }
   terminal: { defaultShell: string; fontSize: number; historyLimit: number; persistHistory: boolean; favoriteCommands: FavCommand[] }
-  notifications: { trayEnabled: boolean; onApproval: boolean; onComplete: boolean; onFailure: boolean; onServiceExit: boolean; soundEnabled: boolean }
+  notifications: { onApproval: boolean; onComplete: boolean; onFailure: boolean; soundEnabled: boolean }
   shortcuts: { enabled: boolean; bindings: Record<string, string> }
   privacy: { maxSessions: number; historyRetentionDays: number }
   advanced: { pollIntervalMs: number; diagnosticLevel: string }

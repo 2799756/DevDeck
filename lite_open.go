@@ -4,18 +4,20 @@ import (
 	"context"
 	"fmt"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 type opener struct{ key, label, path string }
 
-var openers []opener
+var openers = sync.OnceValue(detectOpeners)
 
 // firstProgram 从系统安装路径及 PATH 中挑选存在的程序，不搜索项目目录。
 func firstProgram(paths ...string) string {
@@ -173,7 +175,7 @@ func openWithTool(p Project) error {
 		return fmt.Errorf("项目目录不可用：%s", p.Dir)
 	}
 	key := defaultOpener(p)
-	for _, o := range openers {
+	for _, o := range openers() {
 		if o.key != key {
 			continue
 		}
@@ -206,11 +208,32 @@ type openerInfo struct {
 func availableOpeners() ([]openerInfo, bool) {
 	list := []openerInfo{}
 	fork := false
-	for _, o := range openers {
+	for _, o := range openers() {
 		list = append(list, openerInfo{o.key, o.label})
 		fork = fork || o.key == "fork"
 	}
 	return list, fork
+}
+
+// revealProjectFile 只定位已校验的项目文件，避免执行消息中的程序。
+func revealProjectFile(p Project, rel string) error {
+	root, err := openProjectRoot(p.Dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, rel)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("请选择普通文件")
+	}
+	dir, err := windows.GetWindowsDirectory()
+	if err != nil {
+		return fmt.Errorf("获取 Windows 目录失败：%w", err)
+	}
+	return startExternal(filepath.Join(dir, "explorer.exe"), "/select,", filepath.Join(p.Dir, rel))
 }
 
 // openFileAtLine 校验项目内普通文件，使用配置的编辑器定位行号。
@@ -231,7 +254,7 @@ func openFileAtLine(p Project, rel string, line int) error {
 	line = max(1, line)
 	preferred := defaultOpener(p)
 	for _, key := range []string{preferred, "code", "idea"} {
-		for _, o := range openers {
+		for _, o := range openers() {
 			if o.key != key || o.path == "" {
 				continue
 			}

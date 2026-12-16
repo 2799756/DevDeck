@@ -174,7 +174,7 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 		}
 		switch frame.Event {
 		case "init":
-			if frame.Init.Permission == "always-proceed" {
+			if frame.Init.Permission == "always-proceed" && !(q.Write && q.Permission == "full") {
 				return "", fmt.Errorf("Antigravity 权限过宽，已停止")
 			}
 			if validSlug(frame.Init.Model) {
@@ -223,7 +223,7 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 		case "result":
 			stat.Tokens = frame.Result.Usage.counts(false)
 			if frame.Result.Status != "SUCCESS" || strings.TrimSpace(frame.Result.Response) == "" || len(frame.Result.Response) > maxLogBytes {
-				return "", fmt.Errorf("Antigravity 请求未完成，请检查官方 CLI 登录、模型及只读权限")
+				return "", fmt.Errorf("Antigravity 请求未完成，请检查官方 CLI 登录、模型及权限")
 			}
 			if err := <-sent; err != nil {
 				return "", err
@@ -241,6 +241,33 @@ var nativeUUID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a
 // sessionArgs 只按后台保存的精确编号恢复独立会话，协作任务不继承线程。
 func sessionArgs(name string, q agentRequest) ([]string, error) {
 	args := agentArgs(name)
+	// 仅为明确授权的主 Agent 开放写入，自动模式沿用厂商的风险判断。
+	if q.Write && name == q.Lead && (q.Permission == "auto" || q.Permission == "full") {
+		switch name {
+		case "Claude Code":
+			mode := "auto"
+			if q.Permission == "full" {
+				mode = "bypassPermissions"
+			}
+			args = []string{"claude.exe", "-p", "--output-format", "json", "--permission-mode", mode}
+		case "Antigravity":
+			args = []string{"agy.exe", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"}
+			if q.Permission == "full" {
+				args = append(args, "--dangerously-skip-permissions")
+			} else {
+				args = append(args, "--mode", "auto", "--sandbox", "--settings", `{"allowNonWorkspaceAccess":false}`)
+			}
+		}
+	}
+	// 只读计划同时启用厂商原生模式，保留现有工具与沙箱限制。
+	if q.Plan && (name == "Claude Code" || name == "Antigravity") {
+		for i, flag := range args {
+			if flag == "--permission-mode" || flag == "--mode" {
+				args[i+1] = "plan"
+				break
+			}
+		}
+	}
 	level := q.ClaudeEffort
 	if name == "Antigravity" {
 		level = q.AgyEffort

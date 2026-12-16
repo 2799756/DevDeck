@@ -95,6 +95,15 @@ test('renderAnsiLogs 支持 Python 堆栈定位与按时间窗口筛选（保留
   assert.match(recent.html, /data-open-line="88"/)
 })
 
+test('项目链接保留可读名称并拒绝越界路径',()=>{
+ const {renderMarkdown}=loadFormat()
+ const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')
+ assert.match(html,/<h2 .*完成<\/h2>/)
+ assert.match(html,/<strong>结果<\/strong>/)
+ assert.match(html,/data-project-file="build\/DevDeck-Lite.exe"[^>]*>打开新版 DevDeck-Lite.exe<\/button>/)
+ assert.doesNotMatch(renderMarkdown('[外部](../other.exe) [脚本](javascript:alert(1))'),/projectLink|href=/)
+})
+
 test('renderAnsiLogs 忽略大小写筛选日志并从纯文本中去除 ANSI 颜色', () => {
   const { renderAnsiLogs } = loadFormat()
   const raw = 'INFO Booting\n\x1b[31mERROR\x1b[0m Port 8080 occupied\nWARN Retrying\nerror Failed'

@@ -65,6 +65,7 @@ type globalSettings struct {
 		DefaultLead    string              `json:"defaultLead"`
 		DefaultModels  map[string]string   `json:"defaultModels"`
 		DefaultEfforts map[string]string   `json:"defaultEfforts"`
+		SteerByDefault bool                `json:"steerByDefault"`
 		DefaultWrite   bool                `json:"defaultWrite"`
 		ParallelLimit  int                 `json:"parallelLimit"`
 		CustomPrompts  []customPrompt      `json:"customPrompts"`
@@ -96,12 +97,11 @@ type globalSettings struct {
 		FavoriteCommands []favCommand `json:"favoriteCommands"`
 	} `json:"terminal"`
 	Notifications struct {
-		TrayEnabled   bool `json:"trayEnabled"`
-		OnApproval    bool `json:"onApproval"`
-		OnComplete    bool `json:"onComplete"`
-		OnFailure     bool `json:"onFailure"`
-		OnServiceExit bool `json:"onServiceExit"`
-		SoundEnabled  bool `json:"soundEnabled"`
+		OnApproval bool `json:"onApproval"`
+		OnComplete bool `json:"onComplete"`
+		OnFailure  bool `json:"onFailure"`
+
+		SoundEnabled bool `json:"soundEnabled"`
 	} `json:"notifications"`
 	Shortcuts struct {
 		Enabled  bool              `json:"enabled"`
@@ -120,8 +120,7 @@ type globalSettings struct {
 // defaultGlobalSettings 为每份配置单独分配集合。
 func defaultGlobalSettings() globalSettings {
 	var s globalSettings
-	s.General.TrayResident = true
-	s.General.CloseBehavior = "tray"
+	s.General.CloseBehavior = "exit"
 	s.General.StartView = "chat"
 	s.Appearance.Theme = "system"
 	s.Appearance.FontSize = "md"
@@ -133,6 +132,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Agent.DefaultLead = "Codex"
 	s.Agent.DefaultModels = map[string]string{}
 	s.Agent.DefaultEfforts = map[string]string{}
+	s.Agent.SteerByDefault = true
 	s.Agent.ParallelLimit = 3
 	s.Agent.CustomPrompts = []customPrompt{}
 	s.Agent.RecentModels = map[string][]string{}
@@ -152,7 +152,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Notifications.OnApproval = true
 	s.Notifications.OnComplete = true
 	s.Notifications.OnFailure = true
-	s.Notifications.OnServiceExit = true
+
 	s.Shortcuts.Enabled = true
 	s.Shortcuts.Bindings = map[string]string{"palette": "Ctrl+K", "tasks": "Ctrl+Shift+J", "dock": "Ctrl+L", "settings": "Ctrl+,", "newSession": "Ctrl+N", "files": "Ctrl+B"}
 	s.Privacy.MaxSessions = 100
@@ -169,10 +169,12 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	if reflect.DeepEqual(s, globalSettings{}) {
 		return d, nil
 	}
-	if s.General.CloseBehavior == "" {
+	// 兼容旧版常驻设置，关闭窗口始终退出。
+	s.General.TrayResident = false
+	if s.General.CloseBehavior == "" || s.General.CloseBehavior == "tray" {
 		s.General.CloseBehavior = d.General.CloseBehavior
 	}
-	if !slices.Contains([]string{"tray", "exit"}, s.General.CloseBehavior) {
+	if s.General.CloseBehavior != "exit" {
 		return d, fmt.Errorf("General.CloseBehavior 设置无效")
 	}
 	if s.General.StartView == "" {

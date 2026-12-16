@@ -17,7 +17,7 @@ function createState() {
   const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function'
   const mockHost = typeof window.workbenchCommand === 'function'
 
-  const connectionState = ref<'online' | 'reconnecting' | 'unauthorized'>('online')
+  const connectionState = ref<'loading' | 'online' | 'reconnecting' | 'unauthorized'>(isBrowser && !mockHost ? 'loading' : 'online')
   const darkTheme = ref(false)
   const sidebarOpen = ref(true)
   const pinned = ref(false)
@@ -41,7 +41,7 @@ function createState() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, { seq: number; text: string; files?: string[]; images?: string[] }>())
+  const pending = ref(new Map<number, { seq: number; text: string; files?: Draft['files']; images?: string[] }>())
   const deleting = ref(0)
   const limit = ref(3)
   const targetProject = ref('')
@@ -90,39 +90,102 @@ function createState() {
 
 export type PanelState = ReturnType<typeof createState>
 
-// 延迟转发用户操作，避免服务菜单和聊天模块循环初始化。
-// 按原始事件顺序分组，过程说明隔开两批工具，普通文本回复不生成空步骤。
+// 线性图标只使用本地路径，普通阶段用圆点表示。
+const workIcons = {
+  read:'M5 3h9l5 5v13H5z M13 3v6h6 M9 13h6 M9 17h5',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+  edit:'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7 M9 15l1-4 9-9 3 3-9 9z',
+  command:'M4 5l7 7-7 7 M13 19h8',
+  tool:'M21 6a6 6 0 0 1-8 8l-7 7a2.8 2.8 0 0 1-4-4l7-7a6 6 0 0 1 8-8l-4 4 4 4z',
+  approval:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6',
+  thinking:'M12 5a3 3 0 0 0-6 0Q2 6 4 11q-4 5 1 7a3.5 3.5 0 0 0 7 0V5a3 3 0 0 1 6 0q4 1 2 6 4 5-1 7a3.5 3.5 0 0 1-7 0 M4 11q4 0 4 3 M20 11q-4 0-4 3',
+}
+
+// 连续命令折叠为一组，已完成的读取和搜索单独合并。
 function workGroups(items?:Activity[]){
-  const groups:{key:string,note?:string,steps:Activity[]}[]=[]
+  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean}[]=[]
+  let batch:typeof groups[number] | undefined
   for(const a of items||[]){
-    if(a.Kind==='reply'||(a.Kind==='stage'&&a.Title==='模型推理处理'))continue
+    const compact=a.Status==='done' && (a.Kind==='read'||a.Kind==='search')
+    const thinking=a.Kind==='stage' && a.Title==='模型推理处理'
+    if(a.Kind==='reply'||(thinking && (!a.Status || a.Status==='done')))continue
+    const command=a.Kind==='command'
+    if(!compact && !command || command !== (batch?.steps[0].Kind==='command')) batch=undefined
     if(a.Kind==='commentary'&&a.Detail){
       groups.push({key:a.ID,note:a.Detail,steps:[]})
       continue
     }
-    let group=groups[groups.length-1]
-    if(!group||group.note){
-      group={key:a.ID,steps:[]}
-      groups.push(group)
+    if(batch){
+      batch.steps.push(a)
+      batch.expandable=true
+      if(a.Kind==='search') batch.icon=workIcons.search
+      continue
     }
-    group.steps.push(a)
+    const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
+    const group={key:a.ID,steps:[a],icon,expandable:command || !!a.Detail}
+    groups.push(group)
+    if(compact || command) batch=group
   }
   return groups
 }
 
-// 摘要优先展示待处理、失败和正在运行的步骤。
+// 汇总可见操作，过程说明不计入步数。
+function workProcess(groups: ReturnType<typeof workGroups>, live = false) {
+  let count = 0, failed = 0, waiting = false
+  for (const group of groups) {
+    count += group.steps.length
+    for (const step of group.steps) {
+      if (step.Status === 'failed') failed++
+      if (step.Status === 'waiting') waiting = true
+    }
+  }
+  return { groups, live, count, failed, waiting }
+}
+
+// 命令标题仅显示次数，具体命令在展开后展示。
 function workLabel(steps:Activity[]){
-  const live=steps.find(a=>a.Status==='waiting')||steps.slice().reverse().find(a=>a.Status==='running')
-  const failed=steps.filter(a=>a.Status==='failed').length
-  if(live)return live.Title
-  return (steps.length===1?steps[0].Title:'已执行 '+steps.length+' 个步骤')+(failed?' · '+failed+' 项未完成':'')
+  if(steps[0].Kind==='command') return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
+  if(steps.length===1) return steps[0].Title
+  const searches=steps.filter(a=>a.Kind==='search').length
+  const reads=steps.length-searches
+  return [searches && '搜索 '+searches+' 次', reads && '读取 '+reads+' 次'].filter(Boolean).join('，')
 }
 
 // 组合工作台状态与操作。
 function setup() {
   const logOptions=ref(false)
   const state = createState()
-  const liveGroups = computed(() => workGroups(state.active.value?.Activities))
+  // 按引导时间划分活动，保留原始消息下标和活动状态，历史与实时视图共用。
+  const timeline = computed(() => {
+    const session = state.active.value
+    const messages = session?.Messages || []
+    const before = new Map<number, Activity[]>()
+    const after = new Map<number, Activity[]>()
+    const cuts: number[] = []
+    // 已开始的操作留在引导之前，后续状态更新不改变位置。
+    function split(items: Activity[] = []) {
+      if (!cuts.length) return items
+      const rest: Activity[] = []
+      for (const item of items) {
+        const index = cuts.find(i => item.StartedAt && item.StartedAt <= (messages[i].At || 0))
+        if (index === undefined) rest.push(item)
+        else before.get(index)!.push(item)
+      }
+      cuts.length = 0
+      return rest
+    }
+    messages.forEach((m, i) => {
+      if (m.User && m.Label === '你 · 引导') {
+        cuts.push(i)
+        before.set(i, [])
+      } else if (m.User) cuts.length = 0
+      else if (m.Label !== '权限审批') after.set(i, split(m.Activities))
+    })
+    // 仅尚未归入历史回复的引导片段跟随当前轮次展开。
+    const liveBefore = new Set(cuts)
+    return { before, after, liveBefore, live: split(session?.Activities) }
+  })
+  const liveGroups = computed(() => workGroups(timeline.value.live))
   const liveStep = computed(() => liveGroups.value.some(g => g.steps.some(a => a.Status === 'running' || a.Status === 'waiting')))
   const now = ref(Date.now())
   // 侧栏和回复标题共用分秒格式，短回复保留十分之一秒。
@@ -175,12 +238,17 @@ function setup() {
     closeDraft: s => chat.closeDraft(s),
     forkAt: i => chat.forkAt(i),
     togglePalette: () => chat.togglePalette(),
+    openGit: () => void git.openChanges(git.gitEntry.value.mode),
+    findMessages: () => chat.controls.toggleFind(true),
+    listBackups: () => void chat.listBackups(),
+    resetSession: () => chat.resetSession(),
+    relink: id => { state.targetProject.value = id; chat.relink() },
   }
   const api = createApi(state)
   const settings = createSettings(state, api)
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)
-  const services = createServices(state, api, git, usage, actions, settings)
+  const services = createServices(state, api, usage, actions, settings)
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
   const hubProvider=ref('Codex'), hubSearch=ref('')
@@ -217,7 +285,7 @@ function setup() {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
-    workGroups, workLabel, liveGroups, liveStep, RunTime, replies, questions, complete, answerQuestions,
+    workGroups, workProcess, workLabel, timeline, liveGroups, liveStep, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

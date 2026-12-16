@@ -7,28 +7,24 @@ import { fileIconTone, renderAnsiLogs, highlightCode, escapeHtml } from './forma
 import { parseEnvRows, serializeEnvRows } from './api'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
-import type { createGit } from './git'
 import type { createUsage } from './usage'
 
 // 管理桌面服务、终端、日志和项目设置。
-export function createServices(state: PanelState, api: ReturnType<typeof createApi>, git: ReturnType<typeof createGit>, usage: ReturnType<typeof createUsage>, actions: ChatActions, settings: ReturnType<typeof createSettings>) {
+export function createServices(state: PanelState, api: ReturnType<typeof createApi>, usage: ReturnType<typeof createUsage>, actions: ChatActions, settings: ReturnType<typeof createSettings>) {
   const {
-    isBrowser, mockHost, connectionState, darkTheme, pinned, hasFork,
+    isBrowser, mockHost, connectionState, pinned, hasFork,
     openers, agentPopover, projects, saved, empty, drafts,
     current, filter, active, project, draft, editor,
-    notice, deleting, query, busy,
+    notice, query, busy,
     command,
   } = state
   const {
     showToast, apiRequest, copyPlainText,
   } = api
   const {
-    openChanges,
-  } = git
-  const {
-    scope, providers, showUsage,
+    providers,
   } = usage
-  const { visible, select, create, openContext, closeDraft, forkAt, togglePalette } = actions
+  const { visible, select, create, closeDraft, forkAt, togglePalette } = actions
 
   const shellBridge = isBrowser && typeof window.chrome?.webview?.postMessage === 'function'
     ? window.chrome.webview
@@ -108,11 +104,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const expanded = ref(false)
   const dockSize = ref(220)
   const servicesOpen = ref(false)
-  const projectMenuId = ref('')
-  const headerMenuOpen = ref(false)
+  const svcPickerOpen = ref(false)
   const toolsOpen = ref(false)
   const filterMenuOpen = ref(false)
-  const svcPickerOpen = ref(false)
   const ctxMenu = ref<ContextMenuState>({ open: false, x: 0, y: 0, title: '', items: [] })
   const output = ref('')
   const logQuery = ref('')
@@ -534,7 +528,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     timer = window.setTimeout(() => desktop(), interval)
   }
 
-  // 点击项目名时切换项目会话并复用空白草稿，不强行撑开底部日志面板。
+  // 点击项目行时切换展开状态，收起时保留当前会话。
+  function toggleProjectRow(id: string) {
+    if (!id) return
+    if (collapsed.value[id]) focusProject(id)
+    else collapsed.value[id] = true
+  }
+
+  // 展开项目时切换项目会话并复用空白草稿，不强行撑开底部日志面板。
   function focusProject(id: string) {
     if (filter.value === '已归档') {
       const archived = visible(id)[0]
@@ -544,7 +545,6 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
     touchProject(id)
     servicesOpen.value = false
-    projectMenuId.value = ''
     collapsed.value[id] = false
     if (project.value?.ID === id) return
     filter.value = '全部'
@@ -560,11 +560,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   function closePopovers() {
-    projectMenuId.value = ''
-    headerMenuOpen.value = false
+    svcPickerOpen.value = false
     toolsOpen.value = false
     filterMenuOpen.value = false
-    svcPickerOpen.value = false
     agentPopover.value = false
     if (ctxMenu.value.open) ctxMenu.value.open = false
   }
@@ -606,6 +604,13 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   function openProjectContextMenu(e: MouseEvent, p: Project) {
     if (!p.ID) return
     const t = taskFor(p.ID)
+    // 文件和 Git 面板依赖当前项目，先切换到右键选中的项目。
+    function withProject(open: () => void) {
+      if (project.value?.ID !== p.ID) filter.value = '全部'
+      servicesOpen.value = false
+      focusProject(p.ID)
+      if (project.value?.ID === p.ID) open()
+    }
     const runningAgents = saved.value.some(s => s.Project === p.ID && busy(s))
     const items: ContextMenuItem[] = [
       { label: '新建 Agent 会话', shortcut: '＋', run: () => create(p.ID) },
@@ -624,11 +629,22 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
           run: () => inspectProject(p.ID, t.ID, 'restart'),
         })
       }
-      items.push({ label: '查看运行日志', shortcut: 'Ctrl+L', run: () => inspectProject(p.ID, t.ID) })
+      for (const port of t.Info.ports || []) {
+        items.push({ label: `在浏览器打开 :${port}`, run: () => void openLocalPort(port) })
+      }
+      const tasks = taskMap.value[p.ID] || []
+      if (tasks.length > 1) {
+        items.push({ label: '切换服务…', run: () => showContextMenu(e.clientX, e.clientY, tasks.map(task => ({
+          label: task.Name, checked: task.ID === t.ID, run: () => inspectProject(p.ID, task.ID),
+        })), p.Name) })
+      }
     }
     items.push(
+      { label: '查看运行日志', shortcut: 'Ctrl+L', run: () => inspectProject(p.ID, t?.ID) },
       { label: '打开项目终端', run: () => inspectProject(p.ID, '', 'console') },
       { divider: true },
+      { label: '项目文件', run: () => withProject(() => toggleFileDrawer(true)) },
+      { label: 'Git', run: () => withProject(actions.openGit) },
       { label: '打开项目目录', run: () => desktop('folder', p.ID) },
       { label: '用默认编辑器打开', run: () => desktop('editor', p.ID) },
     )
@@ -713,82 +729,64 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     nextTick(() => document.querySelector<HTMLInputElement>('.sessionRename')?.select())
   }
 
-  // 会话右键菜单（侧栏会话项）。
+  // 只展示当前状态可用的会话操作，删除始终绑定右键选中的记录。
   function openSessionContextMenu(e: MouseEvent, s: Session) {
-    const isSaved = providers.value.has(s.ID)
-    const isBusy = busy(s)
-    const items: ContextMenuItem[] = [
-      { label: '打开此会话', run: () => select(s) },
-    ]
-    if (!s.Detached && s.Project && s.Project !== standaloneChat) {
-      items.push(
-        { label: '同项目新建空白会话', run: () => create(s.Project) },
-        {
-          label: '查看文件变更 Diff',
-          run: () => {
-            select(s)
-            void openChanges(s.HasReview ? 'round' : 'work')
-          },
-        },
-      )
-    }
-    if (isSaved && !s.Detached && !isBusy && s.Status !== '已归档') {
-      items.push(
-        { label: s.Pinned ? '取消置顶' : '置顶会话', run: () => void command(s.Pinned ? 'unpin' : 'pin', s.ID) },
-        { label: '重命名', run: () => startRename(s) },
-      )
-      items.push({
-        label: '上下文压缩与交接…',
-        run: () => {
-          select(s)
-          nextTick(() => {
-            if (active.value?.ID === s.ID) openContext(active.value)
-          })
-        },
-      })
-    }
-    items.push({ divider: true })
-    if (isBusy) {
-      items.push({ label: '停止运行中任务', danger: true, run: () => void command('stop', s.ID) })
-    } else if (s.Status === '已归档') {
-      if (!s.Detached) items.push({ label: '恢复会话', run: () => void command('restore', s.ID) })
-      items.push({
-        label: '删除本地记录',
-        danger: true,
-        run: () => {
-          select(s)
-          deleting.value = s.ID
-        },
-      })
-    } else if (isSaved) {
-      items.push({ label: '归档会话', run: () => void command('archive', s.ID) })
+    const items: ContextMenuItem[] = []
+    if (busy(s)) {
+      items.push({ label: '停止任务', danger: true, run: () => void command('stop', s.ID, undefined, undefined, s.SendID) })
+    } else if (!providers.value.has(s.ID)) {
+      items.push({ label: '关闭草稿', run: () => { select(s); closeDraft(s) } })
     } else {
+      if (s.Status === '已归档') {
+        if (!s.Detached) items.push({ label: '恢复会话', run: () => void command('restore', s.ID) })
+      } else {
+        if (!s.Detached) items.push({ label: '重命名', run: () => startRename(s) })
+        items.push({ label: '归档会话', run: () => void command('archive', s.ID) })
+      }
+      if (s.Project === standaloneChat && projects.value.length) {
+        items.push({ label: '关联到项目…', run: () => showContextMenu(e.clientX, e.clientY, projects.value.map(p => ({
+          label: p.Name, run: () => { select(s); actions.relink(p.ID) },
+        })), '选择目标项目') })
+      }
+      if (items.length) items.push({ divider: true })
       items.push({
-        label: '关闭草稿',
-        danger: true,
+        label: '删除会话', danger: true,
         run: () => {
-          select(s)
-          closeDraft(s)
+          if (window.confirm('永久删除「' + s.Title + '」？\n仅删除 DevDeck 本地会话和消息，不影响项目文件或厂商原生记录。此操作无法撤销。')) {
+            void command('delete', s.ID, undefined, undefined, s.SendID)
+          }
         },
       })
     }
-    showContextMenu(e.clientX, e.clientY, items, s.Title)
+    showContextMenu(e.clientX, e.clientY, items)
   }
 
-  // 消息气泡右键菜单（支持选区复制、整条复制、从此分支）。
-  function openMessageContextMenu(e: MouseEvent, m: Message, idx: number) {
+  // 对话区共享查找和上下文操作，右键具体消息时增加复制与分支。
+  function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number) {
     const sel = getSelectedText().trim()
     const s = active.value
     const items: ContextMenuItem[] = []
     if (sel) {
       items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
     }
-    items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
-    if (s && m.Context && !s.Detached && !busy(s)) {
+    if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
+    if (s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
       items.push(
         { divider: true },
         { label: '从此处创建独立分支', run: () => void forkAt(idx) },
       )
+    }
+    items.push({ divider: true })
+    if (s?.Messages?.length) items.push({ label: '查找会话', shortcut: 'Ctrl+F', run: actions.findMessages })
+    if (usage.lastCall.value) {
+      items.push({ label: '会话用量', run: () => { usage.scope.value = 'current'; usage.showUsage(true) } })
+    }
+    if (s && !s.Detached) {
+      items.push({ label: '草稿箱', run: actions.listBackups })
+      if (providers.value.has(s.ID)) {
+        items.push({ label: '上下文压缩与交接…', disabled: busy(s) || !s.Messages, run: () => actions.openContext(s) })
+      }
+      if (project.value) items.push({ label: '重置为空白会话', run: actions.resetSession })
     }
     showContextMenu(e.clientX, e.clientY, items)
   }
@@ -902,7 +900,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items)
   }
 
-  // 空白区域全局桌面右键菜单（屏蔽原生浏览器菜单）。
+  // 对话空白区优先展示当前项目的快捷操作，再列出全局导航。
   function openGlobalContextMenu(e: MouseEvent) {
     // 保留 Shift+Alt+右键 给开发者排查需要。
     if (e.shiftKey && e.altKey) return
@@ -920,27 +918,29 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         { divider: true },
       )
     }
+    const p = project.value
+    if (!servicesOpen.value && p && !active.value?.Detached) {
+      const task = currentTask.value
+      if (task) {
+        const running = !!task.Info.pid
+        items.push({
+          label: running ? '停止' : '运行', danger: running, disabled: pendingService.value,
+          run: () => inspectProject(p.ID, task.ID, running ? 'stop' : 'start'),
+        })
+      }
+      items.push(
+        { label: '终端', checked: dock.value && consoleOpen.value, run: () => togglePanel(true) },
+        { label: 'Git', run: actions.openGit },
+        { divider: true },
+      )
+    }
     items.push(
       { label: '搜索历史对话', shortcut: 'Ctrl+K', run: () => togglePalette() },
-      { label: '添加项目文件夹…', run: () => void addProjects() },
+      { label: '添加项目…', run: () => void addProjects() },
       { divider: true },
-      { label: servicesOpen.value ? '返回对话工作台' : '打开服务总览', run: () => { servicesOpen.value = !servicesOpen.value } },
-      { label: '打开用量中心', run: () => { scope.value = ''; showUsage(true) } },
-      { label: dock.value ? '隐藏底部日志面板' : '显示底部日志面板', shortcut: 'Ctrl+L', disabled: !project.value, run: () => toggleDock() },
-      { divider: true },
-      { label: '全部启动常用服务', disabled: pendingService.value || !projects.value.length, run: () => desktop('startAll') },
-      { label: '全部停止受管服务', danger: true, disabled: pendingService.value || !live.value.length, run: () => desktop('stopAll') },
-      { label: '同步全部项目脚本', run: () => void syncAllScripts() },
-      { divider: true },
-      { label: darkTheme.value ? '切换为浅色主题' : '切换为深色主题', run: () => switchTheme() },
+      { label: servicesOpen.value ? '返回对话工作台' : '服务总览', run: () => { servicesOpen.value = !servicesOpen.value } },
     )
     showContextMenu(e.clientX, e.clientY, items)
-  }
-
-  function toggleProjectMenu(id: string) {
-    const next = projectMenuId.value === id ? '' : id
-    closePopovers()
-    projectMenuId.value = next
   }
 
   // 切换项目和任务后按需打开抽屉。
@@ -1597,7 +1597,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   return {
     framed, maximized, frameAction, frameTarget, startFrameDrag,
     switchTheme, taskMap, dock, expanded, dockSize, servicesOpen,
-    projectMenuId, headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output,
+    filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output,
     logQuery, errorsOnly, logPaused, logBox, logSplit, secondTaskID,
     logQuery2, errorsOnly2, logPaused2, logBox2, serviceError, pendingService,
     collapsed, taskFor, currentTask, allTasks, secondTask, live,
@@ -1606,9 +1606,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     termTabs, addTermTab, closeTermTab, termQuery, shellKind, shellOptions, clearShell,
     favoriteCommands, favoriteInput, runFavorite, explainShell, openShellMenu,
     slot, shellKey, switchSlot, jumpLog, submitLine, shellKeydown,
-    toggleLogSplit, selectSecondTask, desktop, focusProject, closePopovers,
+    toggleLogSplit, selectSecondTask, desktop, focusProject, toggleProjectRow, closePopovers,
     editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
-    openLogContextMenu, openGlobalContextMenu, toggleProjectMenu, inspectProject, toggleDock, togglePanel, resizeDock,
+    openLogContextMenu, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,
     settingsDraft, settingsRuntimes, settingsPlan, editingTaskIdx, envMode, envRows,

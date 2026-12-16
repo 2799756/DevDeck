@@ -11,6 +11,46 @@ import (
 	"time"
 )
 
+// TestFollowFullAccess 验证连续排队继承完全访问，且不能从只读或计划任务提权。
+func TestFollowFullAccess(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		store := &chatStore{file: filepath.Join(t.TempDir(), "agent-sessions.json"), jobs: agentSessions{}}
+		dirs := map[string]string{"p": t.TempDir()}
+		q := agentRequest{Project: "p", Lead: "Codex", Prompt: "开始", Write: full}
+		if full {
+			q.Permission = "full"
+		}
+		if err := store.handle(chatCommand{Action: "send", ID: 10, SendID: 100, Request: q}, dirs); err != nil {
+			t.Fatal(err)
+		}
+		cmd := chatCommand{Action: "enqueueFollow", ID: 10, SendID: 100, FollowID: 101, Request: agentRequest{Project: "p", Prompt: "编译", Write: true, Permission: "full"}}
+		if !full {
+			if store.handle(cmd, dirs) == nil {
+				t.Fatal("只读轮次不得提权")
+			}
+			continue
+		}
+		cmd.Request.Plan = true
+		if store.handle(cmd, dirs) == nil {
+			t.Fatal("计划不得提权")
+		}
+		cmd.Request.Plan = false
+		for i := 0; i < 2; i++ {
+			if err := store.handle(cmd, dirs); err != nil {
+				t.Fatal(err)
+			}
+			cmd.FollowID++
+		}
+		for i := 0; i < 2; i++ {
+			store.queue = nil
+			store.update(agentEvent{ID: 10, Agent: "Codex", Stage: "回答", Body: "完成", Done: true})
+			if len(store.queue) != 1 || !store.queue[0].Write || store.queue[0].Permission != "full" {
+				t.Fatal("排队丢失完全访问")
+			}
+		}
+	}
+}
+
 // TestBackendFollowQueue 验证后台追加队列在切换会话后继续自动执行，并在失败时暂停。
 func TestBackendFollowQueue(t *testing.T) {
 	dir := t.TempDir()

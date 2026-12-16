@@ -2,9 +2,9 @@ import { standaloneChat } from './types'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
-import { computed, nextTick, ref, watch } from 'vue'
-import type { FollowItem, Session, Backup } from './types'
-import { agentMeta, renderMarkdown } from './format'
+import { computed, nextTick, ref, shallowReactive, watch } from 'vue'
+import type { FollowItem, Session, Backup, GitWorktree } from './types'
+import { agentIconSvg, agentMeta, renderMarkdown } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
 import { formatCompactTokens } from './api'
@@ -37,8 +37,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     keyOf,
   } = usage
   const {
-     dock, expanded, servicesOpen, projectMenuId,
-    headerMenuOpen, filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output, collapsed,
+    dock, expanded, servicesOpen,
+    filterMenuOpen, toolsOpen, svcPickerOpen, ctxMenu, output, collapsed,
     logText, shellText, shellRunning, desktop, closePopovers,
     inspectProject, toggleDock, explainLog, settingsOpen,
     closeProjectSettings, pausePolling, refreshDesktop,
@@ -261,7 +261,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       void command('models')
     }
   }
-  // 选中模型时才重置相关能力和权限。
+  // 切换模型后保留面板，方便继续选择推理强度。
   function pickModel(agent:string,id:string) {
     const s = active.value
     if (!s || busy(s) || (pickerLocked.value && agent !== s.Lead)) return
@@ -271,6 +271,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       draft.value[key] = id
       changeModel(agent)
     }
+  }
+  // 确认推理强度后收起面板并返回输入框。
+  function pickEffort(level:string) {
+    const s = active.value
+    if (!s || busy(s)) return
+    draft.value[s.Lead === 'Codex' ? 'effort' : s.Lead === 'Claude Code' ? 'ce' : 'ae'] = level
     agentPopover.value = false
     nextTick(() => editor.value?.focus())
   }
@@ -443,7 +449,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function select(s: Session) {
     if(current.value!==s.ID){
       scrollLocked.value=false;atBottom.value=true;highlightJump.value=-1
-      promptMenu.value=false;fullscreen.value=false;lightbox.value='';filePicker.value=false;directories.value=[]
+      lightbox.value='';filePicker.value=false;directories.value=[]
       historyIndex=-1
     }
     if(current.value!==s.ID)toggleFind(false)
@@ -539,7 +545,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     empty.value.unshift(s)
     select(s)
-    draft.value.write = worktreeDir || id === standaloneChat ? false : pref.defaultWrite
+    draft.value.write = !worktreeDir && id !== standaloneChat && s.Lead === 'Codex' && pref.defaultWrite
     nextTick(() => editor.value?.focus())
   }
 
@@ -732,7 +738,19 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (Review?.Token !== review.value?.Token) confirming.value = ''
     if (Review?.Path !== review.value?.Path || Review?.Mode !== review.value?.Mode) side.value = 'Patch'
     if(Review?.Message?.startsWith('已在本地提交'))delete commitSubjects.value[Review.Project]
-    review.value = Review ?? null
+    // 切换文件时宿主只发送加载标记，保留同一视图的导航，差异与操作凭据仍以新响应为准。
+    const previousReview = review.value
+    if (Review?.Busy && Review.Path && previousReview && Review.Session === previousReview.Session &&
+        Review.Project === previousReview.Project && Review.Mode === previousReview.Mode &&
+        (!Review.RoundID || Review.RoundID === previousReview.RoundID)) {
+      review.value = {
+        ...Review, Files: previousReview.Files, Git: previousReview.Git,
+        Checkpoints: previousReview.Checkpoints, RoundID: previousReview.RoundID,
+        At: previousReview.At, Skipped: previousReview.Skipped,
+      }
+    } else {
+      review.value = Review ?? null
+    }
     waiting.value = !!Review?.Busy
     stars.value = Stars ?? []
     agy.value = AgyModels ?? []
@@ -742,6 +760,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     diagnosing.value = !!Diagnosing
     rows.value = Rows ?? []
     limits.value = Limits ?? []
+    usage.profileLimits.value = packet.ProfileLimits ?? {}
     checking.value = !!Checking
     limit.value = Limit ?? 3
     const el = history.value
@@ -762,7 +781,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const ids = new Set([standaloneChat, ...State.Projects.map(p => p.ID)])
     const source = active.value
     // 同项目内切换会话或连续搜索时，忽略早先查询的候选。
-    const lookup = filePicker.value ? fileNeedle.value : suffix.value?.[1]
+    const lookup = suffix.value?.[1]
     if (MentionProject && MentionProject === source?.Project &&
         (!Selected || Selected === current.value) &&
         (MentionQuery === undefined || MentionQuery === lookup?.toLowerCase())) {
@@ -787,8 +806,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     for (const s of Chats) {
       const request = submitting.get(s.ID)
       if (!request) continue
-      const accepted = s.Follows?.some(f => f.ID === request.id) || s.SendID === request.id
-      if (accepted || Notice || !busy(s)) submitting.delete(s.ID)
+      const replied = request.steer && s.SteerID === request.id
+      const accepted = request.steer ? replied && !s.SteerError : s.Follows?.some(f => f.ID === request.id) || s.SendID === request.id
+      if (accepted || replied || Notice || !busy(s)) submitting.delete(s.ID)
+      if (replied && s.SteerError) showToast(s.SteerError)
+      if (request.steer && !replied && !busy(s)) showToast('本轮已结束，引导未确认，已保留草稿')
       if (accepted && drafts.value[s.ID]?.text === request.text) {
         flushBackup(s.ID)
         writeBackup(s.Project, s.ID, request.text, 'remove')
@@ -805,6 +827,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if(backupProject.value && active.value?.Project!==backupProject.value)closeBackups()
     const valid = new Set([...Chats, ...empty.value.filter(s => ids.has(s.Project))].map(s => s.ID))
+    for (const id of dismissedFiles.value.keys()) {
+      if (!valid.has(id)) dismissedFiles.value.delete(id)
+    }
     for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) {
       delete drafts.value[Number(key)]
       recovered.delete(Number(key))
@@ -873,7 +898,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (followScroll || active.value?.Approval) scroll()
   }
 
+  // 更换主 Agent 后重置工具权限和协作设置。
   function resetAgent(s: Session) {
+    draft.value.fullFor = undefined
+    draft.value.readOnly = false
     draft.value.fast = false
     s.Helper = ''
     s.Second = ''
@@ -926,12 +954,50 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const canImage = computed(() => solo.value && !!selectedModel.value?.InputModalities?.includes('image'))
   const attachment = ref<HTMLInputElement>()
 
-  // 逐个解码，避免多图并发覆盖或跨会话写入。
+  const folderInput = ref<HTMLInputElement>()
+  // 读取选择结果后清空控件，允许再次选择相同文件。
+  function readSelection(event:Event){
+    const input=event.target as HTMLInputElement
+    void attachFiles(input.files)
+    input.value=''
+  }
+
+  // 按相对路径保留文件夹结构，图片继续走原有解码流程。
   async function attachFiles(files?:FileList|null){
-    const target=draft.value
-    for(const file of Array.from(files||[])){
-      if(draft.value!==target)break
-      await attach(file)
+    const d=draft.value
+    if(!files?.length || !d || d.loading || !active.value || active.value.Lead==='API' || busy(active.value))return
+    if(files.length>9){
+      notice.value='请选择较小的文件夹，最多 5 个文本文件和 4 张图片'
+      return
+    }
+    const batch=Array.from(files)
+    const texts=batch.filter(f=>!['image/png','image/jpeg'].includes(f.type))
+    const encoder=new TextEncoder()
+    const bytes=d.files.reduce((n,f)=>n+(typeof f==='string'?0:encoder.encode(f.Text).length),0)
+    if(d.files.length+texts.length>5 || bytes+texts.reduce((n,f)=>n+f.size,0)>32768){
+      notice.value='最多附加 5 个 UTF-8 文本文件，合计不超过 32 KiB'
+      return
+    }
+    d.loading=true
+    try {
+      const uploads=[]
+      for(const file of texts){
+        const Name=file.webkitRelativePath||file.name
+        const Text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
+        if(Text.includes('\0'))throw Error()
+        uploads.push({Name,Text})
+      }
+      if(draft.value!==d || active.value?.Detached)return
+      d.files.push(...uploads)
+    } catch {
+      if(draft.value===d)notice.value='无法读取附件，请选择 UTF-8 文本文件或 PNG / JPEG 图片'
+      return
+    } finally {
+      d.loading=false
+    }
+    for(const file of batch){
+      if(draft.value!==d)break
+      if(!texts.includes(file))await attach(file)
     }
   }
   // 同时检查图片数量、单张大小和累计容量。
@@ -972,8 +1038,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  const directories=ref<string[]>([]), filePicker=ref(false), fileNeedle=ref('')
-  const lightbox=ref(''), fullscreen=ref(false), promptMenu=ref(false), promptText=ref('')
+  const directories=ref<string[]>([]), filePicker=ref(false)
+  const lightbox=ref('')
   const customPrompts=ref<string[]>([]), promptHistory=ref<string[]>([])
   let historyIndex=-1, historyDraft=''
   // 斜杠命令兼容旧版快捷提示，并追加设置中心模板。
@@ -989,10 +1055,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     catch{showToast('快捷提示仅在本次打开期间有效')}
   }
   // 添加并去重快捷提示。
-  function addPrompt(text=promptText.value){
+  function addPrompt(text:string){
     text=text.trim()
     if(!text||text.length>4000||customPrompts.value.length>=20||customPrompts.value.includes(text))return
-    customPrompts.value.push(text);promptText.value='';savePrompts()
+    customPrompts.value.push(text);savePrompts()
   }
   // 删除指定提示。
   function deletePrompt(i:number){customPrompts.value.splice(i,1);savePrompts()}
@@ -1008,18 +1074,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     d.text = next
     d.write = false
     d.fast = false
-    promptMenu.value = false
     nextTick(()=>editor.value?.focus())
   }
-  // 查询项目内可选文件。
+  // 回形针只打开本地上传菜单，项目查询由 @ 触发。
   function pickFiles(){
-    filePicker.value=!filePicker.value;fileNeedle.value=''
-    if (filePicker.value) {
-      paths.value = null
-      directories.value = []
-      window.clearTimeout?.(mentionTimer)
-      void command('mentions',current.value,{Project:active.value?.Project,Prompt:''})
-    }
+    closePopovers()
+    filePicker.value=!filePicker.value
+  }
+  // 捕获阶段处理外部点击，避免其他控件阻止冒泡。
+  function dismissAttachments(event:PointerEvent){
+    if(filePicker.value && !(event.target as Element)?.closest('.attachmentMenu')) filePicker.value=false
   }
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
@@ -1032,9 +1096,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const el=editor.value
     if(!el?.style)return
     el.style.height='auto'
-    if(!fullscreen.value)el.style.height=Math.min(220,el.scrollHeight)+'px'
+    el.style.height=Math.min(220,el.scrollHeight)+'px'
   }
-  watch([()=>draft.value?.text,fullscreen,editor],grow,{flush:'post'})
+  watch([()=>draft.value?.text,editor],grow,{flush:'post'})
   // 保留完整消息下标，默认展示匹配项周围的对话。
   const onlyMatches=ref(false),highlightJump=ref(-1)
   // 普通回复只在首次出现和切换 Agent 时标注身份，保留特殊阶段标题。
@@ -1057,6 +1121,61 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     return result
   })
+  // 锚点沿用可见提问的原始索引，筛选和折叠审批不会导致跳错位置。
+  const turnAnchors=computed(()=>visibleMessages.value.filter(row=>row.m.User).map(({m,i})=>({
+    i, preview:(m.Body||'').trim().slice(0,120).replace(/\s+/g,' ') || '附件消息'
+  })))
+  const currentTurn=ref(-1)
+  const turnRail=ref<HTMLElement>()
+  let turnNodes:HTMLElement[]=[]
+
+  // 二分定位阅读区顶部的提问，避免滚动时逐条测量长对话。
+  function syncTurn(){
+    const el=history.value
+    if(!el || !turnNodes.length) return
+    let lo=0,hi=turnNodes.length
+    const top=el.getBoundingClientRect().top+32
+    if(el.scrollHeight-el.scrollTop-el.clientHeight<=1) lo=hi
+    while(lo<hi){
+      const mid=(lo+hi)>>>1
+      if(turnNodes[mid].getBoundingClientRect().top<=top) lo=mid+1
+      else hi=mid
+    }
+    currentTurn.value=Number(turnNodes[Math.max(0,lo-1)].dataset.message)
+  }
+
+  // 换会话、筛选或布局变化后刷新位置，卸载时释放观察器。
+  watch([history,turnAnchors],([el,anchors],_,cleanup)=>{
+    turnNodes=el && anchors.length>1 ? Array.from(el.querySelectorAll?.('.isUser[data-message]')||[]) : []
+    if(!turnNodes.length){currentTurn.value=-1;return}
+    syncTurn()
+    if(el && typeof ResizeObserver!=='undefined'){
+      const observer=new ResizeObserver(syncTurn)
+      observer.observe(el)
+      if(el.firstElementChild) observer.observe(el.firstElementChild)
+      cleanup(()=>observer.disconnect())
+    }
+  },{flush:'post'})
+
+  // 长对话只滚动圆点列表，让当前轮次保持可见。
+  watch([currentTurn,turnRail],()=>{
+    const rail=turnRail.value
+    const dot=rail?.querySelector<HTMLElement>('[aria-current="location"]')
+    if(!rail || !dot) return
+    const y=dot.offsetTop-rail.scrollTop
+    if(y<0 || y+dot.offsetHeight>rail.clientHeight) rail.scrollTop=dot.offsetTop-rail.clientHeight/2
+  },{flush:'post'})
+
+  // 在对话容器内定位，避免带动外层面板和输入框滚动。
+  function jumpTurn(i:number){
+    const el=history.value
+    const target=el?.querySelector<HTMLElement>('.isUser[data-message="'+i+'"]')
+    if(!el || !target) return
+    el.scrollTop+=target.getBoundingClientRect().top-el.getBoundingClientRect().top-12
+    trackScroll()
+    currentTurn.value=i
+  }
+
   const showLiveHead=computed(()=>{
     const rows=visibleMessages.value
     for(let i=rows.length-1;i>=0;i--){
@@ -1079,23 +1198,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 记录阅读位置，手动上滚时暂停跟随。
   function trackScroll(){
+    syncTurn()
     const el=history.value
     atBottom.value=!el||el.scrollHeight-el.scrollTop-el.clientHeight<72
     scrollLocked.value=!atBottom.value
   }
   // 恢复流式跟随。
   function scrollBottom(){scrollLocked.value=false;atBottom.value=true;scroll()}
-  const ctxPercent=computed(()=>usage.contextMeter.value.percent)
-  // 文件弹窗按关键字请求候选。
-  function filterFiles(){
-    paths.value = null
-    window.clearTimeout(mentionTimer)
-    const id=current.value
-    mentionTimer=window.setTimeout(()=>{
-      if(filePicker.value&&id===current.value)void command('mentions',id,{Project:active.value?.Project,Prompt:fileNeedle.value})
-    },160)
-  }
-  const controls={relay,switchAccount,findOpen,findField,toggleFind,promptOptions,filterFiles,directories,filePicker,fileNeedle,pickFiles,attachFile,attachFiles,lightbox,fullscreen,promptMenu,promptText,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,ctxPercent}
+  const agentUsage=computed(()=>usage.composerUsage(instances.profiles[0]))
+  const controls={relay,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissAttachments,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage}
   const paths = ref<string[] | null>(null)
   const cursor = ref(0)
   const projectCommands = new Set(['/diff', '/review', '/log', '/test'])
@@ -1128,7 +1239,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   const options = computed(() => {
     const t = draft.value?.text || ''
-    if(filePicker.value||promptMenu.value)return []
+    if(filePicker.value)return []
     if (suffix.value) {
       const needle = suffix.value[1].toLowerCase()
       if(active.value?.Project === standaloneChat) return agents.filter(a=>a.toLowerCase().includes(needle))
@@ -1150,7 +1261,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 输入引用时查询项目候选。
   function suggest() {
     cursor.value = 0
-    filePicker.value=false;promptMenu.value=false
+    filePicker.value=false
     window.clearTimeout?.(mentionTimer)
     if(active.value?.Project === standaloneChat) return
     if(suffix.value && active.value && typeof window.setTimeout==='function' && !mockHost){
@@ -1286,13 +1397,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         AgyEffort: d.ae,
         ImageURL: d.images.length===1?d.image:'',
         ImageURLs: d.images.length>1?[...d.images]:[],
-        AttachedFiles:[...d.files],
+        AttachedFiles:d.files.filter(f=>typeof f==='string'),
+        UploadedFiles:d.files.filter(f=>typeof f!=='string'),
         FastTier: d.fast ? fastTier.value : '',
         Plan: !!d.plan,
         Model: s.Lead==='API'?'':d.model,
         Effort: s.Lead==='API'?'':d.effort,
-        Write: !d.plan && d.write && s.Lead === 'Codex',
-        Review: !d.plan && !d.write && s.Lead === 'Codex',
+        Write: permission.value === 'auto' || permission.value === 'full',
+        Review: permission.value === 'review',
+        Permission: permission.value === 'auto' || permission.value === 'full' ? permission.value : '',
       },
       undefined,
       seq,
@@ -1304,7 +1417,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 输入法确认不发送，回车优先选择候选或追加消息。
   function keydown(e: KeyboardEvent) {
     if (e.isComposing || contextOpen.value || dashboard.value || review.value || settingsOpen.value) return
-    if(e.key==='Escape'&&fullscreen.value){fullscreen.value=false;return}
     if(e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){
       e.preventDefault()
       const list=promptHistory.value
@@ -1333,7 +1445,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       e.preventDefault()
       if (e.repeat) return
       if (menu.length) acceptSuggestion(menu[cursor.value] || menu[0])
-      else if (busy(active.value)) void enqueueFollow(active.value)
+      else if (busy(active.value)) appendDuringTurn(active.value, !!e.altKey)
       else send(active.value)
     }
   }
@@ -1397,15 +1509,28 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     if(usage.agentHubOpen.value){ if(e.key==='Escape') usage.agentHubOpen.value=false; return }
+    // Git 弹窗打开后即接管快捷键，先取消撤销确认再关闭弹窗。
+    if (review.value) {
+      if (e.key === 'Escape' && !e.repeat) {
+        if (confirming.value) confirming.value = ''
+        else git.closeChanges()
+      }
+      return
+    }
+    // 用量弹窗优先处理退出键，避免触发底层工作台快捷键。
+    if (dashboard.value) {
+      if (e.key === 'Escape' && !e.isComposing) showUsage(false)
+      return
+    }
     if(e.key==='Escape'&&findOpen.value){toggleFind(false);return}
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!review.value&&!contextOpen.value&&!center.value&&!dashboard.value&&!palette.value){
       e.preventDefault()
       toggleFind(true)
       return
     }
-    if(e.key==='Escape'&&(lightbox.value||fullscreen.value||filePicker.value||promptMenu.value)){
+    if(e.key==='Escape'&&(lightbox.value||filePicker.value)){
       if(lightbox.value)lightbox.value=''
-      else {fullscreen.value=false;filePicker.value=false;promptMenu.value=false}
+      else {filePicker.value=false}
       return
     }
     if(center.value){if(e.key==='Escape')center.value=false;return}
@@ -1430,7 +1555,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if (!palette.value) {
       if (e.key === 'Escape') {
-        if (ctxMenu.value.open || agentPopover.value || projectMenuId.value || headerMenuOpen.value || filterMenuOpen.value || toolsOpen.value || svcPickerOpen.value) closePopovers()
+        if (ctxMenu.value.open || agentPopover.value || filterMenuOpen.value || toolsOpen.value || svcPickerOpen.value) closePopovers()
         else if (settingsOpen.value) closeProjectSettings()
         else if (contextOpen.value) contextOpen.value = false
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
@@ -1471,39 +1596,166 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  const submitting = new Map<number, { id: number; text: string }>()
+  const submitting = shallowReactive(new Map<number, { id: number; text: string; steer: boolean }>())
+  // 按会话和轮次记录已关闭的文件，避免状态推送后重复提示。
+  const dismissedFiles = ref(new Map<number, { send: number; paths: Set<string> }>())
+  const sharedFileNotice = computed(() => {
+    const s = active.value
+    if (!s?.SharedFile) return ''
+    const entry = dismissedFiles.value.get(s.ID)
+    return entry && entry.send === s.SendID && entry.paths.has(s.SharedFile.toUpperCase()) ? '' : s.SharedFile
+  })
+
+  // 收起当前文件的提示，可同时定位到对应的工作区差异。
+  function dismissSharedFile(reviewFile = false) {
+    const s = active.value
+    const path = sharedFileNotice.value
+    if (!s || !path) return
+    const entry = dismissedFiles.value.get(s.ID)
+    const paths = entry?.send === s.SendID ? entry.paths : new Set<string>()
+    paths.add(path.toUpperCase())
+    dismissedFiles.value.set(s.ID, { send: s.SendID, paths })
+    if (reviewFile) void openChanges('work', path)
+  }
+
+  const treeChoices = ref<GitWorktree[]>([])
+  // 计划与纯聊天始终只读，完全访问仅对当前选择的主 Agent 生效。
+  const permission = computed(() => {
+    const d = draft.value, lead = active.value?.Lead
+    if (!d || d.plan || d.readOnly || !lead || lead === 'API') return 'read'
+    if (d.write) return d.fullFor === lead ? 'full' : 'auto'
+    return lead === 'Codex' ? 'review' : 'read'
+  })
+  const permissionOptions = computed(() => [
+    {id:'read', label:'只读', hint:'仅查看和分析，不修改文件'},
+    {id:'review', label:'审核', hint:'修改文件或运行不受信任的命令前询问'},
+    {id:'auto', label:'自动', hint:'由当前工具判断风险，允许自动修改文件'},
+    {id:'full', label:'完全访问', hint:'允许修改项目外文件和运行命令，无需审批'},
+  ].filter(item => item.id !== 'review' || active.value?.Lead === 'Codex'))
+  const selectedPermission = computed(() => permissionOptions.value.find(item => item.id === permission.value)!)
+
+  // 侧栏优先展示最近上报的执行模型，缺失时明确标注会话配置。
+  function sessionModelIcon(s: Session) {
+    const agent = s.Actual?.split(' · ', 1)[0] || s.Lead
+    const model = agent === 'Claude Code' ? s.ClaudeModel : agent === 'Antigravity' ? s.AgyModel : s.Model
+    const title = s.Actual || '会话配置：' + [agent, model].filter(Boolean).join(' · ')
+    return { 'data-agent': agent, title, 'aria-label': title, innerHTML: agentIconSvg(agent) }
+  }
+
+  // 权限按钮只切换当前草稿，计划模式由 /plan 单独控制。
+  function chooseMode(mode: string) {
+    const d = draft.value
+    const s = active.value
+    if (!s || busy(s) || d.plan || s.Lead === 'API' || !permissionOptions.value.some(item => item.id === mode)) return
+    d.readOnly = mode === 'read'
+    d.write = mode === 'auto' || mode === 'full'
+    d.fullFor = mode === 'full' ? s.Lead : undefined
+  }
+  // 仅允许空白会话在首次发送前选择已登记的独立工作树。
+  async function chooseTree(s: Session) {
+    treeChoices.value = []
+    try {
+      const trees = await apiRequest<GitWorktree[]>('/api/git/worktrees?project=' + encodeURIComponent(s.Project))
+      if (current.value !== s.ID || s.SendID) return
+      treeChoices.value = (trees || []).filter(t => !t.Bare && !t.IsMain)
+      if (!treeChoices.value.length) showToast('暂无独立工作树，请在代码审查 → 工作树中创建')
+    } catch (err) { showToast(String(err)) }
+  }
+  watch(current, () => { treeChoices.value = [] })
+
   const follow = computed(() => {
     const result: Record<number, FollowItem[]> = {}
     for (const s of saved.value) if (s.Follows?.length) result[s.ID] = s.Follows
     return result
   })
 
-  // 按钮与回车共用追加限制。
-  const followBlock = computed(() => {
+  // 引导和排队均只接收普通文本。
+  const steerBlock = computed(() => {
     const s = active.value, d = draft.value
     if (!s || !d || !busy(s)) return ''
-    const queue = follow.value[s.ID]
     if (pending.value.has(s.ID) || !s.SendID) return '等待本轮发送确认'
-    if (queue?.[0]?.Paused) return '请先处理已暂停的追加消息'
-    if (queue?.length >= 3) return '追加队列已满（3 条）'
+    if (d.text.length > 4000) return '消息最多 4000 字'
     if (d.image || d.files.length || d.loading) return '含附件的消息请在本轮结束后发送'
-    if (d.fast || d.write) return '仅能追加普通只读消息，请等待本轮结束'
     if (d.text.trimStart().startsWith('/') || suffix.value) return '请先完成命令或引用'
     return ''
   })
+  const followBlock = computed(() => {
+    const queue = follow.value[current.value]
+    if (queue?.[0]?.Paused) return '请先处理已暂停的追加消息'
+    if (queue?.length >= 3) return '追加队列已满（3 条）'
+    return steerBlock.value
+  })
+
+  const defaultSteer = computed(() => !!active.value?.CanSteer && globalSettings.value.agent.steerByDefault !== false)
+  // 发送后按实际提交方式提示，等待后台确认时保留原稿。
+  const queueMode = computed(() => permission.value === 'full' ? '完全访问' : '只读')
+  const followHint = computed(() => {
+    const s = active.value
+    if (!s || !busy(s) || s.Detached || s.Progress === '正在停止') return ''
+    const request = submitting.get(s.ID)
+    if (request) return request.steer ? '正在发送给当前任务…' : '正在加入队列…'
+    if (!draft.value?.text.trim()) return ''
+    if (defaultSteer.value) return steerBlock.value || `Enter 立即补充 · Alt + Enter ${queueMode.value}排队`
+    return followBlock.value || (s.CanSteer ? `Enter ${queueMode.value}排队 · Alt + Enter 立即补充` : `Enter 排队 · 本轮成功后以${queueMode.value}权限发送`)
+  })
+  // 键盘和鼠标共用发送规则，显式引导不可用时保留草稿。
+  function appendDuringTurn(s: Session, alternate: boolean) {
+    const steer = alternate ? !defaultSteer.value : defaultSteer.value
+    if (steer && !s.CanSteer) {
+      notice.value = '当前任务暂不支持引导，按 Enter 可排队发送'
+      return
+    }
+    const block = steer ? steerBlock.value : followBlock.value
+    if (block) notice.value = block
+    else void enqueueFollow(s, steer)
+  }
+
+  // 根据当前轮次和草稿切换输入框右下角的主操作。
+  const composerAction = computed(() => {
+    const s = active.value, d = draft.value
+    if (!s || !d) return { kind: 'send', title: '发送', disabled: true }
+    if (!busy(s)) return {
+      kind: 'send', title: '发送 (Enter)',
+      disabled: !d.text.trim() || d.loading || contextOpen.value ||
+        (s.Lead === 'API' && !relay.selected) || !!instances.problem(team.value),
+    }
+    if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
+    if (s.Progress === '正在停止') return { kind: 'stop', title: '正在停止', disabled: true }
+    if (!d.text.trim() || s.Detached) return { kind: 'stop', title: s.Status + ' · 点击停止', disabled: false }
+    const hint = !s.CanSteer ? `本轮成功后以${queueMode.value}权限发送 (Enter)` : defaultSteer.value
+      ? `Enter 立即引导 · Alt + Enter 或 Alt + 点击${queueMode.value}排队`
+      : `Enter ${queueMode.value}排队 · Alt + Enter 或 Alt + 点击立即引导`
+    const block = defaultSteer.value ? steerBlock.value : followBlock.value
+    return { kind: 'append', title: (block || hint) + ' · Shift + 点击停止', disabled: false }
+  })
+
+  // 保留草稿时允许直接停止，追加受限时提示原因，避免误停。
+  function runComposerAction(event: MouseEvent) {
+    const s = active.value, action = composerAction.value
+    if (!s || action.disabled || event.detail > 1) return
+    if (action.kind === 'send') return send(s)
+    if (action.kind === 'stop' || event.shiftKey) return command('stop', s.ID, undefined, undefined, s.SendID)
+    appendDuringTurn(s, !!event.altKey)
+  }
 
   // 等待后台确认入队后再清空对应草稿，切换会话不改变执行状态。
-  async function enqueueFollow(s: Session) {
+  async function enqueueFollow(s: Session, steer = false) {
     const d = draft.value
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
-        d.text.length > 4000 || !d.text.trim() || followBlock.value) return
+        s.Progress === '正在停止' || !d.text.trim() || (steer ? !s.CanSteer || steerBlock.value : followBlock.value)) return
     const FollowID = ++serial
-    submitting.set(s.ID, { id: FollowID, text: d.text })
+    submitting.set(s.ID, { id: FollowID, text: d.text, steer })
     try {
+      if (steer) {
+        await window.workbenchCommand({Action:'steer',ID:s.ID,FollowID,SendID:s.SendID,
+          Request:{Project:s.Project,Prompt:d.text.trim()}})
+        return
+      }
       await window.workbenchCommand({
         Action: 'enqueueFollow', ID: s.ID, FollowID, SendID: s.SendID,
         Request: {
-          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), Plan: !!d.plan, Write: false,
+          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), Plan: !!d.plan,
+          Write: permission.value === 'full', Permission: permission.value === 'full' ? 'full' : '',
           WorktreeDir: s.WorktreeDir || '',
           Model: d.model, Effort: d.effort, ClaudeModel: d.claude, AgyModel: d.agy,
           ClaudeEffort: d.ce, AgyEffort: d.ae,
@@ -1575,9 +1827,19 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // 消息内 Markdown 代码块一键复制与长代码块折叠/展开事件委托。
+  // 处理消息内的文件定位、代码复制和折叠。
   function onHistoryClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null
+    const file = target?.closest?.('[data-project-file]') as HTMLElement | null
+    if (file?.dataset.projectFile) {
+      const s = active.value
+      if (!s || s.Detached || s.Project === standaloneChat || s.WorktreeDir) {
+        showToast('当前会话无法定位项目文件')
+        return
+      }
+      void apiRequest('/api/projects/reveal-file','POST',{project:s.Project,path:file.dataset.projectFile}).catch(err=>showToast(String(err)))
+      return
+    }
     const toggleBtn = target?.closest?.('.codeToggleBtn') as HTMLElement | null
     if (toggleBtn) {
       const block = toggleBtn.closest('.codeBlock')
@@ -1668,7 +1930,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         pausePolling()
       }
     })
-    window.addEventListener('blur', () => closePopovers())
+    window.addEventListener('blur', () => { filePicker.value=false; closePopovers() })
     window.addEventListener('resize', () => closePopovers())
     window.addEventListener('keydown', paletteKey)
     void ready.then(()=>{connectSSE();nextTick(() => desktop())})
@@ -1677,8 +1939,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   return {
-    controls: {...controls, archiveCount, toggleArchive, sessionTime, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, modelKeysDown},
-    detached, running, gotoTask, queued, worktreeLabel, taskCenter,
+    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, pickEffort, modelKeysDown},
+    detached, running, gotoTask, queued, worktreeLabel, taskCenter, sharedFileNotice, dismissSharedFile,
     instances, filteredProjects, relink, agents, team,
     toggleAgentPopover, visible, backups, backupProject, flushBackup, scheduleBackup,
     listBackups, closeBackups, restoreBackup, removeBackup, messageQuery, historyHTML,
@@ -1689,6 +1951,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     paths, cursor, commandHints, suffix, options, suggest,
     choose, send, keydown, unavailable, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
-    stepAt, onHistoryClick, followBlock, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI,
+    stepAt, onHistoryClick, composerAction, runComposerAction, followHint, queueMode, defaultSteer, followBlock, steerBlock, treeChoices, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI,
   }
 }

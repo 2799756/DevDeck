@@ -27,8 +27,21 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     ['round', '会话快照', '比较当前会话中某轮可写任务开始和结束时的文件内容'],
   ]
   const changeNames: Record<string, string> = { A: '新增', M: '修改', D: '删除', '?': '未跟踪', T: '类型', U: '冲突' }
-  const fileList = computed(() => review.value?.Files ?? [])
-  const visibleFiles = computed(() => fileList.value.filter(f => f.Path.toLowerCase().includes(findPath.value.toLowerCase())))
+  // 宿主反复推送完整快照，文件未变时复用原列表，避免重建目录树。
+  const fileList = computed<Change[]>((previous) => {
+    const files = review.value?.Files ?? []
+    if (files === previous) return files
+    if (previous && previous.length === files.length && files.every((f, i) => {
+      const p = previous[i]
+      return f.Path === p.Path && f.Kind === p.Kind && f.Added === p.Added && f.Removed === p.Removed &&
+        f.Counted === p.Counted && f.Binary === p.Binary && f.Undone === p.Undone
+    })) return previous
+    return files
+  })
+  const visibleFiles = computed(() => {
+    const query = findPath.value.toLowerCase()
+    return query ? fileList.value.filter(f => f.Path.toLowerCase().includes(query)) : fileList.value
+  })
   const groupByDirectory = ref(true)
   const foldedDirs = ref(new Set<string>())
   watch([current, () => review.value?.Project, () => review.value?.Mode], () => foldedDirs.value.clear())
@@ -175,7 +188,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
 
   // 打开变更，撤销操作只使用已预览的检查点。
-  async function openChanges(mode: string, path = '', action = 'review', roundID = '') {
+  async function openChanges(mode: string, path = '', action = 'review', roundID = '', fileOnly = false) {
     const s = active.value
     const r = review.value
     if (!s || s.Detached || (waiting.value && action === 'undoFile')) return
@@ -200,7 +213,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
       await window.workbenchCommand({
         Action: action,
         ID: s.ID,
-        Review: { Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '', ...(round && { RoundID: round }) },
+        Review: { Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '', ...(round && { RoundID: round }), ...(fileOnly && mode !== 'round' && { FileOnly: true }) },
       })
     } catch (err) {
       notice.value = String(err)
@@ -310,7 +323,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     void refreshGitQuickStatus()
   }, { immediate: true, flush: 'sync' })
   // 宿主回传新的预览版本时同步本地 Git 写入结果。
-  watch(() => review.value?.Git?.Stamp, stamp => {
+  watch(() => review.value?.Git?.Version ?? review.value?.Git?.Stamp, stamp => {
     if (stamp && reviewProject() && !gitRemoteBusy.value) void refreshGitQuickStatus()
   })
 
