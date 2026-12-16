@@ -19,19 +19,20 @@ func TestDesktopIsolation(t *testing.T) {
 			t.Fatal(op)
 		}
 	}
-	var c desktopCursor
-	s := a.desktopState("one", &c)
+	q := desktopRequest{Watch: "one"}
+	s := a.snapshot(q)
+	q.LogSeq = s.LogSeq
 	raw, err := json.Marshal(s)
 	if err != nil || strings.Contains(string(raw), "private") || s.Log == nil || *s.Log != "line" {
 		t.Fatal("invalid snapshot", err)
 	}
-	if a.desktopState("one", &c).Log != nil {
+	if a.snapshot(q).Log != nil {
 		t.Fatal("unchanged log")
 	}
 	if err := a.desktopAction(desktopRequest{Op: "clear", Project: "a", Task: "one"}); err != nil {
 		t.Fatal(err)
 	}
-	if log := a.desktopState("one", &c).Log; log == nil || *log != "" {
+	if log := a.snapshot(q).Log; log == nil || *log != "" {
 		t.Fatal("clear not delivered")
 	}
 }

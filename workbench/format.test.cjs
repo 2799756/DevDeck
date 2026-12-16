@@ -94,3 +94,11 @@ test('renderAnsiLogs 支持 Python 堆栈定位与按时间窗口筛选（保留
   assert.match(recent.html, /data-open-file="app\/worker\.py"/)
   assert.match(recent.html, /data-open-line="88"/)
 })
+
+test('renderAnsiLogs 忽略大小写筛选日志并从纯文本中去除 ANSI 颜色', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const raw = 'INFO Booting\n\x1b[31mERROR\x1b[0m Port 8080 occupied\nWARN Retrying\nerror Failed'
+  const result = renderAnsiLogs(raw, ' ERROR ')
+  assert.equal(result.matched, 2)
+  assert.equal(result.plain, 'ERROR Port 8080 occupied\nerror Failed')
+})

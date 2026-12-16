@@ -139,27 +139,6 @@ func (a *App) desktopAction(q desktopRequest) error {
 	return fmt.Errorf("项目或任务已变更，请重新选择")
 }
 
-// desktopCursor 避免重复传输未变动的日志，重启任务时重新读取。
-type desktopCursor struct {
-	task     string
-	instance *run
-	seq      uint64
-}
-
-// desktopState 仅返回任务摘要和当前可见日志，限制单次渲染的文本长度。
-func (a *App) desktopState(watch string, c *desktopCursor) *desktopSnapshot {
-	a.mu.Lock()
-	r := a.runs[watch]
-	a.mu.Unlock()
-	q := desktopRequest{Watch: watch}
-	if c.instance == r && c.task == watch {
-		q.LogSeq = c.seq
-	}
-	s := a.snapshot(q)
-	*c = desktopCursor{s.Watch, r, s.LogSeq}
-	return s
-}
-
 // snapshot 按两个独立版本号读取客户端关注的日志。
 func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 	state := a.State()

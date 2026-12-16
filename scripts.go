@@ -142,9 +142,6 @@ func mergeScripts(p *Project, next map[string]Task, runs map[string]*run) {
 	p.Scripts = next
 }
 
-// syncScripts 返回本次是否成功合并配置。
-func (a *App) syncScripts() bool { changed, _ := a.syncAndSaveScripts(); return changed }
-
 // syncAndSaveScripts 锁外读取各项目，批量落盘成功后再替换任务列表和日志索引。
 func (a *App) syncAndSaveScripts() (bool, error) {
 	a.mu.Lock()

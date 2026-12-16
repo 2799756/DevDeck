@@ -55,7 +55,7 @@ func matchesVersion(version, spec string) bool {
 		return false
 	}
 	v := versionNumber(version)
-	for _, branch := range strings.Split(spec, "||") {
+	for branch := range strings.SplitSeq(spec, "||") {
 		fields := strings.Fields(comparatorSpace.ReplaceAllString(branch, "$1$2"))
 		ok := len(fields) > 0
 		for _, token := range fields {
@@ -134,7 +134,7 @@ func readInstallation(home string, java bool) installation {
 			return installation{}
 		}
 		b, _ := os.ReadFile(filepath.Join(home, "release"))
-		for _, line := range strings.Split(string(b), "\n") {
+		for line := range strings.SplitSeq(string(b), "\n") {
 			if v, ok := strings.CutPrefix(line, "JAVA_VERSION="); ok {
 				v = versionPart.FindString(v)
 				return installation{home, strings.TrimPrefix(v, "1.")}
@@ -306,7 +306,7 @@ func childEnvironment(base []string, p Project, plan runtimePlan) ([]string, err
 			path = v
 		}
 	}
-	for _, line := range strings.Split(p.Env, "\n") {
+	for line := range strings.SplitSeq(p.Env, "\n") {
 		key, v, _ := strings.Cut(strings.TrimSpace(line), "=")
 		if strings.EqualFold(key, "JAVA_HOME") {
 			javaHome = v
@@ -334,7 +334,7 @@ func childEnvironment(base []string, p Project, plan runtimePlan) ([]string, err
 		}
 		env = append(env, "PATH="+strings.Join(dirs, ";"))
 	}
-	for _, v := range strings.Split(p.Env, "\n") {
+	for v := range strings.SplitSeq(p.Env, "\n") {
 		if v = strings.TrimSpace(v); v != "" {
 			env = append(env, v)
 		}

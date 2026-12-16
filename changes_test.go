@@ -280,3 +280,15 @@ func TestMixedEditsPreventUndo(t *testing.T) {
 		t.Fatal("多段补丁")
 	}
 }
+
+// TestTrimReviewPatch 验证行数截断和多字节字符边界。
+func TestTrimReviewPatch(t *testing.T) {
+	lines := strings.Repeat("x\n", 6000)
+	if got := trimReviewPatch(lines + "more\n"); got != lines[:len(lines)-1] {
+		t.Fatal("行数截断错误")
+	}
+	prefix := strings.Repeat("x", (512<<10)-1)
+	if got := trimReviewPatch(prefix + "中"); got != prefix {
+		t.Fatal("截断留下不完整字符")
+	}
+}

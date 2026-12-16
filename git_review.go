@@ -121,7 +121,7 @@ func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range strings.Split(string(raw), "\x00") {
+		for path := range strings.SplitSeq(string(raw), "\x00") {
 			if reviewable(path) {
 				files = append(files, reviewFile{Path: path, Kind: "?"})
 			}
@@ -299,7 +299,7 @@ func inspectReview(ctx context.Context, dir string, req reviewRequest, session i
 	}
 	if !f.Counted {
 		inHunk := false
-		for _, line := range strings.Split(v.Patch, "\n") {
+		for line := range strings.SplitSeq(v.Patch, "\n") {
 			if strings.HasPrefix(line, "@@ ") {
 				inHunk = true
 			}
@@ -318,10 +318,28 @@ func inspectReview(ctx context.Context, dir string, req reviewRequest, session i
 	if len(v.Patch) > 512<<10 || strings.Count(v.Patch, "\n") > 6000 {
 		v.Message = "Diff 过长，仅显示前部，已禁止不完整预览的撤销"
 		v.Token = ""
-		v.Patch = strings.ToValidUTF8(v.Patch[:min(len(v.Patch), 512<<10)], "")
-		v.Patch = strings.Join(strings.SplitN(v.Patch, "\n", 6001)[:min(6000, strings.Count(v.Patch, "\n")+1)], "\n")
+		v.Patch = trimReviewPatch(v.Patch)
 	}
 	return v
+}
+
+// trimReviewPatch 对已校验的超长差异按字节和行数截断，避免拆分再拼接全文。
+func trimReviewPatch(patch string) string {
+	end := min(len(patch), 512<<10)
+	for end < len(patch) && !utf8.RuneStart(patch[end]) {
+		end--
+	}
+	lines := 0
+	for i := range end {
+		if patch[i] == '\n' {
+			lines++
+			if lines == 6000 {
+				end = i
+				break
+			}
+		}
+	}
+	return strings.Clone(patch[:end])
 }
 
 // previewText 仅按需传输所选文件的有限正文；空文件与缺失文件分开表示。

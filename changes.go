@@ -62,7 +62,7 @@ func reviewable(name string) bool {
 	if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) || strings.ContainsAny(name, "\\:\x00\r\n") {
 		return false
 	}
-	for _, part := range strings.Split(strings.ToLower(name), "/") {
+	for part := range strings.SplitSeq(strings.ToLower(name), "/") {
 		switch part {
 		case ".git", ".svn", ".hg", ".ssh", ".aws", ".gnupg", ".npmrc", ".netrc", "id_rsa", "id_ed25519", "credentials.json", "auth.json", "node_modules", ".venv", ".tools":
 			return false
@@ -85,7 +85,7 @@ func readImage(root *os.Root, name string) (fileImage, error) {
 		return zero, fmt.Errorf("路径不在可预览范围")
 	}
 	path := ""
-	for _, part := range strings.Split(name, "/") {
+	for part := range strings.SplitSeq(name, "/") {
 		path = filepath.Join(path, part)
 		info, err := root.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -152,7 +152,7 @@ func captureTree(ctx context.Context, dir string) treeImage {
 			return t
 		}
 		if ignoredRaw, e := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--directory", "--exclude-standard", "-z", "--", "."); e == nil {
-			for _, name := range strings.Split(string(ignoredRaw), "\x00") {
+			for name := range strings.SplitSeq(string(ignoredRaw), "\x00") {
 				if strings.HasSuffix(name, "/") {
 					ignored[strings.TrimSuffix(name, "/")] = true
 				}
