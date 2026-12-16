@@ -32,6 +32,39 @@ function panel(fetch) {
   return {vm, actions, push, window, sandbox}
 }
 
+test('Codex 文件差异按操作分组并支持全部展开', async () => {
+  const {vm,push} = panel()
+  const edit = {Kind:'edit', Status:'done', Files:[
+    {Path:'a.go',Kind:'add',Added:1,Deleted:0,Patch:'+<script>'},
+    {Path:'b.go',Kind:'delete',Added:0,Deleted:1,Patch:'-old'}
+  ]}
+  const groups = vm.workGroups([{...edit, ID:'one'}, {...edit, ID:'two'}])
+  assert.equal(groups.length, 2)
+  assert.equal(vm.workLabel(groups[0].steps), '已变更 2 个文件')
+  const rows = [{open:true}, {open:false}]
+  const event = {currentTarget:{parentElement:{querySelectorAll:()=>rows}}}
+  vm.toggleFileDiffs(event)
+  assert.ok(rows.every(row=>row.open))
+  vm.toggleFileDiffs(event)
+  assert.ok(rows.every(row=>!row.open))
+  const Activities=[{...edit,ID:'one'}]
+  const s={...vm.active,ID:22,Status:'进行中',Activities}
+  push([s])
+  vm.select(s)
+  const expected=/已变更 2 个文件.*新增.*a\.go.*删除.*b\.go/s
+  const html=await renderPanel(vm)
+  assert.match(html,expected)
+  assert.doesNotMatch(html,/&lt;script&gt;|-old/)
+  const render=vm.FileDiff.setup({patch:'+<script>'},{slots:{}})
+  render().props.onToggle({currentTarget:{open:true}})
+  assert.match(render().children[1].props.innerHTML,/tok-add.*&lt;script&gt;/)
+  render().props.onToggle({currentTarget:{open:false}})
+  assert.equal(render().children[1],null)
+  push([{...s,Status:'已完成',Activities:[],Messages:[{Label:'Codex',Body:'完成',Activities}]}])
+  vm.toggleReplyDetails(0)
+  assert.match(await renderPanel(vm),expected)
+})
+
 test('按项目复用会话筛选结果，关键字和置顶状态变化后重新分组', () => {
   const {vm, push} = panel()
   const base = {...vm.active, Status:'已完成', Lead:'Codex'}
@@ -1330,9 +1363,9 @@ test('输入区仅保留统一附件入口，Fast 可直接切换',async()=>{
   assert.match(picker,/上传文件<.*上传文件夹</s)
   assert.match(picker,/webkitdirectory/)
   assert.doesNotMatch(picker,/选择图片|搜索项目文本文件/)
-  vm.dismissAttachments({target:{closest:()=>({})}})
+  vm.dismissComposerMenus({target:{closest:()=>({})}})
   assert.equal(vm.filePicker,true)
-  vm.dismissAttachments({target:{closest:()=>null}})
+  vm.dismissComposerMenus({target:{closest:()=>null}})
   assert.equal(vm.filePicker,false)
 })
 
@@ -1402,6 +1435,20 @@ test('模型选中后可继续选强度，Fast 在模型按钮旁显示当前模
   assert.equal(vm.agentPopover,false)
   vm.draft.fast=true
   assert.match(await renderPanel(vm),/切换到标准模式[^>]*>\s*⚡ Fast/)
+})
+
+test('选完模型后点击输入框收起菜单并保留选择',()=>{
+  const {vm}=panel()
+  vm.toggleAgentPopover()
+  vm.pickModel('Claude Code','sonnet')
+  const press=cls=>vm.dismissComposerMenus({target:{closest:selector=>selector.split(', ').includes(cls)?{}:null}})
+  press('.modelPicker')
+  assert.equal(vm.agentPopover,true)
+  press('.modelTrigger')
+  assert.equal(vm.agentPopover,true)
+  press('.composerInput')
+  assert.equal(vm.agentPopover,false)
+  assert.equal(vm.draft.claude,'sonnet')
 })
 
 test('模型搜索支持方向键、回车选择和 Esc 收起',async()=>{
@@ -1772,6 +1819,11 @@ test('文件树按层展开并复用缓存，定位代码后引用和附加不�
   assert.equal(vm.draft.files.length,1)
   assert.match(vm.draft.text,/src\/a.ts:2 const n/)
   assert.equal(vm.draft.write,false)
+  vm.draft.text='a'.repeat(3999)
+  vm.draft.write=true
+  vm.quotePreviewLine(2,vm.filePreviewLines[1].raw)
+  assert.equal(vm.draft.text,'a'.repeat(3999))
+  assert.equal(vm.draft.write,true)
   assert.equal(actions.some(a=>a.Action==='send'),false)
 })
 
@@ -2104,6 +2156,26 @@ test('运行中图片支持引导、排队和移回，确认只移除已发图�
    assert.equal(actions.at(-1).Action,'cancelFollow')
   }
  }
+})
+
+test('Tab 填入 AI 追问但不发送，不覆盖草稿或拦截输入法',()=>{
+ const {vm,push,actions}=panel()
+ const NextPrompt='如何验证标题更新？'
+ push([{...vm.active,Status:'已完成',NextPrompt,SendID:8}])
+ assert.equal(vm.nextPrompt,NextPrompt)
+ const key={key:'Tab',preventDefault(){assert.fail('应放行')}}
+ vm.keydown({...key,isComposing:true})
+ vm.keydown({...key,shiftKey:true})
+ const count=actions.length
+ vm.keydown({...key,preventDefault(){}})
+ assert.equal(vm.draft.text,NextPrompt)
+ assert.equal(actions.length,count)
+ vm.draft.text='自己的草稿'
+ vm.keydown(key)
+ assert.equal(vm.draft.text,'自己的草稿')
+ vm.draft.text=''
+ push([{...vm.active,Status:'进行中'}])
+ vm.keydown(key)
 })
 
 test('进行中回车只追加一次，附件和输入法确认不入队',()=>{

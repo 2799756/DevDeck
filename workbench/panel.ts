@@ -1,4 +1,6 @@
 import { standaloneChat } from './types'
+import { defineComponent, h } from 'vue'
+import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { createChat } from './chat'
 import { createServices } from './services'
@@ -121,15 +123,37 @@ function workGroups(items?:Activity[]){
       continue
     }
     const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
-    const group={key:a.ID,steps:[a],icon,expandable:command || !!a.Detail}
+    const group={key:a.ID,steps:[a],icon,expandable:command || (!!a.Detail && !a.Files?.length)}
     groups.push(group)
     if(compact || command) batch=group
   }
   return groups
 }
 
-// 命令标题仅显示次数，具体命令在展开后展示。
+// 仅展开时生成差异高亮，收起后释放长补丁对应的页面节点。
+const FileDiff = defineComponent({
+  props: { patch: String },
+  setup(props, { slots }) {
+    const open = ref(false)
+    return () => h('details', {
+      onToggle: (event: Event) => { open.value = (event.currentTarget as HTMLDetailsElement).open }
+    }, [
+      slots.default?.(),
+      open.value ? h('pre', { class:'activityDetail', innerHTML:highlightCode(props.patch || '无文本差异','diff') }) : null
+    ])
+  }
+})
+
+// 切换当前编辑操作下的全部文件差异。
+function toggleFileDiffs(event:MouseEvent){
+  const rows = (event.currentTarget as HTMLElement).parentElement!.querySelectorAll('details')
+  const open = Array.from(rows).some(row => !row.open)
+  rows.forEach(row => row.open = open)
+}
+
+// 在操作标题显示文件数或命令数。
 function workLabel(steps:Activity[]){
+  if(steps[0].Files?.length) return steps[0].Detail || '已变更 '+steps[0].Files.length+' 个文件'
   if(steps[0].Kind==='command') return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
   if(steps.length===1) return steps[0].Title
   const searches=steps.filter(a=>a.Kind==='search').length
@@ -289,7 +313,7 @@ function setup() {
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     hubProvider, hubSearch, hubModels, hubLocked, chooseProvider, logOptions, standaloneChat,
     replyRows, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
-    renderMarkdown, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    renderMarkdown, FileDiff, toggleFileDiffs, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。

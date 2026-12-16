@@ -1,92 +1,76 @@
-/* 静态柔光贯穿工作台，减少透明度或启用高对比度时保留原有实色。 */
+/* 克制的轻透桌面材质与统一确认弹框：保留自定义壁纸能力，避免高耗能大面积模糊与色彩干扰。 */
 @media not (prefers-reduced-transparency: reduce) {
   @media (forced-colors: none) {
     .appShell {
-      --glass-rim: light-dark(rgb(255 255 255 / .9), rgb(255 255 255 / .13));
-      --glass-fill: color-mix(in srgb, var(--surface) 72%, transparent);
-      --glass-sheen: linear-gradient(125deg, light-dark(#ffffffa8, #ffffff0d), transparent 58%);
       background:
-        linear-gradient(110deg, light-dark(#fbfcfeeb, #13161fdf) 15%, light-dark(#fbfcfec9, #13161fb8) 68%, light-dark(#fbfcfea6, #13161f80)),
+        linear-gradient(
+          135deg,
+          light-dark(rgba(255, 255, 255, .95), rgba(20, 22, 27, .94)),
+          light-dark(rgba(247, 248, 250, .91), rgba(20, 22, 27, .90))
+        ),
         url("/wallpaper.jpg") center / cover no-repeat,
         var(--bg);
     }
     .workspace, .composerFooter { background: transparent; }
-    .sidebar {
-      background: color-mix(in srgb, var(--side) 54%, transparent);
-      box-shadow: inset -1px 0 var(--glass-rim);
-    }
-    .mainTop, .sideBottom {
-      background: color-mix(in srgb, var(--surface) 44%, transparent);
-      box-shadow: inset 0 1px var(--glass-rim);
-    }
-    .sideQuickNav .navItem.newChat, .topUsagePill {
-      background: var(--glass-sheen), var(--glass-fill);
-      box-shadow: inset 0 1px var(--glass-rim), var(--shadow-sm);
-    }
-    .sideQuickNav .navItem.active, .sessionItem.active {
-      background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 18%, transparent), var(--glass-fill));
-      box-shadow: inset 0 1px var(--glass-rim);
-    }
-    .composerCard:not(.fullscreen) {
-      background: var(--glass-sheen), var(--glass-fill);
-      border-top-color: var(--glass-rim);
-    }
-    .composerCard:not(.fullscreen):not(:focus-within) {
-      box-shadow: inset 0 1px var(--glass-rim), 0 12px 32px light-dark(#39457417, #0003), var(--shadow-sm);
-    }
-    /* 遮罩统一虚化背景，弹框内部用透色分层，避免大面积重复模糊。 */
-    .modalVeil {
-      background: light-dark(rgb(32 43 78 / .23), rgb(4 7 18 / .52));
-      backdrop-filter: blur(12px) saturate(125%);
-    }
-    .modalCard, .paletteCard, .menuPopover, .contextMenu, .suggestMenu, .agentPopover {
-      --panel-depth: var(--shadow-pop);
-      border-color: light-dark(#ffffffad, #ffffff24);
-      border-top-color: light-dark(#fff, #ffffff47);
-      background:
-        radial-gradient(ellipse 72% 54% at 0 0, light-dark(#c5ceff88, #777aff30), transparent),
-        radial-gradient(ellipse 60% 68% at 100% 100%, light-dark(#a6e8ef59, #40c7d419), transparent),
-        var(--glass-sheen), color-mix(in srgb, var(--surface) 84%, transparent);
-      box-shadow: inset 0 1px var(--glass-rim), 0 0 0 1px #10173312, var(--panel-depth);
-    }
-    .modalCard, .paletteCard {
-      --panel-depth: var(--shadow-modal);
-      border-radius: 20px;
-    }
-    .modalCard :is(.modalHead, .modalFoot), .paletteFoot {
-      background: light-dark(#ffffff38, #ffffff04);
-    }
-    .modalCard :is(.settingsNav, .reviewSide) {
-      background: color-mix(in srgb, var(--side) 38%, transparent);
-    }
-    .globalSettingsLayout .settingsBody, .agentPage .hubLayout {
-      background: transparent;
-    }
-    .globalSettingsLayout .settingGroupCard {
-      background: var(--glass-fill);
-      border-radius: 13px;
-      box-shadow: inset 0 1px var(--glass-rim), var(--shadow-sm);
-    }
-    .settingsTabBtn.active, .paletteRow.chosen {
-      background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 19%, transparent), var(--glass-fill));
-      box-shadow: inset 0 1px var(--glass-rim);
-      color: var(--brand);
-    }
-    .menuPopover, .contextMenu, .suggestMenu, .agentPopover {
-      backdrop-filter: blur(18px) saturate(130%);
-    }
+    .sidebar { background: color-mix(in srgb, var(--side) 92%, transparent); }
+    .mainTop { background: color-mix(in srgb, var(--bg) 90%, transparent); }
   }
 }
 
-.confirmDialog { width: min(420px, 92vw); padding: 0; color: var(--ink); margin: auto; }
-.confirmDialog:not([open]) { display: none; }
-.confirmDialog::backdrop { background: rgb(10 14 32 / .38); }
-/* 已经打开弹窗时沿用现有的背景虚化。 */
-@media not (prefers-reduced-transparency: reduce) {
-  .appShell:not(:has(.modalVeil)) .confirmDialog::backdrop { backdrop-filter: blur(10px); }
+.modalCard, .paletteCard {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 var(--rim-light), var(--shadow-modal);
 }
-.confirmDialog h3 { margin: 0; padding: 22px 22px 0; font-size: 17px; }
-.confirmDialog p { margin: 0; padding: 10px 22px 22px; line-height: 1.7; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
-.confirmDialog .modalFoot { justify-content: flex-end; flex: none; }
-.confirmDialog button { min-width: 74px; height: 32px; }
-.confirmDialog .dangerBtn { color: light-dark(white, #311018); }
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 0 var(--rim-light), var(--shadow-pop);
+}
+
+/* 原生模态确认框：与其他弹窗保持统一的头/体/尾结构与操作层级 */
+.confirmDialog {
+  width: min(430px, 92vw);
+  padding: 0;
+  color: var(--ink);
+  margin: auto;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+.confirmDialog:not([open]) { display: none; }
+.confirmDialog::backdrop {
+  background: light-dark(rgba(15, 23, 42, .40), rgba(0, 0, 0, .62));
+}
+.confirmDialogHead {
+  padding: 18px 20px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.confirmDialog h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  color: var(--ink);
+}
+.confirmDialog p {
+  margin: 0;
+  padding: 10px 20px 20px;
+  font-size: 13px;
+  line-height: 1.68;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+}
+.confirmDialog .modalFoot {
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  padding: 12px 20px;
+}
+.confirmDialog .modalFoot button { min-width: 78px; height: 32px; }

@@ -29,6 +29,7 @@ func TestCodexTurn(t *testing.T) {
 	var out strings.Builder
 	q := agentRequest{ID: 1, Lead: "Codex", Model: "model-a", Effort: "high", Thread: "thread", Write: true}
 	var got []reportedChange
+	var previews []activityFile
 	q.report = func(items []reportedChange) { got = append(got, items...) }
 	choices := make(chan string, 1)
 	var delta, approval string
@@ -36,6 +37,9 @@ func TestCodexTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	body, err := codexTurn(ctx, strings.NewReader(frames), &out, q, t.TempDir(), "测试", choices, func(e agentEvent) {
+		if e.ActivityItem != nil {
+			previews = append(previews, e.ActivityItem.Files...)
+		}
 		if e.Approval != "" {
 			if delta != "正在分析，请确认" {
 				t.Fatal("审批前未刷新文本")
@@ -51,6 +55,9 @@ func TestCodexTurn(t *testing.T) {
 	}
 	if err != nil || body != "完成" || delta != "正在分析，请确认" || !strings.Contains(approval, "go test .") {
 		t.Fatal(err, body, delta, approval)
+	}
+	if len(previews) != 1 || previews[0].Patch != "+ok\n" {
+		t.Fatal(previews)
 	}
 	if len(got) != 1 || got[0].Path != "a" || got[0].Kind.Type != "add" {
 		t.Fatal(got)

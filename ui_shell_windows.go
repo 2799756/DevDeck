@@ -559,7 +559,7 @@ func (s *uiShell) applyWebViewBg() {
 	}
 	col := packWebViewColor(0xFF, 0xFF, 0xFF, 0xFF) // 浅色 #ffffff
 	if s.dark {
-		col = packWebViewColor(0xFF, 0x18, 0x18, 0x1C) // 深色 #18181c
+		col = packWebViewColor(0xFF, 0x14, 0x16, 0x1B) // 深色 #14161b
 	}
 	syscall.SyscallN(s.controller2.vtbl[27], uintptr(unsafe.Pointer(s.controller2)), uintptr(col))
 }
@@ -571,10 +571,10 @@ func (s *uiShell) applyDwm() {
 	round := uint32(2) // DWMWCP_ROUND
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 33, uintptr(unsafe.Pointer(&round)), 4)
 	darkVal := uint32(0)
-	border := uint32(0x00CBD5D8) // COLORREF BGR for #D8D5CB
+	border := uint32(0x00DBD5D1) // COLORREF BGR for #D1D5DB
 	if s.dark {
 		darkVal = 1
-		border = 0x00342C2C // COLORREF BGR for #2C2C34
+		border = 0x003E312C // COLORREF BGR for #2C313E
 	}
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
@@ -730,11 +730,11 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			var rc w.RECT
 			w.GetClientRect(h, &rc)
 			// 按当前主题底色填充微边（左侧与侧栏同色、右侧与主画布同色），避免出现浅色细缝。
-			sideCol := uintptr(0x00F0F4F5) // #F5F4F0 BGR
+			sideCol := uintptr(0x00F6F4F3) // #F3F4F6 BGR
 			mainCol := uintptr(0x00FFFFFF) // #FFFFFF BGR
 			if s.dark {
-				sideCol = 0x00151212 // #121215 BGR
-				mainCol = 0x001C1818 // #18181C BGR
+				sideCol = 0x00161210 // #101216 BGR
+				mainCol = 0x001B1614 // #14161B BGR
 			}
 			mainBrush, _, _ := procCreateSolidBrushSh.Call(mainCol)
 			if mainBrush != 0 {

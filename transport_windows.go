@@ -168,7 +168,15 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	go func() {
 		defer cancel()
 		var changes *roundChanges
+		var pendingHint string
 		emit := func(event agentEvent) {
+			// 仅主模型的最终回复携带界面提示。
+			if event.Agent == q.Lead && event.Delta != "" && !q.Compact {
+				event.Delta = visibleDelta(&pendingHint, event.Delta)
+				if event.Delta == "" {
+					return
+				}
+			}
 			// 并行协作不混合展示两个提供方的增量文本，完整回复由编排层按角色交付。
 			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
 				return

@@ -1,110 +1,85 @@
-/* ============ 视觉精致度与舒适排版增强 ============ */
-body {
-  text-rendering: optimizeLegibility;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-}
-::selection {
-  background: color-mix(in srgb, var(--brand) 22%, transparent);
-  color: inherit;
-}
+/* ============ 统一视觉精致度与舒适排版细节 ============ */
 
-/* 品牌标识与侧边栏层次 */
-.sidebar {
-  background: var(--side);
-  border-right: 1px solid var(--line);
+/* 品牌头像与标识精致化框边 */
+.brandLogo {
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .12), inset 0 0 0 1px var(--line);
+}
+.brandLogo img, .startSymbol img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .brandText {
   font-weight: 700;
   letter-spacing: -.025em;
   color: var(--ink);
 }
-.brandLogo {
-  filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--accent) 26%, transparent));
-}
+
+/* 侧栏快速入口与会话选中指示 */
 .sideQuickNav .navItem {
-  transition: background-color .14s ease, color .14s ease, border-color .14s ease, box-shadow .14s ease;
+  transition: background-color .13s ease, color .13s ease, border-color .13s ease, box-shadow .13s ease;
 }
 .sideQuickNav .navItem.newChat {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-sm);
   color: var(--ink);
-  font-weight: 550;
+  font-weight: 600;
 }
 .sideQuickNav .navItem.newChat:hover {
-  border-color: color-mix(in srgb, var(--brand) 38%, var(--line-strong));
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--line-strong));
   background: var(--surface);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 12%, transparent);
   color: var(--brand);
 }
-.sideQuickNav .navItem.newChat svg {
-  color: var(--brand);
-}
+.sideQuickNav .navItem.newChat svg { color: var(--brand); }
 .sideQuickNav .navItem.active {
   background: var(--selected);
   color: var(--brand);
   font-weight: 600;
 }
-.projRow {
-  transition: background-color .13s ease, color .13s ease;
-}
-.sessionItem {
-  transition: background-color .13s ease;
-  border-radius: 8px;
-}
-.sessionItem.active {
-  background: var(--selected);
-}
+.projRow { transition: background-color .13s ease, color .13s ease; }
+.sessionItem { transition: background-color .13s ease; border-radius: var(--radius-sm); }
+.sessionItem.active { background: var(--selected); }
 .sessionItem.active::before {
-  left: 2px;
-  height: 15px;
+  left: 3px;
+  height: 16px;
   width: 3px;
   border-radius: 99px;
   background: var(--brand);
 }
-.sideBottom {
-  background: color-mix(in srgb, var(--side) 72%, var(--bg-subtle));
-}
 
-/* 顶栏与操作控件 */
-.mainTop {
-  background: color-mix(in srgb, var(--bg) 90%, var(--surface));
-}
-.topCrumb .crumbTitle, .pageTitle {
-  letter-spacing: -.015em;
-}
+/* 顶栏与运行胶囊 */
+.mainTop { background: var(--bg); }
+.topCrumb .crumbTitle, .pageTitle { letter-spacing: -.015em; }
 .runSplitPill {
   background: var(--surface);
-  border-color: var(--line);
+  border-color: var(--line-strong);
   box-shadow: var(--shadow-sm);
   transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
 }
-.runSplitPill:hover {
-  border-color: var(--line-strong);
-}
+.runSplitPill:hover { border-color: color-mix(in srgb, var(--ink) 22%, var(--line-strong)); }
 .runSplitPill.running {
-  border-color: color-mix(in srgb, var(--green) 40%, transparent);
+  border-color: color-mix(in srgb, var(--green) 42%, transparent);
   background: var(--green-soft);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 14%, transparent);
 }
-.topBtn {
-  border-radius: 8px;
-}
-.topBtn.active {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-.topUsagePill {
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
+.topBtn { border-radius: var(--radius-sm); }
+.topBtn.active { background: var(--brand-soft); color: var(--brand); }
+.topUsagePill { background: var(--surface); box-shadow: var(--shadow-sm); }
 
-/* 欢迎空舞台与标题 */
+/* 欢迎空舞台 */
 .startSymbol {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   margin: 0 auto 18px;
-  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--accent) 26%, transparent));
+  border-radius: 15px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-card);
 }
 .heroTitle {
   font-weight: 700;
@@ -113,40 +88,35 @@ body {
 }
 .heroSub {
   color: var(--muted);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 /* 悬浮输入卡片（Composer） */
 .composerCard {
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   box-shadow: var(--shadow-card);
   transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 }
 .composerCard:where(:not(.fullscreen)):focus-within {
-  border-color: color-mix(in srgb, var(--brand) 52%, var(--line-strong));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent), var(--shadow-card);
+  border-color: color-mix(in srgb, var(--brand) 58%, var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 13%, transparent), var(--shadow-card);
 }
-.composerInput {
-  line-height: 1.62;
-}
+.composerInput { line-height: 1.62; }
 .composerLeft .chipBtn {
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   gap: 5px;
-  padding-inline: 6px;
+  padding-inline: 7px;
   white-space: nowrap;
   border: 1px solid transparent;
   transition: background-color .13s ease, border-color .13s ease, color .13s ease;
 }
-.composerLeft .chipBtn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
+.composerLeft .chipBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .composerLeft .chipBtn.on {
   background: var(--brand-soft);
   color: var(--brand);
-  border-color: color-mix(in srgb, var(--brand) 22%, transparent);
+  border-color: color-mix(in srgb, var(--brand) 25%, transparent);
 }
 .composerLeft .modelTrigger {
   background: var(--bg-subtle);
@@ -158,8 +128,8 @@ body {
 }
 .speedPick:not(.on)::before {
   content: "";
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 18a10 10 0 1 1 16 0H4ZM12 14l4-5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
@@ -170,61 +140,55 @@ body {
 .directoryPick .chipBtn {
   appearance: none;
   display: block;
-  padding-inline: 26px 23px;
-  max-width: 160px;
+  padding-inline: 26px 22px;
+  max-width: 164px;
   overflow: hidden;
   text-overflow: ellipsis;
   background: transparent;
   cursor: pointer;
 }
 .sendBtn {
-  border-radius: 10px;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
   background: var(--accent);
   color: var(--accent-fg);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .sendBtn:hover:not(:disabled) {
   background: var(--accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 38%, transparent);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 .sendBtn:disabled {
+  opacity: 1;
+  background: var(--surface-2);
+  color: var(--muted);
   box-shadow: none;
 }
 
-/* 对话气泡、Markdown 排版与代码块 */
+/* 对话气泡、Markdown 与代码块 */
 .chatCanvas .userBubble {
   background: var(--brand-soft);
-  border: 1px solid color-mix(in srgb, var(--brand) 15%, transparent);
-  border-radius: 18px 18px 5px 18px;
+  border: 1px solid color-mix(in srgb, var(--brand) 16%, transparent);
+  border-radius: 16px 16px 5px 16px;
   padding: 11px 16px;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--brand) 7%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--brand) 6%, transparent);
 }
-.agentIcon {
-  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-sm);
-}
-.chatCanvas .mdBody {
-  line-height: 1.78;
-  letter-spacing: .005em;
-}
-.mdBody h1, .mdBody h2, .mdBody h3 {
-  letter-spacing: -.018em;
-  color: var(--ink);
-}
-.mdBody h2 {
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--line);
-}
+.agentIcon { box-shadow: inset 0 0 0 1px var(--line); }
+.chatCanvas .mdBody { line-height: 1.78; letter-spacing: .004em; }
+.mdBody .mdH1, .mdBody .mdH2, .mdBody .mdH3, .mdBody .mdH4 { letter-spacing: -.018em; color: var(--ink); }
+.mdBody .mdH2 { padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .mdBody .inlineCode {
   padding: 1.5px 6px;
-  border-radius: 6px;
+  border-radius: 5px;
   border: 1px solid var(--line);
   background: var(--bg-subtle);
   font-size: .88em;
 }
 .mdBody .codeBlock {
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--code-line);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
@@ -236,114 +200,79 @@ body {
 .mdBody .mdQuote {
   border-left: 3px solid var(--brand);
   background: color-mix(in srgb, var(--brand-soft) 45%, var(--bg-subtle));
-  padding: 8px 13px;
-  border-radius: 0 9px 9px 0;
+  padding: 8px 14px;
+  border-radius: 0 8px 8px 0;
   color: var(--ink-2);
 }
-.mdBody .mdTable {
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-collapse: separate;
-  border-spacing: 0;
-}
-.mdBody .mdTable th {
-  background: var(--bg-subtle);
-  font-weight: 600;
-  color: var(--ink);
-}
-.mdBody .mdTable tbody tr:hover td {
-  background: color-mix(in srgb, var(--surface-hover) 45%, transparent);
-}
 
-/* 审批卡、计划卡与回到底部按钮 */
+/* 审批卡、计划卡、回到底部与卡片悬停 */
 .approvalCard {
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--amber) 36%, var(--line));
-  background: color-mix(in srgb, var(--amber-soft) 35%, var(--surface));
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+  background: color-mix(in srgb, var(--amber-soft) 36%, var(--surface));
   box-shadow: var(--shadow-card);
 }
 .planCard {
-  border-radius: 13px;
+  border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-sm);
 }
 .scrollBottomBtn {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
 }
 .scrollBottomBtn:hover {
-  border-color: color-mix(in srgb, var(--brand) 42%, var(--line-strong));
+  border-color: color-mix(in srgb, var(--brand) 48%, var(--line-strong));
   color: var(--brand);
-}
-
-/* 按钮体系（主按钮 / 次按钮） */
-.primaryBtn {
-  border-radius: 9px;
-  font-weight: 600;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 24%, transparent);
-}
-.primaryBtn:hover:not(:disabled) {
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.subtleBtn {
-  border-radius: 9px;
   background: var(--surface);
-  border-color: var(--line);
-  box-shadow: var(--shadow-sm);
 }
-.subtleBtn:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--surface-hover);
-}
-
-/* 服务卡片、弹窗、菜单、提示气泡与终端抽屉 */
 .serviceProjectCard {
-  border-radius: 14px;
+  border-radius: 13px;
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
-  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+  transition: border-color .16s ease, box-shadow .16s ease, transform .15s ease;
 }
 .serviceProjectCard:hover {
   border-color: var(--line-strong);
   box-shadow: var(--shadow-card);
   transform: translateY(-1px);
 }
-.modalVeil {
-  backdrop-filter: blur(8px);
+.taskCard {
+  border-radius: var(--radius-md);
+  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
-.modalCard {
-  border-radius: 16px;
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-modal);
-}
-.menuPopover, .contextMenu, .suggestMenu, .agentPopover {
-  border-radius: 12px;
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-pop);
-}
-.menuItem {
-  border-radius: 7px;
-}
+.taskCard:hover { box-shadow: var(--shadow-sm); }
 .toastBubble {
   border-radius: 10px;
   box-shadow: var(--shadow-pop);
-  border: 1px solid color-mix(in srgb, var(--line-strong) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line-strong) 60%, transparent);
 }
-.taskCard {
-  border-radius: 12px;
-  transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
+.diagnosisBar {
+  flex: none;
+  margin: 0 auto 8px;
+  width: min(840px, calc(100% - 56px));
+  padding: 8px 13px;
+  border-radius: 10px;
+  background: var(--red-soft);
+  border: 1px solid color-mix(in srgb, var(--red) 28%, var(--line));
+  color: var(--red);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
-.taskCard:hover {
-  box-shadow: var(--shadow-sm);
+.diagnosisBar .textBtn {
+  color: var(--red);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 25%, transparent);
 }
-.dockPanel {
-  border-top: 1px solid var(--line-strong);
-}
-.dockBar {
-  background: var(--dock-bar);
-}
+.diagnosisBar .textBtn:hover { background: var(--surface); }
+
+/* 统一开关控件激活色 */
+.toggleSwitch input:checked + .toggleTrack { background: var(--accent); }
+.toggleSwitch input:disabled + .toggleTrack { opacity: .45; cursor: not-allowed; }
+.toggleSwitch input:focus-visible + .toggleTrack { outline: 2px solid var(--brand); outline-offset: 2px; }

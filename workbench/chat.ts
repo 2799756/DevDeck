@@ -1070,8 +1070,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     filePicker.value=!filePicker.value
   }
   // 捕获阶段处理外部点击，避免其他控件阻止冒泡。
-  function dismissAttachments(event:PointerEvent){
-    if(filePicker.value && !(event.target as Element)?.closest('.attachmentMenu')) filePicker.value=false
+  function dismissComposerMenus(event:PointerEvent){
+    const target=event.target as Element
+    if(filePicker.value && !target?.closest('.attachmentMenu')) filePicker.value=false
+    if(agentPopover.value && !target?.closest('.modelPicker, .modelTrigger')) agentPopover.value=false
   }
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
@@ -1226,7 +1228,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 恢复流式跟随。
   function scrollBottom(){if(newerCount.value) pages.latest();scrollLocked.value=false;atBottom.value=true;scroll()}
   const agentUsage=computed(()=>usage.composerUsage(instances.profiles[0]))
-  const controls={relay,useHubAccount,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissAttachments,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage}
+  const controls={relay,useHubAccount,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissComposerMenus,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage}
   const paths = ref<string[] | null>(null)
   const cursor = ref(0)
   const projectCommands = new Set(['/diff', '/review', '/log', '/test'])
@@ -1433,7 +1435,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     scroll()
   }
 
-  // Alt 加方向键翻阅历史，普通方向键保留编辑行为。
+  // 仅在已完成会话的空草稿中显示追问建议。
+  const nextPrompt = computed(() => {
+    const s = active.value
+    return s?.Status === '已完成' && !s.Detached && !draft.value?.text ? s.NextPrompt || '' : ''
+  })
+
+  // Tab 优先接受菜单候选，追问建议只填入草稿。
   // 输入法确认不发送，普通回车优先选择候选，运行中回车排队，Ctrl+回车立即补充。
   function keydown(e: KeyboardEvent) {
     if (e.isComposing || contextOpen.value || dashboard.value || review.value || settingsOpen.value) return
@@ -1450,6 +1458,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       e.preventDefault()
       if (e.key === 'Tab') acceptSuggestion(menu[cursor.value] || menu[0])
       else cursor.value = (cursor.value + (e.key === 'ArrowUp' ? -1 : 1) + menu.length) % menu.length
+      return
+    }
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && nextPrompt.value) {
+      e.preventDefault()
+      draft.value.text = nextPrompt.value
       return
     }
     if (
@@ -2031,7 +2044,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     transferDraft, localHistory, compact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
-    choose, send, keydown, unavailable, palette, search,
+    choose, send, keydown, nextPrompt, unavailable, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
     stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, defaultSteer, followBlock, steerBlock, treeChoices, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI,
   }

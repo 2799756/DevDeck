@@ -101,6 +101,8 @@ type chatSession struct {
 	SendID                                        int64
 	ID                                            int
 	Project, Title, Status                        string
+	NextPrompt                                    string `json:",omitempty"`
+	awaitingTitle                                 bool
 	Lead, Helper, Model, Effort                   string
 	Actual, Progress, Approval, Partial           string
 	Write                                         bool
@@ -238,10 +240,12 @@ func (s *chatSession) append(m chatMessage) {
 		s.Activities = nil
 	}
 	s.Messages = append(s.Messages, m)
+	previewBudget := maxChatPreviewBytes
 	size := 0
 	imageBytes := 0
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		msg := &s.Messages[i]
+		previewBudget = limitActivityFiles(msg.Activities, previewBudget)
 		imageBytes += msg.ImageBytes
 		// 单独限制图片容量，保留较早消息的文字。
 		if imageBytes > 32<<20 && len(msg.ImageIDs) > 0 {
@@ -255,7 +259,7 @@ func (s *chatSession) append(m chatMessage) {
 		for _, a := range s.Messages[i].Activities {
 			size += len(a.Title) + len(a.Detail) + len(a.ID) + 96
 		}
-		if size > 512<<10 || len(s.Messages)-i > 60 {
+		if i < len(s.Messages)-1 && (size > 2<<20 || len(s.Messages)-i > 200) {
 			s.Messages = append([]chatMessage(nil), s.Messages[i+1:]...)
 			break
 		}
@@ -326,6 +330,17 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 	return list
 }
 
+// trimActivities 优先淘汰已结束的普通步骤，保留编辑和仍在运行的操作。
+func trimActivities(items []agentActivity) []agentActivity {
+	if len(items) <= 120 {
+		return items
+	}
+	i := slices.IndexFunc(items[:len(items)-1], func(a agentActivity) bool {
+		return len(a.Files) == 0 && a.Status == "done" && a.Kind != "commentary"
+	})
+	return slices.Delete(items, max(i, 0), max(i, 0)+1)
+}
+
 // update 将协议事件合并到对应会话，流式片段仅保留在内存中。
 func (store *chatStore) update(e agentEvent) {
 	s := store.find(e.ID)
@@ -353,6 +368,13 @@ func (store *chatStore) update(e agentEvent) {
 		return
 	}
 	if e.Done {
+		if !e.Failed && e.Body != "" {
+			if s.awaitingTitle && e.title != "" {
+				s.Title = e.title
+			}
+			s.NextPrompt = e.next
+		}
+		s.awaitingTitle = false
 		s.CanSteer, s.steering = false, 0
 	}
 	if e.tasks != nil {
@@ -372,10 +394,10 @@ func (store *chatStore) update(e agentEvent) {
 		if i >= 0 {
 			s.Activities[i] = a
 		} else {
-			s.Activities = append(s.Activities, a)
-			if len(s.Activities) > 60 {
-				s.Activities = slices.Clone(s.Activities[1:])
-			}
+			s.Activities = trimActivities(append(s.Activities, a))
+		}
+		if len(a.Files) > 0 {
+			limitActivityFiles(s.Activities, maxChatPreviewBytes)
 		}
 	}
 	if e.Activity != "" {
@@ -755,6 +777,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					return fmt.Errorf("会话名称应为 1 到 80 个字符")
 				}
 				s.Title = title
+				s.awaitingTitle = false
 			} else {
 				s.Pinned = cmd.Action == "pin"
 			}
@@ -913,6 +936,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if q.WorktreeDir != "" {
 			s.ProjectRoot = dirs[q.Project]
 		}
+		q.firstTurn, s.awaitingTitle = true, true
 		store.items = append([]*chatSession{s}, store.items...)
 	}
 	s.saved = false
@@ -928,6 +952,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = time.Now().UnixMilli()
+	s.NextPrompt = ""
 	store.queue = append(store.queue, q)
 	// 本轮协作者由消息指定，协作后使用本地历史，避免续接缺失本轮内容的原生线程。
 	if q.Helper != "" || s.Helper != "" {

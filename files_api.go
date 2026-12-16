@@ -61,7 +61,7 @@ func listProjectDir(dir, rel string) ([]projectFileEntry, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return projectDirEntries(root, rel)
+	return projectDirEntries(root, rel, -1)
 }
 
 // markProjectFileStatus 只查询本层可见文件，Git 不可用或超时时保留默认配色。
@@ -110,8 +110,8 @@ func projectFileGitStatus(xy string) string {
 	}
 }
 
-// projectDirEntries 在已打开的项目内限制单次枚举数量。
-func projectDirEntries(root *os.Root, rel string) ([]projectFileEntry, error) {
+// projectDirEntries 手动浏览时读取完整单层目录，后台补全按预算枚举。
+func projectDirEntries(root *os.Root, rel string, limit int) ([]projectFileEntry, error) {
 	name := "."
 	if rel != "" {
 		info, err := projectEntryInfo(root, rel)
@@ -128,7 +128,7 @@ func projectDirEntries(root *os.Root, rel string) ([]projectFileEntry, error) {
 		return nil, err
 	}
 	defer f.Close()
-	entries, err := f.ReadDir(500)
+	entries, err := f.ReadDir(limit)
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func listProjectMentionCandidates(ctx context.Context, dir, needle string, limit
 		for budget := 64; budget > 0 && len(queue) > 0 && !done(); budget-- {
 			rel := queue[0]
 			queue = queue[1:]
-			entries, _ := projectDirEntries(root, rel)
+			entries, _ := projectDirEntries(root, rel, 500)
 			for _, e := range entries {
 				if done() {
 					break

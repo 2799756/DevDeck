@@ -47,7 +47,8 @@ export type Model = {
   Model: string
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
-export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number }
+export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number }
+export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
 export type Message = { At?:number; Millis?:number; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Label: string; Body: string; User: boolean }
 export type Stat = {
@@ -116,6 +117,7 @@ export type Session = {
   ID: number
   Project: string
   Title: string
+  NextPrompt?: string
   Status: Status
   Lead: string
   Helper: string

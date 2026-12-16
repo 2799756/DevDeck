@@ -8,7 +8,9 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input type="search" v-model="settingsQuery" placeholder="查找设置分类…" aria-label="查找设置分类">
         </label>
-        <button class="iconBtn" type="button" aria-label="关闭设置" @click="closeGlobalSettings()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+        <button class="iconBtn sm" type="button" aria-label="关闭设置" title="关闭 (Esc)" @click="closeGlobalSettings()">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
       </div>
     </header>
 
@@ -48,20 +50,19 @@
       <div v-else class="settingsBody" :key="globalTab">
         <!-- 1. 通用 -->
         <div class="formStack" v-if="globalTab === 'general'">
-          <h4 class="settingsSecTitle">通用</h4>
+          <div><h4 class="settingsSecTitle">通用</h4><p class="settingsSecDesc">配置系统启动行为与默认打开的工作台视图</p></div>
           <section class="settingGroupCard generalGroup">
-            <h5>启动</h5>
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>开机自启</strong>
-                <small>{{ autostartSupported ? '登录 Windows 后启动 DevDeck。' : '当前环境不支持设置开机自启。' }}</small>
+                <small>{{ autostartSupported ? '登录 Windows 后自动启动 DevDeck' : '当前环境不支持设置开机自启' }}</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" aria-label="开机自启" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
             </div>
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>启动时显示</strong>
-                <small>选择打开工作台时最先看到的页面。</small>
+                <small>选择打开工作台时最先展示的页面</small>
               </div>
               <select class="selectCtrl" aria-label="启动时显示" v-model="globalDraft.general.startView">
                 <option value="chat">Agent 对话工作台</option>
@@ -190,7 +191,7 @@
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>Codex 默认权限</strong>
-                <small>审核时先询问再修改。自动时可直接修改项目内文件。</small>
+                <small>审核模式在修改前先询问；自动模式可直接修改项目内文件</small>
               </div>
               <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.defaultWrite" aria-label="Codex 默认权限">
                 <option :value="false">审核</option>
@@ -200,7 +201,7 @@
             <div class="settingRow">
               <div class="settingLabel">
                 <strong>任务运行时点击发送</strong>
-                <small>Enter 排队 · Ctrl + Enter 立即补充。Alt + 点击可临时切换按钮行为。任务不支持立即补充时，点击发送会排队。</small>
+                <small>Enter 排队 · Ctrl + Enter 立即补充 · Alt + 点击临时切换（不支持补充时自动排队）</small>
               </div>
               <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.steerByDefault" aria-label="运行中点击发送的默认方式">
                 <option :value="false">排队发送</option>
@@ -222,7 +223,10 @@
                 <strong>常用提示词</strong>
                 <small>在对话输入框输入 <code>/</code> 搜索并插入</small>
               </div>
-              <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">+ 新增提示词</button>
+              <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                <span>新增提示词</span>
+              </button>
             </div>
             <div v-for="(text,i) in customPrompts" :key="i" class="rowBetween">
               <span style="white-space:pre-wrap;overflow-wrap:anywhere">{{ text }}</span>
@@ -365,7 +369,10 @@
                 <strong>常用命令收藏</strong>
                 <small>显示在终端顶部快捷条，一键发送到当前项目终端</small>
               </div>
-              <button class="ghostBtn sm" type="button" @click="addFavoriteCommand()">+ 收藏命令</button>
+              <button class="ghostBtn sm" type="button" @click="addFavoriteCommand()">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                <span>收藏命令</span>
+              </button>
             </div>
             <div class="emptyBox" v-if="!globalDraft.terminal.favoriteCommands.length" style="padding:14px">暂无收藏命令</div>
             <div class="envRow" v-for="(cmd, idx) in globalDraft.terminal.favoriteCommands" :key="cmd.id || idx">

@@ -5,10 +5,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+// TestBrowseLargeDirectory 验证手动浏览不会遗漏补全预算以外的文件。
+func TestBrowseLargeDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 501 {
+		writePreviewFixture(t, dir, strconv.Itoa(i)+".txt", "")
+	}
+	entries, err := listProjectDir(dir, "")
+	if err != nil || len(entries) != 501 {
+		t.Fatal(len(entries), err)
+	}
+}
 
 // writePreviewFixture 在临时目录创建测试文件。
 func writePreviewFixture(t *testing.T, dir, name, data string) {

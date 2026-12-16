@@ -15,7 +15,9 @@
       <div class="rowGap">
         <button class="ghostBtn sm" type="button" v-if="filePreviewData && previewProject === project?.ID" @click="attachPreviewFileToDraft()">附到对话</button>
         <button class="ghostBtn sm" type="button" v-if="filePreviewData" @click="openPreviewInEditor()">外部编辑器打开</button>
-        <button class="iconBtn" type="button" @click="filePreviewOpen = false">✕</button>
+        <button class="iconBtn sm" type="button" aria-label="关闭文件预览" title="关闭 (Esc)" @click="filePreviewOpen = false">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
       </div>
     </header>
 

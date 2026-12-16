@@ -1569,14 +1569,15 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (files.length >= maxTextFiles) return showToast(`最多添加 ${maxTextFiles} 个附件`)
     files.push(path)
   }
-  // 将代码作为引用文本追加到只读草稿，保留已有输入。
+  // 完整追加代码引用，空间不足时保留草稿和写入模式。
   function quotePreviewLine(lineNo:number,rawLine:string) {
     const path = filePreviewData.value?.Path
     if (!path || !draft.value || previewProject.value !== project.value?.ID) return
     const text = draft.value.text
     const quote = (text ? '\n' : '') + '> ' + path + ':' + lineNo + ' ' + rawLine.replace(/[\r\n]/g,' ')
+    if (text.length + quote.length > 4000) return showToast('引用后会超过 4000 字符，已保留原草稿')
     draft.value.write = false
-    draft.value.text = text + quote.slice(0,Math.max(0,4000-text.length)).replace(/[\uD800-\uDBFF]$/,'')
+    draft.value.text = text + quote
   }
 
   // ============ 多 Agent 会话与模型配置 ============

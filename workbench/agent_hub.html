@@ -11,7 +11,7 @@
         {{ checking ? '刷新中…' : '刷新模型与额度' }}
       </button>
       <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" @click="agentHubOpen=false">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
       </button>
     </div>
   </header>
@@ -29,7 +29,10 @@
     <main class="providerBody" :key="relay.open?'API':hubProvider">
       <template v-if="relay.open"><!-- include:relay_accounts.html --></template>
       <template v-else v-for="card in agentHubCards.filter(c=>c.name===hubProvider)" :key="card.name">
-        <div class="providerTitle"><h2>{{card.name}}</h2><span v-if="!instances.open" class="diagBadge" :class="card.badgeClass">{{card.statusLabel}}</span>
+        <div class="providerTitle">
+          <span class="agentIcon md" :data-agent="card.name" v-html="agentIconSvg(card.name)"></span>
+          <h2>{{card.name}}</h2>
+          <span v-if="!instances.open" class="diagBadge" :class="card.badgeClass">{{card.statusLabel}}</span>
           <span v-if="!instances.open && card.quotaText">{{card.quotaText}}</span>
         </div>
         <div class="hubNav">
@@ -85,8 +88,8 @@
           <div class="modelOptionList agentHubModelBox">
             <div class="modelOption" v-for="m in hubModels" :key="m.id">
               <div class="modelOptionMain">
-                <button class="tinyBtn" type="button" :title="favorite(card.name, m.id) ? '取消收藏' : '收藏置顶'" @click="command('favorite', 0, { Lead: card.name, Model: m.id })">
-                  {{ favorite(card.name, m.id) ? '★' : '☆' }}
+                <button class="starBtn" :class="{starred:favorite(card.name, m.id)}" type="button" :title="favorite(card.name, m.id) ? '取消收藏' : '收藏置顶'" :aria-label="(favorite(card.name, m.id) ? '取消收藏 ' : '收藏 ') + (m.label || m.id)" @click="command('favorite', 0, { Lead: card.name, Model: m.id })">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
                 </button>
                 <span class="modelOptionName monoText" :title="m.id">{{ m.label || m.id }}</span>
               </div>

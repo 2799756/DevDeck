@@ -8,7 +8,9 @@
       </div>
       <div class="rowGap">
         <button class="ghostBtn sm" type="button" @click="center = false; openGlobalSettings('notifications')">通知设置…</button>
-        <button class="iconBtn" type="button" @click="center = false">✕</button>
+        <button class="iconBtn sm" type="button" aria-label="关闭任务中心" title="关闭 (Esc)" @click="center = false">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
       </div>
     </header>
 
@@ -27,11 +29,13 @@
     </div>
 
     <div class="ctxBody" style="flex:1;min-height:0">
-      <details>
+      <details class="disclosureCard">
         <summary>本窗口偏好</summary>
-        <div class="rowGap">
-          <label><input type="checkbox" v-model="shortcuts"> 本窗口快捷键</label>
-          <button class="textBtn" type="button" @click="clearCommands">清除命令历史</button>
+        <div class="disclosureBody">
+          <div class="rowBetween">
+            <label class="checkChip"><input type="checkbox" v-model="shortcuts"><span>启用本窗口快捷键</span></label>
+            <button class="textBtn" type="button" @click="clearCommands">清除命令历史</button>
+          </div>
         </div>
       </details>
       <template v-if="taskCenterTab !== 'services'">

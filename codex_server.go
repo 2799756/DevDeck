@@ -11,7 +11,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"path/filepath"
 
 	"slices"
 	"strings"
@@ -428,23 +427,11 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 						a.Detail = activityText(fmt.Sprintf("退出码 %d\n%s", *it.ExitCode, a.Detail), 2048)
 					}
 				case "edit":
-					var names []string
-					for _, c := range it.Changes {
-						path := c.Path
-						if filepath.IsAbs(path) {
-							rel, err := filepath.Rel(dir, path)
-							if err != nil {
-								continue
-							}
-							path = rel
+					if f.Method == "item/completed" && it.Status == "completed" {
+						a.Files = codexActivityFiles(dir, it.Changes)
+						if len(a.Files) == maxEditFiles && len(it.Changes) > maxEditFiles {
+							a.Detail = fmt.Sprintf("仅列出前 %d 个文件", maxEditFiles)
 						}
-						path = filepath.ToSlash(path)
-						if reviewable(path) {
-							names = append(names, path)
-						}
-					}
-					if len(names) > 0 {
-						a.Detail = activityText(strings.Join(names, "\n"), 2048)
 					}
 				case "tool":
 					if it.Tool != "" {

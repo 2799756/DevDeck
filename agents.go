@@ -11,6 +11,7 @@ import (
 )
 
 type agentActivity struct {
+	Files                           []activityFile `json:",omitempty"`
 	ID, Kind, Title, Status, Detail string
 	StartedAt, Millis               int64
 }
@@ -52,6 +53,7 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	firstTurn                     bool
 	Permission                    string
 	steer                         chan steerInput
 	RelayID                       string
@@ -84,6 +86,7 @@ type agentTask struct {
 }
 
 type agentEvent struct {
+	title, next                            string
 	tasks                                  []agentTask
 	edited                                 []string
 	steering                               *steerResult
@@ -231,6 +234,10 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			start.ActivityItem = &a
 		}
 		emit(start)
+		// 只在最终回答请求中附带界面指令，保持协作和压缩协议不变。
+		if final && !q.Compact {
+			prompt += hintInstruction(q.firstTurn)
+		}
 		body, err := call(ctx, name, dir, prompt)
 		event := agentEvent{ID: q.ID, Agent: name, Stage: stage, Body: body, Done: final}
 		if ctx.Err() != nil {
@@ -241,6 +248,9 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			event.Body = err.Error()
 			event.Failed = true
 			event.Done = true
+		}
+		if final && !q.Compact && !event.Failed && event.Body != "" {
+			event.Body, event.title, event.next = splitChatHints(event.Body)
 		}
 		if start.ActivityItem != nil {
 			event.ActivityItem = start.ActivityItem.finish(err)

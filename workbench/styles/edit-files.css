@@ -1,0 +1,8 @@
+.editFiles { margin: 5px 0 8px 20px; font-variant-numeric: tabular-nums; }
+.editFiles summary { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; }
+.editFiles .editPath { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.editFiles .diffToggle { color: var(--brand); white-space: nowrap; }
+.editFiles .diffToggle::after { content: "打开差异"; }
+.editFiles details[open] .diffToggle::after { content: "收起差异"; }
+.editFiles summary:hover .editPath { text-decoration: underline; }
+.workSteps .editFiles .activityDetail { max-height: 42vh; white-space: pre; tab-size: 4; }

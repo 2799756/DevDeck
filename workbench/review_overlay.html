@@ -26,7 +26,9 @@
       <button v-if="hasFork && project" class="ghostBtn sm" type="button" @click="desktop('fork', project.ID)">Fork ↗</button>
       <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy" @click="refreshReviewAndGit()">刷新</button>
     </div>
-    <button class="iconBtn sm reviewClose" type="button" aria-label="关闭 Git 弹窗" title="关闭 (Esc)" @click="closeChanges()">×</button>
+    <button class="iconBtn sm reviewClose" type="button" aria-label="关闭 Git 弹窗" title="关闭 (Esc)" @click="closeChanges()">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+    </button>
   </header>
 
   <div class="reviewSubbar">
@@ -281,7 +283,9 @@
                 <div class="monoText mutedText" style="font-size:10.5px">{{ c.path }}:{{ c.line }}</div>
                 <div>{{ c.body }}</div>
               </div>
-              <button class="tinyBtn" type="button" @click="removeDiffComment(c.id)">✕</button>
+              <button class="iconBtn xs" type="button" title="删除评注" aria-label="删除评注" @click="removeDiffComment(c.id)">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+              </button>
             </div>
           </div>
           <div class="rowGap">
@@ -369,7 +373,9 @@
                   <div class="diffCommentBar" v-if="commentsAtLine(review.Path, commentLine(line)).length">
                     <div class="diffCommentItem" v-for="c in commentsAtLine(review.Path, commentLine(line))" :key="c.id">
                       <span>{{ c.body }}</span>
-                      <button class="tinyBtn" type="button" @click="removeDiffComment(c.id)">✕</button>
+                      <button class="iconBtn xs" type="button" title="删除评注" aria-label="删除评注" @click="removeDiffComment(c.id)">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+                      </button>
                     </div>
                   </div>
                 </template>

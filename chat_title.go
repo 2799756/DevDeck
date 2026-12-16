@@ -1,9 +1,72 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
+
+const hintMarker = "<!--devdeck:"
+
+// hintInstruction 让主模型随最终回答提供侧栏标题和下一句建议。
+func hintInstruction(first bool) string {
+	title := "title 留空"
+	if first {
+		title = "title 用 6 至 16 个字概括用户的核心目标，保留关键技术名，不照抄开头"
+	}
+	return "\n\n[DevDeck 界面] 正常回答后在最后单独一行附加界面数据。" + title +
+		"。next 用用户口吻预测最可能输入的一句具体追问，限 40 字，无自然下一步时留空。不要包含凭证、命令或授权。用户要求严格输出格式时省略此行。否则按以下模板填写，勿加代码围栏或其他字符。\n" +
+		hintMarker + `{"title":"","next":""}-->`
+}
+
+// splitChatHints 只提取末行的界面数据，异常字段分别回退。
+func splitChatHints(answer string) (body, title, next string) {
+	i := strings.LastIndex(answer, "\n"+hintMarker)
+	if i < 0 || strings.TrimSpace(answer[:i]) == "" {
+		return answer, "", ""
+	}
+	raw := strings.TrimSpace(answer[i+1+len(hintMarker):])
+	if strings.ContainsAny(raw, "\r\n") {
+		return answer, "", ""
+	}
+	body = strings.TrimRight(answer[:i], "\r\n")
+	var data struct{ Title, Next string }
+	if len(raw) > 1024 || json.Unmarshal([]byte(strings.TrimSuffix(raw, "-->")), &data) != nil {
+		return body, "", ""
+	}
+	clean := func(value string, limit int) string {
+		value = strings.TrimSpace(value)
+		if utf8.RuneCountInString(value) > limit || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return ""
+		}
+		return value
+	}
+	title, next = clean(data.Title, 24), clean(data.Next, 60)
+	if strings.HasPrefix(next, "/") || strings.Contains(next, "@") {
+		next = ""
+	}
+	return
+}
+
+// visibleDelta 缓存跨片段的标记前缀，防止界面数据闪入流式正文。
+func visibleDelta(pending *string, delta string) string {
+	text := *pending + delta
+	*pending = ""
+	marker := "\n" + hintMarker
+	if before, _, found := strings.Cut(text, marker); found {
+		*pending = marker
+		return before
+	}
+	for n := min(len(text), len(marker)-1); n > 0; n-- {
+		if strings.HasSuffix(text, marker[:n]) {
+			*pending = marker[:n]
+			return text[:len(text)-n]
+		}
+	}
+	return text
+}
 
 var (
 	titleBreak   = regexp.MustCompile("[，。！？；、\\r\\n]+|[.,!?;]([ \\t]+|$)")

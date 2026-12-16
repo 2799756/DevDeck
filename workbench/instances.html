@@ -5,7 +5,7 @@
     <div v-if="instances.preview" class="profile agentHubCard">
       <h2>核对实例模板</h2>
       <p>{{instances.preview.Provider}} · {{instances.preview.Label || '未命名'}} · {{instances.preview.Model || '跟随 CLI'}} · {{instances.preview.Effort || '默认推理'}}</p>
-      <p>并发 {{instances.preview.Limit || 3}}　超时 {{instances.preview.Timeout || 30}} 分钟</p>
+      <p>并发 {{instances.preview.Limit || 3}} · 超时 {{instances.preview.Timeout || 30}} 分钟</p>
       <p v-if="instances.preview.Role" class="rolePreview">{{instances.preview.Role}}</p>
       <p v-else>没有附带角色指令，将保留目标实例原有指令。</p>
       <label>应用到<select v-model="instances.targetName">
@@ -21,7 +21,10 @@
         <strong>账号 · {{instances.group.length}}</strong>
         <small v-if="!instances.claudeTab && instances.allowed" :title="instances.allowed.map(a=>a.Name).join('、')">本机已限制账号</small>
         <button @click="instances.dialog('import')" :disabled="instances.dialogBusy || !!instances.saving">导入模板</button>
-        <button class="primary" @click="instances.editProfile()" :disabled="!!instances.saving || !!instances.groupError || !instances.canAdd">＋ 添加账号</button>
+        <button class="primary" @click="instances.editProfile()" :disabled="!!instances.saving || !!instances.groupError || !instances.canAdd">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+          <span>添加账号</span>
+        </button>
       </div>
       <div v-if="!instances.group.length && !instances.groupError" class="emptyBox">选择已有的 CLI 配置目录添加账号，每个账号需要独立目录。</div>
       <div v-if="instances.group.length" class="accountTable">
@@ -34,7 +37,7 @@
           </div>
           <div class="accountPath" :title="p.Home">{{p.Home}}</div>
           <div class="accountMeta">
-            <span>模型　{{p.Model||'跟随 CLI'}}</span><span>并发　{{instances.running[p.Name]||0}} / {{p.Limit||3}}</span>
+            <span><span class="mutedText">模型</span> {{p.Model||'跟随 CLI'}}</span><span><span class="mutedText">并发</span> {{instances.running[p.Name]||0}} / {{p.Limit||3}}</span>
             <span v-if="instances.health[p.Name]?.Quota">{{instances.health[p.Name].Quota}}</span>
           </div>
           <div class="accountActions">
@@ -60,7 +63,7 @@
         <div class="taskList" v-if="instances.tasks(p).length">
           <div class="task" v-for="s in instances.tasks(p)" :key="s.ID">
             <button class="taskTitle" @click="instances.openTask(s)" :title="s.Title">
-              <span>{{projects.find(item=>item.ID===s.Project)?.Name}}　/　{{s.Title}}</span>
+              <span>{{projects.find(item=>item.ID===s.Project)?.Name}} / {{s.Title}}</span>
               <small :data-status="s.Status">{{s.Status}} · {{s.Progress}} {{s.Started ? ' · '+new Date(s.Started).toLocaleString() : ''}}</small>
             </button>
             <button v-if="s.Status==='待确认'" @click="instances.openTask(s)">{{s.AwaitingInput?'去回答':'去审批'}}</button>
@@ -69,14 +72,14 @@
             <div v-if="['失败','超时'].includes(s.Status)" class="warning">{{s.Diagnosis || '请打开会话查看失败详情'}}</div>
           </div>
         </div>
-        <div v-if="instances.exporting===p.Name">
-          <p>导出模型、推理、显示设置、并发与超时。不会导出配置目录和登录信息。</p>
-          <label v-if="p.Role"><input type="checkbox" v-model="instances.includeRole">同时导出角色指令（请检查是否有敏感内容）</label>
+        <div v-if="instances.exporting===p.Name" class="accountInlinePanel">
+          <p>导出模型、推理、显示设置、并发与超时，不包含配置目录和登录信息。</p>
+          <label v-if="p.Role" class="checkChip"><input type="checkbox" v-model="instances.includeRole"><span>同时导出角色指令（请确认不含敏感内容）</span></label>
           <div class="tools"><button @click="instances.exporting=''">取消</button><button class="primary" @click="instances.dialog('export',p.Name)" :disabled="instances.dialogBusy">选择保存位置</button></div>
         </div>
-        <div v-else-if="instances.removing===p.Name" class="tools">
-          <div>移除配置？目录和会话将保留。</div>
-          <button @click="instances.removing=''">取消</button><button class="danger" @click="instances.changeProfile('removeProfile',p)" :disabled="!!instances.saving">确认移除</button>
+        <div v-else-if="instances.removing===p.Name" class="accountInlinePanel danger">
+          <div>移除此账号配置？本地目录与历史会话将保留。</div>
+          <div class="rowGapSm"><button @click="instances.removing=''">取消</button><button class="danger" @click="instances.changeProfile('removeProfile',p)" :disabled="!!instances.saving">确认移除</button></div>
         </div>
         </article>
       </div>
