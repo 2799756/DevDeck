@@ -17,6 +17,7 @@ type agentProfile struct {
 	Name, Home                        string
 	Label, Color, Role, Model, Effort string
 	Limit, Timeout                    int
+	IdleTimeoutMode                   bool `json:",omitempty"`
 	Disabled                          bool
 }
 
@@ -36,6 +37,11 @@ func loadProfiles(file string) (agentProfiles, error) {
 		return nil, fmt.Errorf("%s 需包含实例名称 Name 和绝对目录 Home 的数组", filepath.Base(file))
 	}
 	for i := range profiles {
+		// 旧界面会把默认的 30 分钟写入配置，保留其他自定义值。
+		if !profiles[i].IdleTimeoutMode && profiles[i].Timeout == 30 {
+			profiles[i].Timeout = defaultIdleMinutes
+		}
+		profiles[i].IdleTimeoutMode = false
 		profiles[i].Claude = filepath.Base(file) == "claude-profiles.json"
 	}
 	return profiles, profiles.validate()
@@ -234,6 +240,7 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 	group := agentProfiles{}
 	for _, entry := range next {
 		if entry.Claude == p.Claude {
+			entry.IdleTimeoutMode = true
 			group = append(group, entry)
 		}
 	}
@@ -341,12 +348,12 @@ func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
 		*target = p
 		timeout := p.Timeout
 		if timeout == 0 {
-			timeout = 30
+			timeout = defaultIdleMinutes
 		}
 		q.timeout = min(q.timeout, timeout)
 	}
 	if q.codex.Name == "" && q.claude.Name == "" {
-		q.timeout = 30
+		q.timeout = defaultIdleMinutes
 	}
 	return nil
 }

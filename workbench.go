@@ -43,6 +43,32 @@ type profileStatus struct {
 	Checked                  string
 }
 
+// setProfileLimits 将手动检测结果交给会话和管理页共用，按账号替换旧窗口并保留已发出的快照。
+func (p *workspacePacket) setProfileLimits(name string, windows []accountQuota) []allowance {
+	var limits []allowance
+	for _, w := range windows {
+		label := w.Label
+		if label == "7 天" {
+			label = "每周"
+		}
+		limits = append(limits, allowance{Agent: "Codex", Name: label, Remaining: w.Remaining, Reset: w.ResetsAt * 1000})
+	}
+	if len(p.Profiles) > 0 && name == p.Profiles[0] {
+		others := slices.DeleteFunc(slices.Clone(p.Limits), func(q allowance) bool { return q.Agent == "Codex" })
+		p.Limits = append(others, limits...)
+	} else {
+		next := make(map[string][]allowance)
+		maps.Copy(next, p.ProfileLimits)
+		if len(limits) == 0 {
+			delete(next, name)
+		} else {
+			next[name] = limits
+		}
+		p.ProfileLimits = next
+	}
+	return limits
+}
+
 // checkAgentAccounts 按实际参与者验证登录状态和模型能力，续聊优先使用原账号。
 func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSession) error {
 	var codex string
@@ -302,6 +328,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	probeCtx, stopProbes := context.WithCancel(context.Background())
 	defer stopProbes()
+	var pendingLimits []allowance
+	var probedDefault bool
 	// 批量刷新只并发启动三个 CLI，避免账号多时同时拉起过多进程。
 	probeSlots := make(chan struct{}, 3)
 	check := func(name string) {
@@ -334,6 +362,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			dispatch(func() {
 				if health[name].Checking {
 					health[name] = profileStatus{agentHealth: result, Checked: time.Now().Format("15:04:05")}
+					if !p.Claude && (len(result.Windows) > 0 || result.Login == "未登录") {
+						limits := packet.setProfileLimits(name, result.Windows)
+						if packet.Checking && store.profiles.matchesCodex(name, base.codex) {
+							probedDefault, pendingLimits = true, limits
+						}
+					}
 				}
 			})
 		}()
@@ -454,7 +488,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 	}
-	var pendingLimits []allowance
 	// 切换默认目录或登录身份后，旧连接的模型、诊断和额度不再适用。
 	resetDefault := func() {
 		cancelProfiles()
@@ -464,6 +497,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		modelsForWindow = helper.models
 		lastModels = time.Time{}
 		packet.Diagnostics, packet.Models, packet.Limits, pendingLimits = nil, nil, nil, nil
+		probedDefault = false
 		packet.ModelError = ""
 		packet.ProfileLimits = nil
 		packet.Diagnosing, packet.Checking, loading = false, false, false
@@ -708,6 +742,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						if cmd.Action == "removeProfile" || cmd.Config.Disabled {
 							delete(health, cmd.Config.Name)
 							clearCatalog(cmd.Config.Name)
+							if !cmd.Config.Claude {
+								packet.setProfileLimits(cmd.Config.Name, nil)
+							}
 						}
 						syncProfiles()
 						if homes() != base {
@@ -830,7 +867,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							if current != profileCtx {
 								return
 							}
-							// 慢查询返回时保留期间收到的实时额度。
+							// 逐账号检测已替换整个窗口集合时，丢弃慢查询中该账号的旧额度。
+							if probedDefault {
+								limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Codex" })
+								probedDefault = false
+							}
 							packet.Limits = mergeCodexLimits(limits, pendingLimits)
 							pendingLimits = nil
 							packet.Checking = false
@@ -872,7 +913,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.Notice = "历史读取失败，已暂停修改以保护原文件"
 				} else if err := store.handle(cmd, packet.State.dirs); err != nil {
 					packet.Notice = err.Error()
-					// 合并成功但临时分支仍被 Git 保留时，也要持久化已经归档的会话。
+					// 应用成功但临时分支仍被 Git 保留时，也要持久化已经归档的会话。
 					if cmd.Action == "finishTree" {
 						if item := store.find(cmd.ID); item != nil && item.Status == "已归档" && !item.saved {
 							saveAfterSchedule = true
@@ -881,7 +922,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				} else {
 					if cmd.Action == "finishTree" {
 						reviewer.close(&packet)
-						packet.Notice = "已合并并归档会话，独立工作树已清理"
+						packet.Notice = "已应用到主目录，未自动暂存或提交，会话已归档"
 					}
 					if cmd.Action == "send" {
 						packet.Selected = cmd.ID

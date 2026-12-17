@@ -9,6 +9,31 @@ import (
 	"time"
 )
 
+// TestProfileLimitSnapshot 验证逐账号检测、实时通知和移除操作不会污染其他账号或旧快照。
+func TestProfileLimitSnapshot(t *testing.T) {
+	p := workspacePacket{
+		Profiles:      []string{"main", "second"},
+		Limits:        []allowance{{Agent: "Codex", Name: "旧窗口"}, {Agent: "Antigravity", Remaining: 45}},
+		ProfileLimits: map[string][]allowance{"second": {{Agent: "Codex", Remaining: 63}}},
+	}
+	before := p
+	p.setProfileLimits("main", []accountQuota{{Label: "5 小时", Remaining: 75.5, ResetsAt: 1800000000}, {Label: "7 天", Remaining: 90}})
+	if len(p.Limits) != 3 || p.Limits[0].Agent != "Antigravity" || p.Limits[1].Remaining != 75.5 || p.Limits[1].Reset != 1800000000000 {
+		t.Fatalf("默认额度不匹配：%+v", p.Limits)
+	}
+	p.Limits = mergeCodexLimits(p.Limits, []allowance{{Agent: "Codex", Name: "每周", Remaining: 85}})
+	p.setProfileLimits("second", []accountQuota{{Label: "5 小时", Remaining: 2}})
+	if len(p.Limits) != 3 || p.Limits[2].Remaining != 85 || p.ProfileLimits["second"][0].Remaining != 2 {
+		t.Fatal("实时额度周期重复或非默认账号覆盖默认值")
+	}
+	p.setProfileLimits("second", nil)
+	p.setProfileLimits("main", nil)
+	if len(p.ProfileLimits) != 0 || len(p.Limits) != 1 || p.Limits[0].Agent != "Antigravity" ||
+		before.Limits[0].Name != "旧窗口" || before.ProfileLimits["second"][0].Remaining != 63 {
+		t.Fatal("移除后仍有残留额度或历史快照被修改")
+	}
+}
+
 // TestWorkbenchUpdates 验证项目刷新不会覆盖待处理的打开请求或泄露项目配置。
 func TestWorkbenchUpdates(t *testing.T) {
 	oldDeck, oldUpdates := deck, workspaceUpdates

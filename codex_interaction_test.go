@@ -13,6 +13,7 @@ import (
 // TestInputRoundTrip 通过完整模拟协议链路测试提问、错误交互、回执和隐私。
 func TestInputRoundTrip(t *testing.T) {
 	frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"t"},"model":"m","sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"turn"}}}
 {"method":"item/tool/requestUserInput","id":5,"params":{"threadId":"t","turnId":"old","questions":[{"id":"x","question":"obsolete"}]}}
@@ -73,7 +74,7 @@ func TestScopedPermissions(t *testing.T) {
 		}
 		ch := make(chan string, 1)
 		ch <- op
-		err := c.interact(t.Context(), f, agentRequest{Write: op != "readonly"}, true, "", ch, func(e agentEvent) {
+		err := c.interact(t.Context(), f, agentRequest{Write: op != "readonly"}, true, codexApproval{}, ch, func(e agentEvent) {
 			if e.Approval != "" && (!e.Interaction.TurnPermission || !strings.Contains(e.Approval, "网络")) {
 				t.Fatal("范围不明确")
 			}
@@ -136,7 +137,7 @@ func TestInputStopAndSkip(t *testing.T) {
 		var out strings.Builder
 		c := codexRPC{out: json.NewEncoder(&out)}
 		f := codexFrame{Method: "item/tool/requestUserInput", ID: json.RawMessage("8"), Params: json.RawMessage(`{"questions":[{"id":"q","question":"test"}]}`)}
-		err := c.interact(ctx, f, agentRequest{ID: 1}, true, "", ch, func(e agentEvent) {
+		err := c.interact(ctx, f, agentRequest{ID: 1}, true, codexApproval{}, ch, func(e agentEvent) {
 			store.update(e)
 			if e.Approval == "" {
 				return
@@ -166,7 +167,7 @@ func TestNonBlockingInput(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	f := codexFrame{Method: "item/tool/requestUserInput", ID: json.RawMessage("9"), Params: json.RawMessage(`{"isBlocking":false,"questions":[{"id":"q","question":"test"}]}`)}
-	err := c.interact(ctx, f, agentRequest{}, true, "", nil, func(e agentEvent) {
+	err := c.interact(ctx, f, agentRequest{}, true, codexApproval{}, nil, func(e agentEvent) {
 		if e.Approval != "" {
 			t.Fatal("不应等待用户")
 		}
@@ -204,6 +205,7 @@ func TestLocalPlainTurn(t *testing.T) {
 // TestTurnTerminalFrames 验证重试通知、终帧回复、异常请求和进度说明的边界。
 func TestTurnTerminalFrames(t *testing.T) {
 	const start = `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"t"},"sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"a"}}}
 {"method":"error","params":{"threadId":"t","turnId":"old","willRetry":false,"error":{"message":"old"}}}

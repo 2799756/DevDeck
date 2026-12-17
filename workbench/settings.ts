@@ -12,7 +12,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     appearance: { theme:'system', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
     workbench: { sidebarOpen:true, sidebarWidth:256, dockOpen:false, dockHeight:220, fileDrawerOpen:false,
       windowW:0, windowH:0, windowX:0, windowY:0, rememberLayout:true },
-    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultWrite:false, steerByDefault:true, parallelLimit:3, customPrompts:[], recentModels:{} },
+    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultWrite:false, defaultFull:false, steerByDefault:true, parallelLimit:3, customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
     git: { developmentMode:'smart', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
@@ -32,7 +32,7 @@ const settingsCategories = [
   ['workbench','工作台','应用',{rememberLayout:'记忆面板与窗口布局',sidebarOpen:'默认展开左侧边栏',sidebarWidth:'左侧边栏宽度',fileDrawerOpen:'默认展开右侧文件树',dockOpen:'默认展开底部日志终端抽屉',dockHeight:'底部日志终端抽屉高度'}],
   ['notifications','通知','应用',{onApproval:'等待审批提示音',onComplete:'任务完成提示音',onFailure:'任务失败与超时提示音',soundEnabled:'提示音 声音 开关 试听'}],
   ['shortcuts','快捷键','应用',{enabled:'启用全局工作台快捷键',bindings:'键盘 组合键 绑定 搜索历史对话 任务中心 底部面板 设置中心 新建独立对话 项目文件'}],
-  ['agent','Agent 与提示词','开发',{defaultLead:'默认主 Agent',defaultWrite:'Codex 默认权限 自动 审核 写入 只读',steerByDefault:'任务运行时点击发送 排队 立即补充',parallelLimit:'并行任务上限 并发',customPrompts:'常用提示词 快捷 模板'}],
+  ['agent','Agent 与提示词','开发',{defaultLead:'默认主 Agent',defaultWrite:'Codex 默认权限 自动 审核 完全访问 写入 只读',steerByDefault:'任务运行时点击发送 排队 立即补充',parallelLimit:'并行任务上限 并发',customPrompts:'常用提示词 快捷 模板'}],
   ['context','上下文','开发',{warn70:'关注提醒阈值',warn85:'高占用预警阈值',warn95:'临近上限警告阈值',autoCompactHint:'自动压缩建议提醒',detectRuleFiles:'自动识别项目规则文件 AGENTS.md CLAUDE.md GEMINI.md'}],
   ['usage','用量','开发',{defaultRange:'默认统计周期 时间范围',dailyTokenWarn:'每日 Token 预警线',monthlyUSDWarn:'每月费用预警 USD 美元',quotaLowPercent:'官方额度低余量提醒'}],
   ['git','Git','开发',{developmentMode:'默认开发模式 自动 智能选择 当前目录 本地开发 并行开发 独立工作树',branchPrefix:'新建分支默认前缀',commitTemplate:'提交信息规范提示 模板',worktreeDir:'Worktree 默认父目录 工作树'}],
@@ -69,6 +69,12 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const globalSettingsOpen = ref(false), globalTab = ref('general'), globalSaving = ref(false)
   const settingsQuery = ref('')
   const customFont = ref({fontSans:false, fontMono:false})
+  // 保留旧版写入开关，仅在明确选择完全访问时启用额外权限。
+  function setDefaultPermission(mode:string) {
+    const agent = globalDraft.value.agent
+    agent.defaultWrite = mode === 'auto' || mode === 'full'
+    agent.defaultFull = mode === 'full'
+  }
   // 首次显示外观设置时，用两种回退字体测量常用字体是否可用。
   const fontFields = computed(() => {
     const ctx = typeof document === 'undefined' ? null : document.createElement?.('canvas')?.getContext?.('2d')
@@ -378,7 +384,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { settingsIssue, locateSettingsIssue, visibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
+  return { setDefaultPermission, settingsIssue, locateSettingsIssue, visibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

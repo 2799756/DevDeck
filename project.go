@@ -171,16 +171,7 @@ func (a *App) OpenDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
 	}
-	root, err := windows.GetWindowsDirectory()
-	if err != nil {
-		return fmt.Errorf("获取 Windows 目录失败：%w", err)
-	}
-	c := exec.Command(filepath.Join(root, "explorer.exe"), filepath.Clean(dir))
-	if e := c.Start(); e != nil {
-		return e
-	}
-	go c.Wait()
-	return nil
+	return openExplorer(filepath.Clean(dir))
 }
 
 // OpenTerminal 在项目目录中打开本地终端窗口。

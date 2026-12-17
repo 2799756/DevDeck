@@ -42,6 +42,11 @@ type reviewRequest struct {
 
 // runGit 使用参数数组、字面路径和只读命令，不执行外部 diff 或 textconv。
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runGitInput(ctx, dir, "", nil, args...)
+}
+
+// runGitInput 在隔离索引中生成快照，或通过标准输入传递二进制补丁。
+func runGitInput(ctx context.Context, dir, index string, input []byte, args ...string) ([]byte, error) {
 	flags := []string{"--no-pager", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false"}
 	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
 	cmd.Dir = dir
@@ -52,6 +57,12 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1")
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -68,6 +79,9 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	err = cmd.Wait()
 	var status *exec.ExitError
 	if err != nil && !(slices.Contains(args, "--no-index") && errors.As(err, &status) && status.ExitCode() == 1) {
+		if len(args) > 0 && args[0] == "merge-tree" && errors.As(err, &status) && status.ExitCode() == 1 {
+			return data, fmt.Errorf("Git 预合并存在冲突：%w", err)
+		}
 		return nil, fmt.Errorf("Git 读取失败，请检查仓库、权限或文件状态")
 	}
 	return data, nil

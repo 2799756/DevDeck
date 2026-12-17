@@ -91,7 +91,7 @@ func TestPackWebViewColor(t *testing.T) {
 	}
 }
 
-// TestShellWndProcFrameless 验证 WM_NCCALCSIZE 去白框和 WM_NCHITTEST 八向缩放命中。
+// TestShellWndProcFrameless 验证 WM_NCCALCSIZE 保留原生缩放框、WebView2 贴满客户区以及缩放命中。
 func TestShellWndProcFrameless(t *testing.T) {
 	prev := currentShell
 	defer func() { currentShell = prev }()
@@ -114,13 +114,35 @@ func TestShellWndProcFrameless(t *testing.T) {
 
 	currentShell = &uiShell{hwnd: hwnd, dpi: 96}
 
-	// 非最大化状态 WM_NCCALCSIZE 返回 0 且不侵占顶部客户区。
+	// 非最大化（含半屏）状态 WM_NCCALCSIZE 保留左右与底部不可见缩放框，且不侵占顶部客户区。
+	fx, fy := shellFrameInsets(hwnd)
 	params := nccalcsizeParams{rgrc: [3]w.RECT{{Left: 100, Top: 100, Right: 1000, Bottom: 700}}}
 	if ret := shellWndProc(hwnd, w.WM_NCCALCSIZE, 1, unsafe.Pointer(&params)); ret != 0 {
 		t.Fatalf("WM_NCCALCSIZE returned %d, want 0", ret)
 	}
-	if params.rgrc[0].Top != 100 {
-		t.Fatalf("WM_NCCALCSIZE shifted top edge to %d", params.rgrc[0].Top)
+	got := params.rgrc[0]
+	if got.Left != 100+fx || got.Top != 100 || got.Right != 1000-fx || got.Bottom != 700-fy {
+		t.Fatalf("WM_NCCALCSIZE rect = %+v, want insets (%d,%d)", got, fx, fy)
+	}
+
+	// WebView2 始终铺满客户区，不再向内缩进留出外白框；启动图期间移出可视区。
+	client := w.RECT{Left: 0, Top: 0, Right: 880, Bottom: 580}
+	if full := shellWebViewBounds(client, false); full != client {
+		t.Fatalf("shellWebViewBounds(normal) = %+v, want %+v", full, client)
+	}
+	if hidden := shellWebViewBounds(client, true); hidden.Left != -880 || hidden.Right != 0 || hidden.Bottom != 580 {
+		t.Fatalf("shellWebViewBounds(splash) = %+v, want offscreen left", hidden)
+	}
+
+	// 最小跟踪宽度应兼容 1536dp/1280dp 逻辑宽度屏幕的半屏贴靠。
+	var mi w.MINMAXINFO
+	shellWndProc(hwnd, w.WM_GETMINMAXINFO, 0, unsafe.Pointer(&mi))
+	if mi.PtMinTrackSize.X != 640 || mi.PtMinTrackSize.Y != 480 {
+		t.Fatalf("WM_GETMINMAXINFO minTrack = %+v, want {640 480}", mi.PtMinTrackSize)
+	}
+
+	if shellResizeHit("top") != w.HTTOP || shellResizeHit("topLeft") != w.HTTOPLEFT || shellResizeHit("topRight") != w.HTTOPRIGHT || shellResizeHit("other") != 0 {
+		t.Fatal("shellResizeHit mapping mismatch")
 	}
 
 	var rc w.RECT

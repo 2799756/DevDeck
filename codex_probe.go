@@ -22,14 +22,8 @@ type agentHealth struct {
 // accountQuota 仅传递官方返回的有效额度窗口。
 type accountQuota struct {
 	Label     string
-	Remaining int
+	Remaining float64
 	ResetsAt  int64
-}
-
-type codexQuotaWindow struct {
-	UsedPercent        *int
-	WindowDurationMins int
-	ResetsAt           int64
 }
 
 // probeCodex 通过指定实例的应用服务器查询状态，避免向界面传递路径和原始错误。
@@ -76,14 +70,12 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 	case "apiKey":
 		h.Login = "已登录（API 密钥）"
 	}
-	var limits struct {
-		RateLimits struct{ Primary, Secondary *codexQuotaWindow }
-	}
+	var limits codexUsage
 	if err := c.request(3, "account/rateLimits/read", nil, &limits); err != nil {
 		return h, nil
 	}
 	var parts []string
-	for i, window := range []*codexQuotaWindow{limits.RateLimits.Primary, limits.RateLimits.Secondary} {
+	for i, window := range []*usageWindow{limits.RateLimits.Primary, limits.RateLimits.Secondary} {
 		if window == nil || window.UsedPercent == nil || *window.UsedPercent < 0 || *window.UsedPercent > 100 {
 			continue
 		}
@@ -99,7 +91,7 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 			}
 		}
 		h.Windows = append(h.Windows, accountQuota{label, 100 - *window.UsedPercent, window.ResetsAt})
-		part := fmt.Sprintf("%s剩余 %d%%", label, 100-*window.UsedPercent)
+		part := fmt.Sprintf("%s剩余 %.4g%%", label, 100-*window.UsedPercent)
 		if window.ResetsAt > 0 {
 			part += "（" + time.Unix(window.ResetsAt, 0).Format("01-02 15:04") + " 重置）"
 		}

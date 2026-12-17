@@ -8,6 +8,15 @@
 .framed .fileDrawerHead { padding-right: 140px; }
 .framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead { user-select: none; }
 
+.windowTopResize {
+  position: fixed; top: 0; left: 0; right: 0; height: 4px;
+  cursor: ns-resize; z-index: 10001;
+}
+.windowCornerResize {
+  position: absolute; top: 0; width: 10px; height: 6px;
+}
+.windowCornerResize.left { left: 0; cursor: nwse-resize; }
+.windowCornerResize.right { right: 0; cursor: nesw-resize; }
 .windowButtons { position: fixed; top: 0; right: 0; display: flex; z-index: 10000; }
 .windowButtons button {
   display: grid; place-items: center;

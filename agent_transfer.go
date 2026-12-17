@@ -32,7 +32,7 @@ func makeTemplate(p agentProfile, withRole bool) profileTemplate {
 	}
 	t := profileTemplate{Version: 1, Provider: provider, Label: p.Label, Color: p.Color, Model: p.Model, Effort: p.Effort, Limit: p.capacity(), Timeout: p.Timeout}
 	if t.Timeout == 0 {
-		t.Timeout = 30
+		t.Timeout = defaultIdleMinutes
 	}
 	if withRole {
 		t.Role = p.Role

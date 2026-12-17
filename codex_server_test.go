@@ -111,6 +111,99 @@ func TestCodexPermissionModes(t *testing.T) {
 	}
 }
 
+// TestCodexWindowsSandbox 检查只读和计划模式的线程级兼容配置及实例显式选择。
+func TestCodexWindowsSandbox(t *testing.T) {
+	const frames = `{"id":1,"result":{}}
+{"id":4,"result":{"config":CONFIG}}
+{"id":2,"result":{"thread":{"id":"t"},"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}}
+{"id":3,"result":{"turn":{"id":"r"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}}
+`
+	for _, tc := range []struct {
+		config                 string
+		plan, prefer, fallback bool
+	}{
+		{`{}`, false, true, true},
+		{`{}`, true, true, true},
+		{`{"features":{"prefer_mxc":false}}`, false, false, true},
+		{`{"windows":{"allow_mxc":false}}`, false, false, true},
+		{`{"windows":{"sandbox":"elevated"}}`, true, false, false},
+		{`{"windows":{"sandbox":"unelevated"}}`, false, false, false},
+		{`{"windows":{"sandbox":"mxc"}}`, true, false, false},
+	} {
+		var out strings.Builder
+		q := agentRequest{ID: 1, Lead: "Codex", Plan: tc.plan}
+		_, err := codexTurn(t.Context(), strings.NewReader(strings.Replace(frames, "CONFIG", tc.config, 1)), &out, q, t.TempDir(), "read", nil, func(agentEvent) {})
+		wire := out.String()
+		if err != nil || strings.Contains(wire, `"prefer_mxc":true`) != tc.prefer || strings.Contains(wire, `"sandbox":"unelevated"`) != tc.fallback ||
+			!strings.Contains(wire, `"sandbox":"read-only"`) || !strings.Contains(wire, `"approvalPolicy":"never"`) || strings.Contains(wire, "danger-full-access") {
+			t.Fatal(tc, err, wire)
+		}
+	}
+	var out strings.Builder
+	bad := `{"id":1,"result":{}}
+{"id":4,"error":{"message":"policy error"}}
+`
+	_, err := codexTurn(t.Context(), strings.NewReader(bad), &out, agentRequest{}, t.TempDir(), "read", nil, func(agentEvent) {})
+	if err == nil || !strings.Contains(err.Error(), "沙箱") || strings.Contains(out.String(), "thread/start") {
+		t.Fatal("无法读取配置时仍启动线程", err)
+	}
+}
+
+// TestCodexFileApproval 只向所属审批传递脱敏差异，拒绝、过期或其他轮次的补丁不能入库。
+func TestCodexFileApproval(t *testing.T) {
+	const frames = `{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"t"},"sandbox":{"type":"readOnly"},"approvalPolicy":"untrusted"}}
+{"id":3,"result":{"turn":{"id":"r"}}}
+{"method":"item/started","params":{"threadId":"t","turnId":"r","item":{"id":"a","type":"fileChange","changes":[{"path":"a.go","kind":{"type":"update"},"diff":"@@ -1 +1,2 @@\n-old\n+new\n+password=unsafe"},{"path":".env","kind":{"type":"add"},"diff":"unsafe"}]}}}
+{"method":"item/started","params":{"threadId":"t","turnId":"other","item":{"id":"a","type":"fileChange","changes":[{"path":"wrong.go","kind":{"type":"add"},"diff":"bad"}]}}}
+{"method":"item/fileChange/requestApproval","id":5,"params":{"threadId":"other","turnId":"r","itemId":"a"}}
+{"method":"item/fileChange/requestApproval","id":6,"params":{"threadId":"t","turnId":"r","itemId":"b"}}
+{"method":"item/fileChange/requestApproval","id":7,"params":{"threadId":"t","turnId":"r","itemId":"a","reason":"review"}}
+{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"id":"a","type":"fileChange","status":"declined"}}}
+{"method":"item/fileChange/requestApproval","id":8,"params":{"threadId":"t","turnId":"r","itemId":"a"}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed","items":[{"type":"agentMessage","text":"ok"}]}}}
+`
+	var out strings.Builder
+	q := agentRequest{ID: 1, Lead: "Codex", Write: true, Review: true}
+	ch := make(chan string, 1)
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	s := &chatSession{ID: 1, Dir: dir, Project: "p", Status: "进行中"}
+	store := chatStore{items: []*chatSession{s}, jobs: agentSessions{1: {decisions: ch}}}
+	count := 0
+	_, err := codexTurn(t.Context(), strings.NewReader(frames), &out, q, dir, "edit", ch, func(e agentEvent) {
+		store.update(e)
+		if e.ActivityItem != nil && len(e.ActivityItem.Files) > 0 {
+			t.Fatal("待确认或拒绝的文件进入活动")
+		}
+		if e.Approval == "" {
+			return
+		}
+		count++
+		p := store.snapshot(dirs, 1)[0].Interaction.FileChange
+		if p == nil || store.snapshot(dirs, 0)[0].Interaction != nil {
+			t.Fatal("审批预览归属错误")
+		}
+		if count == 2 {
+			if p.Total != 2 || len(p.Files) != 1 || p.Files[0].Path != "a.go" || !p.Files[0].Limited || !strings.Contains(p.Files[0].Patch, "+new") || strings.Contains(p.Files[0].Patch, "unsafe") || !strings.Contains(e.Approval, "review") {
+				t.Fatal("预览错误", p, e.Approval)
+			}
+		} else if p.Total != 0 || len(p.Files) != 0 {
+			t.Fatal("串用预览", p)
+		}
+		if err := store.handle(chatCommand{ID: 1, Action: "decline", ApprovalID: s.ApprovalID}, dirs); err != nil {
+			t.Fatal(err)
+		}
+		if s.Interaction != nil || strings.Contains(s.Messages[len(s.Messages)-1].Body, "+new") {
+			t.Fatal("审批后仍保留补丁")
+		}
+	})
+	if err != nil || count != 3 || !strings.Contains(out.String(), "-32601") {
+		t.Fatal(err, count, out.String())
+	}
+}
+
 // TestChatHistory 验证中断恢复、会话归属、归档与正文按需加载。
 func TestChatHistory(t *testing.T) {
 	dir := t.TempDir()
@@ -294,6 +387,7 @@ func TestImageTier(t *testing.T) {
 		t.Fatal("附件限制异常")
 	}
 	frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"model":"m","sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","text":"ok"}}}
@@ -321,6 +415,7 @@ func TestStage2Activity(t *testing.T) {
 	s := &chatSession{ID: 1, Project: "p", Dir: dir, Lead: "Codex"}
 	store.items = []*chatSession{s}
 	frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"model":"m","sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
 {"method":"item/started","params":{"threadId":"a","turnId":"t","item":{"id":"c","type":"commandExecution","command":"go test"}}}
@@ -379,6 +474,7 @@ func TestStage2Attachments(t *testing.T) {
 // TestCommentarySequence 验证进展与命令按事件顺序保留且不重复流式正文。
 func TestCommentarySequence(t *testing.T) {
 	const frames = `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
 {"method":"item/agentMessage/delta","params":{"threadId":"a","turnId":"t","delta":"先检查"}}

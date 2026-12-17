@@ -33,6 +33,18 @@ func TestCodexProbeStatus(t *testing.T) {
 	}
 }
 
+// TestCodexProbeFraction 保留官方返回的小数余量，单个非法窗口不影响其他周期。
+func TestCodexProbeFraction(t *testing.T) {
+	const replies = `{"id":1,"result":{}}
+{"id":2,"result":{"account":{"type":"chatgpt"}}}
+{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":24.5,"windowDurationMins":300},"secondary":{"usedPercent":111}}}}`
+	var out strings.Builder
+	got, err := readCodexHealth(strings.NewReader(replies), &out)
+	if err != nil || len(got.Windows) != 1 || got.Windows[0].Remaining != 75.5 || got.Quota != "5 小时剩余 75.5%" {
+		t.Fatalf("小数额度解析错误：%+v %v", got, err)
+	}
+}
+
 // TestCodexProbeFallback 验证未登录、额度缺失和服务报错时的安全文案。
 func TestCodexProbeFallback(t *testing.T) {
 	const initReply = `{"id":1,"result":{}}` + "\n"

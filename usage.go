@@ -185,6 +185,9 @@ func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat 
 				emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: "正在工作中"})
 			}
 		case "step_update":
+			if frame.Step.Text != "" {
+				q.idle.activity("", false)
+			}
 			if kind := frame.Step.Kind; kind != "" && kind != stepKind {
 				finishStep(nil)
 				if kind != "agent_response" {

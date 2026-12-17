@@ -1,0 +1,158 @@
+<!-- 总览、本地账号和 API 共用列表，筛选与状态刷新只作用于当前范围。 -->
+<section class="instancePane directory">
+  <p v-if="notice" class="warning" role="status">{{notice}}</p>
+  <p v-if="!instances.form && !instances.preview && instances.feedback" role="status" class="checkline">{{instances.feedback}}</p>
+  <p v-if="!relay.form && (relay.error || relay.notice) && (relay.open || hubProvider==='all')" role="status" class="checkline">{{relay.error || relay.notice}}</p>
+  <p v-if="!relay.open && (hubProvider==='all' || hubProvider==='Codex') && instances.profileError" class="warning">Codex · {{instances.profileError}}</p>
+  <p v-if="!relay.open && (hubProvider==='all' || hubProvider==='Claude Code') && instances.claudeError" class="warning">Claude Code · {{instances.claudeError}}</p>
+  <small v-if="!relay.open && hubProvider==='Codex' && instances.allowed" class="accountPolicy" :title="instances.allowed.map(a=>a.Name).join('、')">{{instances.canAdd?'仅可添加本机允许的目录':instances.allowed.length?'本机允许的 Codex 目录已全部添加':'本机未开放 Codex 目录'}}</small>
+
+  <template v-if="!accountGroups.length">
+    <div v-if="relay.open" class="instanceBlank">
+      <span class="apiIcon" aria-hidden="true"><!-- include:api_icon.html --></span>
+      <strong>连接你的 API 服务</strong>
+      <span>选择预设供应商或自定义接口，填入密钥后即可获取模型。</span>
+      <button class="primary" :disabled="relay.busy || !!relay.error" @click="relay.edit()">添加账号</button>
+    </div>
+    <div v-else-if="hubProvider==='all'" class="firstAccount">
+      <h2>选择供应商</h2>
+      <!-- include:account_sources.html -->
+    </div>
+    <div v-else-if="!instances.groupError && instances.canAdd" class="cliSetup">
+      <strong>添加 {{hubProvider}} 账号</strong>
+      <div class="cliBar">
+        <button class="primary" :disabled="hubLocked" @click="instances.editProfile(undefined,true)">登录新账号</button>
+        <button :disabled="hubLocked" @click="instances.editProfile()">使用已有目录</button>
+      </div>
+      <button class="groupLink" :disabled="hubLocked" @click="instances.dialog('import')">从模板导入设置</button>
+    </div>
+  </template>
+
+  <template v-else>
+    <div class="accountTools">
+      <label class="accountSearch">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.8"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+        <input type="search" placeholder="搜索账号、模型或提供商" aria-label="搜索账号" title="搜索账号 (Ctrl+F)" v-model="hubSearch">
+      </label>
+      <select :value="quickFilters.some(f=>f.id===accountFilter)?'':accountFilter" :class="{filtered:!quickFilters.some(f=>f.id===accountFilter)}" aria-label="筛选账号" @change="accountFilter=$event.target.value">
+        <option value="">更多筛选</option>
+        <option value="current">当前会话</option>
+        <option value="pending">待确认</option>
+        <template v-if="!relay.open">
+          <option value="default">默认账号</option>
+          <option value="login">未登录</option>
+          <option value="unchecked">待检测</option>
+          <option value="disabled">已禁用</option>
+        </template>
+      </select>
+      <select v-model="accountSort" aria-label="账号排序" title="仅调整组内显示顺序，不更改默认账号">
+        <option value="">默认顺序</option>
+        <option value="name">按名称排序</option>
+        <template v-if="!relay.open && hubProvider!=='Claude Code'">
+          <option value="high">额度从高到低</option>
+          <option value="low">额度从低到高</option>
+        </template>
+      </select>
+      <div class="quickFilters" role="group" aria-label="账号状态">
+        <button v-for="f in quickFilters" :key="f.id" :aria-pressed="accountFilter===f.id" :data-filter="f.id"
+                :title="f.id==='attention'?'待确认、任务异常、登录或安装问题、低额度':f.id==='low'?'剩余额度不高于 '+globalSettings.usage.quotaLowPercent+'%':f.label"
+                @click="accountFilter=accountFilter===f.id?'':f.id">{{f.label}}<span>{{f.count}}</span></button>
+        <button v-if="directory.length && (hubSearch || accountFilter)" class="groupLink" @click="clearAccountFilters()">清除筛选</button>
+      </div>
+    </div>
+    <label v-if="!relay.open && hubProvider==='Codex' && instances.profiles.length>1" class="routingOption" title="仅参考最近 5 分钟检测结果，已有会话保持原账号。">
+      <input type="checkbox" v-model="instances.autoSwitch">默认账号额度用完时，新会话自动换号
+    </label>
+    <div v-if="!directory.length" class="instanceBlank" role="status">
+      <strong>没有匹配账号</strong><button @click="clearAccountFilters()">清除筛选</button>
+    </div>
+    <section v-for="(g,gi) in directory" :key="g.provider+g.label" class="accountGroup" :aria-label="g.label">
+      <h3 v-if="!relay.open && hubProvider==='all'">
+        <button class="groupLink" :disabled="hubLocked" @click="chooseProvider(g.provider)" :title="'管理 '+(g.provider==='API'?'API 账号':g.provider)">
+          <span v-if="g.provider==='API'" class="apiIcon" aria-hidden="true"><!-- include:api_icon.html --></span>
+          <span v-else class="agentIcon md" :data-agent="g.provider" v-html="agentIconSvg(g.provider)"></span>
+          {{g.label}} <small>{{g.items.length}}</small>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+        </button>
+      </h3>
+      <h3 v-else-if="relay.open">{{g.label}} <small>{{g.items.length}}</small></h3>
+      <div class="accountTable">
+        <article v-for="(a,ai) in g.items" :key="a.key" class="accountEntry" :class="{current:a.current,disabled:a.disabled}">
+          <div class="accountHeader">
+            <div class="accountInfo">
+              <div class="accountName">
+                <strong :title="a.p?[a.p.Name,a.p.Home].filter(Boolean).join('\n'):a.api.Base">
+                  <i v-if="a.p" :style="{background:a.p.Color || (a.p.Claude?'#bf6342':'#365bce')}"></i>{{a.name}}
+                </strong>
+                <small v-if="a.plan && !a.disabled" class="quotaPlan">{{a.plan}}</small>
+                <small v-if="a.current">当前会话</small>
+                <small v-if="a.preferred" class="defaultLabel" title="新会话默认使用此账号">默认</small>
+                <button v-else-if="a.p && !a.disabled" class="setDefault" :disabled="hubLocked || a.checking || a.authenticating"
+                        :aria-label="'设为默认 · '+a.name" title="后续新会话默认使用此账号"
+                        @click="instances.changeProfile('defaultProfile',a.p)">设为默认</button>
+              </div>
+              <div class="accountMeta">
+                <button v-if="a.p && !a.checking && !a.disabled && !a.missing && !a.authenticating && a.info==='待检测'" :disabled="hubLocked" @click="command('probeProfile',0,{Profile:a.id})">检测登录</button>
+                <span v-else :class="{signedIn:a.loggedIn && !a.disabled && !a.missing,needsLogin:a.problem}" :title="a.p && instances.health[a.id]?.Checked">{{a.info}}</span>
+                <span :title="a.model" class="accountModel">{{a.model}}</span>
+                <button v-if="a.api" :disabled="hubLocked || relay.busy || !!relay.error" title="只读取模型列表，不发起模型调用"
+                        @click="relay.submit('probeRelay',a.api)">{{relay.busy && relay.probeID===a.id?'检测中…':'检测模型'}}</button>
+                <span v-if="a.api?.Rotate">{{a.api.KeyCount}} 个密钥轮询</span>
+                <span v-if="a.api?.FallbackID">备用 · {{relay.accounts.find(b=>b.ID===a.api.FallbackID)?.Name || '不可用'}}</span>
+                <button v-if="a.list.length" class="taskToggle" :aria-expanded="instances.expanded===a.key" @click="instances.expanded=instances.expanded===a.key?'':a.key">
+                  <span v-if="a.running">{{a.running}}{{a.p?'/'+(a.p.Limit||3):''}} 运行中</span>
+                  <span v-if="a.queued">排队中</span>
+                  <span v-if="a.pending" class="needsLogin">{{a.pending}} 待确认</span>
+                  <span v-if="a.errors" class="taskError">{{a.errors}} 异常</span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                </button>
+                <span v-else-if="a.running">{{a.running}} 运行中</span>
+              </div>
+              <div v-if="a.api && relay.open && g.label!==a.api.Base" class="relayModel" :title="a.api.Base">{{a.api.Base}}</div>
+              <div v-if="a.api && relay.probeID===a.id && !relay.busy" class="probeResult" role="status">{{relay.probeMessage}}</div>
+            </div>
+            <div v-if="a.windows.length" class="accountWindows" aria-label="剩余额度">
+              <div v-for="w in a.windows" :key="w.label" class="quotaWindow" :class="{low:w.low,expired:w.expired}" :title="w.time?w.time+' 重置':''">
+                <span>{{w.label}}</span>
+                <button v-if="w.expired" class="groupLink" :disabled="a.checking || a.missing || hubLocked" @click="command('probeProfile',0,{Profile:a.id})">已到重置时间，刷新</button>
+                <template v-else>
+                  <div class="quotaBar" role="meter" :aria-label="a.name+' '+w.label+' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{width:w.remaining+'%'}"></i></div>
+                  <strong>剩余 {{Math.round(w.remaining*10)/10}}%</strong>
+                  <small v-if="w.time">{{w.time}} 重置</small>
+                </template>
+              </div>
+            </div>
+            <small v-else-if="a.quota" class="accountQuota">{{a.quota}}</small>
+            <!-- include:account_actions.html -->
+          </div>
+          <div class="taskList" v-if="instances.expanded===a.key && a.list.length">
+            <div class="task" v-for="s in a.list" :key="s.ID">
+              <button class="taskTitle" @click="instances.openTask(s)" :title="s.Title + (s.Started ? ' · '+new Date(s.Started).toLocaleString() : '')">
+                <span>{{s.Title || '未命名会话'}}</span>
+                <small>{{[projects.find(item=>item.ID===s.Project)?.Name, s.Progress].filter(Boolean).join(' · ')}}</small>
+              </button>
+              <span class="taskStatus" :data-status="s.Status">{{s.Status}}</span>
+              <button v-if="s.Status==='待确认'" @click="instances.openTask(s)">{{s.AwaitingInput?'去回答':'去审批'}}</button>
+              <button v-if="!['失败','超时'].includes(s.Status)" class="danger taskStop" :disabled="!s.SendID || s.Progress==='正在停止'" @click="instances.stopTask(s)">{{s.Helper?'停止协作':'停止'}}</button>
+              <button v-else @click="instances.openTask(s)">查看错误</button>
+              <div v-if="['失败','超时'].includes(s.Status)" class="warning">{{s.Diagnosis || '请打开会话查看失败详情'}}</div>
+            </div>
+          </div>
+          <div v-if="a.p && instances.exporting===a.id" class="accountInlinePanel">
+            <p>导出模型、推理、显示设置、并发与超时，不包含配置目录和登录信息。</p>
+            <label v-if="a.p.Role" class="checkChip"><input type="checkbox" v-model="instances.includeRole"><span>同时导出角色指令（请确认不含敏感内容）</span></label>
+            <div class="tools"><button @click="instances.exporting=''">取消</button><button class="primary" @click="instances.dialog('export',a.id)" :disabled="instances.dialogBusy">选择保存位置</button></div>
+          </div>
+          <div v-else-if="a.p && instances.removing===a.id" class="accountInlinePanel danger">
+            <div>移除「{{a.name}}」的配置？本地目录与历史会话将保留。</div>
+            <div class="rowGapSm"><button @click="instances.removing=''">取消</button><button class="danger" @click="instances.changeProfile('removeProfile',a.p)" :disabled="hubLocked || a.checking || !!a.running || a.queued">确认移除</button></div>
+          </div>
+          <div v-else-if="a.api && relay.remove===a.id" class="accountInlinePanel danger">
+            <span>移除「{{a.name}}」后，原会话仅可查看。</span>
+            <div class="rowGapSm"><button @click="relay.remove=''">取消</button><button class="danger" :disabled="relay.busy || !!relay.error || !!a.running" @click="relay.submit('deleteRelay',a.api)">确认移除</button></div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </template>
+</section>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"os"
@@ -241,14 +242,19 @@ func chatLocalPath(name string) (string, error) {
 	return filepath.FromSlash(path), nil
 }
 
-// openChatLocalFile 仅直接打开常用图片和 PDF，其他类型只在资源管理器中选中。
+// openChatLocalFile 直接打开图片和文档，运行程序前由系统对话框展示真实路径。
 func openChatLocalFile(name string) error {
 	path, err := chatLocalPath(name)
 	if err != nil {
 		return err
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf":
+	case ".exe":
+		if w.MessageBox(0, u("确定运行此程序吗？请确认文件来源可信。\n\n"+path), u("DevDeck · 打开程序"), w.MB_YESNO|w.MB_ICONWARNING|w.MB_DEFBUTTON2) != w.IDYES {
+			return nil
+		}
+		fallthrough
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".md", ".log":
 		file, err := windows.UTF16PtrFromString(path)
 		if err != nil {
 			return err
@@ -258,30 +264,55 @@ func openChatLocalFile(name string) error {
 	return revealLocalFile(path)
 }
 
-// revealProjectFile 只定位已校验的项目文件，避免执行消息中的程序。
-func revealProjectFile(p Project, rel string) error {
+// projectFilePath 校验项目内普通文件，供复制路径和定位共用。
+func projectFilePath(p Project, rel string) (string, error) {
 	root, err := openProjectRoot(p.Dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer root.Close()
 	info, err := projectEntryInfo(root, rel)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("请选择普通文件")
+		return "", fmt.Errorf("请选择普通文件")
 	}
-	return revealLocalFile(filepath.Join(p.Dir, rel))
+	return filepath.Join(p.Dir, rel), nil
+}
+
+// revealProjectFile 只定位已校验的项目文件。
+func revealProjectFile(p Project, rel string) error {
+	path, err := projectFilePath(p, rel)
+	if err != nil {
+		return err
+	}
+	return revealLocalFile(path)
 }
 
 // revealLocalFile 在资源管理器中选中已校验的文件。
 func revealLocalFile(path string) error {
+	return openExplorer("/select,", path)
+}
+
+var (
+	procGetShellWindow           = user32.NewProc("GetShellWindow")
+	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
+)
+
+// openExplorer 允许接收打开请求的桌面 Shell 激活窗口，授权失败时仍正常打开。
+func openExplorer(args ...string) error {
 	dir, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return fmt.Errorf("获取 Windows 目录失败：%w", err)
 	}
-	return startExternal(filepath.Join(dir, "explorer.exe"), "/select,", path)
+	if shell, _, _ := procGetShellWindow.Call(); shell != 0 {
+		var pid uint32
+		if _, err := windows.GetWindowThreadProcessId(windows.HWND(shell), &pid); err == nil && pid != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(pid))
+		}
+	}
+	return startExternal(filepath.Join(dir, "explorer.exe"), args...)
 }
 
 // openFileAtLine 校验项目内普通文件，使用配置的编辑器定位行号。

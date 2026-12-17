@@ -359,6 +359,14 @@ func TestDashboardFiles(t *testing.T) {
 		}
 	}
 	callDashboard(t, d, "/api/files/read?project=p&path=../private", nil, 400)
+	callDashboard(t, d, "/api/files/path?project=p&path=../private", nil, 400)
+	full := filepath.Join(dir, "src", "main.go")
+	callDashboard(t, d, "/api/files/read?project=p&path="+url.QueryEscape(full), nil, 200)
+	raw := callDashboard(t, d, "/api/files/path?project=p&path=src/main.go", nil, 200)
+	var resolved struct{ Path string }
+	if err := json.Unmarshal(raw, &resolved); err != nil || resolved.Path != full {
+		t.Fatalf("项目路径解析失败 %s: %v", raw, err)
+	}
 	callDashboard(t, d, "/api/projects/p/rules", nil, 200)
 	callDashboard(t, d, "/api/projects/open-file", object{"project": "p", "path": "../private"}, 400)
 }

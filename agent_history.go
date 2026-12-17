@@ -21,10 +21,11 @@ type chatImages struct {
 }
 type chatMessage struct {
 	chatImages
-	Tasks         []agentTask     `json:",omitempty"`
-	At            int64           `json:",omitempty"`
-	Millis        int64           `json:",omitempty"`
-	Activities    []agentActivity `json:",omitempty"`
+	Verification  *testVerification `json:",omitempty"`
+	Tasks         []agentTask       `json:",omitempty"`
+	At            int64             `json:",omitempty"`
+	Millis        int64             `json:",omitempty"`
+	Activities    []agentActivity   `json:",omitempty"`
 	Label, Body   string
 	User, Context bool
 	Maintenance   bool   `json:",omitempty"`
@@ -79,6 +80,7 @@ type chatSession struct {
 	Diagnosis, FailedAgent                        string
 	Started                                       int64
 	TreeIssue                                     string          `json:",omitempty"`
+	TreeApplied                                   bool            `json:",omitempty"`
 	TreeWaiting                                   bool            `json:",omitempty"`
 	Parallel                                      *parallelTree   `json:",omitempty"`
 	WorktreeDir                                   string          `json:",omitempty"`
@@ -86,12 +88,13 @@ type chatSession struct {
 	Compactions                                   []compactRecord `json:",omitempty"`
 	Activities                                    []agentActivity `json:",omitempty"`
 	turnMillis                                    int64
-	Follows                                       []followEntry `json:",omitempty"`
-	Today                                         *dailyUsage   `json:",omitempty"`
-	ForkOf                                        int           `json:",omitempty"`
-	Steps                                         []planStep    `json:",omitempty"`
-	PlanID                                        string        `json:",omitempty"`
-	Tasks                                         []agentTask   `json:",omitempty"`
+	Follows                                       []followEntry     `json:",omitempty"`
+	Today                                         *dailyUsage       `json:",omitempty"`
+	ForkOf                                        int               `json:",omitempty"`
+	Steps                                         []planStep        `json:",omitempty"`
+	PlanID                                        string            `json:",omitempty"`
+	Tasks                                         []agentTask       `json:",omitempty"`
+	Verification                                  *testVerification `json:",omitempty"`
 	testsPassed                                   bool
 	planning                                      bool
 	fullAccess                                    bool
@@ -409,6 +412,12 @@ func (store *chatStore) update(e agentEvent) {
 		if a.Kind == "edit" || a.Status == "failed" {
 			s.testsPassed = false
 		}
+		if e.verification != nil {
+			s.Verification = e.verification
+		}
+		if a.Kind == "edit" && a.Status == "done" && e.Agent == "Codex" && s.Helper == "" && !s.testsFailed() {
+			s.Verification = &testVerification{Status: "unverified"}
+		}
 		if e.testPassed {
 			s.testsPassed = true
 		}
@@ -532,6 +541,9 @@ func (store *chatStore) update(e agentEvent) {
 			}
 		}
 		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"}
+		if e.Done {
+			msg.Verification = s.Verification
+		}
 		if msg.Context && e.Agent == "API" && len(s.Stats) != 0 {
 			msg.Fallback = s.Stats[len(s.Stats)-1].fallback
 		}
@@ -561,11 +573,16 @@ func (store *chatStore) update(e agentEvent) {
 			s.ClaudeCost = nil
 			s.excludeLastPrompt()
 		}
-		if canFinish && s.Status == "已完成" && s.Parallel != nil && s.Parallel.Auto && len(s.Follows) == 0 {
+		// 测试失败保留有效回复和原生线程，但不自动继续排队任务或合并工作树。
+		if s.testsFailed() && s.Status == "已完成" {
+			s.Progress, s.NextPrompt = "测试失败", ""
+		}
+		canContinue := s.Status == "已完成" && !s.testsFailed()
+		if canFinish && canContinue && s.Parallel != nil && s.Parallel.Auto && len(s.Follows) == 0 {
 			store.treeQueue = append(store.treeQueue, treeCompletion{s, e.changes, s.SendID})
 		}
 		if len(s.Follows) > 0 && !s.Follows[0].Paused {
-			if s.Status != "已完成" || store.sendFollow(s) != nil {
+			if !canContinue || store.sendFollow(s) != nil {
 				s.Follows[0].Paused = true
 			}
 		}
@@ -635,6 +652,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				return fmt.Errorf("无法重新关联")
 			}
 			s.Follows = nil
+			s.Verification, s.testsPassed = nil, false
 			s.Project, s.Dir = cmd.Request.Project, dir
 			s.WorktreeDir, s.ProjectRoot, s.Parallel = "", "", nil
 			s.Steps, s.PlanID, s.ForkOf = nil, "", 0
@@ -947,7 +965,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if mode != "" && mode != "smart" && mode != "parallel" && mode != "local" {
 			return fmt.Errorf("开发模式无效")
 		}
-		if mode == "parallel" || mode == "smart" && store.projectBusy(q.Project) {
+		if mode == "parallel" || mode == "smart" && (store.projectBusy(q.Project) || q.Write && supportsParallel(dir)) {
 			if store.activeCount(dirs) >= maxSessions {
 				return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 			}
@@ -1064,6 +1082,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = time.Now().UnixMilli()
 	s.NextPrompt = ""
+	if s.Parallel != nil {
+		q.Prompt += "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
+	}
 	if s.Parallel != nil && s.Parallel.Auto {
 		q.autoStart = s.Parallel.Start
 	}
@@ -1076,8 +1097,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Activities = nil
 	s.Tasks = nil
 	s.turnMillis = 0
-	s.TreeIssue = ""
-	s.testsPassed = false
+	s.TreeIssue, s.TreeApplied = "", false
+	s.Verification, s.testsPassed = nil, false
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
 	s.SendID = cmd.SendID

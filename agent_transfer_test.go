@@ -22,7 +22,7 @@ func TestProfileTemplate(t *testing.T) {
 			t.Fatal("导出字段错误", err)
 		}
 		out := finishDialog("import", file, agentProfile{}, false)
-		if out.Template == nil || out.Template.Provider != "Claude Code" || out.Template.Model != "sonnet" || out.Template.Timeout != 30 || out.Template.Limit != 3 {
+		if out.Template == nil || out.Template.Provider != "Claude Code" || out.Template.Model != "sonnet" || out.Template.Timeout != 3 || out.Template.Limit != 3 {
 			t.Fatal(out.Error)
 		}
 	}

@@ -42,12 +42,29 @@ func claudeTaskStream(r io.Reader, q agentRequest, stat *callStat, emit func(age
 	for scan.Scan() {
 		var f struct {
 			Type    string
-			Session string          `json:"session_id"`
+			Session string `json:"session_id"`
+			Message struct{ Content json.RawMessage }
 			Parent  string          `json:"parent_tool_use_id"`
 			Result  json.RawMessage `json:"tool_use_result"`
 		}
 		if json.Unmarshal(scan.Bytes(), &f) != nil {
 			return "", fmt.Errorf("Claude Code 消息格式异常")
+		}
+		if f.Type == "assistant" || f.Type == "user" || f.Type == "stream_event" {
+			q.idle.activity("", false)
+			var parts []struct {
+				Type, ID, Name string
+				ToolID         string `json:"tool_use_id"`
+			}
+			if json.Unmarshal(f.Message.Content, &parts) == nil {
+				for _, part := range parts {
+					if part.Type == "tool_use" && part.Name == "Bash" && part.ID != "" {
+						q.idle.activity("Claude Code:bash:"+part.ID, true)
+					} else if part.Type == "tool_result" && part.ToolID != "" {
+						q.idle.activity("Claude Code:bash:"+part.ToolID, false)
+					}
+				}
+			}
 		}
 		if f.Parent != "" {
 			continue

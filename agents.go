@@ -62,6 +62,7 @@ type agentRequest struct {
 	Profile, ClaudeProfile        string
 	codex, claude                 agentProfile
 	timeout                       int
+	idle                          *agentIdle
 	autoStart                     string
 	DevelopmentMode               string `json:",omitempty"`
 	WorktreeDir                   string `json:",omitempty"`
@@ -90,6 +91,7 @@ type agentTask struct {
 
 type agentEvent struct {
 	testPassed                             bool
+	verification                           *testVerification
 	title, next                            string
 	tasks                                  []agentTask
 	edited                                 []string
@@ -423,14 +425,18 @@ func agentDiagnosis(stage, body string) string {
 		return false
 	}
 	switch {
-	case stage == "超时" || has("timeout", "timed out", "deadline exceeded"):
-		return "等待超时。检查网络和待审批操作，必要时调整实例的超时时间。"
+	case stage == "超时":
+		return "任务因空闲超时停止。请检查连接，或调长实例的空闲超时时间。"
+	case has("timeout", "timed out", "deadline exceeded"):
+		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
 		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
 	case has("401", "unauthorized", "not logged", "authentication", "invalid api key"):
 		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
 	case has("429", "rate limit", "quota", "usage limit"):
 		return "调用频率或额度受限。请检查额度重置时间或降低并发。"
+	case sandboxProblem(body):
+		return "Windows 沙箱无法启动或操作受限。请检查 Codex 实例的沙箱设置和项目访问权限，或切换到审核模式重试。"
 	case has("沙箱", "权限", "permission denied", "403"):
 		return "授权或沙箱校验失败。请确认项目访问权限与 CLI 策略。"
 	case has("thread/resume", "thread not found", "no rollout found", "原会话", "conversation not found", "session not found"):

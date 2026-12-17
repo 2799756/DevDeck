@@ -115,6 +115,16 @@ test('本机文件 URI 显示可点击标题且不会自动加载外部图片', 
   }
 })
 
+test('聊天文件名和绝对路径显示链接，命令、网址和代码块保持原样', () => {
+  const {renderMarkdown} = loadFormat()
+  const html = renderMarkdown('已写入 AGENTS.md，查看 `workbench/chat.ts`。打开 D:\\DevDeck\\build\\run\\DevDeck-Lite.exe。')
+  assert.match(html, /data-project-file="AGENTS.md"[^>]*>AGENTS.md<\/button>/)
+  assert.match(html, /data-project-file="workbench\/chat.ts"/)
+  assert.match(html, /data-local-file="D:\/DevDeck\/build\/run\/DevDeck-Lite.exe"[^>]*>DevDeck-Lite.exe<\/button>/)
+  assert.match(renderMarkdown('`D:\\My App\\新 (1).exe`'), />新 \(1\).exe<\/button>/)
+  assert.doesNotMatch(renderMarkdown('https://example.com/a.md `go run main.go` ../secret.md\n```\nmain.go\n```'), /projectLink/)
+})
+
 test('项目链接保留可读名称并拒绝越界路径',()=>{
  const {renderMarkdown}=loadFormat()
  const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')

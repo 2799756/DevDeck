@@ -156,9 +156,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		}
 	}
 	if q.timeout == 0 {
-		q.timeout = 30
+		q.timeout = defaultIdleMinutes
 	}
-	ctx, cancel := context.WithTimeout(withInstances(context.Background(), q.codex.Home, q.claude.Home), time.Duration(q.timeout)*time.Minute)
+	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home))
+	cancel := func() { cancelCause(context.Canceled) }
 	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
 	if q.Lead == "Codex" && q.Helper == "" && !q.Compact {
 		job.steer = make(chan steerInput, 1)
@@ -167,9 +168,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	sessions[q.ID] = job
 	go func() {
 		defer cancel()
+		q.idle = newAgentIdle(time.Duration(q.timeout)*time.Minute, cancelCause)
+		defer q.idle.stop()
 		var changes *roundChanges
 		var pendingHint string
 		emit := func(event agentEvent) {
+			if event.Done {
+				q.idle.stop()
+			} else {
+				q.idle.observe(event)
+			}
 			// 仅主模型的最终回复携带界面提示。
 			if event.Agent == q.Lead && event.Delta != "" && !q.Compact {
 				event.Delta = visibleDelta(&pendingHint, event.Delta)
@@ -181,8 +189,8 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
 				return
 			}
-			if ctx.Err() == context.DeadlineExceeded && event.Done {
-				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("调用超过 %d 分钟", q.timeout), Done: true, Failed: true}
+			if context.Cause(ctx) == context.DeadlineExceeded && event.Done {
+				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("连续 %d 分钟无活动，任务已停止", q.timeout), Done: true, Failed: true}
 			}
 			dispatch(func() {
 				if sessions[q.ID] != job || job.stopping && !event.Done && event.Stat == nil {
@@ -239,7 +247,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				emit(agentEvent{ID: q.ID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
 			if name == "API" {
-				return q.relay.turn(ctx, prompt, &stat)
+				relay := q.relay
+				relay.idle = q.idle
+				return relay.turn(ctx, prompt, &stat)
 			}
 			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
 			turn := q
@@ -287,39 +297,32 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
 				role := q.claude.Role
-				stream := turn.Write && !q.Plan && name == q.Lead
-				if stream {
+				if turn.Write && !q.Plan && name == q.Lead {
 					role = strings.TrimSpace(role + "\n" + taskGuidance)
-					for i, arg := range args {
-						if arg == "--output-format" {
-							args[i+1] = "stream-json"
-							break
-						}
-					}
-					args = append(args, "--verbose")
 				}
+				// 只读任务也接收流式进度，避免长回复被当作空闲。
+				for i, arg := range args {
+					if arg == "--output-format" {
+						args[i+1] = "stream-json"
+						break
+					}
+				}
+				args = append(args, "--verbose", "--include-partial-messages")
 				if role != "" {
 					args = append(args, "--append-system-prompt", role)
 				}
 				if q.ClaudeModel != "" {
 					args = append(args, "--model", q.ClaudeModel)
 				}
-				if stream {
-					return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
-						sent := make(chan error, 1)
-						go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
-						answer, err := claudeTaskStream(r, turn, &stat, emit)
-						if err != nil {
-							return "", err
-						}
-						return answer, <-sent
-					})
-				}
-				body, err := runAgentCLI(ctx, args, dir, prompt)
-				if err != nil {
-					return "", err
-				}
-				return parseClaude(body, &stat)
+				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
+					sent := make(chan error, 1)
+					go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
+					answer, err := claudeTaskStream(r, turn, &stat, emit)
+					if err != nil {
+						return "", err
+					}
+					return answer, <-sent
+				})
 			default:
 				if turn.Write {
 					before := boundedTree(ctx, dir)
@@ -342,6 +345,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				return agentTransport(ctx, args, dir, true, func(r, w *os.File) (string, error) {
 					return codexTurn(ctx, r, w, turn, dir, prompt, job.decisions, func(e agentEvent) {
 						if e.Meter != nil {
+							q.idle.observe(e)
 							meter = e.Meter
 							return
 						}

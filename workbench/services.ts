@@ -5,7 +5,7 @@ import { computed, nextTick, ref, toRefs, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
-import { fileIconTone, highlightCode, escapeHtml } from './format'
+import { fileIconTone, highlightCode, escapeHtml, previewableChatFile } from './format'
 import { createOutputPane, type OutputPane } from './output'
 import { canKeepCommand, createTerminalHistory } from './terminalHistory'
 import { parseEnvRows, serializeEnvRows } from './api'
@@ -79,6 +79,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       stop()
       frameAction('drag')
     }, options)
+  }
+
+  // 非最大化时在顶部透明热区左键按下后交由宿主窗口执行原生边缘缩放。
+  function startFrameResize(e: MouseEvent, dir: 'top' | 'topLeft' | 'topRight') {
+    if (!framed.value || maximized.value || e.button !== 0) return
+    frameAction('resize', { dir })
   }
 
   // 在真实浏览器环境中自动挂接 HTTP 传输适配器，测试环境继续使用 Mock。
@@ -718,8 +724,56 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(e.clientX, e.clientY, items)
   }
 
+  // 将系统文件错误转换为可操作的中文提示。
+  function fileActionError(err: unknown) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (/cannot find the (file|path)|no such file|找不到|不存在/i.test(message)) return '找不到文件，请检查文件名和路径是否正确'
+    if (/access is denied|permission denied|拒绝访问/i.test(message)) return '无法访问文件，请检查访问权限'
+    return /^[\u4e00-\u9fff]/.test(message) ? message : '文件操作失败，请检查路径和访问权限'
+  }
+
+  // 点击和右键共用同一个项目、工作树及路径，防止切换会话后打开同名文件。
+  function chatFileActions(e: MouseEvent) {
+    const data = (e.target as Element | null)?.closest?.<HTMLElement>('[data-local-file],[data-project-file]')?.dataset
+    const path = data?.localFile || data?.projectFile
+    if (!path) return
+    const id = active.value?.Detached ? undefined : project.value?.ID
+    const tree = worktreeDir.value
+    // 复制相对路径前由宿主解析并校验项目文件。
+    async function absolutePath() {
+      if (data?.localFile) return data.localFile.replace(/\//g, '\\')
+      if (!id) throw new Error('当前会话无法定位项目文件')
+      const query = new URLSearchParams({project:id, path:path!, worktreeDir:tree})
+      return (await apiRequest<{Path:string}>('/api/files/path?' + query)).Path
+    }
+    return {
+      open: async () => {
+        if (id && previewableChatFile(path)) return openFilePreview(path, 0, id, tree)
+        try { await apiRequest('/api/chat/open-local', 'POST', {path:await absolutePath()}) }
+        catch (err) { showToast(fileActionError(err)) }
+      },
+      reveal: async () => {
+        try { await apiRequest('/api/chat/reveal-local', 'POST', {path:await absolutePath()}) }
+        catch (err) { showToast(fileActionError(err)) }
+      },
+      copy: async () => {
+        try { await copyPlainText(await absolutePath(), '路径已复制') }
+        catch (err) { showToast(fileActionError(err)) }
+      },
+    }
+  }
+
   // 对话区共享查找和上下文操作，右键具体消息时增加复制与分支。
   function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number) {
+    const file = chatFileActions(e)
+    if (file) {
+      showContextMenu(e.clientX, e.clientY, [
+        {label:'打开', run:file.open},
+        {label:'在文件资源管理器中打开', run:file.reveal},
+        {label:'复制路径', run:file.copy},
+      ])
+      return
+    }
     const sel = getSelectedText().trim()
     const s = active.value
     const items: ContextMenuItem[] = []
@@ -1608,7 +1662,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (request !== previewRequest) return
       filePreviewData.value = data
     } catch (e) {
-      if (request === previewRequest) filePreviewError.value = String(e)
+      if (request === previewRequest) filePreviewError.value = fileActionError(e)
     } finally {
       if (request === previewRequest) filePreviewLoading.value = false
     }
@@ -1668,9 +1722,15 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 窗口失焦后停止轮询，重新聚焦时避免重复请求。
   function pausePolling() { window.clearTimeout(timer) }
+  // 用户确认后才通知主进程更新并退出。
+  async function restartForUpdate() {
+    if (await confirmAction('重启并更新', '将应用本地编译版本，停止当前 Agent、终端和受管服务。请先保存工作。', true)) {
+      frameAction('localUpdate')
+    }
+  }
   function refreshDesktop() { if (!requests) desktop() }
   return {
-    framed, maximized, frameAction, frameTarget, startFrameDrag,
+    framed, maximized, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate,
     switchTheme, taskMap, dock, dockVisible, dockProject, expanded, dockSize, servicesOpen,
     ...overview, serviceAction, syncingScripts, addingProjects,
     filterMenuOpen, svcPickerOpen, ctxMenu, output,
@@ -1683,7 +1743,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     favoriteCommands, favoriteInput, runFavorite, explainShell, openOutputMenu, outputKeydown,
     ...history, slot, shellKey, switchSlot, submitLine, shellField, pasteShell, terminalTree,
     toggleLogSplit, selectSecondTask, desktop, focusProject, toggleProjectRow, closePopovers,
-    editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu,
+    editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, chatFileActions,
     paneTask, paneAction, taskStatus, copyOutput, openLogFilters, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock,
     explainLog, appendLogDivider, openLocalPort, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsIsNew, settingsDeleteConfirm, settingsStopBeforeDelete,

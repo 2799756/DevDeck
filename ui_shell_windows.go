@@ -33,6 +33,7 @@ const (
 	shellToggleMsg   = 0x8026
 	shellSyncMsg     = 0x8027
 	shellPaintedMsg  = 0x8028
+	shellResizeMsg   = 0x8029
 
 	// 裁剪 WebView2 后台特性与独立 GPU 进程，显著降低工作台内存占用。
 	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
@@ -46,7 +47,6 @@ var (
 	dwmapiDLL               = windows.NewLazySystemDLL("dwmapi.dll")
 	gdi32DLL                = windows.NewLazySystemDLL("gdi32.dll")
 	procDwmSetWindowAttr    = dwmapiDLL.NewProc("DwmSetWindowAttribute")
-	procDwmExtendFrame      = dwmapiDLL.NewProc("DwmExtendFrameIntoClientArea")
 	procSetProcessDpiCtx    = user32.NewProc("SetProcessDpiAwarenessContext")
 	procGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
 	procGetSysMetricsForDpi = user32.NewProc("GetSystemMetricsForDpi")
@@ -264,10 +264,6 @@ func closeShellWindow() {
 type nccalcsizeParams struct {
 	rgrc  [3]w.RECT
 	lppos uintptr
-}
-
-type dwmMargins struct {
-	left, right, top, bottom int32
 }
 
 type shellComObj struct {
@@ -514,6 +510,7 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 
 	var q struct {
 		Op   string `json:"op"`
+		Dir  string `json:"dir"`
 		Dark *bool  `json:"dark"`
 	}
 	if json.Unmarshal([]byte(raw), &q) != nil {
@@ -525,12 +522,18 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		w.PostMessage(s.hwnd, shellPaintedMsg, 0, 0)
 	case "drag":
 		w.PostMessage(s.hwnd, shellDragMsg, 0, 0)
+	case "resize":
+		if ht := shellResizeHit(q.Dir); ht != 0 {
+			w.PostMessage(s.hwnd, shellResizeMsg, ht, 0)
+		}
 	case "minimize":
 		w.PostMessage(s.hwnd, shellMinMsg, 0, 0)
 	case "toggle":
 		w.PostMessage(s.hwnd, shellToggleMsg, 0, 0)
 	case "close":
 		w.PostMessage(s.hwnd, w.WM_CLOSE, 0, 0)
+	case "localUpdate":
+		w.PostMessage(s.parent, localUpdateMsg, 0, 0)
 	case "sync":
 		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
 	case "theme":
@@ -564,6 +567,7 @@ func (s *uiShell) applyWebViewBg() {
 	syscall.SyscallN(s.controller2.vtbl[27], uintptr(unsafe.Pointer(s.controller2)), uintptr(col))
 }
 
+// applyDwm 同步深浅色属性、Win11 圆角与 1dp 主题外框，阴影与半屏贴边交由系统原生非客户区处理。
 func (s *uiShell) applyDwm() {
 	if s.hwnd == 0 {
 		return
@@ -578,33 +582,25 @@ func (s *uiShell) applyDwm() {
 	}
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
-	// 仅底部延伸 1px 触发 Win11 原生外阴影，顶部保持 0 杜绝白条。
-	m := dwmMargins{bottom: 1}
-	procDwmExtendFrame.Call(uintptr(s.hwnd), uintptr(unsafe.Pointer(&m)))
 }
 
-// resizeWebView 启动时在客户区外按实际尺寸布局，首帧完成后原位显示。
+// shellWebViewBounds 计算 WebView2 布局区域：始终铺满客户区以消除非最大化外白框，启动图期间暂移出可视区。
+func shellWebViewBounds(client w.RECT, splash bool) w.RECT {
+	if splash {
+		client.Left -= client.Right
+		client.Right = 0
+	}
+	return client
+}
+
+// resizeWebView 让 WebView2 与客户区边缘完全贴合，首帧完成后再原位显示。
 func (s *uiShell) resizeWebView() {
 	if s.controller == nil || s.hwnd == 0 {
 		return
 	}
 	var rc w.RECT
 	w.GetClientRect(s.hwnd, &rc)
-	if !w.IsZoomed(s.hwnd) {
-		// 非最大化时保留 3dp 同色微边给宿主窗口响应 8 向原生缩放，最大化时全满贴边。
-		pad := max(int32(3), s.px(3))
-		topPad := max(int32(3), s.px(2))
-		if rc.Right-rc.Left > pad*2+40 && rc.Bottom-rc.Top > pad+topPad+40 {
-			rc.Left += pad
-			rc.Top += topPad
-			rc.Right -= pad
-			rc.Bottom -= pad
-		}
-	}
-	if s.splash != 0 {
-		rc.Left -= rc.Right
-		rc.Right = 0
-	}
+	rc = shellWebViewBounds(rc, s.splash != 0)
 	syscall.SyscallN(s.controller.vtbl[6], uintptr(unsafe.Pointer(s.controller)), uintptr(unsafe.Pointer(&rc)))
 }
 
@@ -640,8 +636,8 @@ func (s *uiShell) releaseCOM() {
 	}
 }
 
-// shellFramePadding 计算窗口最大化时的系统不可见外框宽度，防止边缘内容被裁切。
-func shellFramePadding(h w.HWND) int32 {
+// shellFrameInsets 计算窗口左右与底部的系统不可见缩放框厚度，按当前 DPI 换算。
+func shellFrameInsets(h w.HWND) (int32, int32) {
 	dpi := int32(96)
 	if procGetDpiForWindow.Find() == nil {
 		if d, _, _ := procGetDpiForWindow.Call(uintptr(h)); d > 0 {
@@ -649,36 +645,53 @@ func shellFramePadding(h w.HWND) int32 {
 		}
 	}
 	if procGetSysMetricsForDpi.Find() == nil {
-		frame, _, _ := procGetSysMetricsForDpi.Call(32, uintptr(dpi)) // SM_CXFRAME
-		pad, _, _ := procGetSysMetricsForDpi.Call(92, uintptr(dpi))   // SM_CXPADDEDBORDER
-		return int32(frame + pad)
+		fx, _, _ := procGetSysMetricsForDpi.Call(32, uintptr(dpi))  // SM_CXFRAME
+		fy, _, _ := procGetSysMetricsForDpi.Call(33, uintptr(dpi))  // SM_CYFRAME
+		pad, _, _ := procGetSysMetricsForDpi.Call(92, uintptr(dpi)) // SM_CXPADDEDBORDER
+		return int32(fx + pad), int32(fy + pad)
 	}
-	return w.GetSystemMetrics(32) + w.GetSystemMetrics(92)
+	pad := w.GetSystemMetrics(92)
+	return w.GetSystemMetrics(32) + pad, w.GetSystemMetrics(33) + pad
 }
 
-// shellHitTest 计算无边框窗口 8 向缩放热区，最大化时全交由客户区。
+// shellResizeHit 将前端顶部缩放方向映射为 Win32 命中测试码。
+func shellResizeHit(dir string) uintptr {
+	switch dir {
+	case "top":
+		return w.HTTOP
+	case "topLeft":
+		return w.HTTOPLEFT
+	case "topRight":
+		return w.HTTOPRIGHT
+	default:
+		return 0
+	}
+}
+
+// shellHitTest 计算无边框窗口边缘缩放热区，最大化时全交由客户区。
 func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
 	if w.IsZoomed(h) || s == nil {
 		return w.HTCLIENT
 	}
 	var rc w.RECT
 	w.GetWindowRect(h, &rc)
-	edge := s.px(6)
-	corner := s.px(12)
-	onL := x < rc.Left+edge
-	onR := x >= rc.Right-edge
-	onT := y < rc.Top+edge
-	onB := y >= rc.Bottom-edge
-	if y < rc.Top+corner && x < rc.Left+corner {
+	fx, fy := shellFrameInsets(h)
+	topEdge := max(int32(4), s.px(4))
+	corner := max(s.px(12), fx+s.px(6))
+	onL := x < rc.Left+fx
+	onR := x >= rc.Right-fx
+	onT := y < rc.Top+topEdge
+	onB := y >= rc.Bottom-fy
+	if (onT || onL) && y < rc.Top+corner && x < rc.Left+corner {
 		return w.HTTOPLEFT
 	}
-	if y < rc.Top+corner && x >= rc.Right-corner {
+	if (onT || onR) && y < rc.Top+corner && x >= rc.Right-corner {
 		return w.HTTOPRIGHT
 	}
-	if y >= rc.Bottom-corner && x < rc.Left+corner {
+	if (onB || onL) && y >= rc.Bottom-corner && x < rc.Left+corner {
 		return w.HTBOTTOMLEFT
 	}
-	if y >= rc.Bottom-corner && x >= rc.Right-corner {
+	if (onB || onR) && y >= rc.Bottom-corner && x >= rc.Right-corner {
 		return w.HTBOTTOMRIGHT
 	}
 	if onT {
@@ -696,29 +709,44 @@ func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
 	return w.HTCLIENT
 }
 
-// shellWndProc 处理无边框宿主窗口的 0 白框非客户区计算、8 向缩放、深浅背景与释放。
+// shellWndProc 处理无边框宿主窗口的非客户区计算、8 向缩放、深浅背景与释放。
 func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	s := currentShell
 	switch msg {
 	case w.WM_NCCALCSIZE:
 		if a != 0 && b != nil {
+			// 保留系统左右与底部不可见缩放框以兼容半屏贴靠和原生阴影，仅最大化时扣除顶部溢出。
+			fx, fy := shellFrameInsets(h)
+			params := (*nccalcsizeParams)(b)
+			rc := &params.rgrc[0]
+			if rc.Right-rc.Left > fx*2 {
+				rc.Left += fx
+				rc.Right -= fx
+			}
+			topInset := int32(0)
 			if w.IsZoomed(h) {
-				pad := shellFramePadding(h)
-				params := (*nccalcsizeParams)(b)
-				params.rgrc[0].Left += pad
-				params.rgrc[0].Top += pad
-				params.rgrc[0].Right -= pad
-				params.rgrc[0].Bottom -= pad
+				topInset = fy
+			}
+			if rc.Bottom-rc.Top > fy+topInset {
+				rc.Top += topInset
+				rc.Bottom -= fy
 			}
 			return 0
 		}
 	case w.WM_NCHITTEST:
+		if w.IsZoomed(h) {
+			return w.HTCLIENT
+		}
+		if hit := w.DefWindowProc(h, msg, a, uintptr(b)); hit != w.HTCLIENT {
+			return hit
+		}
 		lp := uintptr(b)
 		return shellHitTest(h, s, int32(int16(lp)), int32(int16(lp>>16)))
 	case w.WM_GETMINMAXINFO:
 		if b != nil && s != nil {
 			mi := (*w.MINMAXINFO)(b)
-			mi.PtMinTrackSize = w.POINT{X: s.px(780), Y: s.px(520)}
+			// 兼容高分屏 1536dp/1280dp 逻辑宽度下的半屏贴靠，避免最小宽度超出半屏。
+			mi.PtMinTrackSize = w.POINT{X: s.px(640), Y: s.px(480)}
 			return 0
 		}
 	case w.WM_ERASEBKGND:
@@ -729,11 +757,8 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if hdc != 0 && s != nil {
 			var rc w.RECT
 			w.GetClientRect(h, &rc)
-			// 按当前主题底色填充微边（左侧与侧栏同色、右侧与主画布同色），避免出现浅色细缝。
-			sideCol := uintptr(0x00F6F4F3) // #F3F4F6 BGR
 			mainCol := uintptr(0x00FFFFFF) // #FFFFFF BGR
 			if s.dark {
-				sideCol = 0x00161210 // #101216 BGR
 				mainCol = 0x001B1614 // #14161B BGR
 			}
 			mainBrush, _, _ := procCreateSolidBrushSh.Call(mainCol)
@@ -741,18 +766,10 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 				procFillRectShell.Call(uintptr(hdc), uintptr(unsafe.Pointer(&rc)), mainBrush)
 				w.DeleteObject(w.HGDIOBJ(mainBrush))
 			}
-			sideW := s.px(256)
 			if s.splash != 0 {
 				size := min(s.px(152), rc.Right, rc.Bottom)
 				if size > 0 {
 					procDrawMascot.Call(uintptr(hdc), uintptr((rc.Right-size)/2), uintptr((rc.Bottom-size)/2), uintptr(s.splash), uintptr(size), uintptr(size), 0, 0, 3)
-				}
-			} else if sideW < rc.Right {
-				sideRect := w.RECT{Left: 0, Top: 0, Right: sideW, Bottom: rc.Bottom}
-				sideBrush, _, _ := procCreateSolidBrushSh.Call(sideCol)
-				if sideBrush != 0 {
-					procFillRectShell.Call(uintptr(hdc), uintptr(unsafe.Pointer(&sideRect)), sideBrush)
-					w.DeleteObject(w.HGDIOBJ(sideBrush))
 				}
 			}
 		}
@@ -814,6 +831,14 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if st, _, _ := procGetAsyncKeyState.Call(uintptr(w.VK_LBUTTON)); st&0x8000 != 0 {
 			procReleaseCapture.Call()
 			w.SendMessage(h, w.WM_NCLBUTTONDOWN, w.HTCAPTION, 0)
+		}
+		return 0
+	case shellResizeMsg:
+		if !w.IsZoomed(h) && a != 0 {
+			if st, _, _ := procGetAsyncKeyState.Call(uintptr(w.VK_LBUTTON)); st&0x8000 != 0 {
+				procReleaseCapture.Call()
+				w.SendMessage(h, w.WM_NCLBUTTONDOWN, a, 0)
+			}
 		}
 		return 0
 	case shellMinMsg:

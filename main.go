@@ -34,6 +34,7 @@ var (
 
 const (
 	shellUserCloseMsg = 0x8016
+	localUpdateMsg    = 0x8018
 	folderMsg         = 0x8013
 	profileDialogMsg  = 0x8017
 	wakeMsg           = 0x8005
@@ -150,6 +151,12 @@ func stopAllManagedJobs() {
 
 // main 初始化单实例、后台服务及 STA 消息循环。
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == localUpdateFlag {
+		if err := applyLocalUpdate(os.Args[2]); err != nil {
+			warn(fmt.Errorf("本地更新失败：%w", err))
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == uiShellFlag {
 		if err := runUIShell(); err != nil {
 			warn(fmt.Errorf("工作台初始化失败：%w", err))
@@ -281,6 +288,12 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 			q.result <- pickFolders(q.title, q.multi)
 		default:
 		}
+	case localUpdateMsg:
+		if err := startLocalUpdate(); err != nil {
+			warn(err)
+			return 0
+		}
+		w.PostQuitMessage(0)
 	case shellUserCloseMsg, w.WM_CLOSE:
 		w.PostQuitMessage(0)
 	default:

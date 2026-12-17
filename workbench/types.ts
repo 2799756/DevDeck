@@ -52,10 +52,11 @@ export type Model = {
   Model: string
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
-export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number }
+export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number; Limited?:boolean }
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
-export type Message = { At?:number; Millis?:number; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
+export type Message = { At?:number; Millis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
 export type Stat = {
   Agent: string
   Model: string
@@ -96,12 +97,13 @@ export type Review = ReviewRound & {
 }
 export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
+  Verification?: Verification
   RelayID?:string
   AwaitingInput?:boolean
-  Interaction?: {TurnPermission:boolean; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
+  Interaction?: {TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
   InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
-  TreeIssue?: string; TreeWaiting?: boolean
+  TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
   DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
@@ -371,7 +373,7 @@ export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
-  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }

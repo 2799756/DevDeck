@@ -5,10 +5,11 @@ import { createSettings } from './settings'
 import { createChat } from './chat'
 import { createServices } from './services'
 import { createUsage } from './usage'
+import { createAgentHub } from './agentHub'
 import { createGit } from './git'
 import { createApi } from './api'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem } from './types'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
@@ -42,7 +43,7 @@ function createState() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, { seq: number; text: string; files?: Draft['files']; images?: string[] }>())
+  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[] }>())
   const deleting = ref(0)
   const limit = ref(3)
   const targetProject = ref('')
@@ -53,6 +54,24 @@ function createState() {
   const agy = ref<string[]>([])
   const agyError = ref('')
   const contextOpen = ref(false)
+  // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
+  const outgoing = computed(() => {
+    const request = pending.value.get(current.value)
+    if (!request?.prompt || request.seq === active.value?.SendID) return
+    return {
+      text: request.prompt,
+      images: request.images,
+      files: request.files?.map(f => typeof f === 'string' ? f : f.Name).join('、'),
+    }
+  })
+
+  // 发送未被接受时恢复原文，避免覆盖等待期间输入的新草稿。
+  function rejectSend(id: number) {
+    const request = pending.value.get(id)
+    const d = drafts.value[id]
+    if (request?.text && d && !d.text) d.text = request.text
+    pending.value.delete(id)
+  }
   // 判断会话是否正在处理或等待回执。
   function busy(s: Session) {
     return s.Status === '等待中' || s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
@@ -64,7 +83,7 @@ function createState() {
       await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID })
     } catch (err) {
       if (SendID && pending.value.get(ID)?.seq === SendID) {
-        pending.value.delete(ID)
+        rejectSend(ID)
       }
       notice.value = String((err as Error)?.message || err)
     }
@@ -83,7 +102,7 @@ function createState() {
     hasFork, openers, agentPopover, projects, saved, empty,
     sessions, drafts, current, filter, active,
     project, draft, models, efforts, history, editor,
-    notice, modelError, pending, deleting, limit, targetProject,
+    notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
     query, center, shortcuts, stars,
     agy, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
@@ -130,12 +149,13 @@ function workGroups(items?:Activity[]){
   return groups
 }
 
-// 仅展开时生成差异高亮，收起后释放长补丁对应的页面节点。
+// 仅展开时生成差异高亮，单文件审批默认打开，收起后释放长补丁节点。
 const FileDiff = defineComponent({
-  props: { patch: String },
+  props: { patch: String, expanded: Boolean },
   setup(props, { slots }) {
-    const open = ref(false)
+    const open = ref(!!props.expanded)
     return () => h('details', {
+      open: open.value,
       onToggle: (event: Event) => { open.value = (event.currentTarget as HTMLDetailsElement).open }
     }, [
       slots.default?.(),
@@ -164,6 +184,10 @@ function workLabel(steps:Activity[]){
 // 组合工作台状态与操作。
 function setup() {
   const state = createState()
+  // 审批和交互提问都属于当前工作段。
+  function isInteraction(m: Message) {
+    return !m.User && (m.Label === '权限审批' || m.Label === '交互提问')
+  }
   // 仅拆分当前轮次的实时活动，按引导时间保留显示顺序。
   const timeline = computed(() => {
     const session = state.active.value
@@ -172,7 +196,7 @@ function setup() {
     const cuts: number[] = []
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]
-      if (!m.User && m.Label === '权限审批') continue
+      if (isInteraction(m)) continue
       if (!m.User || m.Label !== '你 · 引导') break
       cuts.push(i)
       before.set(i, [])
@@ -184,7 +208,8 @@ function setup() {
       if (index === undefined) live.push(item)
       else before.get(index)!.push(item)
     }
-    return { before, live }
+    const last = messages[cuts[cuts.length - 1]]
+    return { before, live, started: last?.At || session?.Started, continued: !!last }
   })
   // 推理阶段只在标题显示，避免重复列入步骤。
   const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
@@ -217,6 +242,19 @@ function setup() {
     if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
     return parts.map(n => String(n).padStart(2, '0')).join(':')
   }
+  // 引导截断上一段计时，审批记录不改变分段。普通回复沿用后端耗时。
+  function segmentTime(m: Message, i: number) {
+    if (m.User && m.Label !== '你 · 引导') return ''
+    const messages = state.active.value?.Messages || []
+    let prev = messages[--i]
+    while (prev && isInteraction(prev)) prev = messages[--i]
+    const continued = prev?.User && prev.Label === '你 · 引导'
+    let millis = m.Millis || 0
+    if ((m.User || continued) && m.At && prev?.User && prev.At && m.At >= prev.At) {
+      millis = m.At - prev.At
+    } else if (m.User || millis <= 0) return ''
+    return (continued ? '继续工作了 ' : '工作了 ') + replyDuration(millis)
+  }
   // 仅计时组件订阅时钟，避免每秒重绘整段对话。
   function RunTime({started}: {started:number}) {
     return replyDuration(now.value - started, true)
@@ -242,6 +280,7 @@ function setup() {
   // 回答只保存在当前请求中，切换问题或会话时清除。
   const replies=ref<string[]>([])
   const questions=computed(()=>state.active.value?.Interaction?.Questions||[])
+  const fileApproval=computed(()=>state.active.value?.Interaction?.FileChange)
   const complete=computed(()=>questions.value.length>0 && questions.value.every((_,i)=>replies.value[i]?.trim()))
   watch([state.current, () => state.active.value?.ApprovalID], () => { replies.value = [] }, {flush:'sync'})
   // 按请求编号提交，重复或过期的提交由后台拦截。
@@ -316,86 +355,11 @@ function setup() {
   }
   // 只为已挂载的回复分组，过滤无可见步骤的空入口。
   const replyRows = computed(() => chat.historyRows.value.map(row => ({
-    ...row, groups:workGroups(row.m.Activities),
+    ...row, time:segmentTime(row.m, row.i), groups:workGroups(row.m.Activities),
     preview:row.m.User ? promptPreview(row.m.Body) : undefined,
     files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
   })))
-  const hubProvider=ref('Codex'), hubSearch=ref('')
-  const hubTab=ref<'accounts'|'models'|'diagnostics'>('models')
-  const addProvider=ref('')
-  const accountFilter=ref('')
-  // 统一索引只使用公开账号字段，保留供应商和会话绑定标识。
-  const directory=computed(()=>{
-    const i=chat.instances, api=chat.controls.relay
-    const terms=hubSearch.value.trim().toLowerCase().split(/\s+/)
-    const active=state.active.value
-    const groups=i.agents.map(provider=>{
-      const profiles=i.configs.filter(p=>!!p.Claude===(provider==='Claude Code'))
-      const preferred=profiles.find(p=>!p.Disabled)
-      const bound=provider==='Claude Code'?active?.ClaudeProfile:active?.Profile
-      return {provider,label:provider,items:profiles.map(p=>({
-        id:p.Name,name:p.Label||p.Name,model:p.Model||'跟随 CLI',disabled:p.Disabled,
-        current:active?.Lead===provider && (bound||preferred?.Name)===p.Name,
-        preferred:p===preferred,info:p.Disabled?'已禁用':i.health[p.Name]?.Login||(i.health[p.Name]?.Checking?'检测中…':'待检测'),
-        quota:p.Disabled?'':i.health[p.Name]?.Quota||'',running:i.running[p.Name]||0
-      }))}
-    })
-    for(const g of api.groups)groups.push({provider:'API',label:g.label,items:g.items.map(a=>({
-      id:a.ID,name:a.Name,model:a.Model,disabled:false,current:active?.Lead==='API' && api.selected?.ID===a.ID,
-      preferred:false,info:api.protocols[a.Protocol]+(a.Rotate?' · 密钥轮询':''),quota:'',running:state.saved.value.filter(s=>s.RelayID===a.ID && state.busy(s)).length
-    }))})
-    return groups.map(g=>({...g,items:g.items.filter(a=>{
-      const text=[g.provider,g.label,a.name,a.id,a.model,a.info].join(' ').toLowerCase()
-      if(!terms.every(t=>text.includes(t)))return false
-      switch(accountFilter.value){
-        case 'default':return a.preferred
-        case 'running':return a.running>0
-        case 'disabled':return a.disabled
-        case 'login':return a.info==='未登录'
-        default:return true
-      }
-    })})).filter(g=>g.items.length)
-  })
-  // 选定接入方式后复用原有目录校验和保存流程。
-  function startAccount(method:string){
-    const provider=addProvider.value
-    addProvider.value=''
-    chooseProvider(provider)
-    if(provider==='API'){chat.controls.relay.edit();return}
-    if(method==='template'){void chat.instances.dialog('import');return}
-    chat.instances.editProfile(undefined,method==='login')
-  }
-  // 从总览进入对应供应商的独立编辑器。
-  function editDirectoryAccount(provider:string,id:string){
-    if(hubLocked.value)return
-    chooseProvider(provider)
-    if(provider==='API')chat.controls.relay.edit(chat.controls.relay.accounts.find(a=>a.ID===id))
-    else chat.instances.editProfile(chat.instances.config(id))
-  }
-  const hubLocked=computed(()=>!!(chat.instances.form||chat.instances.preview||chat.instances.saving||chat.instances.dialogBusy||chat.controls.relay.form))
-  // 切换提供商时同步实例类型，避免跨提供商沿用表单。
-  function chooseProvider(name:string){
-    if(hubLocked.value)return
-    accountFilter.value=''
-    hubSearch.value=''
-    hubProvider.value=name
-    chat.controls.relay.open=name==='API'
-    chat.instances.claudeTab=name==='Claude Code'
-    hubTab.value=chat.instances.ready && chat.instances.agents.includes(name)?'accounts':'models'
-    chat.instances.expanded=''
-    chat.instances.feedback=chat.instances.removing=chat.instances.exporting=''
-  }
-  // 导入模板可能由用户选择另一个提供商。
-  watch(()=>chat.instances.claudeTab,claude=>{
-    if(hubTab.value==='accounts' && chat.instances.preview)hubProvider.value=claude?'Claude Code':'Codex'
-  })
-  watch(usage.agentHubOpen,open=>{
-    if(!open){hubSearch.value='';addProvider.value=''}
-    else if(!hubLocked.value)chooseProvider(state.active.value?.Lead||'Codex')
-  },{flush:'sync'})
-  // 模型名称和服务端标识均可搜索。
-  const hubModels=computed(()=>usage.agentHubCards.value.find(c=>c.name===hubProvider.value)?.models.filter(m=>
-    (m.id+' '+m.label).toLowerCase().includes(hubSearch.value.trim().toLowerCase()))||[])
+  const hub = createAgentHub(state, chat, usage, settings)
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
   const { controls, taskCenter, ...chatBindings } = chat
   // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
@@ -406,9 +370,9 @@ function setup() {
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, directory, accountFilter, addProvider, startAccount, editDirectoryAccount, hubProvider, hubTab, hubSearch, hubModels, hubLocked, chooseProvider, standaloneChat,
+    openGitFileMenu, ...hub, standaloneChat,
     replyRows, expandedPrompts, togglePrompt, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
-    renderMarkdown, FileDiff, toggleFileDiffs, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。

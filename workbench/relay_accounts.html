@@ -1,15 +1,7 @@
-<section class="instancePane relayPane" aria-label="API 账号">
-  <div class="tools">
-    <strong>API 账号</strong>
-    <button v-if="!relay.form" class="primary" :disabled="relay.busy||!!relay.error" @click="relay.edit()">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-      <span>添加账号</span>
-    </button>
-  </div>
-  <p>仅发送对话文本和历史，不授予项目文件权限。</p>
-  <p role="status" v-if="relay.notice||relay.error" class="checkline">{{relay.error||relay.notice}}</p>
-  <dialog v-if="relay.form" class="modalCard accountEditor" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @keydown.stop @cancel.prevent="!relay.busy && relay.cancel()" aria-labelledby="apiEditorTitle">
-    <header class="modalHead"><h3 id="apiEditorTitle">{{relay.form.ID?'编辑':'添加'}} API 账号</h3><button class="editorClose" aria-label="关闭" :disabled="relay.busy" @click="relay.cancel()">×</button></header>
+<!-- 总览和 API 页共用同一份编辑草稿。 -->
+<div class="instancePane relayPane">
+  <dialog v-if="relay.form" class="modalCard accountEditor" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @keydown.stop @cancel.prevent="relay.closeEditor()" aria-labelledby="apiEditorTitle">
+    <header class="modalHead"><h3 id="apiEditorTitle">{{relay.form.ID?'编辑':'添加'}} API 账号</h3><button class="editorClose" aria-label="关闭 API 账号编辑" title="关闭 (Esc)" :disabled="relay.busy" @click="relay.closeEditor()">×</button></header>
     <form id="apiAccountForm" class="editorBody" @submit.prevent="relay.submit('saveRelay',relay.form)" autocomplete="off">
     <fieldset :disabled="relay.busy" class="relayForm">
       <div class="fields">
@@ -30,14 +22,12 @@
           </div>
         </label>
         <label class="wide">默认模型
-          <div class="tools path">
-            <select v-if="relay.models.length && !relay.manualModel" required aria-label="可用模型" v-model="relay.form.Model">
-              <option disabled value="">选择模型</option>
-              <option v-for="m in relay.models" :key="m" :value="m">{{m}}</option>
-            </select>
-            <input v-else required maxlength="200" v-model.trim="relay.form.Model" spellcheck="false" placeholder="选择或输入模型 ID">
-            <button v-if="relay.models.length" type="button" @click="relay.manualModel=!relay.manualModel">{{relay.manualModel?'从列表选择':'手动输入'}}</button>
-          </div>
+          <input required maxlength="200" v-model.trim="relay.form.Model" spellcheck="false" :list="relay.models.length?'relayModelOptions':undefined"
+                 :placeholder="relay.models.length?'输入关键词搜索，也可直接填写模型 ID':'获取模型或直接填写模型 ID'">
+          <datalist v-if="relay.models.length" id="relayModelOptions" aria-label="可用模型">
+            <option v-for="m in relay.models" :key="m" :value="m"></option>
+          </datalist>
+          <small v-if="relay.models.length && relay.form.Model && !relay.models.includes(relay.form.Model)">列表中没有这个模型，将使用手动输入的 ID。</small>
         </label>
       </div>
       <div class="tools probeTools">
@@ -78,38 +68,13 @@
       </div>
       <button v-if="!(relay.form.KeyCount>1) || relay.replaceKeys" :disabled="relay.extraKeys.length>=15" type="button" @click="relay.replaceKeys=true;relay.extraKeys.push('')">添加额外密钥</button>
     </details>
-      <small>密钥由 Windows 当前用户加密保存。</small>
+      <small>密钥由 Windows 当前用户加密保存。API 账号仅支持文本对话，无项目文件权限。</small>
     </fieldset>
     </form>
     <footer class="modalFoot">
       <span role="status">{{relay.error||relay.notice}}</span>
-      <button :disabled="relay.busy" @click="relay.cancel()">取消</button>
-      <button class="primary" type="submit" form="apiAccountForm" :disabled="relay.busy || !!relay.error">保存账号</button>
+      <button :disabled="relay.busy" @click="relay.closeEditor()">取消</button>
+      <button class="primary" type="submit" form="apiAccountForm" :disabled="relay.busy || !!relay.error">{{relay.busy?'处理中…':'保存账号'}}</button>
     </footer>
   </dialog>
-  <div v-if="!relay.accounts.length" class="instanceBlank"><strong>连接你的 API 服务</strong><span>可添加同一服务商的多个密钥，也可分别连接不同中转站。</span></div>
-  <section v-for="(g,gi) in relay.groups" :key="g.base" class="directory">
-    <h3>{{g.label}} · {{g.items.length}}</h3>
-    <div class="accountTable">
-    <article v-for="(a,ai) in g.items" :key="a.ID" class="accountEntry apiEntry" :class="{current:relay.selected?.ID===a.ID}">
-      <div class="tools"><strong>{{a.Name}}</strong><small v-if="a.FallbackID">备用 · {{relay.accounts.find(b=>b.ID===a.FallbackID)?.Name}}</small><small v-if="a.Rotate">{{a.KeyCount}} 个密钥轮询</small><small v-if="relay.selected?.ID===a.ID">当前会话</small><span class="subtlePill">{{relay.protocols[a.Protocol]}}</span></div>
-      <div class="relayModel" :title="a.Base">{{a.Model}} · {{a.Base}}</div>
-      <div class="accountInlinePanel danger" style="grid-column:1/-1;margin-top:4px" v-if="relay.remove===a.ID">
-        <span>移除后原会话仅可查看，确认删除？</span>
-        <div class="rowGapSm"><button @click="relay.remove=''">取消</button><button class="danger" :disabled="relay.busy" @click="relay.submit('deleteRelay',a)">确认移除</button></div>
-      </div>
-      <div class="tools accountActions" v-else @keydown.esc="$event.currentTarget.querySelector(':popover-open') && $event.stopPropagation()">
-        <button v-if="relay.selected?.ID!==a.ID" class="primary" :disabled="!active || active.Detached || busy(active)" @click="relay.choose(a.ID)">{{pickerLocked?'新建会话':'使用'}}</button>
-        <button :disabled="relay.busy || !!relay.error" @click="relay.edit(a)">编辑</button>
-        <button :disabled="relay.busy || !!relay.error" :style="{'anchor-name':'--api-'+gi+'-'+ai}" :popovertarget="'api-menu-'+gi+'-'+ai" :aria-label="'更多操作 · '+a.Name" title="更多操作">•••</button>
-        <div popover="auto" :style="{'position-anchor':'--api-'+gi+'-'+ai}" :id="'api-menu-'+gi+'-'+ai" class="accountMenu" @keydown.esc.stop
-             @click="$event.target.closest('button') && $event.currentTarget.hidePopover()">
-          <button @click="relay.submit('probeRelay',a)">检测模型</button>
-          <button @click="relay.duplicate(a)">复制设置（不含密钥）</button>
-          <button class="danger" @click="relay.remove=a.ID">移除</button>
-        </div>
-      </div>
-    </article>
-    </div>
-  </section>
-</section>
+</div>

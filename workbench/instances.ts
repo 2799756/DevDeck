@@ -3,9 +3,12 @@ import {confirmAction} from './confirm'
 import type {Packet,Profile,Session,Template} from './types'
 import type {PanelState} from './panel'
 import type {createApi} from './api'
+import type {createUsage} from './usage'
+
+export type AccountTasks = {list:Session[]; pending:number; errors:number; queued:boolean}
 
 // 实例设置复用工作台命令、会话和接口，保持目录由原生端校验。
-export function createInstances(state:PanelState,api:ReturnType<typeof createApi>,select:(s:Session)=>void,close:()=>void) {
+export function createInstances(state:PanelState,api:ReturnType<typeof createApi>,usageState:ReturnType<typeof createUsage>,select:(s:Session)=>void) {
  const {saved,filter,command,active,draft}=state
  const agents=['Codex','Claude Code']
  const ready=ref(false)
@@ -31,28 +34,33 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     try { window.localStorage?.setItem(switchKey,on?'1':'0') } catch { feedback.value='仅本次启动生效' }
   })
 
+  // 管理页和新会话换号共用账号窗口；没有实时额度时才回退到该账号的检测结果。
+  function quotaWindows(p:Profile) {
+    const status=health.value[p.Name]
+    if(p.Claude || p.Disabled || status?.Authenticating || status?.Login==='未登录')return []
+    const source=p.Name===profiles.value[0] ? usageState.knownLimits.value : usageState.profileLimits.value[p.Name] ?? []
+    const live=source.filter(q=>q.Agent==='Codex' && Number.isFinite(q.Remaining) && q.Remaining>=0 && q.Remaining<=100)
+    if(live.length)return live.map(q=>({label:q.Name,remaining:q.Remaining,reset:q.Reset}))
+    return (status?.Windows||[]).filter(w=>Number.isFinite(w.Remaining) && w.Remaining>=0 && w.Remaining<=100)
+      .map(w=>({label:w.Label==='7 天'?'每周':w.Label,remaining:w.Remaining,reset:w.ResetsAt*1000}))
+  }
+
   // 仅对新建会话使用近期检测的有效额度，不沿用已重置的窗口。
   function newSessionProfile() {
     const first = profiles.value[0]
     if (!first || !autoSwitch.value) return first
     const now = Date.now()/1000
     const remaining = (name:string) => {
-      const h=health.value[name]
-      if (!h?.CheckedAt || now-h.CheckedAt>300 || h.CheckedAt>now || !h.Login.startsWith('已登录') ||
-          !h.Windows?.length || h.Windows.some(w=>w.ResetsAt>0 && w.ResetsAt<=now)) return -1
-      return Math.min(...h.Windows.map(w=>w.Remaining))
+      const h=health.value[name],p=config(name)
+      if (!p || !h?.CheckedAt || now-h.CheckedAt>300 || h.CheckedAt>now || !h.Login.startsWith('已登录') || h.Checking) return -1
+      const windows=quotaWindows(p)
+      if(!windows.length || windows.some(w=>w.reset>0 && w.reset<=now*1000))return -1
+      return Math.min(...windows.map(w=>w.remaining))
     }
     if (remaining(first)!==0) return first
     return profiles.value.find(name=>remaining(name)>0 && (running.value[name]||0)<(config(name)?.Limit||3)) || first
   }
 
-  const groupChecking = computed(()=>group.value.some(p=>health.value[p.Name]?.Checking))
-  // 手动刷新当前供应商，跳过已停用或正在登录的账号。
-  async function checkGroup(){
-    for(const p of group.value){
-      if(!p.Disabled&&!health.value[p.Name]?.Checking)await command('probeProfile',0,{Profile:p.Name})
-    }
-  }
   const running = ref<Record<string,number>>({})
   const form = ref<Profile>()
   const adding = ref(false)
@@ -117,37 +125,47 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     if (!p && (!canAdd.value || targetName.value)) return
     editProfile(p)
     Object.assign(form.value!,{Label:p?p.Label:t.Label,Color:t.Color || '#365bce',Model:t.Model,
-      Effort:t.Effort,Role:t.Role || p?.Role || '',Limit:t.Limit || 3,Timeout:t.Timeout || 30})
+      Effort:t.Effort,Role:t.Role || p?.Role || '',Limit:t.Limit || 3,Timeout:t.Timeout || 3})
     preview.value=undefined
     feedback.value='请核对模型和角色指令，保存后生效'
   }
 
-  // 列出当前实例参与的运行、审批和失败会话。
-  function tasks(p:Profile) {
-    return saved.value.filter(s=>(p.Claude?s.ClaudeProfile:s.Profile)===p.Name &&
-      (s.Status==='等待中'||s.Status==='超时'||s.Status==='进行中'||s.Status==='待确认'||(s.Status==='失败' && (!s.FailedAgent || s.FailedAgent===(p.Claude?'Claude Code':'Codex')))))
-      .sort((a,b)=>Number(a.Status==='失败')-Number(b.Status==='失败') || (b.Started||0)-(a.Started||0))
+  // 按实际绑定提取任务，优先展示需要操作的会话。
+  function tasks(p:Profile | string) {
+    const provider=typeof p==='string'?'API':p.Claude?'Claude Code':'Codex'
+    const priority:Record<string,number>={'待确认':0,'进行中':1,'等待中':2,'超时':3,'失败':3}
+    return saved.value.filter(s=>{
+      if(typeof p==='string' ? s.RelayID!==p : (p.Claude?s.ClaudeProfile:s.Profile)!==p.Name)return false
+      return s.Status in priority && (s.Status!=='失败' || !s.FailedAgent || s.FailedAgent===provider)
+    }).sort((a,b)=>priority[a.Status]-priority[b.Status] || (b.Started||0)-(a.Started||0))
   }
 
-  // 汇总账号状态，待确认和异常任务在折叠时也保留提示。
-  const accountRows = computed(() => group.value.map(p => {
-    const list = tasks(p)
+  // 总览和提供商页共用任务摘要，折叠时也能看到待确认和异常数量。
+  function taskSummary(p:Profile | string):AccountTasks {
+    const list=tasks(p)
+    return {list, pending:list.filter(s=>s.Status==='待确认').length,
+      errors:list.filter(s=>s.Status==='失败'||s.Status==='超时').length,
+      queued:list.some(s=>s.Status==='等待中')}
+  }
+
+  // 账号状态与导航选择解耦，避免在总览中串用另一提供商的默认账号。
+  const allRows = computed(() => configs.value.map(p => {
     const status = health.value[p.Name]
     const count = running.value[p.Name] || 0
-    const pending = list.filter(s => s.Status==='待确认').length
-    const errors = list.filter(s => s.Status==='失败' || s.Status==='超时').length
-    const login = status?.Checking ? (status.Login || '检测中…') : status?.Login
+    const login = status?.Checking && !status.Authenticating ? '检测中…' : status?.Login
     return {
-      p, list, count, pending, errors, login,
+      p, ...taskSummary(p), count, login,
       needsLogin: !p.Disabled && !status?.Checking && login==='未登录',
       loggedIn: login?.startsWith('已登录'),
     }
   }))
+  const accountRows = computed(()=>allRows.value.filter(row=>!!row.p.Claude===claudeTab.value))
 
   // 定位原会话，解除不匹配的筛选。
   function openTask(s:Session) {
     filter.value='全部'
-    close()
+    state.query.value=''
+    usageState.agentHubOpen.value=false
     select(s)
   }
 
@@ -156,10 +174,11 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     if (s.SendID && s.Progress!=='正在停止') void command('stop',s.ID,undefined,undefined,s.SendID)
   }
 
-  // 只统计当前项目列表仍保留的本地会话。
+  // 按账号类型统计本地会话，用量不依赖当前打开的提供商页。
   function usage(name:string) {
-    const list = saved.value.filter(s=>(claudeTab.value?s.ClaudeProfile:s.Profile)===name)
-    const tokens = list.reduce((sum,s)=>sum+(s.InstanceTokens?.[agents[Number(claudeTab.value)]]||0),0)
+    const claude=!!config(name)?.Claude
+    const list = saved.value.filter(s=>(claude?s.ClaudeProfile:s.Profile)===name)
+    const tokens = list.reduce((sum,s)=>sum+(s.InstanceTokens?.[agents[Number(claude)]]||0),0)
     return list.length+' 个会话 · '+(tokens ? tokens.toLocaleString()+' tokens' : '暂无用量数据')
   }
 
@@ -170,12 +189,13 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
 
   // 编辑独立副本，取消操作不会修改会话。
   function editProfile(p?:Profile,login=false) {
+    if(p)claudeTab.value=!!p.Claude
     if(!p && (!canAdd.value || groupError.value))return
     loginAfterSave.value=login
     adding.value = !p
     const seed = p || (claudeTab.value ? undefined : addable.value?.[0])
     form.value = {Name:'', Home:'', Label:'', Role:'', Model:'', Effort:'', Disabled:false,
-      ...seed, Claude:claudeTab.value, Color:seed?.Color || (claudeTab.value?'#bf6342':'#365bce'), Limit:seed?.Limit || 3, Timeout:seed?.Timeout || 30}
+      ...seed, Claude:claudeTab.value, Color:seed?.Color || (claudeTab.value?'#bf6342':'#365bce'), Limit:seed?.Limit || 3, Timeout:seed?.Timeout || 3}
     if(!seed){
       const base=claudeTab.value?'Claude':'Codex'
       let name=base
@@ -196,6 +216,7 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
       if (form.value !== draft || saving.value || dialogBusy.value) return
     }
     form.value = preview.value = undefined
+    adding.value = loginAfterSave.value = false
     feedback.value = original = ''
   }
 
@@ -221,6 +242,11 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   profileError.value=p.ProfileError||''
   claudeError.value=p.ClaudeError||''
   catalogs.value=p.Catalogs||{}
+  // 首屏只有默认目录的模型时，切换监听和编辑器也应读到这份快照。
+  const first=profiles.value[0]
+  if(first && !catalogs.value[first] && (p.Models?.length || p.ModelError)){
+    catalogs.value={...catalogs.value,[first]:{Models:p.Models||[],Error:p.ModelError||''}}
+  }
   if(saving.value&&saving.value===p.Changed){
     saving.value=0;feedback.value=p.ChangeError||'已保存'
     if(!p.ChangeError){
@@ -235,11 +261,12 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
   }
  }
  // 选择不同实例时重置对应的可选模型，不更改另一提供方。
- function choose(name:string,claude:boolean){
+ function choose(name:string,claude:boolean,defaults?:{model:string;effort:string}){
    const s=active.value,d=draft.value,p=config(name)
-   if(!s || !d || !p || p.Disabled || !!p.Claude!==claude || health.value[name]?.Authenticating)return
-   if(claude){s.ClaudeProfile=name;d.claude=p.Model||'';d.ce=p.Effort||''}
-   else{s.Profile=name;d.model=p.Model||'';d.effort=p.Effort||'';d.fast=false}
+   if(!s || !d || !p || p.Disabled || !!p.Claude!==claude || health.value[name]?.Authenticating || usageState.providers.value.has(s.ID))return
+   const model=defaults?.model ?? (p.Model||''),effort=defaults?.effort ?? (p.Effort||'')
+   if(claude){s.ClaudeProfile=name;d.claude=s.ClaudeModel=model;d.ce=s.ClaudeEffort=effort}
+   else{s.Profile=name;d.model=s.Model=model;d.effort=s.Effort=effort;d.fast=false}
  }
  const selected=computed(()=>active.value?.Profile||profiles.value[0]||'')
  // 仅标记主 Agent 实际使用的账号，区分新会话默认值。
@@ -277,5 +304,12 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    }
    return hint
  }
- return reactive({expanded:"",autoSwitch,managedHome,loginAfterSave,newSessionProfile,accountRows,ready,issue,refresh,agents,receive,choose,selected,currentAccount,catalogs,dialogBusy, exporting, includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, openTask, stopTask, claudeTab, group, groupChecking,checkGroup,groupError, defaultName, claudes, usage, configs, allowed, addable, health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile, closeEditor, changeProfile, profiles, profileError, modelProfile, modelError})
+ return reactive({
+   expanded:'', autoSwitch, managedHome, loginAfterSave, newSessionProfile, quotaWindows, allRows, accountRows,
+   ready, issue, refresh, agents, receive, choose, selected, currentAccount, catalogs, dialogBusy, exporting,
+   includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, taskSummary,
+   openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable,
+   health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile,
+   closeEditor, changeProfile, profiles, profileError, modelProfile, modelError,
+ })
 }

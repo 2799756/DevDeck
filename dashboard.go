@@ -342,7 +342,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 				}
 			}
 			return result, nil
-		case "/api/files/list", "/api/files/read", "/api/git/status", "/api/git/worktrees", "/api/git/pr":
+		case "/api/files/list", "/api/files/read", "/api/files/path", "/api/git/status", "/api/git/worktrees", "/api/git/pr":
 			return d.projectResource(r)
 		}
 		return d.projectGET(r)
@@ -353,10 +353,18 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	switch r.URL.Path {
 	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/conflict", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
-	case "/api/chat/open-local":
+	case "/api/chat/open-local", "/api/chat/reveal-local":
 		var q struct{ Path string }
 		if err := decodeBody(r, &q); err != nil {
 			return nil, err
+		}
+		// 定位文件只选中目标，即使是程序也不执行。
+		if r.URL.Path == "/api/chat/reveal-local" {
+			path, err := chatLocalPath(q.Path)
+			if err != nil {
+				return nil, err
+			}
+			return ok, revealLocalFile(path)
 		}
 		return ok, openChatLocalFile(q.Path)
 	case "/api/command", "/api/privacy/cleanup":
@@ -608,7 +616,10 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		}
 		return rows, err
 	case "/api/files/read":
-		return readProjectFilePreview(p.Dir, q.Path)
+		return readProjectFilePreview(p.Dir, projectLinkPath(p.Dir, q.Path))
+	case "/api/files/path":
+		path, err := projectFilePath(p, projectLinkPath(p.Dir, q.Path))
+		return object{"Path": path}, err
 	case "/api/projects/reveal-file":
 		return object{"ok": true}, revealProjectFile(p, projectLinkPath(p.Dir, q.Path))
 	case "/api/projects/open-file":

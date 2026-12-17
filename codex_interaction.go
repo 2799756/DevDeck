@@ -18,6 +18,15 @@ type inputQuestion struct {
 type codexInteraction struct {
 	Questions      []inputQuestion
 	TurnPermission bool
+	FileChange     *fileApproval `json:",omitempty"`
+}
+type fileApproval struct {
+	Files []activityFile
+	Total int
+}
+type codexApproval struct {
+	Command, Cwd, GrantRoot, Reason string
+	preview                         *fileApproval
 }
 type requestedAccess struct {
 	Network *struct {
@@ -120,12 +129,13 @@ func inputResult(questions []inputQuestion, answers []string) (string, error) {
 }
 
 // interact 对当前线程和轮次的反向请求逐项确认，拒绝不支持的操作。
-func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, owner bool, detail string, decisions <-chan string, emit func(agentEvent)) error {
+func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, owner bool, info codexApproval, decisions <-chan string, emit func(agentEvent)) error {
 	if !owner {
 		return c.reject(f.ID)
 	}
 	var ui codexInteraction
 	action := "运行命令"
+	var detail string
 	var grant requestedAccess
 	switch f.Method {
 	case "item/tool/requestUserInput":
@@ -163,10 +173,18 @@ func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, o
 		if !q.Write {
 			return c.reject(f.ID)
 		}
+		detail = strings.TrimSpace(strings.Join([]string{info.Command, info.Cwd, info.GrantRoot, info.Reason}, "\n"))
 		if f.Method == "item/fileChange/requestApproval" {
 			action = "修改文件"
+			ui.FileChange = info.preview
+			if ui.FileChange == nil {
+				ui.FileChange = &fileApproval{}
+			}
+			if ui.FileChange.Total > 0 {
+				action = fmt.Sprintf("修改文件 · %d 个文件", ui.FileChange.Total)
+			}
 		}
-		detail = action + "\n" + detail
+		detail = strings.TrimSpace(action + "\n" + detail)
 	default:
 		a := beginActivity(id(), "approval", "已拒绝未支持的 Codex 请求")
 		a.Status = "failed"

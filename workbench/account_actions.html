@@ -1,0 +1,45 @@
+<!-- 主操作跟随账号状态，低频配置和破坏性操作收进更多菜单。 -->
+<div class="accountActions" @keydown.esc="$event.currentTarget.querySelector(':popover-open') && $event.stopPropagation()">
+  <button v-if="a.disabled" class="primary" :disabled="hubLocked || !!a.running || a.checking" @click="instances.changeProfile('saveProfile',{...a.p,Disabled:false})">启用</button>
+  <button v-else-if="a.missing && hubProvider==='all'" class="primary" :disabled="hubLocked" @click="chooseProvider(g.provider)">安装 CLI</button>
+  <button v-else-if="a.needsLogin && !a.missing" class="primary" :disabled="hubLocked || !!a.running || a.queued" :title="a.running || a.queued?'任务结束后可登录':''" @click="command('loginProfile',0,{Profile:a.id})">登录</button>
+  <button v-else-if="!a.missing && !a.authenticating && (!a.current || needsNewSession(a))" class="useAccount"
+          :disabled="hubLocked || (a.api && !!relay.error)" @click="useDirectoryAccount(g.provider,a)"
+          :title="needsNewSession(a)?'用此账号新建会话，保留原会话和草稿':'使用此账号继续当前草稿'">
+    {{needsNewSession(a)?'新建会话':'使用'}}
+  </button>
+  <button :disabled="hubLocked || a.authenticating || (a.api && (relay.busy || !!relay.error))"
+          :aria-label="'编辑 · '+a.name" @click="editDirectoryAccount(g.provider,a.id)">编辑</button>
+  <button :disabled="hubLocked || (a.api && (relay.busy || !!relay.error))"
+          :style="{'anchor-name':'--account-'+gi+'-'+ai}" :popovertarget="'account-menu-'+gi+'-'+ai"
+          :aria-label="'更多操作 · '+a.name" title="更多操作">
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="2" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="14" cy="8" r="1.5"/></svg>
+  </button>
+  <div popover="auto" :style="{'position-anchor':'--account-'+gi+'-'+ai}" :id="'account-menu-'+gi+'-'+ai"
+       class="accountMenu" @keydown.esc.stop @click="$event.target.closest('button') && $event.currentTarget.hidePopover()">
+    <template v-if="a.p">
+      <div class="accountDetails">
+        <strong>{{a.name}}</strong>
+        <div class="accountPath">{{a.p.Home}}</div>
+        <div>并发 {{a.running}} / {{a.p.Limit||3}} · 推理 {{formatEffortLabel(a.p.Effort) || '自动'}} · 空闲超时 {{a.p.Timeout||3}} 分钟</div>
+        <div>{{instances.usage(a.id)}}</div>
+        <div v-if="instances.health[a.id]?.Checked">上次检测 {{instances.health[a.id].Checked}}</div>
+      </div>
+      <template v-if="!a.missing && !a.disabled">
+        <button :disabled="a.checking || a.authenticating" @click="command('probeProfile',0,{Profile:a.id})">{{a.p.Claude?'检测登录':'刷新登录与额度'}}</button>
+        <button :disabled="a.checking || !!a.running || a.queued" @click="command('loginProfile',0,{Profile:a.id})">{{a.loggedIn?'重新登录':'登录'}}</button>
+        <button v-if="a.loggedIn || a.info==='待检测'" :disabled="a.checking || !!a.running || a.queued" @click="logoutProfile(a.id)">退出登录</button>
+      </template>
+      <button :disabled="!a.p.Claude && instances.allowed && !instances.addable.length && !instances.configs.some(p=>!p.Claude && p.Name!==a.id)"
+              @click="instances.stageTemplate({...a.p,Provider:g.provider},a.id)">复制设置</button>
+      <button @click="instances.exporting=a.id;instances.includeRole=false;instances.removing=relay.remove=''">导出模板</button>
+      <button :disabled="a.checking || !!a.running || a.queued" @click="instances.changeProfile('saveProfile',{...a.p,Disabled:!a.disabled})">{{a.disabled?'启用':'禁用'}}</button>
+      <button class="danger" :disabled="a.checking || !!a.running || a.queued" @click="instances.exporting=relay.remove='';instances.removing=a.id">移除</button>
+    </template>
+    <template v-else>
+      <div class="accountDetails"><strong>{{a.name}}</strong><div class="accountPath">{{a.api.Base}}</div>{{a.info}} · {{a.model}}</div>
+      <button :disabled="relay.busy" @click="relay.duplicate(a.api)">复制设置（不含密钥）</button>
+      <button class="danger" :disabled="relay.busy || !!a.running" @click="instances.exporting=instances.removing='';relay.remove=a.id">移除</button>
+    </template>
+  </div>
+</div>

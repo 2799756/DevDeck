@@ -122,7 +122,8 @@
 .attachFileChip button:hover { background: var(--red-soft); color: var(--red); }
 
 .composerUsage {
-  display: flex; align-items: center; gap: 4px; padding: 6px 4px 0;
+  display: flex; align-items: center; gap: 4px; padding: 4px;
+  margin-top: 6px; border-radius: 12px; background: var(--surface-2);
   color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; container-type: inline-size;
 }
 .composerUsage button {
@@ -132,13 +133,28 @@
 }
 .composerUsage button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .composerUsage .ctxMiniChip:disabled { opacity: 1; }
-.composerUsage .ctxMiniChip { flex: none; white-space: nowrap; margin-right: auto; }
-.ctxMiniChip .ctxBarTrack { display: block; width: 48px; height: 4px; background: var(--surface-2); }
+.composerUsage .ctxMiniChip { flex: none; white-space: nowrap; color: var(--ink-2); }
+.ctxMiniChip .ctxBarTrack { display: block; width: clamp(36px, 8cqi, 76px); height: 5px; background: var(--line-strong); }
 .ctxMiniChip .ctxBarFill { display: block; }
-.composerUsage .usageDetails { flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
-.usageDetails strong { font-weight: 600; color: var(--ink-2); }
-.usageDetails .quotaTime { margin-left: 3px; font-size: 11px; }
-.usageWindow + .usageWindow { border-left: 1px solid var(--line-strong); padding-left: 8px; }
+.composerUsage .usageDetails { flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 5px 12px; min-width: 0; padding: 0 4px; }
+.usageToday, .usageWindow { display: inline-flex; align-items: center; gap: 5px; }
+.usageToday {
+  margin-right: auto; padding: 4px 8px; border-radius: 8px;
+  background: var(--blue-soft); color: var(--blue); font-weight: 600;
+}
+.usageWindow { flex-wrap: wrap; justify-content: flex-end; color: var(--ink-2); }
+.usageWindow strong { color: var(--green); font-weight: 650; white-space: nowrap; }
+.quotaRing {
+  width: 14px; height: 14px; border-radius: 50%; color: var(--green);
+  background: conic-gradient(currentColor var(--remaining), var(--line-strong) 0);
+  mask: radial-gradient(closest-side, transparent 60%, black 68%);
+}
+.usageDetails .quotaTime { color: var(--muted); font-size: 11px; white-space: nowrap; }
+@container (max-width: 520px) {
+  .composerUsage .usageDetails { gap: 4px 8px; }
+  .usageToday { margin-right: 0; }
+  .composerUsage .ctxMiniChip { padding-inline: 3px; }
+}
 @container (max-width: 640px) { .usageDetails .quotaTime { display: none; } }
 @container (max-width: 400px) { .ctxMiniChip .ctxBarTrack, .usageDetails svg { display: none; } }
 .usageDetails .low { color: var(--amber); }

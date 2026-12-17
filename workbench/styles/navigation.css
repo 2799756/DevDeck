@@ -54,20 +54,22 @@
 }
 
 /* Agent 管理中心弹窗 */
-.agentPage { width: min(1060px, 100%); height: min(730px, 88vh); max-height: 100%; background: var(--bg); }
+.agentPage { width: min(1080px, 100%); height: min(750px, 90vh); max-height: 100%; background: var(--bg); outline: none; }
 .agentPage .modalHead { background: var(--surface); gap: 8px; flex-wrap: wrap; padding: 13px 20px; }
 .agentPage .modalHead .topRight { margin-left: auto; }
 .agentPage .providerTitle { flex-wrap: wrap; gap: 8px 12px; margin-bottom: 16px; }
 .agentPage .providerTitle h2 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
 
-.hubNav { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
-.hubNav button {
-  background: none; border: 0; border-bottom: 2px solid transparent;
-  padding: 0 2px 10px; height: auto; font-size: 13.5px; font-weight: 500;
-  color: var(--muted); border-radius: 0;
+.hubNav, .modelScope { display: flex; align-items: center; gap: 3px; border-radius: 9px; padding: 3px; background: var(--surface-2); }
+.hubNav { margin-left: auto; }
+.hubNav button, .modelScope button {
+  padding: 5px 12px; min-width: 0; border-radius: 6px; line-height: 1.5; font-size: 12.5px; font-weight: 500;
+  color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hubNav button:hover { color: var(--ink); }
-.hubNav button.active { border-color: var(--brand); color: var(--brand); font-weight: 600; }
+.hubNav button:hover, .modelScope button:hover { color: var(--ink); }
+.hubNav button[aria-pressed=true], .modelScope button[aria-pressed=true] {
+  background: var(--surface); color: var(--brand); font-weight: 600; box-shadow: var(--shadow-sm);
+}
 
 .instanceBlank {
   display: flex; flex-direction: column; align-items: center; gap: 10px;

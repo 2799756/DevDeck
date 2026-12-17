@@ -202,6 +202,10 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .mdTable tbody tr:hover td { background: color-mix(in srgb, var(--surface-hover) 45%, transparent); }
 .mdTable tr:last-child td { border-bottom: none; }
 
+.testResult { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: var(--muted); font-size: 12px; line-height: 1.6; margin: 4px 0 10px; }
+.testResult strong { color: var(--red); font-weight: 600; }
+.testResult code { font: 12px/1.6 var(--font-mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.testResult .testHint { width: 100%; }
 .approvalCard {
   background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--amber) 55%, var(--line)); border-radius: 13px; padding: 15px 17px;
   box-shadow: 0 0 0 3px var(--amber-soft), var(--shadow-card);

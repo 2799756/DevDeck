@@ -5,4 +5,8 @@
 .editFiles .diffToggle::after { content: "打开差异"; }
 .editFiles details[open] .diffToggle::after { content: "收起差异"; }
 .editFiles summary:hover .editPath { text-decoration: underline; }
-.workSteps .editFiles .activityDetail { max-height: 42vh; white-space: pre; tab-size: 4; }
+.approvalCard .editFiles { margin: 0 0 12px; max-height: 42vh; overflow: auto; font-size: 13px; }
+.approvalCard .editFiles summary { cursor: pointer; flex-wrap: wrap; }
+.approvalCard .editFiles .activityDetail { padding: 9px 11px; background: var(--bg-subtle); border-radius: 8px; }
+.approvalCard .diffWarning { color: var(--amber); font-size: 12px; }
+.workSteps .editFiles .activityDetail, .approvalCard .editFiles .activityDetail { max-height: 42vh; white-space: pre; tab-size: 4; overflow: auto; }

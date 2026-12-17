@@ -11,17 +11,9 @@
     <small v-if="group.steps.some(a=>a.Status==='failed')">失败</small>
     <svg v-if="group.expandable" class="workChevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
   </component>
-  <div v-if="group.steps[0].Files?.length" class="editFiles">
-    <button v-if="group.steps[0].Files.length>1" type="button" class="tinyBtn" @click="toggleFileDiffs">展开 / 收起全部差异</button>
-    <component :is="FileDiff" v-for="(file,index) in group.steps[0].Files" :key="index" :patch="file.Patch">
-      <summary>
-        <span>{{ ({add:'新增',delete:'删除',move:'移动',update:'修改'})[file.Kind] }}</span>
-        <span class="editPath">{{ file.Path }}</span>
-        <span class="tok-add">+{{file.Added}}</span><span class="tok-del">−{{file.Deleted}}</span>
-        <span class="diffToggle"></span>
-      </summary>
-    </component>
-  </div>
+  <template v-if="group.steps[0].Files?.length" v-for="diff in [{files:group.steps[0].Files,approval:false}]">
+    <!-- include:file_diffs.html -->
+  </template>
   <pre v-else-if="group.steps.length===1 && group.steps[0].Kind!=='command' && group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
   <div v-else-if="group.steps.length>1 || group.steps[0].Kind==='command'" class="workTree">
     <div v-for="a in group.steps" :key="a.ID" class="workStep">

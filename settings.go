@@ -67,6 +67,7 @@ type globalSettings struct {
 		DefaultModels  map[string]string   `json:"defaultModels"`
 		DefaultEfforts map[string]string   `json:"defaultEfforts"`
 		SteerByDefault bool                `json:"steerByDefault"`
+		DefaultFull    bool                `json:"defaultFull"`
 		DefaultWrite   bool                `json:"defaultWrite"`
 		ParallelLimit  int                 `json:"parallelLimit"`
 		CustomPrompts  []customPrompt      `json:"customPrompts"`

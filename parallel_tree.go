@@ -13,6 +13,7 @@ import (
 type parallelTree struct {
 	Path, Branch, Base, Start string
 	Auto                      bool
+	Snapshot                  string
 }
 
 // projectBusy 包括排队及等待确认的会话，避免连续发送时复用同一目录。
@@ -25,7 +26,7 @@ func (store *chatStore) projectBusy(project string) bool {
 	return false
 }
 
-// newParallelTree 从当前分支已提交的版本创建唯一的独立工作树。
+// newParallelTree 从当前分支创建独立工作树并带入本地修改。
 func newParallelTree(root string, id int) (*parallelTree, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -58,10 +59,14 @@ func newParallelTree(root string, id int) (*parallelTree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("并行开发创建失败：%w", err)
 	}
-	t := &parallelTree{w.Path, w.Branch, base.Branch, w.Head, false}
+	t := &parallelTree{Path: w.Path, Branch: w.Branch, Base: base.Branch, Start: w.Head}
 	if w.Head != base.Head {
 		t.discardUnused(root)
 		return nil, fmt.Errorf("创建时项目分支已变化，请重试")
+	}
+	if err = seedParallel(ctx, root, t); err != nil {
+		t.discardUnused(root)
+		return nil, fmt.Errorf("复制项目当前修改失败：%w", err)
 	}
 	return t, nil
 }
@@ -104,67 +109,22 @@ func (t *parallelTree) discardUnused(root string) {
 
 type treePreview struct{ Base, Branch, Stamp, Summary, Patch, Blocked string }
 
-// inspectParallel 在确认窗口展示已提交的补丁，未提交文件交给现有审查流程处理。
-func inspectParallel(ctx context.Context, root, path string) (treePreview, error) {
-	p, err := previewParallel(ctx, root, path)
-	if err != nil {
-		return p, err
-	}
-	if err = cleanTree(ctx, path, true); err != nil {
-		p.Blocked = err.Error()
-	} else if err = cleanTree(ctx, root, false); err != nil {
-		p.Blocked = err.Error()
-	}
-	base, head, _ := strings.Cut(p.Stamp, ":")
-	diff, err := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", base+"..."+head)
-	if err != nil {
-		p.Patch = "无法显示补丁，请在终端查看完整差异。"
-	} else {
-		p.Patch = string(diff)
-	}
-	return p, nil
-}
-
-// previewParallel 读取两端实际分支和提交，预览仅包含任务分支引入的差异。
-func previewParallel(ctx context.Context, root, path string) (treePreview, error) {
-	var dst, src gitWorktree
-	trees, err := listGitWorktrees(ctx, root)
-	if err != nil {
-		return treePreview{}, err
-	}
-	for _, w := range trees {
-		if strings.EqualFold(w.Path, root) {
-			dst = w
-		}
-		if strings.EqualFold(w.Path, path) {
-			src = w
-		}
-	}
-	if dst.Branch == "" || src.Branch == "" || src.Locked || src.IsMain || src.Path == dst.Path {
-		return treePreview{}, fmt.Errorf("工作树已变更、锁定或未绑定分支")
-	}
-	raw, err := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--stat", dst.Head+"..."+src.Head)
-	if err != nil {
-		return treePreview{}, err
-	}
-	return treePreview{Base: dst.Branch, Branch: src.Branch, Stamp: dst.Head + ":" + src.Head, Summary: strings.TrimSpace(string(raw))}, nil
-}
-
-// finishParallel 串行复核会话和预览版本，仅合并已提交的内容，失败保留现场。
+// finishParallel 串行复核会话和预览版本，仅应用预览中的内容，失败保留现场。
 func (store *chatStore) finishParallel(s *chatSession, dirs map[string]string, stamp string) error {
-	return store.mergeParallel(s, dirs, stamp, false)
+	return store.applyParallel(s, dirs, stamp, nil)
 }
 
-// mergeParallel 复用手动与自动合并的分支、版本和冲突检查。
-func (store *chatStore) mergeParallel(s *chatSession, dirs map[string]string, stamp string, automatic bool) error {
+// applyParallel 复用手动与自动应用的分支、版本和冲突检查。
+func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion) error {
+	automatic := completion != nil
 	t := s.Parallel
 	root := dirs[s.Project]
-	if t == nil || t.Path != s.WorktreeDir || !s.belongsTo(dirs) || s.Status == "已归档" || len(s.Follows) > 0 {
+	if t == nil || t.Start == "" || t.Path != s.Dir || t.Path != s.WorktreeDir || !s.belongsTo(dirs) || s.Status == "已归档" || len(s.Follows) > 0 {
 		return fmt.Errorf("会话归属已变化或仍有待发送消息")
 	}
 	for _, other := range store.items {
 		if other != s && strings.EqualFold(other.Dir, t.Path) {
-			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动合并")
+			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动检查")
 		}
 		if (strings.EqualFold(other.Dir, root) || strings.EqualFold(other.Dir, t.Path)) && (other.interrupted() || store.jobs[other.ID] != nil) {
 			return fmt.Errorf("请等待源目录和目标目录的任务结束")
@@ -172,48 +132,61 @@ func (store *chatStore) mergeParallel(s *chatSession, dirs map[string]string, st
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	p, err := previewParallel(ctx, root, t.Path)
+	p, err := prepareApplication(ctx, root, t.Path)
 	if err != nil {
 		return err
 	}
-	if p.Stamp != stamp || p.Base != t.Base || p.Branch != t.Branch {
-		return fmt.Errorf("分支或提交已变化，请切回 %s 并重新预览", t.Base)
+	if p.Blocked != "" {
+		return fmt.Errorf("%s", p.Blocked)
 	}
-	_, head, _ := strings.Cut(stamp, ":")
-	if _, err := runGit(ctx, root, "merge-base", "--is-ancestor", t.Start, head); err != nil {
-		return fmt.Errorf("任务分支历史已改变，请手动检查")
-	}
-	if err := cleanTree(ctx, root, false); err != nil {
-		return err
-	}
-	if err := cleanTree(ctx, t.Path, true); err != nil {
-		return err
-	}
-	if _, err := runGit(ctx, root, "merge-base", "--is-ancestor", head, "HEAD"); err != nil {
-		if _, err = runGit(ctx, root, "merge-tree", "--write-tree", "HEAD", head); err != nil {
-			return fmt.Errorf("预合并失败，可能存在冲突，请在独立工作树处理后重试：%w", err)
+	if t.Snapshot == "" && p.legacy {
+		original, e := runGit(ctx, root, "rev-parse", "--verify", t.Start+"^{tree}")
+		if e != nil || strings.TrimSpace(string(original)) != p.initial {
+			return fmt.Errorf("旧工作树起点已变化，已保留目录")
 		}
-		latest, checkErr := previewParallel(ctx, root, t.Path)
-		if checkErr != nil || latest.Stamp != stamp || latest.Base != t.Base || latest.Branch != t.Branch {
-			return fmt.Errorf("预合并期间分支已变化，请重新预览")
+	} else if t.Snapshot != p.initial || p.legacy {
+		return fmt.Errorf("初始快照已变化，请检查工作树")
+	}
+	if (!automatic && p.Stamp != stamp) || p.Base != t.Base || p.Branch != t.Branch {
+		return fmt.Errorf("分支或文件已变化，请重新预览")
+	}
+	if automatic && p.initial != p.source {
+		if !s.Write {
+			return fmt.Errorf("本次会话无写入权限，请检查工作树修改")
 		}
-		if _, err = runGit(ctx, root, "merge", "--no-edit", "--no-overwrite-ignore", head); err != nil {
-			return fmt.Errorf("合并失败，已保留工作树，请检查目标仓库：%w", err)
+		if err = completion.verifyFiles(ctx, p.initial, p.source); err != nil {
+			return err
 		}
 	}
-	after, err := previewParallel(ctx, root, t.Path)
-	if err != nil || after.Branch != t.Branch || after.Base != t.Base || !strings.HasSuffix(after.Stamp, ":"+head) {
-		return fmt.Errorf("合并后分支已变化，保留工作树")
+	for _, head := range []string{p.sourceHead, p.targetHead} {
+		if _, err = runGit(ctx, root, "merge-base", "--is-ancestor", t.Start, head); err != nil {
+			return fmt.Errorf("分支历史已变化，请重新检查")
+		}
 	}
-	if _, err = runGit(ctx, root, "merge-base", "--is-ancestor", head, "HEAD"); err != nil {
-		return fmt.Errorf("无法确认合并结果，保留工作树")
+	// 校验期间用户可能切换了分支，应用前再次核对两侧工作树。
+	latest, e := listGitWorktrees(ctx, root)
+	if e != nil {
+		return e
 	}
-	if err = cleanTree(ctx, t.Path, true); err != nil {
-		return err
+	var sourceOK, targetOK bool
+	for _, w := range latest {
+		if strings.EqualFold(w.Path, root) {
+			targetOK = w.Head == p.targetHead && w.Branch == p.Base
+		}
+		if strings.EqualFold(w.Path, t.Path) {
+			sourceOK = w.Head == p.sourceHead && w.Branch == p.Branch && !w.Locked
+		}
 	}
-	if err = removeGitWorktree(ctx, root, t.Path); err != nil {
-		return fmt.Errorf("已合并，请关闭占用目录的终端后重试清理：%w", err)
+	if !sourceOK || !targetOK {
+		return fmt.Errorf("应用前分支已变化，请重新预览")
 	}
+	if err = applyPatch(ctx, root, p.patch); err != nil {
+		return fmt.Errorf("主目录已变化，未能应用，请重新预览：%w", err)
+	}
+	if err = clearAppliedTree(ctx, root, t, p); err != nil {
+		return fmt.Errorf("已应用，工作树保留：%w", err)
+	}
+	s.TreeApplied = p.source != p.initial
 	return releaseParallel(ctx, s, root, automatic)
 }
 
@@ -227,7 +200,7 @@ func releaseParallel(ctx context.Context, s *chatSession, root string, automatic
 	s.Dir, s.ProjectRoot, s.WorktreeDir, s.Thread, s.Parallel = root, "", "", "", nil
 	s.Baseline = nil
 	if _, err := runGit(ctx, root, "branch", "-d", "--", t.Branch); err != nil {
-		return fmt.Errorf("已合并并移除工作树，临时分支 %s 仍保留：%w", t.Branch, err)
+		return fmt.Errorf("已应用并移除工作树，临时分支 %s 仍保留：%w", t.Branch, err)
 	}
 	return nil
 }

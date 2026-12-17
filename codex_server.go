@@ -137,6 +137,33 @@ func codexInput(prompt string, images []string) []rpcFields {
 	return input
 }
 
+// configureWindowsSandbox 只为未选沙箱的当前线程补上兼容配置，保留实例和组织的显式选择。
+func (c *codexRPC) configureWindowsSandbox(dir string, config, features rpcFields) error {
+	var settings struct {
+		Config struct {
+			Windows struct {
+				Sandbox  string
+				AllowMXC *bool `json:"allow_mxc"`
+			}
+			Features struct {
+				PreferMXC *bool `json:"prefer_mxc"`
+			}
+		}
+	}
+	if err := c.request(4, "config/read", rpcFields{"cwd": dir, "includeLayers": false}, &settings); err != nil {
+		return fmt.Errorf("读取 Codex Windows 沙箱设置失败：%w", err)
+	}
+	windows := settings.Config.Windows
+	if windows.Sandbox == "" {
+		// 由 CLI 检测本机是否支持 MXC，不支持时仍在受限令牌沙箱中执行。
+		if settings.Config.Features.PreferMXC == nil && (windows.AllowMXC == nil || *windows.AllowMXC) {
+			features["prefer_mxc"] = true
+		}
+		config["windows"] = rpcFields{"sandbox": "unelevated"}
+	}
+	return nil
+}
+
 // codexTurn 独立会话恢复原生线程，跨 Agent 协作使用隔离的临时线程。
 func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
 	c, err := connectCodex(r, w)
@@ -176,20 +203,15 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		params["approvalPolicy"] = "never"
 	} else if q.Write && q.Review {
 		params["approvalPolicy"] = "untrusted"
-	} else if q.Write {
-		// Windows 未设置沙箱时会静默退回只读。只补当前线程，尊重已有配置。
-		var settings struct {
-			Config struct{ Windows struct{ Sandbox string } }
+	} else if !q.Compact {
+		if err := c.configureWindowsSandbox(dir, config, features); err != nil {
+			return "", err
 		}
-		if err := c.request(4, "config/read", rpcFields{"cwd": dir, "includeLayers": false}, &settings); err != nil {
-			return "", fmt.Errorf("读取 Codex 沙箱设置失败：%w", err)
+		if q.Write {
+			expected = "workspaceWrite"
+			params["sandbox"] = "workspace-write"
+			params["approvalPolicy"] = "on-request"
 		}
-		if settings.Config.Windows.Sandbox == "" {
-			config["windows"] = rpcFields{"sandbox": "unelevated"}
-		}
-		expected = "workspaceWrite"
-		params["sandbox"] = "workspace-write"
-		params["approvalPolicy"] = "on-request"
 	}
 	if q.Model != "" {
 		params["model"] = q.Model
@@ -261,7 +283,14 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		defer emit(agentEvent{ID: q.ID, steering: &steerResult{}})
 	}
 	// 仅缓存当前轮未结束的项目，输出增量按项目合并。
-	pendingItems := map[string]agentActivity{}
+	type pendingItem struct {
+		activity     agentActivity
+		command, cwd string
+	}
+	pendingItems := map[string]pendingItem{}
+	var tests codexTests
+	// 待审批的补丁仅在本轮按操作编号暂存，未批准的内容不进入活动和历史。
+	pendingEdits := map[string]*fileApproval{}
 	// 分片可能把凭证标记和值拆开，保留有界原始行供下一次脱敏。
 	tails := map[string]string{}
 	discardLine := map[string]bool{}
@@ -292,11 +321,12 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		var p struct {
-			ItemID, ThreadID, TurnID, Delta, Command, Cwd, Reason, GrantRoot string
-			TokenUsage                                                       *codexTokens
-			WillRetry                                                        *bool
-			Error                                                            *struct{ Message string }
-			Item                                                             struct {
+			codexApproval
+			ItemID, ThreadID, TurnID, Delta string
+			TokenUsage                      *codexTokens
+			WillRetry                       *bool
+			Error                           *struct{ Message string }
+			Item                            struct {
 				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query string
 				ExitCode                                                                           *int
 				DurationMs                                                                         *int64
@@ -321,8 +351,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			if owner {
 				flushText()
 			}
-			detail := strings.Join([]string{p.Command, p.Cwd, p.GrantRoot, p.Reason}, "\n")
-			if err = c.interact(ctx, f, q, owner, detail, decisions, emit); err != nil {
+			if owner && f.Method == "item/fileChange/requestApproval" {
+				p.preview = pendingEdits[p.ItemID]
+			}
+			if err = c.interact(ctx, f, q, owner, p.codexApproval, decisions, emit); err != nil {
 				return "", err
 			}
 			continue
@@ -331,6 +363,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			continue
 		}
 		switch f.Method {
+		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/plan/delta", "item/fileChange/outputDelta":
+			if p.Delta != "" {
+				q.idle.activity("", false)
+			}
 		case "turn/plan/updated":
 			var update struct{ Plan []agentTask }
 			if p.TurnID == response.Turn.ID && !q.Plan && json.Unmarshal(f.Params, &update) == nil && update.Plan != nil {
@@ -358,7 +394,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				flushText()
 			}
 		case "item/commandExecution/outputDelta":
-			a, ok := pendingItems[p.ItemID]
+			pending, ok := pendingItems[p.ItemID]
+			a := pending.activity
 			if !ok || a.Kind != "command" || p.TurnID != response.Turn.ID {
 				continue
 			}
@@ -371,7 +408,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			}
 			tails[p.ItemID] = raw
 			a.Detail = commandTail(raw)
-			pendingItems[p.ItemID] = a
+			pending.activity = a
+			pendingItems[p.ItemID] = pending
 			if time.Since(outputAt) >= 150*time.Millisecond {
 				outputAt = time.Now()
 				emit(agentEvent{ID: q.ID, Agent: "Codex", ActivityItem: &a})
@@ -381,6 +419,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				continue
 			}
 			it := p.Item
+			delete(pendingEdits, it.ID)
 			kind, title := "", ""
 			switch it.Type {
 			case "commandExecution":
@@ -401,8 +440,9 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				if key == "" {
 					key = it.Type
 				}
-				a, ok := pendingItems[key]
-				if !ok {
+				pending, ok := pendingItems[key]
+				a := pending.activity
+				if !ok || a.Kind != kind || f.Method == "item/started" {
 					activityID := it.ID
 					if activityID == "" || len(activityID) > 128 {
 						activityID = id()
@@ -427,6 +467,9 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 						a.Detail = activityText(fmt.Sprintf("退出码 %d\n%s", *it.ExitCode, a.Detail), 2048)
 					}
 				case "edit":
+					if f.Method == "item/started" && q.Write && it.ID != "" && len(pendingEdits) < maxChatPreviewBytes/maxEditPreviewBytes {
+						pendingEdits[it.ID] = &fileApproval{Files: codexActivityFiles(dir, it.Changes), Total: len(it.Changes)}
+					}
 					if f.Method == "item/completed" && it.Status == "completed" {
 						a.Files = codexActivityFiles(dir, it.Changes)
 						if len(a.Files) == maxEditFiles && len(it.Changes) > maxEditFiles {
@@ -444,7 +487,11 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				}
 				if f.Method == "item/started" {
 					if len(pendingItems) < 60 {
-						pendingItems[key] = a
+						item := pendingItem{activity: a}
+						if kind == "command" && it.ID != "" && len(it.Command)+len(it.Cwd) <= 16384 {
+							item.command, item.cwd = it.Command, it.Cwd
+						}
+						pendingItems[key] = item
 					}
 				} else {
 					delete(pendingItems, key)
@@ -458,8 +505,21 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 						a.Status = "failed"
 					}
 				}
-				passed := kind == "command" && a.Status == "done" && it.ExitCode != nil && *it.ExitCode == 0 && isTestCommand(it.Command) && it.Cwd != "" && writeRoot(it.Cwd) == writeRoot(dir)
-				emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a, testPassed: passed})
+				event := agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a}
+				if kind == "command" && f.Method == "item/completed" && q.Helper == "" {
+					cmd, cwd := it.Command, it.Cwd
+					// 部分 CLI 终帧只含退出码，使用同一操作的起始帧补齐展示信息。
+					if cmd == "" {
+						cmd = pending.command
+					}
+					if cwd == "" {
+						cwd = pending.cwd
+					}
+					event.verification = tests.record(dir, cwd, cmd, it.Status, a.Detail, it.ExitCode)
+					event.testPassed = event.verification != nil && event.verification.Status == "passed" &&
+						isTestCommand(it.Command) && it.Cwd != "" && writeRoot(it.Cwd) == writeRoot(dir)
+				}
+				emit(event)
 			}
 			if f.Method == "item/started" {
 				continue

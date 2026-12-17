@@ -10,6 +10,7 @@ import (
 type activityFile struct {
 	Path, Kind, Patch string
 	Added, Deleted    int
+	Limited           bool `json:",omitempty"`
 }
 
 const (
@@ -62,7 +63,7 @@ func activityPath(dir, path string) string {
 	return activityText(path, 512)
 }
 
-// codexActivityFiles 为单次成功的编辑保存独立预览，不改变撤销校验使用的原始补丁。
+// codexActivityFiles 为审批和已完成的编辑生成脱敏预览，不改变撤销校验使用的原始补丁。
 func codexActivityFiles(dir string, changes []reportedChange) []activityFile {
 	var files []activityFile
 	budget := maxEditPreviewBytes
@@ -113,6 +114,7 @@ func codexActivityFiles(dir string, changes []reportedChange) []activityFile {
 			}
 			if sensitiveLog.MatchString(line) {
 				line = "[已隐藏]"
+				f.Limited = true
 			}
 			if remaining := limit - patch.Len(); len(line)+1 > remaining {
 				for remaining > 0 && !utf8.ValidString(line[:remaining]) {
@@ -125,6 +127,7 @@ func codexActivityFiles(dir string, changes []reportedChange) []activityFile {
 			patch.WriteString(line)
 			patch.WriteByte('\n')
 		}
+		f.Limited = f.Limited || hidden || truncated || raw == "" && f.Kind == "update"
 		if hidden {
 			f.Patch = "敏感或二进制内容已隐藏"
 		} else {

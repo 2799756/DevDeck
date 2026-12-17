@@ -142,6 +142,7 @@
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }
 .sessionDot[data-status="失败"], .sessionDot[data-status="超时"] { background: var(--red); }
 .sessionTitle { flex: 1; min-width: 0; font-size: calc(var(--fs-base) - 1px); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessionDraft { flex: none; font-size: 11px; font-weight: 600; color: var(--amber); }
 .sessionItem.active .sessionTitle { color: var(--ink); font-weight: 600; }
 .sessionSubTag { font-size: 11px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
 .sessionSubTag[data-status="进行中"] { color: var(--green); white-space: nowrap; }

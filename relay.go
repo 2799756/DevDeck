@@ -30,6 +30,7 @@ type relayAccount struct {
 	ExtraKeys []string `json:",omitempty"`
 	nextKey   int
 	backup    *relayAccount
+	idle      *agentIdle
 }
 
 type relayUnavailable struct{ reason string }
@@ -288,7 +289,7 @@ func (s *chatStore) bindRelay(q *agentRequest, c *chatSession) error {
 			}
 			q.relay = a
 			q.Model = a.Model
-			q.timeout = 5
+			q.timeout = defaultIdleMinutes
 			return nil
 		}
 	}
@@ -322,6 +323,9 @@ func (a relayAccount) call(ctx context.Context, path string, payload any, out an
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if a.idle != nil {
+		client.Timeout = 0
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -346,7 +350,12 @@ func (a relayAccount) call(ctx context.Context, path string, payload any, out an
 		}
 		return fmt.Errorf("API 请求失败（HTTP %d）", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20+1))
+	bodyReader := io.LimitReader(resp.Body, 2<<20+1)
+	if a.idle != nil {
+		a.idle.activity("", false)
+		bodyReader = io.TeeReader(bodyReader, a.idle)
+	}
+	raw, err := io.ReadAll(bodyReader)
 	if err != nil || len(raw) > 2<<20 || json.Unmarshal(raw, out) != nil {
 		return fmt.Errorf("API 返回格式异常或内容过长")
 	}
@@ -396,7 +405,9 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 	if err := a.call(ctx, path, payload, &r); err != nil {
 		if _, retry := err.(relayUnavailable); retry && a.backup != nil && ctx.Err() == nil {
 			stat.Model = a.backup.Model
-			answer, fail := a.backup.turn(ctx, prompt, stat)
+			backup := *a.backup
+			backup.idle = a.idle
+			answer, fail := backup.turn(ctx, prompt, stat)
 			if fail != nil {
 				return "", fmt.Errorf("备用账号 %s：%w", a.backup.Name, fail)
 			}

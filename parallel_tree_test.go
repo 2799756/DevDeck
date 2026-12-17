@@ -64,7 +64,7 @@ func TestParallelLifecycle(t *testing.T) {
 	if s == nil || s.Parallel == nil || !s.Parallel.Auto || s.Dir != tree {
 		t.Fatal("工作树绑定丢失")
 	}
-	preview, err := previewParallel(t.Context(), root, tree)
+	preview, err := inspectParallel(t.Context(), root, tree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +80,11 @@ func TestParallelLifecycle(t *testing.T) {
 	if err := loaded.handle(finish, dirs); err == nil {
 		t.Fatal("不应删除未提交文件")
 	}
-	commitParallelFixture(t, tree)
+	writePreviewFixture(t, tree, "src/base.go", "isolated again\n")
 	if err := loaded.handle(finish, dirs); err == nil {
 		t.Fatal("不应接受过期预览")
 	}
-	preview, err = previewParallel(t.Context(), root, tree)
+	preview, err = inspectParallel(t.Context(), root, tree)
 	if err != nil || !strings.Contains(preview.Summary, "base.go") {
 		t.Fatal(preview, err)
 	}
@@ -95,7 +95,7 @@ func TestParallelLifecycle(t *testing.T) {
 	if _, err := os.Stat(tree); !os.IsNotExist(err) || s.Status != "已归档" || s.WorktreeDir != "" {
 		t.Fatal("清理或归档失败")
 	}
-	if b, err := os.ReadFile(filepath.Join(root, "src/base.go")); err != nil || strings.TrimSpace(string(b)) != "isolated" {
+	if b, err := os.ReadFile(filepath.Join(root, "src/base.go")); err != nil || strings.TrimSpace(string(b)) != "isolated again" {
 		t.Fatalf("主分支内容不符 %q %v", b, err)
 	}
 	if _, err := runGit(t.Context(), root, "show-ref", "--verify", "refs/heads/"+preview.Branch); err == nil {
@@ -142,6 +142,7 @@ func TestParallelAutoFinish(t *testing.T) {
 				if mode != "unverified" {
 					cwd, _ := json.Marshal(tree.Path)
 					frames := `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"model":"m","sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"commandExecution","id":"test","command":"go test .","status":"completed","cwd":` + string(cwd) + `,"exitCode":0}}}
@@ -167,14 +168,17 @@ func TestParallelAutoFinish(t *testing.T) {
 				other.Status = "已完成"
 			}
 			store.completeTrees(dirs, 0)
-			if mode == "empty" || mode == "verified" {
+			if mode == "empty" || mode == "verified" || mode == "unverified" {
 				if s.TreeIssue != "" || s.Parallel != nil || s.Dir != root || s.Status != "已完成" {
 					t.Fatalf("未自动收尾：%s", s.TreeIssue)
 				}
 				if _, err := os.Stat(tree.Path); !os.IsNotExist(err) {
 					t.Fatal("未清理工作树")
 				}
-				if mode == "verified" {
+				if mode == "verified" || mode == "unverified" {
+					if !s.TreeApplied {
+						t.Fatal("缺少已应用状态")
+					}
 					data, _ := os.ReadFile(filepath.Join(root, "src/base.go"))
 					if strings.TrimSpace(string(data)) != "changed" {
 						t.Fatal("未合并")
@@ -187,7 +191,7 @@ func TestParallelAutoFinish(t *testing.T) {
 				if mode != "manual" && mode != "failed" && s.TreeIssue == "" {
 					t.Fatal("缺少手动处理提示")
 				}
-				if mode == "conflict" && !strings.Contains(s.TreeIssue, "冲突") {
+				if mode == "conflict" && (!strings.Contains(s.TreeIssue, "冲突") || !strings.Contains(s.TreeIssue, "base.go")) {
 					t.Fatal(s.TreeIssue)
 				}
 			}
@@ -219,7 +223,7 @@ func TestParallelConflict(t *testing.T) {
 		writePreviewFixture(t, dir, "src/base.go", text)
 		commitParallelFixture(t, dir)
 	}
-	p, err := previewParallel(t.Context(), root, s.Dir)
+	p, err := inspectParallel(t.Context(), root, s.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,5 +294,102 @@ func TestParallelIgnored(t *testing.T) {
 	tree.discardUnused(root)
 	if !validDir(tree.Path) {
 		t.Fatal("清理了仍有忽略文件的工作树")
+	}
+}
+
+// TestParallelPatchCheck 验证新增路径被占用时整份补丁被拒绝，重试时同时应用新增与删除。
+func TestParallelPatchCheck(t *testing.T) {
+	root := worktreeFixture(t)
+	ctx := t.Context()
+	tree, err := newParallelTree(root, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(tree.Path, "src/base.go")); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree.Path, "new.txt", "task")
+	p, err := prepareApplication(ctx, root, tree.Path)
+	if err != nil || p.Blocked != "" {
+		t.Fatal(err, p.Blocked)
+	}
+	writePreviewFixture(t, root, "new.txt", "local")
+	if err = applyPatch(ctx, root, p.patch); err == nil || !strings.Contains(err.Error(), "预检失败") {
+		t.Fatal("未拦截过期补丁", err)
+	}
+	for name, want := range map[string]string{"new.txt": "local", "src/base.go": "base"} {
+		data, e := os.ReadFile(filepath.Join(root, name))
+		if e != nil || strings.TrimSpace(string(data)) != want {
+			t.Fatal("预检失败后文件变化", name, e)
+		}
+	}
+	if err = os.Remove(filepath.Join(root, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err = applyPatch(ctx, root, p.patch); err != nil {
+		t.Fatal(err)
+	}
+	if err = clearAppliedTree(ctx, root, tree, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(root, "src/base.go")); !os.IsNotExist(err) {
+		t.Fatal("未应用删除")
+	}
+	if data, e := os.ReadFile(filepath.Join(root, "new.txt")); e != nil || string(data) != "task" {
+		t.Fatal("未应用新增", e)
+	}
+}
+
+// TestParallelDirtyApplication 验证两棵工作树顺序应用，主目录既有暂存内容、未跟踪文件和提交保持不变。
+func TestParallelDirtyApplication(t *testing.T) {
+	root := worktreeFixture(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, e := runGit(t.Context(), root, args...)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(out)
+	}
+	file := "src/base.go"
+	original := "staged\n1\n2\n3\n4\n5\n6\n7\n8\n9\nlocal\n"
+	writePreviewFixture(t, root, file, "staged\n")
+	git("add", file)
+	head, index := git("rev-parse", "HEAD"), git("diff", "--cached")
+	writePreviewFixture(t, root, file, original)
+	writePreviewFixture(t, root, "new.txt", "untracked")
+	dirs := map[string]string{"p": root}
+	store := &chatStore{}
+	for i := 1; i <= 2; i++ {
+		tr, e := newParallelTree(root, i)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !cleanStart(t.Context(), tr.Path, tr.Start) {
+			t.Fatal("带入修改不应判为外部编辑")
+		}
+		data, e := os.ReadFile(filepath.Join(tr.Path, "new.txt"))
+		if e != nil || string(data) != "untracked" {
+			t.Fatal("未复制未跟踪文件", e)
+		}
+		old, next := "staged", "first"
+		if i == 2 {
+			old, next = "local", "second"
+		}
+		writePreviewFixture(t, tr.Path, file, strings.Replace(original, old, next, 1))
+		store.items = append(store.items, &chatSession{ID: i, Project: "p", Dir: tr.Path, ProjectRoot: root, WorktreeDir: tr.Path, Parallel: tr, Status: "已完成"})
+	}
+	for _, s := range store.items {
+		p, e := inspectParallel(t.Context(), root, s.Dir)
+		if e != nil || p.Blocked != "" {
+			t.Fatal(e, p.Blocked)
+		}
+		if e = store.finishParallel(s, dirs, p.Stamp); e != nil {
+			t.Fatal(e)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(root, file))
+	if strings.ReplaceAll(string(data), "\r", "") != "first\n1\n2\n3\n4\n5\n6\n7\n8\n9\nsecond\n" || head != git("rev-parse", "HEAD") || index != git("diff", "--cached") {
+		t.Fatalf("内容或暂存区被覆盖 %q", data)
 	}
 }

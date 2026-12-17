@@ -1,20 +1,34 @@
 import {computed,reactive,ref,watch,type Ref} from 'vue'
+import {confirmAction} from './confirm'
 import type {Packet,Relay} from './types'
 import type {PanelState} from './panel'
 
 // 账号目录只保存公开字段，密钥在提交、取消或关闭时清空。
 export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:string)=>void){
  const models=ref<string[]>([])
- const preset=ref(''),manualModel=ref(false)
+ const preset=ref('')
  const protocols:Record<string,string>={chat:'Chat Completions',responses:'Responses',messages:'Anthropic Messages'}
  const extraKeys=ref<string[]>([]), replaceKeys=ref(false)
  const accounts=ref<Relay[]>([]),form=ref<Relay>(),key=ref(''),notice=ref(''),error=ref('')
  const open=ref(false),pending=ref(0),remove=ref(''),checking=ref(false)
  const selected=computed(()=>accounts.value.find(a=>a.ID===state.active.value?.RelayID))
+ const probeID=ref(''),probeMessage=ref('')
+ let original=''
  let seq=Date.now()
  // 离开表单时销毁未提交密钥。
- function cancel(){preset.value='';manualModel.value=false;models.value=[];key.value='';extraKeys.value=[];replaceKeys.value=false;form.value=undefined;remove.value=''}
- watch(hub,v=>{if(!v){cancel();open.value=false}},{flush:'sync'})
+ function cancel(){original=preset.value='';models.value=[];key.value='';extraKeys.value=[];replaceKeys.value=false;form.value=undefined;remove.value=''}
+ // 比较公开设置，密钥只判断是否填写，不复制到原始快照或确认提示。
+ async function closeEditor(){
+   const draft=form.value
+   if(!draft||pending.value||checking.value)return
+   if(key.value || replaceKeys.value || JSON.stringify(draft)!==original){
+     if(!await confirmAction('放弃修改','API 账号尚未保存，放弃后将清空本次输入的密钥。',true))return
+     if(draft!==form.value || pending.value || checking.value)return
+   }
+   notice.value=''
+   cancel()
+ }
+ watch(hub,v=>{if(!v){cancel();open.value=false;probeID.value=probeMessage.value=''}},{flush:'sync'})
  watch(open,v=>{if(!v)cancel()},{flush:'sync'})
  const presets=[
   {name:'OpenAI',base:'https://api.openai.com/v1'},
@@ -49,7 +63,6 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
  // 模型列表只对应本次选择的接口和凭据。
  function clearModels(){
    models.value=[]
-   manualModel.value=false
    notice.value=''
  }
  // 按完整接口根地址分组，同一主机上的不同网关保持独立。
@@ -69,6 +82,7 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
   cancel();notice.value=''
   preset.value=a?(presets.some(p=>p.base===a.Base)?a.Base:''):presets[0].base
   form.value=a?{...a}:{ID:'',Name:suggestName(preset.value),Base:preset.value,Model:'',Protocol:'chat'}
+  original=JSON.stringify(form.value)
  }
  // 复用公开接口设置，新账号使用独立名称和密钥。
  function duplicate(a:Relay){
@@ -77,6 +91,7 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
   preset.value=presets.some(p=>p.base===a.Base)?a.Base:''
   Object.assign(form.value!,{Name:'',Base:a.Base,Protocol:a.Protocol,Model:a.Model})
   if(a.Effort)form.value!.Effort=a.Effort
+  original=JSON.stringify(form.value)
  }
  // 切换已发送会话时新开草稿，避免将历史发给其他站点。
  function choose(id:string){
@@ -97,12 +112,14 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
     notice.value='请填写额外密钥，轮询至少需要两个密钥';return
   }
   pending.value=++seq;notice.value=''
+  probeID.value=Action==='probeRelay'?a.ID:''
+  probeMessage.value=probeID.value?'正在检测模型…':''
   const saving=Action==='saveRelay'
   const Relay=saving?{...a,Key:key.value,ExtraKeys:extras}:a===form.value?{...a,Key:key.value}:{ID:a.ID}
   if(saving){key.value='';extraKeys.value=[];replaceKeys.value=false}
   if(Action==='listRelayModels')models.value=[]
   try{await window.workbenchCommand({Action,Relay,ID:0,SendID:seq})}
-  catch{pending.value=0;notice.value='操作失败，请检查工作台连接'}
+  catch{pending.value=0;probeID.value=probeMessage.value='';notice.value='操作失败，请检查工作台连接'}
  }
  // 快照永远不回填凭据。
  function receive(p:Packet){
@@ -110,14 +127,18 @@ export function createRelays(state:PanelState,hub:Ref<boolean>,create:(project:s
   error.value=p.RelayError||''
   checking.value=!!p.RelayBusy
   if(pending.value&&p.RelaySeq===pending.value){
+   if(probeID.value){
+     probeMessage.value=p.RelayNotice||'检测完成'
+     if(!checking.value)pending.value=0
+     return
+   }
    notice.value=p.RelayNotice||'已保存'
    if(form.value&&p.RelayModels){
      models.value=p.RelayModels
-     manualModel.value=!!form.value.Model && !models.value.includes(form.value.Model)
      if(!form.value.Model && models.value.length===1)form.value.Model=models.value[0]
    }
    if(!checking.value){pending.value=0;if(!p.RelayNotice)cancel()}
   }
  }
- return reactive({preset,protocols,clearModels,manualModel,models,groups,extraKeys,replaceKeys,clearKeys,presets,applyPreset,accounts,selected,open,form,key,notice,error,remove,edit,duplicate,choose,submit,receive,cancel,busy:computed(()=>!!pending.value||checking.value)})
+ return reactive({preset,protocols,clearModels,models,groups,extraKeys,replaceKeys,clearKeys,presets,applyPreset,accounts,selected,open,form,key,notice,error,remove,edit,duplicate,choose,submit,receive,cancel,closeEditor,probeID,probeMessage,busy:computed(()=>!!pending.value||checking.value)})
 }

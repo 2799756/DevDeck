@@ -9,6 +9,7 @@ import (
 // TestLiveTasksCodex 验证计划按轮次更新，与引导、并行提示和历史保存共存。
 func TestLiveTasksCodex(t *testing.T) {
 	const frames = `{"id":1,"result":{}}
+{"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
 {"method":"turn/plan/updated","params":{"threadId":"a","turnId":"t","plan":[{"step":"分析","status":"inProgress"}]}}

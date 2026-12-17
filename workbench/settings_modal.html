@@ -4,6 +4,7 @@
     <header class="modalHead">
       <h3>全局设置</h3>
       <div class="rowGap">
+        <button v-if="framed" type="button" class="ghostBtn sm" :disabled="globalSaving" @click="restartForUpdate()">重启并更新</button>
         <label class="settingsSearch">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input type="search" v-model="settingsQuery" placeholder="搜索设置  Ctrl+F" aria-label="搜索设置">
@@ -197,11 +198,12 @@
             <div v-if="visibleSettings.has('defaultWrite')" class="settingRow">
               <div class="settingLabel">
                 <strong>Codex 默认权限</strong>
-                <small>审核模式在修改前先询问；自动模式可直接修改项目内文件</small>
+                <small>审核模式在修改前先询问；自动模式可直接修改项目内文件；完全访问无需审批即可运行命令、修改项目外文件</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.defaultWrite" aria-label="Codex 默认权限">
-                <option :value="false">审核</option>
-                <option :value="true">自动</option>
+              <select class="selectCtrl" style="width:160px" :value="globalDraft.agent.defaultWrite ? (globalDraft.agent.defaultFull ? 'full' : 'auto') : 'review'" @change="setDefaultPermission($event.target.value)" aria-label="Codex 默认权限">
+                <option value="review">审核</option>
+                <option value="auto">自动</option>
+                <option value="full">完全访问</option>
               </select>
             </div>
             <div v-if="visibleSettings.has('steerByDefault')" class="settingRow">
@@ -324,7 +326,7 @@
             <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认开发模式</strong>
-                <small>自动模式在同项目有其他任务时创建工作树，验证通过后自动合并。独立工作树需手动合并。</small>
+                <small>自动模式为 Git 项目的写入任务创建工作树，带入当前修改，完成后自动应用到主目录，不暂存或提交。选择独立工作树时手动应用。</small>
               </div>
               <select class="selectCtrl" aria-label="默认开发模式" v-model="globalDraft.git.developmentMode">
                 <option value="smart">自动</option>
