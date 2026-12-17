@@ -103,9 +103,9 @@ func TestLocalACPSession(t *testing.T) {
 	t.Logf("agy %s：ACP v1 握手、%d 个模型、切换配置、跨进程恢复会话通过", diagnostic.Version, len(catalog.Models))
 }
 
-// TestLocalACPTools 让官方 CLI 实际执行临时文件工具，分别验证禁止、拒绝和单次允许。
+// TestLocalACPTools 在临时项目验证只读、拒绝、单次批准和自动编辑的文件来源。
 func TestLocalACPTools(t *testing.T) {
-	for _, mode := range []string{"read", "decline", "accept"} {
+	for _, mode := range []string{"read", "decline", "accept", "accept-edits"} {
 		t.Run(mode, func(t *testing.T) {
 			var requested atomic.Bool
 			dir := t.TempDir()
@@ -131,6 +131,12 @@ func TestLocalACPTools(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			q := agentRequest{ID: 1, Project: "p", Lead: "Antigravity", Write: mode != "read", Review: mode != "read", Prompt: "ACP local fixture"}
+			policy := "read"
+			if mode == "accept-edits" {
+				q.Permission, q.Review, policy = mode, false, mode
+			} else if q.Review {
+				policy = "review"
+			}
 			if err := q.validate(dir); err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +144,11 @@ func TestLocalACPTools(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args, cleanup, err := agyRestrictedArgs(args, q.Review)
+			root, err := agyRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, cleanup, err := agyPolicyArgs(args, root, policy)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,6 +157,9 @@ func TestLocalACPTools(t *testing.T) {
 			var stat callStat
 			var approvals int
 			var completed bool
+			before := boundedTree(ctx, dir)
+			verify, report := changeReports(dir)
+			q.report = report
 			body, err := agyTransport(ctx, append(args, "--disable-telemetry"), dir, func(r, w *os.File) (string, error) {
 				return agyTurn(ctx, r, w, q, dir, q.Prompt, &stat, decisions, func(e agentEvent) {
 					if e.Approval != "" {
@@ -169,17 +182,125 @@ func TestLocalACPTools(t *testing.T) {
 				t.Fatalf("调用失败：%v，工具调用 %v，用量 %v，上下文 %d", err, requested.Load(), stat.Tokens, stat.ContextSize)
 			}
 			got, readErr := os.ReadFile(path)
-			if mode == "accept" {
+			if mode == "accept" || mode == "accept-edits" {
 				if readErr != nil || string(got) != "fixture" || !completed {
 					t.Fatal("允许后缺少文件或完成差异", readErr, completed)
+				}
+				round := compareRound(dir, q, before, boundedTree(ctx, dir))
+				pair := round.files["example.txt"]
+				if pair == nil || !verify("example.txt", pair) {
+					t.Fatal("完成回执与临时文件不一致")
+				}
+				pair.verified = true
+				if err := round.restoreFile("example.txt"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatal("真实写入未撤销")
+				}
+				if err := round.restoreFile("example.txt"); err != nil {
+					t.Fatal(err)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != "fixture" {
+					t.Fatal("真实写入未重做")
 				}
 			} else if !errors.Is(readErr, os.ErrNotExist) || completed {
 				t.Fatal("未授权的操作写入了项目")
 			}
-			if mode == "read" && approvals != 0 || mode != "read" && approvals != 1 {
+			if !q.Review && approvals != 0 || q.Review && approvals != 1 {
 				t.Fatal("审批次数不符", approvals)
 			}
 		})
+	}
+}
+
+// runLocalACPTurn 使用已有的隔离账号执行一轮，返回服务端确定的会话与用量。
+func runLocalACPTurn(t *testing.T, dir string, q agentRequest, emit func(agentEvent, chan<- string)) (string, callStat, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	args, err := sessionArgs(q.Lead, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := agyRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, cleanup, err := agyPolicyArgs(args, root, q.Permission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	decisions := make(chan string, 1)
+	var stat callStat
+	body, err := agyTransport(ctx, append(args, "--disable-telemetry"), dir, func(r, w *os.File) (string, error) {
+		return agyTurn(ctx, r, w, q, dir, q.Prompt, &stat, decisions, func(e agentEvent) {
+			if emit != nil {
+				emit(e, decisions)
+			}
+		})
+	})
+	return body, stat, err
+}
+
+// TestLocalACPCompact 核实跨进程恢复后触发原生摘要，不把压缩请求当成聊天发送。
+func TestLocalACPCompact(t *testing.T) {
+	var compacted, leaked atomic.Bool
+	localACPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if strings.Contains(string(data), "must-not-send") {
+			leaked.Store(true)
+		}
+		if strings.Contains(string(data), "ON-DEMAND COMPACTION") {
+			compacted.Store(true)
+			localACPReply(w, rpcFields{"text": "<summary>fixture summary</summary>"})
+			return
+		}
+		localACPReply(w, rpcFields{"text": "fixture answer"})
+	})
+	dir := t.TempDir()
+	q := agentRequest{ID: 1, Project: "p", Lead: "Antigravity", Prompt: "fixture chat"}
+	if body, stat, err := runLocalACPTurn(t, dir, q, nil); err != nil || stat.nativeID == "" || body != "fixture answer" {
+		t.Fatalf("建立会话失败：%v", err)
+	} else {
+		q.Thread, q.Compact, q.Prompt = stat.nativeID, true, "must-not-send"
+	}
+	body, stat, err := runLocalACPTurn(t, dir, q, nil)
+	if err != nil || stat.nativeID != q.Thread || stat.ContextSize == 0 || !strings.Contains(body, "已压缩") || !compacted.Load() || leaked.Load() {
+		t.Fatalf("压缩失败：%v，摘要 %v，误发 %v，上下文 %d", err, compacted.Load(), leaked.Load(), stat.ContextSize)
+	}
+}
+
+// TestLocalACPCommand 在自动编辑模式验证命令仍单独审核，非零测试退出码会留下失败状态。
+func TestLocalACPCommand(t *testing.T) {
+	var requested atomic.Bool
+	localACPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if strings.Contains(string(data), "run_command") && requested.CompareAndSwap(false, true) {
+			localACPReply(w, rpcFields{"functionCall": rpcFields{"name": "run_command", "args": rpcFields{"CommandLine": "node --test ./fail.cjs", "toolSummary": "Unit test execution", "WaitMsBeforeAsync": 5000}}})
+			return
+		}
+		localACPReply(w, rpcFields{"text": "fixture answer"})
+	})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fail.cjs"), []byte("process.exitCode = 1;"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q := agentRequest{ID: 1, Project: "p", Lead: "Antigravity", Permission: "accept-edits", Write: true, Prompt: "fixture chat"}
+	approvals := 0
+	var result *testVerification
+	_, _, err := runLocalACPTurn(t, dir, q, func(e agentEvent, decisions chan<- string) {
+		if e.Approval != "" {
+			approvals++
+			decisions <- "accept"
+		}
+		if e.verification != nil {
+			result = e.verification
+		}
+	})
+	if err != nil || approvals != 1 || result == nil || result.Status != "failed" || result.ExitCode == nil || *result.ExitCode != 1 {
+		t.Fatalf("自动编辑命令失败：%v，审批 %d，测试 %+v", err, approvals, result)
 	}
 }
 

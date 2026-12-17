@@ -26,7 +26,7 @@
                   <span v-else class="followIndex">{{ index + 1 }}</span>
                   <details class="followText">
                     <summary title="展开或收起消息">
-                      <span>{{ permissionOptions.find(p=>p.id===item.Mode)?.label || (item.Full ? '完全访问' : '只读') }} · {{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ (item.AttachedFiles?.length || 0) + (item.UploadedFiles?.length || 0) ? '含文件 · ' : '' }}{{ item.Prompt }}</span>
+                      <span>{{ permissionOptions.find(p=>p.id===item.Mode)?.label || (item.Full ? '完全访问' : '只读') }} · {{item.Helper ? [item.Helper,item.Second].filter(Boolean).join('、')+' 协作 · ' : ''}}{{item.FastTier ? 'Fast · ' : ''}}{{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ (item.AttachedFiles?.length || 0) + (item.UploadedFiles?.length || 0) ? '含文件 · ' : '' }}{{ item.Prompt }}</span>
                     </summary>
                   </details>
                   <button class="iconBtn xs" :disabled="!!draft.text || !!draft.image || !!draft.files.length || draft.loading"
@@ -118,7 +118,7 @@
                   <div v-if="!draft.plan && active.Lead!=='API'" class="pickerPermissions" role="group" :aria-label="active.Lead+' 权限'">
                     <span>权限</span>
                     <button v-for="item in permissionOptions" :key="item.id" type="button" :disabled="item.disabled"
-                            :title="item.hint + (busy(active) ? '（仅影响后续新任务，立即补充沿用当前权限）' : '')" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
+                            :title="item.hint + (busy(active) ? (canSteer ? '（仅影响后续新任务，立即补充沿用当前权限）' : '（仅影响后续新任务）') : '')" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
                       {{ item.label }}
                     </button>
                   </div>

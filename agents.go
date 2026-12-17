@@ -54,6 +54,8 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	verifyTests                   bool
+	agyProfile                    string
 	firstTurn                     bool
 	Permission                    string
 	steer                         chan steerInput
@@ -90,6 +92,7 @@ type agentTask struct {
 }
 
 type agentEvent struct {
+	agyProfile                             string
 	testPassed                             bool
 	verification                           *testVerification
 	title, next                            string
@@ -226,7 +229,7 @@ func (q agentRequest) validate(dir string) error {
 		return fmt.Errorf("规划模式只能只读执行")
 	}
 	if q.Permission != "" {
-		if (q.Permission != "auto" && q.Permission != "full") || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
+		if (q.Permission != "auto" && q.Permission != "full" && !(q.Permission == "accept-edits" && q.Lead == "Antigravity")) || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
 			return fmt.Errorf("当前请求不支持所选权限")
 		}
 	} else if q.Write && q.Lead != "Codex" && !(q.Lead == "Antigravity" && q.Review) {
@@ -328,6 +331,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
+	agy             bool
 	edited          map[string]bool
 	steer           chan steerInput
 	profile, claude string
@@ -437,8 +441,10 @@ func agentDiagnosis(stage, body string) string {
 		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
 		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
-	case has("401", "unauthorized", "not logged", "authentication", "invalid api key"):
+	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "尚未登录", "身份验证失败"):
 		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
+	case has("403", "permission_denied", "forbidden") && !sandboxProblem(body):
+		return "服务拒绝访问。请检查当前账号的模型权限、项目配置和服务可用范围。"
 	case has("429", "rate limit", "quota", "usage limit"):
 		return "调用频率或额度受限。请检查额度重置时间或降低并发。"
 	case has("antigravity") && has("沙箱", "sandbox", "权限模式"):

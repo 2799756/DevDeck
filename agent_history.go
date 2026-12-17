@@ -29,6 +29,7 @@ type chatMessage struct {
 	Label, Body   string
 	User, Context bool
 	Maintenance   bool   `json:",omitempty"`
+	Steer         bool   `json:",omitempty"`
 	Fallback      string `json:",omitempty"`
 }
 
@@ -48,8 +49,13 @@ type planStep struct {
 	Done bool
 }
 type followEntry struct {
-	AttachedFiles []string       `json:",omitempty"`
-	UploadedFiles []uploadedFile `json:",omitempty"`
+	AgyProfile             string            `json:",omitempty"`
+	Helper, Second         string            `json:",omitempty"`
+	Profile, ClaudeProfile string            `json:",omitempty"`
+	Bindings               map[string]string `json:",omitempty"`
+	FastTier               string            `json:",omitempty"`
+	AttachedFiles          []string          `json:",omitempty"`
+	UploadedFiles          []uploadedFile    `json:",omitempty"`
 	chatImages
 	Mode                                                          string `json:",omitempty"`
 	granted                                                       bool
@@ -66,6 +72,7 @@ type compactRecord struct {
 }
 
 type chatSession struct {
+	AgyProfile                                    string `json:",omitempty"`
 	SharedFile                                    string `json:",omitempty"`
 	CanSteer                                      bool   `json:",omitempty"`
 	SteerID                                       int64  `json:",omitempty"`
@@ -127,6 +134,7 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	AgyAccount     agyAccount
 	Relay          relayAccount
 	Answers        []string
 	Config         agentProfile
@@ -296,7 +304,8 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 		}
 		item := *s
 		item.TreeWaiting = slices.ContainsFunc(store.treeQueue, func(c treeCompletion) bool { return c.session == s && s.SendID == c.sendID })
-		item.CanSteer = s.CanSteer && store.jobs[s.ID] != nil && s.Status == "进行中" && s.steering == 0
+		job := store.jobs[s.ID]
+		item.CanSteer = s.CanSteer && job != nil && !job.stopping && s.Status == "进行中" && s.steering == 0 && s.Approval == "" && s.Interaction == nil
 		item.AwaitingInput = s.Interaction != nil && len(s.Interaction.Questions) > 0 && s.Status == "待确认"
 		if s.Status != "待确认" {
 			item.Interaction = nil
@@ -310,6 +319,9 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 			item.Activities = slices.Clone(s.Activities)
 		}
 		item.Follows = slices.Clone(s.Follows)
+		for i := range item.Follows {
+			item.Follows[i].Bindings = nil
+		}
 		item.Steps = nil
 		if selected == s.ID {
 			item.Steps = slices.Clone(s.Steps)
@@ -367,6 +379,10 @@ func (store *chatStore) update(e agentEvent) {
 	if job := store.jobs[e.ID]; job != nil && job.stopping && e.Approval != "" {
 		return
 	}
+	if e.agyProfile != "" {
+		s.AgyProfile, s.saved = e.agyProfile, false
+		return
+	}
 	if len(e.edited) > 0 {
 		store.noteSharedFiles(s, e.edited)
 		return
@@ -382,7 +398,7 @@ func (store *chatStore) update(e agentEvent) {
 				if queued != 0 {
 					s.Follows = slices.DeleteFunc(s.Follows, func(f followEntry) bool { return f.ID == queued })
 				}
-				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true}
+				msg := chatMessage{Label: "你 · 引导" + r.label, Body: r.text, User: true, Context: true, Steer: true}
 				msg.setImages(r.images)
 				s.append(msg)
 			}
@@ -415,7 +431,7 @@ func (store *chatStore) update(e agentEvent) {
 		if e.verification != nil {
 			s.Verification = e.verification
 		}
-		if a.Kind == "edit" && a.Status == "done" && e.Agent == "Codex" && s.Helper == "" && !s.testsFailed() {
+		if a.Kind == "edit" && a.Status == "done" && (e.Agent == "Codex" || e.Agent == "Antigravity") && e.Agent == s.Lead && !s.testsFailed() {
 			s.Verification = &testVerification{Status: "unverified"}
 		}
 		if e.testPassed {
@@ -672,11 +688,17 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		job := store.jobs[s.ID]
 		switch cmd.Action {
 		case "steer":
+			if s.Approval != "" || s.Interaction != nil || s.Helper != "" || cmd.Request.Helper != "" || cmd.Request.Second != "" || cmd.Request.Plan {
+				return fmt.Errorf("待确认、协作或规划消息不能立即补充")
+			}
 			// 从原队列读取消息和附件，避免前端重复上传或误用新草稿。
 			if cmd.QueuedID != 0 {
 				i := slices.IndexFunc(s.Follows, func(f followEntry) bool { return f.ID == cmd.QueuedID })
 				if i < 0 || s.Follows[0].Paused || cmd.SendID != s.SendID {
 					return fmt.Errorf("追加队列已更新")
+				}
+				if s.Follows[i].Helper != "" || s.Follows[i].Second != "" || s.Follows[i].Plan {
+					return fmt.Errorf("协作和规划消息需要独立执行，已保留队列")
 				}
 				cmd.Request = agentRequest{Project: s.Project, Prompt: s.Follows[i].Prompt}
 				if err := store.loadFollowAttachments(s, s.Follows[i], &cmd.Request); err != nil {
@@ -720,14 +742,14 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				if !q.Review || q.Write || q.Permission != "" || q.Plan || (s.Lead != "Codex" && s.Lead != "Antigravity") {
 					return fmt.Errorf("审核仅适用于普通 Codex 或 Antigravity 对话")
 				}
-			case "auto", "full":
+			case "auto", "full", "accept-edits":
 				if !q.Write || q.Permission != mode || q.Review || q.Plan || s.Lead == "API" {
 					return fmt.Errorf("追加任务写入权限无效")
 				}
 			default:
 				return fmt.Errorf("未知追加任务权限")
 			}
-			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.FastTier != "" || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
+			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
 				return fmt.Errorf("追加任务已失效、队列已满或请求无效")
 			}
 			for _, f := range s.Follows {
@@ -735,7 +757,14 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					return fmt.Errorf("重复追加任务")
 				}
 			}
-			q.ID, q.Lead, q.Helper, q.Second = s.ID, s.Lead, s.Helper, s.Second
+			// 主 Agent 固定，本条消息单独决定是否协作及其账号。
+			q.ID, q.Lead = s.ID, s.Lead
+			if s.Lead == "API" {
+				q.RelayID = s.RelayID
+			}
+			if err := store.bindInstances(&q, s); err != nil {
+				return err
+			}
 			if err := q.validate(s.Dir); err != nil {
 				return err
 			}
@@ -744,6 +773,17 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				return err
 			}
 			entry.AttachedFiles, entry.UploadedFiles = q.AttachedFiles, q.UploadedFiles
+			entry.Helper, entry.Second, entry.FastTier = q.Helper, q.Second, q.FastTier
+			entry.Profile, entry.ClaudeProfile = q.codex.Name, q.claude.Name
+			entry.AgyProfile = q.agyProfile
+			for _, profile := range []agentProfile{q.codex, q.claude} {
+				if profile.Name != "" {
+					if entry.Bindings == nil {
+						entry.Bindings = map[string]string{}
+					}
+					entry.Bindings[profile.Name] = profile.binding()
+				}
+			}
 			entry.setImages(q.images())
 			s.Follows = append(s.Follows, entry)
 		case "cancelFollow", "resumeFollow":
@@ -787,6 +827,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				}
 			}
 			branch := &chatSession{RelayID: s.RelayID, Profile: s.Profile, ProfileKey: s.ProfileKey, ClaudeProfile: s.ClaudeProfile, ClaudeKey: s.ClaudeKey, ID: cmd.ForkID, ForkOf: s.ID, WorktreeDir: s.WorktreeDir, ProjectRoot: s.ProjectRoot, Project: s.Project, Dir: s.Dir, Title: "分支 · " + strings.TrimPrefix(s.Title, "分支 · "), Lead: s.Lead, Helper: s.Helper, Second: s.Second, Model: s.Model, ClaudeModel: s.ClaudeModel, AgyModel: s.AgyModel, Status: "已完成"}
+			branch.Effort, branch.ClaudeEffort, branch.AgyEffort = s.Effort, s.ClaudeEffort, s.AgyEffort
+			branch.AgyProfile = s.AgyProfile
 			if branch.Project == standaloneChat {
 				branch.Dir = chatDir(dirs[standaloneChat], branch.ID)
 			}
@@ -936,8 +978,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		}
 	}
 	if q.Compact {
-		if s == nil || s.Lead != "Codex" || s.Thread == "" || s.Helper != "" || q.Helper != "" || q.Write {
-			return fmt.Errorf("仅可压缩已有的独立 Codex 会话")
+		if s == nil || (s.Lead != "Codex" && s.Lead != "Antigravity") || s.Lead != q.Lead || s.Thread == "" || s.Helper != "" || q.Helper != "" || q.Write {
+			return fmt.Errorf("仅可压缩已有的独立 Codex 或 Antigravity 会话")
 		}
 		q.Prompt = "压缩原生上下文"
 		q.Model, q.Effort = s.Model, s.Effort
@@ -1079,10 +1121,13 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	if q.claude.Name != "" {
 		s.ClaudeProfile, s.ClaudeKey = q.ClaudeProfile, q.claude.binding()
 	}
+	if q.usesAgy() && q.agyProfile != "" {
+		s.AgyProfile = q.agyProfile
+	}
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = time.Now().UnixMilli()
 	s.NextPrompt = ""
-	if s.Parallel != nil {
+	if s.Parallel != nil && !q.Compact {
 		q.Prompt += "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
 	}
 	if s.Parallel != nil && s.Parallel.Auto {
@@ -1098,7 +1143,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Tasks = nil
 	s.turnMillis = 0
 	s.TreeIssue, s.TreeApplied = "", false
-	s.Verification, s.testsPassed = nil, false
+	if !q.Compact {
+		s.Verification, s.testsPassed = nil, false
+	}
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
 	s.SendID = cmd.SendID
@@ -1200,15 +1247,22 @@ func (store *chatStore) sendFollow(s *chatSession) error {
 			dirs[s.Project] = s.ProjectRoot
 		}
 	}
-	q := agentRequest{Project: s.Project, Lead: s.Lead, Helper: s.Helper, Second: s.Second, Prompt: f.Prompt, Plan: f.Plan, Model: f.Model, Effort: f.Effort, ClaudeModel: f.ClaudeModel, AgyModel: f.AgyModel, ClaudeEffort: f.ClaudeEffort, AgyEffort: f.AgyEffort}
+	q := agentRequest{Project: s.Project, Lead: s.Lead, Helper: f.Helper, Second: f.Second, Prompt: f.Prompt, Plan: f.Plan, Model: f.Model, Effort: f.Effort, ClaudeModel: f.ClaudeModel, AgyModel: f.AgyModel, ClaudeEffort: f.ClaudeEffort, AgyEffort: f.AgyEffort,
+		Profile: f.Profile, ClaudeProfile: f.ClaudeProfile, agyProfile: f.AgyProfile, FastTier: f.FastTier}
+	for name, key := range f.Bindings {
+		profile, err := store.profiles.resolve(name)
+		if err != nil || profile.binding() != key {
+			return fmt.Errorf("排队时选择的实例不可用或已换目录，请编辑后重新发送")
+		}
+	}
 	if err := store.loadFollowAttachments(s, f, &q); err != nil {
 		return err
 	}
 	// 重启后不从磁盘恢复临时写入授权。
-	if (f.Full || f.Mode == "auto" || f.Mode == "full" || f.Mode == "review") && !f.granted {
+	if (f.Full || f.Mode == "auto" || f.Mode == "full" || f.Mode == "review" || f.Mode == "accept-edits") && !f.granted {
 		return fmt.Errorf("排队授权已失效，请编辑后重新发送")
 	}
-	if f.Mode == "auto" || f.Mode == "full" {
+	if f.Mode == "auto" || f.Mode == "full" || f.Mode == "accept-edits" {
 		q.Write, q.Permission = true, f.Mode
 	}
 	q.Review = f.Mode == "review"

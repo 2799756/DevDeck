@@ -33,11 +33,13 @@ type acpCapabilities struct {
 
 // acpClient 每个进程只服务一个会话，读协程不修改轮次状态，写入由调用方串行完成。
 type acpClient struct {
-	ctx    context.Context
-	frames <-chan acpFrame
-	out    *json.Encoder
-	seq    int
-	caps   acpCapabilities
+	ctx              context.Context
+	frames           <-chan acpFrame
+	out              *json.Encoder
+	seq              int
+	caps             acpCapabilities
+	commandsSession  string
+	compactAvailable bool
 }
 
 // readACP 按行读取有界 JSON-RPC 帧，进程退出或调用结束时释放接收端。
@@ -177,6 +179,9 @@ func (c *acpClient) request(method string, params rpcFields, dest any) error {
 			}
 			if f.Method == "" {
 				return f.response(requestID, method, dest)
+			}
+			if f.Method == "session/update" && len(f.ID) == 0 {
+				c.observeCommands(f.Params)
 			}
 			if len(f.ID) > 0 {
 				if err := c.reject(f); err != nil {

@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestAgyAccountIsolation 验证登录识别、独立偏好、换号后原生会话及排队保护。
+func TestAgyAccountIsolation(t *testing.T) {
+	a, err := agyIdentity("Signed in as Alice@example.invalid (Google OAuth).")
+	b, _ := agyIdentity("Signed in as bob@example.invalid (Google OAuth).")
+	same, _ := agyIdentity("Signed in as alice@example.invalid (Other).")
+	if err != nil || a != same || b == a || b == "" || strings.Contains(a, "@") {
+		t.Fatal("身份校验错误")
+	}
+	if _, err := agyIdentity("unexpected response"); err == nil {
+		t.Fatal("未识别的登录回执不应通过")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "agy-accounts.json")
+	p := workspacePacket{AgyCurrent: a, AgyCatalog: &agyCatalog{Models: []string{"sample"}, Efforts: map[string][]string{"sample": {"high"}}}}
+	pref := agyAccount{ID: a, Label: "工作", Model: "sample", Effort: "high"}
+	if err := p.changeAgyAccount(file, pref, false); err != nil {
+		t.Fatal(err)
+	}
+	p.AgyCurrent = b
+	if p.changeAgyAccount(file, pref, false) == nil {
+		t.Fatal("跨账号覆盖设置")
+	}
+	if err := p.changeAgyAccount(file, agyAccount{ID: b, Label: "私人"}, false); err != nil {
+		t.Fatal(err)
+	}
+	items, err := loadAgyAccounts(file)
+	if err != nil || len(items) != 2 || items[0] != pref {
+		t.Fatal("账号偏好未恢复")
+	}
+	if err := p.changeAgyAccount(file, pref, true); err != nil || len(p.AgyAccounts) != 1 {
+		t.Fatal("移除偏好异常")
+	}
+	st := chatStore{jobs: agentSessions{}}
+	s := &chatSession{ID: 1, Lead: "Antigravity", Thread: "session-A", Project: "p", Dir: dir, AgyProfile: a}
+	st.items = []*chatSession{s}
+	q := agentRequest{Lead: s.Lead, Project: "p", Prompt: "current", agyProfile: b}
+	if st.bindInstances(&q, s) == nil || matchAgyAccount(a, b) == nil {
+		t.Fatal("旧会话错误续聊")
+	}
+	q.agyProfile = ""
+	if err := st.bindInstances(&q, s); err != nil || q.agyProfile != a {
+		t.Fatal("丢失原账号")
+	}
+	s.Follows = []followEntry{{ID: 1, Prompt: "queued", AgyProfile: b}}
+	if st.sendFollow(s) == nil || len(s.Follows) != 1 {
+		t.Fatal("换号后队列错误推进")
+	}
+	st.queue = []agentRequest{{Lead: "Codex", Helper: "Antigravity"}}
+	if !st.agyBusy() {
+		t.Fatal("协作排队期间允许切号")
+	}
+}
+
+// TestLocalAgyIdentity 仅检查本机官方登录回执，不写入账号或发出对话。
+func TestLocalAgyIdentity(t *testing.T) {
+	if os.Getenv("DEVDECK_TEST_AGY_STATUS") != "1" {
+		t.Skip("只在本机显式检查登录状态")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	id, err := currentAgyAccount(ctx, t.TempDir())
+	if err != nil || len(id) != 64 {
+		t.Fatal("无法确认当前 Google 登录", err)
+	}
+}

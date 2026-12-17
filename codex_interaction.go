@@ -13,9 +13,11 @@ type inputOption struct{ Label, Description string }
 type inputQuestion struct {
 	ID, Header, Question string
 	IsOther, IsSecret    bool
+	Multi                bool `json:",omitempty"`
 	Options              []inputOption
 }
 type codexInteraction struct {
+	Agent          string `json:",omitempty"`
 	Questions      []inputQuestion
 	TurnPermission bool
 	FileChange     *fileApproval `json:",omitempty"`
@@ -133,7 +135,7 @@ func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, o
 	if !owner {
 		return c.reject(f.ID)
 	}
-	var ui codexInteraction
+	ui := codexInteraction{Agent: "Codex"}
 	action := "运行命令"
 	var detail string
 	var grant requestedAccess

@@ -299,6 +299,12 @@ func (store *chatStore) loadInstances() error {
 
 // bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录。
 func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
+	if q.usesAgy() && s != nil && s.AgyProfile != "" {
+		if err := matchAgyAccount(s.AgyProfile, q.agyProfile); err != nil {
+			return err
+		}
+		q.agyProfile = s.AgyProfile
+	}
 	if !store.managed && store.profiles == nil {
 		return nil
 	}

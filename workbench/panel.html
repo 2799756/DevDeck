@@ -392,7 +392,7 @@
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6"/></svg>
                     <span>{{ files }}</span>
                   </div>
-                  <div class="userText"><span v-if="m.Label==='你 · 引导'" class="steerBadge" title="任务进行中补充的指令"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9a4 4 0 0 1 4-4h6m-3-3 3 3-3 3"/></svg>引导</span>{{ preview && !expandedPrompts.has(i) ? preview : m.Body }}</div>
+                  <div class="userText"><span v-if="isSteer(m)" class="steerBadge" title="任务进行中补充的指令"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9a4 4 0 0 1 4-4h6m-3-3 3 3-3 3"/></svg>引导</span>{{ preview && !expandedPrompts.has(i) ? preview : m.Body }}</div>
                   <button v-if="preview" type="button" class="promptToggle" :aria-expanded="expandedPrompts.has(i)" @click="togglePrompt(i)">{{ expandedPrompts.has(i) ? '收起' : '展开全文' }}</button>
                 </div>
                 <div v-if="!m.User" :class="showHead ? 'agentHead' : 'replyHead'">
@@ -428,7 +428,7 @@
                     <template v-if="m.User">
                       <time v-if="m.At" :title="new Date(m.At).toLocaleString()">{{new Date(m.At).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}}</time>
                       <span v-if="m.Label?.endsWith(' · Fast 请求')">Fast 请求</span>
-                      <span v-else-if="!files && !m.ImageIDs?.length && m.Label!=='你' && m.Label!=='你 · 引导'">{{ m.Label }}</span>
+                      <span v-else-if="!files && !m.ImageIDs?.length && m.Label!=='你' && !isSteer(m)">{{ m.Label }}</span>
                     </template>
                     <button v-if="!active.Detached && active.Status!=='已归档'" class="iconBtn xs" :disabled="busy(active)||!!draft.image||draft.loading||(m.User && !!draft.text)"
                       :title="m.User ? '编辑重发' : '引用'" :aria-label="m.User ? '编辑重发' : '引用'" @click="reuseMessage(m.Body,!m.User)">
@@ -481,6 +481,9 @@
                     @click="liveExpanded = !liveExpanded">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
                   </button>
+                  <span v-if="liveTrack" class="workTrack" :data-state="liveTrack" aria-hidden="true">
+                    <span class="workTrackRail"><span class="workTrackBeam"></span></span>
+                  </span>
                 </div>
                 <div v-if="liveGroups.length && liveExpanded" class="workProcess">
                   <template v-for="group in liveGroups" :key="group.key">
@@ -497,11 +500,12 @@
               </article>
               <!-- 权限审批卡 -->
               <article v-if="questions.length" :key="'questions-'+active.ApprovalID" class="approvalCard">
-                <strong>Codex 等待你的回答</strong>
+                <strong>{{active.Interaction?.Agent || active.Lead}} 等待你的回答</strong>
                 <fieldset v-for="(q,i) in questions" :key="q.ID" class="inputQuestion">
-                  <legend>{{q.Header}} · {{q.Question}}</legend>
+                  <legend>{{q.Header ? q.Header+' · ' : ''}}{{q.Question}}{{q.Multi?'（可多选）':''}}</legend>
                   <label v-for="o in q.Options" :key="o.Label">
-                    <input type="radio" :name="'answer-'+i" :value="o.Label" v-model="replies[i]">
+                    <input v-if="q.Multi" type="checkbox" :value="o.Label" v-model="checkedReplies[i]">
+                    <input v-else type="radio" :name="'answer-'+i" :value="o.Label" v-model="replies[i]">
                     <span>{{o.Label}}<small v-if="o.Description">{{o.Description}}</small></span>
                   </label>
                   <textarea v-if="q.IsOther || !q.Options?.length" class="textField" v-model="replies[i]" rows="2" maxlength="2000" :aria-label="q.Question" placeholder="输入回答，请勿填写密钥或密码"></textarea>
@@ -867,7 +871,7 @@
             <small>已用 {{ contextMeter.used.toLocaleString() }} · 剩余 {{ contextMeter.remaining.toLocaleString() }} · 总容量 {{ contextMeter.size.toLocaleString() }} Token</small>
           </div>
           <span v-else class="modalSub">当前 CLI 未上报上下文占用数据。</span>
-          <p class="modalSub" v-if="globalSettings.context.autoCompactHint">{{ active.Native && active.Lead==='Codex' && !active.Helper ? 'Codex 原生会话支持原生压缩，自动压缩由 CLI 管理。' : '当前 CLI 或协作模式未报告原生自动压缩能力，建议精简摘录后交接。' }}</p>
+          <p class="modalSub" v-if="globalSettings.context.autoCompactHint">{{ active.Native && ['Codex','Antigravity'].includes(active.Lead) && !active.Helper ? '压缩由当前 CLI 执行，可能消耗模型额度。原始对话保留在本地。' : '当前 CLI 或协作模式未报告原生自动压缩能力，建议精简摘录后交接。' }}</p>
         </div>
         <div class="ctxPartsGrid">
           <div class="ctxPartBox">项目固定上下文<small>{{ project?.FixedContext?.trim() ? '已设置' : '未设置' }}</small></div>
@@ -888,10 +892,10 @@
         <div class="compactHistList">
           <strong>上下文压缩历史 · 节省 {{ compactSaved.toLocaleString() }} Token</strong>
           <small v-if="!compactions.length">暂无压缩记录</small>
-          <div class="compactHistRow" v-for="c in compactions" :key="c.At"><span>{{ new Date(c.At).toLocaleString() }}</span><span>{{ c.Before }} → {{ c.After }}</span><strong>节省 {{ c.Saved }}</strong></div>
+          <div class="compactHistRow" v-for="c in compactions" :key="c.At"><span>{{ new Date(c.At).toLocaleString() }}</span><span>{{ c.Before || '未知' }} → {{ c.After || '等待读数' }}</span><strong v-if="c.After">节省 {{ c.Saved }}</strong></div>
         </div>
         <div class="rowGap">
-          <button v-if="active.Native && !active.Helper && active.Lead === 'Codex'" class="subtleBtn" @click="compact(active)">压缩 Codex 原生上下文</button>
+          <button v-if="active.Native && !active.Helper && ['Codex','Antigravity'].includes(active.Lead) && active.Status!=='已归档'" class="subtleBtn" @click="compact(active)">压缩 {{active.Lead}} 原生上下文</button>
           <button class="subtleBtn" @click="transferDraft(active, true)">重置为空白新会话</button>
         </div>
         <div class="fieldGroup">

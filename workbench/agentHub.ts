@@ -267,9 +267,9 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
   // 活动项目变更后重新选择作用范围，避免沿用上一个项目的选择。
   watch(() => state.project.value?.ID, () => { projectScope.value = false })
   const scopedModel = computed(() => projectScope.value && state.project.value ? usage.projectDefaultModel(provider.value) :
-    settings.globalSettings.value.agent.defaultModels[provider.value] || '')
+    usage.globalDefault(provider.value).model)
   const scopedEffort = computed(() => projectScope.value && state.project.value ? usage.projectDefaultEffort(provider.value) :
-    settings.globalSettings.value.agent.defaultEfforts[provider.value] || '')
+    usage.globalDefault(provider.value).effort)
   const scopedEfforts = computed(() => (projectScope.value && state.project.value ? hubCard.value?.projectEfforts : hubCard.value?.efforts) || [])
   // 模型和推理强度都按所选作用范围保存，避免连点造成回执乱序。
   const modelSaving = ref(false)

@@ -17,13 +17,17 @@ func emitTasks(id int, agent string, tasks []agentTask, emit func(agentEvent)) {
 	snapshot := make([]agentTask, len(tasks))
 	for i, t := range tasks {
 		t.Step = activityText(t.Step, 512)
-		if t.Step == "" {
+		if strings.TrimSpace(t.Step) == "" {
 			return
 		}
 		switch t.Status {
 		case "in_progress":
 			t.Status = "inProgress"
 		case "pending", "inProgress", "completed":
+		case "skipped", "failed":
+			if agent != "Antigravity" {
+				return
+			}
 		default:
 			return
 		}

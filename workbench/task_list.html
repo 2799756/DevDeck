@@ -12,6 +12,8 @@
           :class="{done:task.Status==='completed',current:list.live && task.Status==='inProgress'}">
         {{ task.Step }}
         <small v-if="task.Status==='completed'">✓ 已完成</small>
+        <small v-else-if="task.Status==='skipped'">已跳过</small>
+        <small v-else-if="task.Status==='failed'">失败</small>
         <small v-else-if="!list.live">未完成</small>
         <small v-else-if="task.Status==='inProgress'">{{ active.Status==='待确认' ? '待确认' : '进行中' }}</small>
         <small v-else>待处理</small>

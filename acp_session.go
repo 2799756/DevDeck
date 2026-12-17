@@ -113,6 +113,8 @@ func agyMode(q agentRequest) string {
 		return "plan"
 	case q.Lead == "Antigravity" && q.Write && q.Permission == "auto":
 		return "auto"
+	case q.Lead == "Antigravity" && q.Write && q.Permission == "accept-edits":
+		return "accept-edits"
 	default:
 		return "default"
 	}
@@ -121,8 +123,8 @@ func agyMode(q agentRequest) string {
 // setMode 即使恢复了原会话，也必须在发送提示前确认本轮执行模式。
 func (c *acpClient) setMode(s *acpSession, mode string) error {
 	if s.option("mode").ID != "" {
-		if mode == "auto" && s.option("mode").selection("mode", mode) == "" {
-			return fmt.Errorf("Antigravity 当前未提供自动模式，请检查 Windows 沙箱或选择审核模式")
+		if (mode == "auto" || mode == "accept-edits") && s.option("mode").selection("mode", mode) == "" {
+			return fmt.Errorf("Antigravity 当前未提供 %s 权限模式，请检查 Windows 沙箱或选择审核模式", mode)
 		}
 		return c.setOption(s, "mode", mode)
 	}
@@ -176,6 +178,11 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 	}
 	if s.Cwd != "" && writeRoot(s.Cwd) != writeRoot(dir) {
 		return s, fmt.Errorf("Antigravity ACP 会话目录与项目不符")
+	}
+	// 旧版模型 id 自带推理等级，直接恢复和重启后继续队列也要兼容。
+	if q.AgyModel != "" && s.option("model").selection("model", q.AgyModel) == "" {
+		catalog, _ := s.catalog(false)
+		q.AgyModel, q.AgyEffort = catalog.selection(q.AgyModel, q.AgyEffort)
 	}
 	if err := c.setOption(&s, "model", q.AgyModel); err != nil {
 		return s, err

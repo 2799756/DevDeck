@@ -33,7 +33,7 @@ type agyPolicy struct {
 }
 
 // restrictedAgyPolicy 保留已有拒绝和询问规则，只读任务在工具执行前禁止写入、命令和外部工具。
-func restrictedAgyPolicy(base string, review bool) ([]byte, error) {
+func restrictedAgyPolicy(base string, mode string) ([]byte, error) {
 	var policy agyPolicy
 	file, err := os.Open(filepath.Join(base, "settings.json"))
 	if err == nil {
@@ -56,7 +56,10 @@ func restrictedAgyPolicy(base string, review bool) ([]byte, error) {
 		policy.ToolPermission = "request-review"
 	}
 	tools := []string{"write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "read_url(*)", "execute_url(*)"}
-	if review {
+	if mode == "accept-edits" {
+		// 项目内编辑由 CLI 的 accept-edits 模式决定，命令及外部工具仍逐次审批。
+		policy.Permissions.Ask = append(policy.Permissions.Ask, tools[1:]...)
+	} else if mode == "review" {
 		policy.Permissions.Ask = append(policy.Permissions.Ask, tools...)
 	} else {
 		policy.Permissions.Deny = append(policy.Permissions.Deny, tools...)
@@ -78,12 +81,24 @@ func agyRoot() (string, error) {
 
 // agyRestrictedArgs ACP 子命令没有 --settings，使用独立临时配置子目录，不改变登录态和原生会话目录。
 func agyRestrictedArgs(args []string, review bool) ([]string, func(), error) {
+	mode := "read"
+	if review {
+		mode = "review"
+	}
 	root, err := agyRoot()
 	if err != nil {
 		return nil, nil, err
 	}
+	return agyPolicyArgs(args, root, mode)
+}
+
+// agyPolicyArgs 将读写策略限定在指定账号的临时配置，不写入原始设置。
+func agyPolicyArgs(args []string, root, mode string) ([]string, func(), error) {
+	if !filepath.IsAbs(root) {
+		return nil, nil, fmt.Errorf("Antigravity 账号目录无效")
+	}
 	base := filepath.Join(root, "antigravity-cli")
-	data, err := restrictedAgyPolicy(base, review)
+	data, err := restrictedAgyPolicy(base, mode)
 	if err != nil {
 		return nil, nil, err
 	}

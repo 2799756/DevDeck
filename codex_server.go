@@ -374,10 +374,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			}
 		case "error":
 			// 由服务端决定是否重试，客户端绝不重发同一轮的工具操作。
-			if p.TurnID != response.Turn.ID || p.WillRetry == nil || p.Error == nil {
+			if p.TurnID != response.Turn.ID || p.Error == nil {
 				continue
 			}
-			if !*p.WillRetry {
+			if p.WillRetry == nil || !*p.WillRetry {
 				return "", fmt.Errorf("Codex：%s", agentDiagnosis("", p.Error.Message))
 			}
 			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
@@ -506,7 +506,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 					}
 				}
 				event := agentEvent{ID: q.ID, Agent: "Codex", Activity: title, ActivityItem: &a}
-				if kind == "command" && f.Method == "item/completed" && q.Helper == "" {
+				if kind == "command" && f.Method == "item/completed" && (q.Helper == "" || q.verifyTests) {
 					cmd, cwd := it.Command, it.Cwd
 					// 部分 CLI 终帧只含退出码，使用同一操作的起始帧补齐展示信息。
 					if cmd == "" {
@@ -515,9 +515,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 					if cwd == "" {
 						cwd = pending.cwd
 					}
-					event.verification = tests.record(dir, cwd, cmd, it.Status, a.Detail, it.ExitCode)
-					event.testPassed = event.verification != nil && event.verification.Status == "passed" &&
-						isTestCommand(it.Command) && it.Cwd != "" && writeRoot(it.Cwd) == writeRoot(dir)
+					tests.verify(&event, dir, cwd, cmd, it.Status, a.Detail, it.ExitCode)
 				}
 				emit(event)
 			}
@@ -612,15 +610,26 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 		}
 		var p struct {
 			ThreadID, TurnID string
-			Turn             struct{ ID, Status string }
-			TokenUsage       *codexTokens
+			Turn             struct {
+				ID, Status string
+				Error      *struct{ Message string }
+			}
+			Error      *struct{ Message string }
+			WillRetry  bool
+			TokenUsage *codexTokens
 		}
 		if json.Unmarshal(f.Params, &p) != nil || p.ThreadID != thread {
 			continue
 		}
 		switch f.Method {
 		case "turn/started":
-			turn = p.Turn.ID
+			if turn == "" {
+				turn = p.Turn.ID
+			}
+		case "error":
+			if !p.WillRetry && p.Error != nil && turn != "" && p.TurnID == turn {
+				return "", fmt.Errorf("Codex 压缩失败：%s", agentDiagnosis("", p.Error.Message))
+			}
 		case "thread/tokenUsage/updated":
 			if p.TokenUsage != nil && turn != "" && p.TurnID == turn {
 				emit(agentEvent{ID: id, Agent: "Codex", Meter: p.TokenUsage})
@@ -629,7 +638,7 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			if turn == "" || p.Turn.ID != turn {
 				continue
 			}
-			if p.Turn.Status != "completed" {
+			if p.Turn.Status != "completed" || p.Turn.Error != nil {
 				return "", fmt.Errorf("Codex 压缩未完成")
 			}
 			done = true

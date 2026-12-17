@@ -113,11 +113,14 @@ func (s *chatSession) recoverInterrupted() {
 	s.saved = false
 }
 
-// excludeLastPrompt 排除未成功执行的上一条用户消息。
+// excludeLastPrompt 排除未完成轮次的所有引导与原始消息，兼容旧版附件标签。
 func (s *chatSession) excludeLastPrompt() {
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		if s.Messages[i].User {
 			s.Messages[i].Context = false
+			if s.Messages[i].Steer || s.Messages[i].Label == "你 · 引导" || strings.HasPrefix(s.Messages[i].Label, "你 · 引导 · ") {
+				continue
+			}
 			return
 		}
 	}

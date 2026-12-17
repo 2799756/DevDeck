@@ -131,7 +131,7 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			}
 		}
 	case "Antigravity":
-		// 登录和可用模型由工作台另行探测，此处只验证真实协议，避免重复创建会话。
+		// 协议兼容与账号登录分开检测，不把未登录误报为版本过旧。
 		probe, cancel := context.WithCancel(ctx)
 		defer cancel()
 		_, err = agyTransport(probe, agentArgs(agent), dir, func(r, w *os.File) (string, error) {
@@ -139,7 +139,17 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			return "", err
 		})
 		if err == nil {
-			d.Advice = "ACP v1 握手成功，登录和模型由官方 CLI 管理。"
+			id, loginErr := currentAgyAccount(ctx, dir)
+			switch {
+			case loginErr == errAgyLogin:
+				d.LoginStatus, d.Advice = "unauthenticated", "ACP v1 握手成功，请在官方终端登录后刷新。"
+			case loginErr != nil:
+				d.Advice = "ACP v1 握手成功。" + loginErr.Error()
+			case id == "gemini" || id == "custom":
+				d.Advice = "ACP v1 握手成功，使用独立模型提供方，未发送推理请求。"
+			default:
+				d.LoginStatus, d.Advice = "ready", "ACP v1 握手成功，已确认 Google 登录，未发送推理请求。"
+			}
 		} else {
 			d.Compatible = false
 			d.Error = "Antigravity ACP 握手失败"

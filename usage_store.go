@@ -127,7 +127,7 @@ func compactDelta(v callStat, prior []callStat) int {
 
 // trackCompact 记录成功的原生压缩，延迟到首次较小的有效读数结算。
 func (store *chatStore) trackCompact(s *chatSession, v callStat) {
-	if v.Agent != "Codex" || v.Failed || s.Helper != "" {
+	if (v.Agent != "Codex" && v.Agent != "Antigravity") || v.Failed || s.Helper != "" {
 		return
 	}
 	if v.Stage == "压缩上下文" {
