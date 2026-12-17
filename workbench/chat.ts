@@ -742,7 +742,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     ProcessedSend,
     Limit,
     Stars,
-    AgyModels,
+    AgyCatalog,
     AgyError,
     Rows, DailyBuckets, Diagnostics, Diagnosing,
     Limits,
@@ -777,7 +777,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     waiting.value = !!Review?.Busy
     stars.value = Stars ?? []
-    agy.value = AgyModels ?? []
+    state.agyCatalog.value = AgyCatalog
     agyError.value = AgyError ?? ''
     dailyBuckets.value = DailyBuckets ?? []
     usage.weekTokens.value = packet.WeekTokens ?? []
@@ -948,6 +948,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function resetAgent(s: Session) {
     draft.value.fullFor = undefined
     draft.value.readOnly = false
+    draft.value.review = false
     draft.value.fast = false
     s.Helper = ''
     s.Second = ''
@@ -1009,7 +1010,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       (m?.AdditionalSpeedTiers?.includes('fast') ? 'priority' : '')
     )
   })
-  const canImage = computed(() => solo.value && !!selectedModel.value?.InputModalities?.includes('image'))
+  const canImage = computed(() => active.value?.Lead === 'Antigravity'
+    ? team.value.length === 1 && !!state.agyCatalog.value?.Image
+    : solo.value && !!selectedModel.value?.InputModalities?.includes('image'))
   const attachment = ref<HTMLInputElement>()
 
   const folderInput = ref<HTMLInputElement>()
@@ -1074,7 +1077,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!file || !d || d.loading || !active.value || active.value.Detached) return
     const bytes=d.images.reduce((sum,url)=>sum+Math.floor((url.split(',')[1]||'').replace(/=+$/,'').length*3/4),0)
     if (d.images.length>=4 || bytes+file.size>6*1024*1024 || !canImage.value || !['image/png', 'image/jpeg'].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      notice.value = '请选择支持图片的独立 Codex 模型，最多 4 张 PNG / JPEG，每张 2 MiB，合计 6 MiB'
+      notice.value = '请选择支持图片的独立 Codex 或 Antigravity 会话，最多 4 张 PNG / JPEG，每张 2 MiB，合计 6 MiB'
       return
     }
     d.loading = true
@@ -1469,6 +1472,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       notice.value = '请选中引用的文件，或在末尾加空格作为普通文本发送'
       return
     }
+    if (selectedPermission.value.disabled) {
+      notice.value = selectedPermission.value.hint
+      return
+    }
     if ((d.image && !canImage.value) || (d.fast && !fastTier.value)) {
       notice.value = '模型不支持当前附件或 Fast，请移除后再发送'
       return
@@ -1483,6 +1490,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     promptHistory.value=[...promptHistory.value,d.text].slice(-50)
     historyIndex=-1
     const prompt = d.text.trim().replace(/^\/\//, '/')
+    // 协作者由本轮文本计算，清空草稿前固定本次分工。
+    const [, helper = '', second = ''] = team.value
     pending.value.set(s.ID, { seq, text: d.text, prompt, files: [...d.files], images: [...d.images] })
     d.text = ''
     void command(
@@ -1494,8 +1503,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         DevelopmentMode: !s.SendID && !s.WorktreeDir && s.Project!==standaloneChat && s.Lead!=='API' ? s.DevelopmentMode || globalSettings.value.git.developmentMode : '',
         WorktreeDir: s.WorktreeDir || '',
         Lead: s.Lead,
-        Helper: team.value[1] || '',
-        Second: team.value[2] || '',
+        Helper: helper,
+        Second: second,
         ClaudeModel: d.claude,
         AgyModel: d.agy,
         Prompt: prompt,
@@ -1825,14 +1834,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const d = draft.value, lead = active.value?.Lead
     if (!d || d.plan || d.readOnly || !lead || lead === 'API') return 'read'
     if (d.write) return d.fullFor === lead ? 'full' : 'auto'
-    return lead === 'Codex' ? 'review' : 'read'
+    return lead === 'Codex' || (lead === 'Antigravity' && d.review) ? 'review' : 'read'
   })
+  // ACP 的自动模式由当前账号与 Windows 终端沙箱共同决定。
+  const agyAutoUnavailable = computed(() => active.value?.Lead === 'Antigravity' && state.agyCatalog.value?.Auto === false)
   const permissionOptions = computed(() => [
     {id:'read', label:'只读', hint:'仅查看和分析，不修改文件'},
     {id:'review', label:'审核', hint:'修改文件或运行不受信任的命令前询问'},
-    {id:'auto', label:'自动', hint:'由当前工具判断风险，允许自动修改文件'},
+    {id:'auto', label:'自动', disabled:agyAutoUnavailable.value,
+      hint:agyAutoUnavailable.value?'当前 Antigravity 未提供自动模式，请检查终端沙箱或选择审核':'由当前工具判断风险，允许自动修改文件'},
     {id:'full', label:'完全访问', hint:'允许修改项目外文件和运行命令，无需审批'},
-  ].filter(item => item.id !== 'review' || active.value?.Lead === 'Codex'))
+  ].filter(item => item.id !== 'review' || active.value?.Lead === 'Codex' || active.value?.Lead === 'Antigravity'))
   const selectedPermission = computed(() => permissionOptions.value.find(item => item.id === permission.value)!)
 
   // 侧栏优先展示最近上报的执行模型，缺失时明确标注会话配置。
@@ -1854,8 +1866,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function chooseMode(mode: string) {
     const d = draft.value
     const s = active.value
-    if (!s || d.plan || s.Lead === 'API' || !permissionOptions.value.some(item => item.id === mode)) return
+    if (!s || d.plan || s.Lead === 'API' || !permissionOptions.value.some(item => item.id === mode && !item.disabled)) return
     d.readOnly = mode === 'read'
+    d.review = mode === 'review'
     d.write = mode === 'auto' || mode === 'full'
     d.fullFor = mode === 'full' ? s.Lead : undefined
   }
@@ -1927,7 +1940,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (pending.value.has(s.ID) || !s.SendID) return '等待本轮发送确认'
     if (d.text.length > 4000) return '消息最多 4000 字'
     if (d.loading) return '正在加载附件'
-    if (d.image && !canImage.value) return '请选择支持图片的独立 Codex 模型'
+    if (d.image && !canImage.value) return '请选择支持图片的独立 Codex 或 Antigravity 会话'
     if (d.text.trimStart().startsWith('/') || suffix.value) return '请先完成命令或引用'
     return ''
   })
@@ -1935,6 +1948,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const queue = follow.value[current.value]
     if (queue?.[0]?.Paused) return '请先处理已暂停的追加消息'
     if (queue?.length >= 3) return '追加队列已满（3 条）'
+    if (selectedPermission.value.disabled) return selectedPermission.value.hint
     return steerBlock.value
   })
 

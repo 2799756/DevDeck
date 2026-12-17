@@ -1,18 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
-
-// 仅本次 CLI 进程生效，不改写用户权限配置，不请求跳过确认。
-const agySettings = `{"agentMode":"","allowNonWorkspaceAccess":false,"toolPermission":"request-review","permissions":{"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)","read_url(*)","execute_url(*)"]}}`
 
 var modelSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,159}$`)
 
@@ -123,181 +118,51 @@ func parseClaude(body string, stat *callStat) (string, error) {
 	return r.Result, nil
 }
 
-// agyTurn 使用官方标准流协议，仅读取终态用量，避免重复累计中间步骤。
-func agyTurn(r io.Reader, w io.WriteCloser, q agentRequest, prompt string, stat *callStat, emit func(agentEvent)) (answer string, turnErr error) {
-	sent := make(chan error, 1)
-	go func() {
-		err := json.NewEncoder(w).Encode(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
-		w.Close()
-		sent <- err
-	}()
-	scan := bufio.NewScanner(r)
-	scan.Buffer(make([]byte, 65536), 4<<20)
-	var step agentActivity
-	var stepKind string
-	// 连续同类增量合并，忽略所有非回复步骤的文本。
-	finishStep := func(err error) {
-		if stepKind != "" {
-			emit(agentEvent{ID: q.ID, Agent: "Antigravity", ActivityItem: step.finish(err)})
-			stepKind = ""
-		}
-	}
-	defer func() { finishStep(turnErr) }()
-	var conversation string
-	size := 0
-	var pending strings.Builder
-	var last time.Time
-	for scan.Scan() {
-		var frame struct {
-			Conversation string `json:"conversation_id"`
-			Event        string
-			Init         struct {
-				Model      string
-				Permission string `json:"permission_mode"`
-			}
-			Step struct {
-				Text string `json:"text_delta"`
-				Kind string `json:"step_type"`
-			} `json:"step_update"`
-			Result struct {
-				Status, Response string
-				Usage            cliTokens
-			}
-		}
-		if json.Unmarshal(scan.Bytes(), &frame) != nil {
-			return "", fmt.Errorf("Antigravity 消息格式异常")
-		}
-		if frame.Conversation != "" {
-			if conversation != "" && conversation != frame.Conversation || q.Thread != "" && q.Thread != frame.Conversation {
-				return "", fmt.Errorf("Antigravity 会话不匹配")
-			}
-			conversation = frame.Conversation
-		}
-		switch frame.Event {
-		case "init":
-			if frame.Init.Permission == "always-proceed" && !(q.Write && q.Permission == "full") {
-				return "", fmt.Errorf("Antigravity 权限过宽，已停止")
-			}
-			if validSlug(frame.Init.Model) {
-				stat.Model = frame.Init.Model
-			}
-			if q.Helper == "" && !q.Compact {
-				emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: "正在工作中"})
-			}
-		case "step_update":
-			if frame.Step.Text != "" {
-				q.idle.activity("", false)
-			}
-			if kind := frame.Step.Kind; kind != "" && kind != stepKind {
-				finishStep(nil)
-				if kind != "agent_response" {
-					stepKind = kind
-					title := kind
-					if strings.Contains(strings.ToLower(kind), "reason") || strings.Contains(strings.ToLower(kind), "think") {
-						title = "模型推理处理"
-					}
-					category := "tool"
-					switch strings.ToLower(kind) {
-					case "read", "read_file", "view_file":
-						category = "read"
-					case "search", "web_search", "grep_search":
-						category = "search"
-					case "run_command", "command":
-						category = "command"
-					default:
-						if title == "模型推理处理" {
-							category = "stage"
-						}
-					}
-					step = beginActivity(id(), category, title)
-					snapshot := step
-					emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: snapshot.Title, ActivityItem: &snapshot})
-				}
-			}
-			if frame.Step.Kind != "agent_response" || frame.Step.Text == "" {
-				continue
-			}
-			size += len(frame.Step.Text)
-			if size > maxLogBytes {
-				return "", fmt.Errorf("Antigravity 回复过长")
-			}
-			pending.WriteString(frame.Step.Text)
-			if time.Since(last) >= 80*time.Millisecond {
-				emit(agentEvent{ID: q.ID, Agent: "Antigravity", Delta: pending.String()})
-				pending.Reset()
-				last = time.Now()
-			}
-		case "result":
-			stat.Tokens = frame.Result.Usage.counts(false)
-			if frame.Result.Status != "SUCCESS" || strings.TrimSpace(frame.Result.Response) == "" || len(frame.Result.Response) > maxLogBytes {
-				return "", fmt.Errorf("Antigravity 请求未完成，请检查官方 CLI 登录、模型及权限")
-			}
-			if err := <-sent; err != nil {
-				return "", err
-			}
-			finishStep(nil)
-			stat.nativeID = conversation
-			return frame.Result.Response, nil
-		}
-	}
-	return "", fmt.Errorf("Antigravity 未返回完整结果，请更新官方 agy CLI 并检查登录")
-}
-
 var nativeUUID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
-// sessionArgs 只按后台保存的精确编号恢复独立会话，协作任务不继承线程。
+// sessionArgs 构造每次调用的进程参数，Antigravity 的会话和模型通过 ACP 设置。
 func sessionArgs(name string, q agentRequest) ([]string, error) {
 	args := agentArgs(name)
-	// 仅为明确授权的主 Agent 开放写入，自动模式沿用厂商的风险判断。
-	if q.Write && name == q.Lead && (q.Permission == "auto" || q.Permission == "full") {
-		switch name {
-		case "Claude Code":
-			mode := "auto"
-			if q.Permission == "full" {
-				mode = "bypassPermissions"
-			}
-			args = []string{"claude.exe", "-p", "--output-format", "json", "--permission-mode", mode}
-		case "Antigravity":
-			args = []string{"agy.exe", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"}
-			if q.Permission == "full" {
-				args = append(args, "--dangerously-skip-permissions")
-			} else {
-				args = append(args, "--mode", "auto", "--sandbox", "--settings", `{"allowNonWorkspaceAccess":false}`)
-			}
+	if name == "Antigravity" {
+		if q.Helper == "" && q.Thread != "" && !acpSessionID.MatchString(q.Thread) {
+			return nil, fmt.Errorf("Antigravity 原会话编号无效")
 		}
+		if q.Write && q.Lead == name && !q.Plan && q.Permission == "full" {
+			return []string{"agy.exe", "acp", "--dangerously-skip-permissions"}, nil
+		}
+		return args, nil
 	}
-	// 只读计划同时启用厂商原生模式，保留现有工具与沙箱限制。
-	if q.Plan && (name == "Claude Code" || name == "Antigravity") {
+	if name != "Claude Code" {
+		return args, nil
+	}
+	// 仅为明确授权的主 Agent 开放写入，计划保留只读工具限制。
+	if q.Plan {
 		for i, flag := range args {
-			if flag == "--permission-mode" || flag == "--mode" {
+			if flag == "--permission-mode" {
 				args[i+1] = "plan"
 				break
 			}
 		}
+	} else if q.Write && name == q.Lead && (q.Permission == "auto" || q.Permission == "full") {
+		mode := "auto"
+		if q.Permission == "full" {
+			mode = "bypassPermissions"
+		}
+		args = []string{"claude.exe", "-p", "--output-format", "json", "--permission-mode", mode}
 	}
-	level := q.ClaudeEffort
-	if name == "Antigravity" {
-		level = q.AgyEffort
-	}
-	if name != "Codex" && level != "" {
-		args = append(args, "--effort", level)
+	if q.ClaudeEffort != "" {
+		args = append(args, "--effort", q.ClaudeEffort)
 	}
 	if q.Helper != "" {
-		if name == "Claude Code" {
-			args = append(args, "--no-session-persistence")
-		}
-		return args, nil
+		return append(args, "--no-session-persistence"), nil
 	}
-	if q.Thread == "" || name == "Codex" {
+	if q.Thread == "" {
 		return args, nil
 	}
 	if !nativeUUID.MatchString(q.Thread) {
 		return nil, fmt.Errorf("原生会话编号无效，请新建会话")
 	}
-	if name == "Claude Code" {
-		return append(args, "--resume", q.Thread), nil
-	}
-	return append(args, "--conversation", q.Thread), nil
+	return append(args, "--resume", q.Thread), nil
 }
 
 var sensitiveLog = regexp.MustCompile(`(?i)(authorization|cookie|password|passwd|secret|api[_-]?key|token|bearer\s|sk-[a-z0-9]|gh[pousr]_|github_pat_|://[^/\s]+@|private key)`)

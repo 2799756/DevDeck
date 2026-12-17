@@ -113,6 +113,9 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	writer.Close()
 	if !server && exchangeErr == nil {
 		_, err = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+	} else if server && len(args) > 1 && args[1] == "acp" {
+		// 给服务端短暂时间处理取消或 EOF，超时后仍由本次 Job 回收。
+		_, _ = windows.WaitForSingleObject(pi.Process, 500)
 	}
 	close(done)
 	<-closed
@@ -161,7 +164,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home))
 	cancel := func() { cancelCause(context.Canceled) }
 	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
-	if q.Lead == "Codex" && q.Helper == "" && !q.Compact {
+	if (q.Lead == "Codex" || q.Lead == "Antigravity") && q.Helper == "" && !q.Compact {
 		job.steer = make(chan steerInput, 1)
 		q.steer = job.steer
 	}
@@ -206,7 +209,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				publish(event)
 			})
 		}
-		// 每个阶段独立记账，协作时只有最终汇总的 Codex 可以使用用户选择的写入权限。
+		// 每个阶段独立记账，协作时只有最终汇总的主 Agent 继承写入权限。
 		assigned := false
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
 
@@ -253,6 +256,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
 			turn := q
+			if turn.Helper != "" {
+				turn.Thread = ""
+				turn.steer = nil
+			}
 			turn.Write = q.canWrite(name, stage)
 			turn.Review = turn.Write && q.Review
 			if !turn.Write {
@@ -275,13 +282,13 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						callErr = fmt.Errorf("未能确认原会话，已停止，请新建会话或交接")
 						return
 					}
-					if nativeUUID.MatchString(stat.nativeID) {
+					if nativeUUID.MatchString(stat.nativeID) || name == "Antigravity" && acpSessionID.MatchString(stat.nativeID) {
 						emit(agentEvent{ID: q.ID, Agent: name, Thread: stat.nativeID})
 					}
 				}()
 			}
 			if turn.Write && name != "Codex" {
-				// 两种 CLI 不提供可核验的完整补丁，只记录差异供预览。
+				// 工具事件可能只含部分改动，仍以本地快照生成整轮预览。
 				before := boundedTree(ctx, dir)
 				if ctx.Err() != nil {
 					return "", ctx.Err()
@@ -290,10 +297,17 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			switch name {
 			case "Antigravity":
-				if q.AgyModel != "" {
-					args = append(args, "--model", q.AgyModel)
+				if !turn.Write || turn.Review {
+					var cleanup func()
+					args, cleanup, err = agyRestrictedArgs(args, turn.Review)
+					if err != nil {
+						return "", err
+					}
+					defer cleanup()
 				}
-				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return agyTurn(r, w, turn, prompt, &stat, emit) })
+				return agyTransport(ctx, args, dir, func(r, w *os.File) (string, error) {
+					return agyTurn(ctx, r, w, turn, dir, prompt, &stat, job.decisions, emit)
+				})
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
 				role := q.claude.Role
@@ -360,6 +374,22 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		runAgentFlow(ctx, q, dir, call, emit)
 	}()
 	return nil
+}
+
+// agyTransport 先让 ACP 发出取消通知，管道阻塞时仍在有限时间内回收本次作业进程树。
+func agyTransport(ctx context.Context, args []string, dir string, exchange func(*os.File, *os.File) (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	managed, kill := context.WithCancel(context.WithoutCancel(ctx))
+	defer kill()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(500*time.Millisecond, kill) })
+	defer stop()
+	body, err := agentTransport(managed, args, dir, true, exchange)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return body, err
 }
 
 type instanceContext struct{}

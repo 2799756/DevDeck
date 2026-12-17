@@ -717,8 +717,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 					return fmt.Errorf("只读追加任务不能写入")
 				}
 			case "review":
-				if !q.Review || q.Write || q.Permission != "" || q.Plan || s.Lead != "Codex" {
-					return fmt.Errorf("审核仅适用于普通 Codex 对话")
+				if !q.Review || q.Write || q.Permission != "" || q.Plan || (s.Lead != "Codex" && s.Lead != "Antigravity") {
+					return fmt.Errorf("审核仅适用于普通 Codex 或 Antigravity 对话")
 				}
 			case "auto", "full":
 				if !q.Write || q.Permission != mode || q.Review || q.Plan || s.Lead == "API" {
@@ -899,8 +899,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	q.ID = cmd.ID
 	// 审核通过后可能写入，与自动模式共用变更记录和撤销保护。
 	if q.Review {
-		if q.Write || q.Plan || q.Compact || q.Lead != "Codex" {
-			return fmt.Errorf("审核权限仅适用于普通 Codex 对话")
+		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") {
+			return fmt.Errorf("审核权限仅适用于普通 Codex 或 Antigravity 对话")
 		}
 		q.Write = true
 	}

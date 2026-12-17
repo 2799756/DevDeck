@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -130,9 +131,20 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			}
 		}
 	case "Antigravity":
-		_, err = agyModels(ctx, dir)
+		// 登录和可用模型由工作台另行探测，此处只验证真实协议，避免重复创建会话。
+		probe, cancel := context.WithCancel(ctx)
+		defer cancel()
+		_, err = agyTransport(probe, agentArgs(agent), dir, func(r, w *os.File) (string, error) {
+			_, err := connectACP(probe, r, w)
+			return "", err
+		})
 		if err == nil {
-			d.Advice = "已读取模型列表，账号由官方 CLI 管理"
+			d.Advice = "ACP v1 握手成功，登录和模型由官方 CLI 管理。"
+		} else {
+			d.Compatible = false
+			d.Error = "Antigravity ACP 握手失败"
+			d.Advice = "请更新 Antigravity CLI，确认 agy acp --help 可用后重新检测。"
+			return d
 		}
 	}
 	if err != nil {

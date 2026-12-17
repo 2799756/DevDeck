@@ -722,6 +722,7 @@ export function formatModelName(slug: string, agent = ''): string {
 }
 
 const EFFORT_LABELS: Record<string, { full: string; short: string }> = {
+  none: { full: 'None · 关闭推理', short: 'None' },
   minimal: { full: 'Minimal · 极快', short: 'Min' },
   low: { full: 'Low · 轻量', short: 'Low' },
   medium: { full: 'Medium · 均衡', short: 'Med' },

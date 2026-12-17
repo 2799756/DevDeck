@@ -146,7 +146,8 @@ type workspacePacket struct {
 	MentionFiles            []string
 	MentionDirs             []string
 	Review                  *reviewView
-	Stars, AgyModels        []string
+	Stars                   []string
+	AgyCatalog              *agyCatalog
 	AgyError                string
 	Limits                  []allowance
 	ProfileLimits           map[string][]allowance
@@ -432,16 +433,16 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		go func() {
 			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 			defer cancel()
-			models, e := agyModels(ctx, dir)
+			catalog, e := agyModels(ctx)
 			dispatch(func() {
 				if current != lastAgy {
 					return
 				}
 				querying = false
-				packet.AgyModels = models
+				packet.AgyCatalog = catalog
 				packet.AgyError = ""
 				if e != nil {
-					packet.AgyError = "请检查 agy 安装、版本及登录状态"
+					packet.AgyError = "无法读取模型，请检查 agy acp 版本及登录状态"
 				}
 			})
 		}()
@@ -506,7 +507,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	diagnose := func(reset bool, selected string) {
 		if reset {
 			resetDefault()
-			packet.AgyModels, packet.AgyError = nil, ""
+			packet.AgyCatalog, packet.AgyError = nil, ""
 			lastAgy = time.Time{}
 			querying = false
 			for name := range queries {

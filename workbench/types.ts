@@ -147,6 +147,7 @@ export type Session = {
 }
 export type Draft = {
   readOnly?: boolean
+  review?: boolean
   fullFor?: string
   plan?: boolean
   ce: string
@@ -191,7 +192,7 @@ export type Packet = {
   MentionQuery?: string
   Review?: Review | null
   Stars?: string[]
-  AgyModels?: string[]
+  AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; Image: boolean; Auto: boolean}
   AgyError?: string
   Limits?: Quota[]
   ProfileLimits?: Record<string,Quota[]>

@@ -117,7 +117,7 @@
                   </div>
                   <div v-if="!draft.plan && active.Lead!=='API'" class="pickerPermissions" role="group" :aria-label="active.Lead+' 权限'">
                     <span>权限</span>
-                    <button v-for="item in permissionOptions" :key="item.id" type="button"
+                    <button v-for="item in permissionOptions" :key="item.id" type="button" :disabled="item.disabled"
                             :title="item.hint + (busy(active) ? '（仅影响后续新任务，立即补充沿用当前权限）' : '')" :aria-pressed="item.id===selectedPermission.id" @click="chooseMode(item.id)">
                       {{ item.label }}
                     </button>

@@ -158,7 +158,7 @@ func agentArgs(name string) []string {
 	case "Codex":
 		return []string{"codex.exe", "app-server"}
 	case "Antigravity":
-		return []string{"agy.exe", "--mode", "default", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", agySettings}
+		return []string{"agy.exe", "acp", "--sandbox"}
 	case "Claude Code":
 		return []string{"claude.exe", "-p", "--output-format", "json", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"}
 	}
@@ -189,8 +189,11 @@ func (q agentRequest) validate(dir string) error {
 	if q.Second != "" && (q.Helper == "" || q.Second == q.Helper || q.Second == q.Lead || agentArgs(q.Second) == nil) {
 		return fmt.Errorf("协作者必须互不重复")
 	}
-	if (q.FastTier != "" || len(q.images()) > 0) && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
-		return fmt.Errorf("图片与 Fast 仅支持独立 Codex 对话")
+	if q.FastTier != "" && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
+		return fmt.Errorf("Fast 仅支持独立 Codex 对话")
+	}
+	if len(q.images()) > 0 && (q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") || q.Helper != "") {
+		return fmt.Errorf("图片仅支持独立 Codex 或 Antigravity 对话")
 	}
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
@@ -226,15 +229,18 @@ func (q agentRequest) validate(dir string) error {
 		if (q.Permission != "auto" && q.Permission != "full") || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
 			return fmt.Errorf("当前请求不支持所选权限")
 		}
-	} else if q.Write && q.Lead != "Codex" {
+	} else if q.Write && q.Lead != "Codex" && !(q.Lead == "Antigravity" && q.Review) {
 		return fmt.Errorf("请明确选择主 Agent 的写入权限")
 	}
-	for _, level := range []string{q.ClaudeEffort, q.AgyEffort} {
-		switch level {
-		case "", "low", "medium", "high", "xhigh", "max":
-		default:
-			return fmt.Errorf("思考等级无效")
-		}
+	switch q.ClaudeEffort {
+	case "", "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("Claude 思考等级无效")
+	}
+	switch q.AgyEffort {
+	case "", "none", "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("Antigravity 思考等级无效")
 	}
 	if !validClaudeModel(q.ClaudeModel) {
 		return fmt.Errorf("Claude 模型无效")
@@ -435,6 +441,8 @@ func agentDiagnosis(stage, body string) string {
 		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
 	case has("429", "rate limit", "quota", "usage limit"):
 		return "调用频率或额度受限。请检查额度重置时间或降低并发。"
+	case has("antigravity") && has("沙箱", "sandbox", "权限模式"):
+		return "请检查 Antigravity 的 Windows 沙箱支持，或选择只读、审核模式。"
 	case sandboxProblem(body):
 		return "Windows 沙箱无法启动或操作受限。请检查 Codex 实例的沙箱设置和项目访问权限，或切换到审核模式重试。"
 	case has("沙箱", "权限", "permission denied", "403"):

@@ -514,7 +514,7 @@
               <article v-else-if="active.Approval" :key="active.ApprovalID" class="approvalCard">
                 <div class="rowGap">
                   <span class="approvalBadge">{{fileApproval ? '文件审批' : '越权审批'}}</span>
-                  <strong>{{fileApproval ? 'Codex 请求修改文件' : 'Codex 请求额外权限'}}</strong>
+                  <strong>{{active.Lead}} {{fileApproval ? '请求修改文件' : '请求额外权限'}}</strong>
                 </div>
                 <pre class="approvalDetail">{{ active.Approval }}</pre>
                 <template v-if="fileApproval">

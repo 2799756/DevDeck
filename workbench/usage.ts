@@ -138,7 +138,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   function modelInfo(a:string,id:string){
     const m=a==='Codex'?models.value.find(m=>m.Model===id):undefined
     const size=m?.ContextWindow||m?.ContextSize||rows.value.find(r=>r.Agent===a && r.Model===id && r.ContextSize>0)?.ContextSize
-    return {id,label:formatModelName(id,a),image:!!m?.InputModalities?.includes('image'),
+    return {id,label:formatModelName(id,a),image:a==='Antigravity'?!!state.agyCatalog.value?.Image:!!m?.InputModalities?.includes('image'),
       fast:!!(m?.ServiceTiers?.some(t=>['fast','priority'].includes(t.ID))||m?.AdditionalSpeedTiers?.includes('fast')),
       context:size?formatCompactTokens(size):''}
   }
@@ -174,6 +174,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   }
   // 默认值只提供当前模型可用的等级。
   function effortOptions(a:string,id:string){
+    if(a==='Antigravity') return state.agyCatalog.value?.Efforts?.[id] ?? []
     if(a!=='Codex') return ['low','medium','high','xhigh','max']
     return models.value.find(m=>m.Model===id)?.SupportedReasoningEfforts?.map(e=>e.ReasoningEffort)??[]
   }

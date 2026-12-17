@@ -71,9 +71,10 @@ func TestShareWrite(t *testing.T) {
 
 // TestNativePlan 检查各提供方的计划模式仍保留原有工具限制。
 func TestNativePlan(t *testing.T) {
-	for name, want := range map[string]string{"Claude Code": "--permission-mode plan --tools Read,Grep,Glob", "Antigravity": "--mode plan"} {
-		args, err := sessionArgs(name, agentRequest{Plan: true})
-		if err != nil || !strings.Contains(strings.Join(args, " "), want) {
+	for name, want := range map[string]string{"Claude Code": "--permission-mode plan --tools Read,Grep,Glob", "Antigravity": "acp --sandbox"} {
+		q := agentRequest{Lead: name, Plan: true}
+		args, err := sessionArgs(name, q)
+		if err != nil || !strings.Contains(strings.Join(args, " "), want) || name == "Antigravity" && agyMode(q) != "plan" {
 			t.Fatal(name, err, args)
 		}
 	}

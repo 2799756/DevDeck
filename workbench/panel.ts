@@ -9,7 +9,7 @@ import { createAgentHub } from './agentHub'
 import { createGit } from './git'
 import { createApi } from './api'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem } from './types'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem, Packet } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
@@ -51,7 +51,8 @@ function createState() {
   const center=ref(false)
   const shortcuts=ref(true)
   const stars = ref<string[]>([])
-  const agy = ref<string[]>([])
+  const agyCatalog = ref<Packet['AgyCatalog']>()
+  const agy = computed(() => agyCatalog.value?.Models ?? [])
   const agyError = ref('')
   const contextOpen = ref(false)
   // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
@@ -104,7 +105,7 @@ function createState() {
     project, draft, models, efforts, history, editor,
     notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
     query, center, shortcuts, stars,
-    agy, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
+    agy, agyCatalog, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
 }
 

@@ -2,35 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
 
-type promptPipe struct{ strings.Builder }
-
-// Close 模拟终端的标准输入结束。
-func (p *promptPipe) Close() error { return nil }
-
-// TestGoogleFrames 仅读取最后一次统计，不累计中间结果，不把用户输入拼入命令。
-func TestGoogleFrames(t *testing.T) {
-	frames := `{"event":"init","init":{"model":"example-model","permission_mode":"request-review"}}
-{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"分析","usage":{"total_tokens":80}}}
-{"event":"result","result":{"status":"SUCCESS","response":"完成","usage":{"input_tokens":70,"output_tokens":30,"thinking_tokens":20,"cache_read_tokens":50,"total_tokens":100}}}
-`
-	var pipe promptPipe
-	var stat callStat
-	var delta string
-	prompt := "测试\n\"中文\""
-	body, err := agyTurn(strings.NewReader(frames), &pipe, agentRequest{ID: 1}, prompt, &stat, func(e agentEvent) { delta += e.Delta })
-	if err != nil || body != "完成" || delta != "分析" || stat.Tokens == nil || stat.Tokens.Total != 100 || stat.Tokens.Cache != 50 || stat.Tokens.Thinking != 20 {
-		t.Fatal(stat, err)
-	}
-	var input struct{ Message struct{ Content string } }
-	if json.Unmarshal([]byte(pipe.String()), &input) != nil || input.Message.Content != prompt {
-		t.Fatal("标准输入协议错误")
-	}
+// TestGoogleModelSlug 限制界面提交的模型标识。
+func TestGoogleModelSlug(t *testing.T) {
 	if validSlug("--skip") || validSlug("name --flag") || !validSlug("gemini-3.5-pro") {
 		t.Fatal("模型校验错误")
 	}
@@ -124,7 +102,7 @@ func TestUsageRoundTrip(t *testing.T) {
 func TestProviderResume(t *testing.T) {
 	const sid = "c3b66b04-872b-4fbe-a3a4-058a026ef20a"
 	dir := t.TempDir()
-	for name, flag := range map[string]string{"Claude Code": "--resume", "Antigravity": "--conversation"} {
+	for _, name := range []string{"Claude Code", "Antigravity"} {
 		s := &chatSession{ID: 7, Project: "p", Dir: dir, Lead: name, Thread: sid, Messages: []chatMessage{{Body: "old", Context: true}}}
 		st := &chatStore{items: []*chatSession{s}}
 		cmd := chatCommand{ID: 7, Action: "send", Request: agentRequest{Lead: name, Project: "p", Prompt: "next", Thread: "forged", ClaudeModel: "opus", AgyModel: "m"}}
@@ -133,7 +111,9 @@ func TestProviderResume(t *testing.T) {
 		}
 		q := st.queue[0]
 		args, err := sessionArgs(name, q)
-		if err != nil || q.Prompt != "next" || !strings.Contains(strings.Join(args, " "), flag+" "+sid) {
+		if err != nil || q.Prompt != "next" || q.Thread != sid ||
+			name == "Claude Code" && !strings.Contains(strings.Join(args, " "), "--resume "+sid) ||
+			name == "Antigravity" && (args[1] != "acp" || strings.Contains(strings.Join(args, " "), sid)) {
 			t.Fatal(err, args, q.Prompt)
 		}
 		q.Thread = "--continue"
@@ -142,7 +122,7 @@ func TestProviderResume(t *testing.T) {
 		}
 		q.Helper = "Codex"
 		args, err = sessionArgs(name, q)
-		if err != nil || strings.Contains(strings.Join(args, " "), flag) {
+		if err != nil || strings.Contains(strings.Join(args, " "), "--resume") {
 			t.Fatal("协作任务复用了历史")
 		}
 	}
@@ -153,12 +133,6 @@ func TestNativeIdentityAndCost(t *testing.T) {
 	const sid = "c3b66b04-872b-4fbe-a3a4-058a026ef20a"
 	var stat callStat
 	if _, err := parseClaude(`{"result":"ok","session_id":"`+sid+`"}`, &stat); err != nil || stat.nativeID != sid {
-		t.Fatal(err)
-	}
-	var pipe promptPipe
-	stat = callStat{}
-	if _, err := agyTurn(strings.NewReader(`{"event":"init","conversation_id":"`+sid+`"}
-{"event":"result","result":{"status":"SUCCESS","response":"ok"}}`), &pipe, agentRequest{}, "x", &stat, func(agentEvent) {}); err != nil || stat.nativeID != sid {
 		t.Fatal(err)
 	}
 	s := &chatSession{ID: 1, Lead: "Claude Code"}
@@ -177,9 +151,10 @@ func TestUsageGuard(t *testing.T) {
 		t.Fatal("负值被计入统计")
 	}
 	q := agentRequest{ClaudeEffort: "low", AgyEffort: "high"}
-	for name, want := range map[string]string{"Claude Code": "low", "Antigravity": "high"} {
+	for _, name := range []string{"Claude Code", "Antigravity"} {
 		args, err := sessionArgs(name, q)
-		if err != nil || !strings.Contains(strings.Join(args, " "), "--effort "+want) {
+		if err != nil || name == "Claude Code" && !strings.Contains(strings.Join(args, " "), "--effort low") ||
+			name == "Antigravity" && strings.Contains(strings.Join(args, " "), "--effort") {
 			t.Fatal(args)
 		}
 	}
@@ -273,7 +248,7 @@ func TestPermissionModes(t *testing.T) {
 	for _, tt := range []struct{ name, mode, flag string }{
 		{"Claude Code", "auto", "--permission-mode auto"},
 		{"Claude Code", "full", "--permission-mode bypassPermissions"},
-		{"Antigravity", "auto", "--mode auto --sandbox"},
+		{"Antigravity", "auto", "acp --sandbox"},
 		{"Antigravity", "full", "--dangerously-skip-permissions"},
 	} {
 		q := agentRequest{ID: 1, Project: "p", Lead: tt.name, Prompt: "test", Write: true, Permission: tt.mode}
@@ -281,7 +256,7 @@ func TestPermissionModes(t *testing.T) {
 			t.Fatal(err)
 		}
 		args, err := sessionArgs(q.Lead, q)
-		if err != nil || !strings.Contains(strings.Join(args, " "), tt.flag) {
+		if err != nil || !strings.Contains(strings.Join(args, " "), tt.flag) || tt.name == "Antigravity" && tt.mode == "auto" && agyMode(q) != "auto" {
 			t.Fatal(args, err)
 		}
 		q.Helper = "Codex"

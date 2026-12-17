@@ -400,7 +400,7 @@ test('排队不可重复发送，未关联记录仅允许查看和管理', async
 
 test('三方自由组合、分开选模型、收藏置顶',()=>{
  const {vm,actions,window}=panel()
- window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Claude Code|haiku'],AgyModels:['demo'],Models:[{Model:'m'}]})
+ window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Claude Code|haiku'],AgyCatalog:{Models:['demo']},Models:[{Model:'m'}]})
  vm.draft.text='@Antigravity 分析接口，测试任务让 Claude Code 做'
  assert.equal(vm.team.join('/'),'Codex/Antigravity/Claude Code')
  assert.equal(vm.choices('Claude Code')[0],'haiku')
@@ -773,7 +773,7 @@ test('权限菜单按主 Agent 收窄，计划不会继承完全访问', () => {
   for (const lead of ['Codex','Claude Code','Antigravity']) {
     const {vm,actions}=panel()
     vm.active.Lead=lead
-    assert.deepEqual(Array.from(vm.permissionOptions,x=>x.id),lead==='Codex'?['read','review','auto','full']:['read','auto','full'])
+    assert.deepEqual(Array.from(vm.permissionOptions,x=>x.id),lead==='Claude Code'?['read','auto','full']:['read','review','auto','full'])
     vm.chooseMode('full')
     vm.draft.text='修改项目'
     vm.send(vm.active)
@@ -787,6 +787,71 @@ test('权限菜单按主 Agent 收窄，计划不会继承完全访问', () => {
   vm.send(vm.active)
   assert.equal(actions.at(-1).Request.Permission,'')
   assert.equal(actions.at(-1).Request.Write,false)
+})
+
+test('Antigravity ACP 只展示服务端可用的模型能力，保留只读默认与独立审核',async()=>{
+  const {vm,window,actions}=panel()
+  const catalog={Models:['gemini-4-hydrogen'],Image:true,Auto:false,Efforts:{'':['low','high'],'gemini-4-hydrogen':['low','high']}}
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},AgyCatalog:catalog})
+  vm.active.Lead='Antigravity'
+  assert.equal(vm.selectedPermission.id,'read')
+  assert.equal(vm.canImage,true)
+  assert.deepEqual(Array.from(vm.choices('Antigravity')),catalog.Models)
+  assert.deepEqual(Array.from(vm.effortOptions('Antigravity','')),['low','high'])
+  assert.deepEqual(Array.from(vm.effortOptions('Antigravity','unknown')),[])
+  vm.chooseMode('auto')
+  assert.equal(vm.selectedPermission.id,'read')
+  vm.chooseMode('review')
+  assert.equal(vm.selectedPermission.id,'review')
+  vm.draft.text='@Codex 只读协作'
+  assert.equal(vm.canImage,false)
+  vm.draft.text='检查当前文件'
+  vm.draft.images.push('data:image/png;base64,abc')
+  vm.draft.ae='high'
+  vm.send(vm.active)
+  const q=actions.at(-1).Request
+  assert.equal(q.Review,true)
+  assert.equal(q.Write,false)
+  assert.equal(q.AgyEffort,'high')
+  assert.equal(q.ImageURL,'data:image/png;base64,abc')
+  assert.equal(q.FastTier,'')
+})
+
+test('Antigravity ACP 刷新后自动模式不可用时保留草稿，不改变已有权限',()=>{
+  const {vm,window,actions}=panel()
+  const catalog={Models:['gemini'],Image:false,Auto:true,Efforts:{}}
+  const refresh=()=>window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},AgyCatalog:{...catalog}})
+  refresh()
+  vm.active.Lead='Antigravity'
+  vm.chooseMode('auto')
+  vm.draft.text='修改文件'
+  assert.equal(vm.selectedPermission.id,'auto')
+  catalog.Auto=false
+  refresh()
+  assert.equal(vm.selectedPermission.disabled,true)
+  assert.equal(vm.canImage,false)
+  vm.send(vm.active)
+  assert.match(vm.notice,/未提供自动模式/)
+  assert.equal(vm.draft.text,'修改文件')
+  assert.ok(!actions.some(a=>a.Action==='send'))
+  vm.chooseMode('review')
+  vm.send(vm.active)
+  assert.equal(actions.at(-1).Request.Review,true)
+})
+
+test('Antigravity ACP 审批显示正确来源，当前轮次可立即补充',async()=>{
+  const {vm,push,actions}=panel()
+  const s={...vm.active,Lead:'Antigravity',SendID:7,Status:'待确认',ApprovalID:'1',Approval:'允许操作',Interaction:{FileChange:{Files:[],Total:1}}}
+  push([s])
+  const html=await renderPanel(vm)
+  assert.match(html,/Antigravity 请求修改文件/)
+  assert.doesNotMatch(html,/Codex 请求修改文件/)
+  push([{...s,Status:'进行中',Approval:'',Interaction:null,CanSteer:true}])
+  vm.draft.text='先看测试'
+  await vm.enqueueFollow(vm.active,true)
+  assert.equal(actions.at(-1).Action,'steer')
+  assert.equal(actions.at(-1).SendID,7)
+  assert.equal(actions.at(-1).Request.Prompt,'先看测试')
 })
 
 test('Codex 只读不占写入权限，审核和自动可以切回', () => {
