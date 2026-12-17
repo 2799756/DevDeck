@@ -2634,6 +2634,24 @@ test('流式回复标题保留计时，步骤直接显示在下方',async()=>{
   assert.doesNotMatch(await renderPanel(vm),/approvalHistory|workProcess/)
 })
 
+test('长提问默认收起，按字符和行数限制预览并独立展开',async()=>{
+  const {vm,push}=panel()
+  const limit='字'.repeat(299)+'😀'
+  push([{...vm.active,Messages:[limit,limit+'末尾','行\n'.repeat(8)+'第九行'].map(Body=>({User:true,Label:'你',Body}))}])
+  const folded=await renderPanel(vm)
+  assert.equal(folded.match(/class="promptToggle"/g)?.length,2)
+  assert.ok(folded.includes(limit+'…'))
+  assert.doesNotMatch(folded,/class="userText">[^<]*(末尾|第九行)/)
+  vm.togglePrompt(1)
+  const open=await renderPanel(vm)
+  assert.ok(open.includes(limit+'末尾'))
+  assert.match(open,/promptToggle" aria-expanded="true">收起/)
+  assert.doesNotMatch(open,/class="userText">[^<]*第九行/)
+  vm.togglePrompt(1)
+  assert.ok((await renderPanel(vm)).includes(limit+'…'))
+  assert.equal(vm.active.Messages[1].Body,limit+'末尾')
+})
+
 test('用户附件常显且双方操作栏位于正文下方，空回复详情无箭头',async()=>{
   const {vm,push}=panel()
   push([{...vm.active,Messages:[

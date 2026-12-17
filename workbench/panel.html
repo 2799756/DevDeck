@@ -364,7 +364,7 @@
               </details>
 
               <button v-if="historyOffset" class="textBtn" @click="loadOlder">查看更早消息（还有 {{ historyOffset }} 条）</button>
-              <template v-for="{m, i, showHead, approvals, groups, files} in replyRows" :key="active.ID+'-'+i">
+              <template v-for="{m, i, showHead, approvals, groups, files, preview} in replyRows" :key="active.ID+'-'+i">
               <article v-if="timeline.before.get(i)?.length" class="msgItem isAgent">
                 <div class="workProcess">
                   <template v-for="group in workGroups(timeline.before.get(i))" :key="group.key">
@@ -387,7 +387,8 @@
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6"/></svg>
                     <span>{{ files }}</span>
                   </div>
-                  <div class="userText"><span v-if="m.Label==='你 · 引导'" class="steerBadge" title="任务进行中补充的指令"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9a4 4 0 0 1 4-4h6m-3-3 3 3-3 3"/></svg>引导</span>{{ m.Body }}</div>
+                  <div class="userText"><span v-if="m.Label==='你 · 引导'" class="steerBadge" title="任务进行中补充的指令"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9a4 4 0 0 1 4-4h6m-3-3 3 3-3 3"/></svg>引导</span>{{ preview && !expandedPrompts.has(i) ? preview : m.Body }}</div>
+                  <button v-if="preview" type="button" class="promptToggle" :aria-expanded="expandedPrompts.has(i)" @click="togglePrompt(i)">{{ expandedPrompts.has(i) ? '收起' : '展开全文' }}</button>
                 </div>
                 <div v-if="!m.User" :class="showHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showHead">

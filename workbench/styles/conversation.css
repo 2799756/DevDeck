@@ -29,6 +29,8 @@
   border-radius: 16px 16px 5px 16px; padding: 11px 16px;
 }
 .userText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-msg); line-height: 1.65; }
+.promptToggle { display: block; margin-top: 6px; padding: 2px 0; border: 0; background: transparent; color: var(--brand); font-size: 12px; cursor: pointer; }
+.promptToggle:hover { text-decoration: underline; }
 .steerBadge {
   display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; padding: 1px 7px;
   border-radius: 5px; background: color-mix(in srgb, var(--brand) 14%, transparent);

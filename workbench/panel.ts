@@ -300,9 +300,24 @@ function setup() {
   },{flush:'sync'})
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
+  const expandedPrompts = ref(new Set<number>())
+  watch(state.current, () => expandedPrompts.value.clear(), {flush:'sync'})
+  // 按消息独立切换正文，保留原文供复制和重发。
+  function togglePrompt(i:number) {
+    if (!expandedPrompts.value.delete(i)) expandedPrompts.value.add(i)
+  }
+  // 最多预览 300 个字符或 8 行，按码点遍历避免截断代理对。
+  function promptPreview(body = '') {
+    let end = 0, count = 0, lines = 1
+    for (const char of body) {
+      if (count++ === 300 || (char === '\n' && ++lines > 8)) return body.slice(0,end).trimEnd() + '…'
+      end += char.length
+    }
+  }
   // 只为已挂载的回复分组，过滤无可见步骤的空入口。
   const replyRows = computed(() => chat.historyRows.value.map(row => ({
     ...row, groups:workGroups(row.m.Activities),
+    preview:row.m.User ? promptPreview(row.m.Body) : undefined,
     files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
   })))
   const hubProvider=ref('Codex'), hubSearch=ref('')
@@ -392,7 +407,7 @@ function setup() {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openGitFileMenu, directory, accountFilter, addProvider, startAccount, editDirectoryAccount, hubProvider, hubTab, hubSearch, hubModels, hubLocked, chooseProvider, standaloneChat,
-    replyRows, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
+    replyRows, expandedPrompts, togglePrompt, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
