@@ -21,6 +21,7 @@ type reviewFile struct {
 	Counted, Undone, Binary bool
 }
 type reviewView struct {
+	detail                                     string
 	cache                                      *gitPreviewCache
 	RoundID                                    string              `json:",omitempty"`
 	Checkpoints                                []checkpointSummary `json:",omitempty"`
@@ -34,6 +35,9 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	Detail                     string
+	paths                      []string
+	base                       []reviewFile
 	FileOnly                   bool
 	RoundID                    string `json:",omitempty"`
 	Stamp, Op, Subject         string
@@ -47,6 +51,11 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // runGitInput 在隔离索引中生成快照，或通过标准输入传递二进制补丁。
 func runGitInput(ctx context.Context, dir, index string, input []byte, args ...string) ([]byte, error) {
+	return runGitWithEnv(ctx, dir, index, input, nil, args...)
+}
+
+// runGitWithEnv 在清理继承的 Git 变量后追加本次调用的环境设置。
+func runGitWithEnv(ctx context.Context, dir, index string, input []byte, env []string, args ...string) ([]byte, error) {
 	flags := []string{"--no-pager", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false"}
 	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
 	cmd.Dir = dir
@@ -57,6 +66,7 @@ func runGitInput(ctx context.Context, dir, index string, input []byte, args ...s
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1")
+	cmd.Env = append(cmd.Env, env...)
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
@@ -112,16 +122,19 @@ func startGitRead(ctx context.Context, dir string, args ...string) func() ([]byt
 }
 
 // gitFiles 并行读取文件清单和行数，使用 NUL 分隔保留特殊路径。
-func gitFiles(ctx context.Context, dir, mode string) ([]reviewFile, error) {
+func gitFiles(ctx context.Context, dir, mode string, paths ...string) ([]reviewFile, error) {
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
 	args := diffArgs(mode)
-	statsResult := startGitRead(ctx, dir, append(diffArgs(mode), "--numstat", "-z", "--", ".")...)
+	statsResult := startGitRead(ctx, dir, append(append(diffArgs(mode), "--numstat", "-z", "--"), paths...)...)
 	defer statsResult()
 	var others func() ([]byte, error)
 	if mode == "work" {
-		others = startGitRead(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+		others = startGitRead(ctx, dir, append([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
 		defer others()
 	}
-	raw, err := runGit(ctx, dir, append(args, "--name-status", "-z", "--", ".")...)
+	raw, err := runGit(ctx, dir, append(append(args, "--name-status", "-z", "--"), paths...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -215,8 +228,8 @@ func inspectReview(ctx context.Context, dir string, req reviewRequest, session i
 // inspectWithCache 完整加载清单，仅为交互式 Git 预览保留首个差异。
 func inspectWithCache(ctx context.Context, dir string, req reviewRequest, session int, round *roundChanges, cache *gitPreviewCache) (v reviewView) {
 	if req.Mode == "work" || req.Mode == "index" {
-		overview := startGitOverview(ctx, dir)
-		defer func() { v.Git = overview(v) }()
+		overview := startGitOverview(ctx, dir, req)
+		defer func() { v.detail = req.Detail; v.Git = overview(v) }()
 	}
 	v = reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: []reviewFile{}}
 	var err error
@@ -247,7 +260,14 @@ func inspectWithCache(ctx context.Context, dir string, req reviewRequest, sessio
 			v.Files = append(v.Files, reviewFile{Path: path, Kind: kind, Undone: p.undone})
 		}
 	} else if req.Mode == "work" || req.Mode == "index" {
-		v.Files, err = gitFiles(ctx, dir, req.Mode)
+		v.Files, err = gitFiles(ctx, dir, req.Mode, req.paths...)
+		if err == nil && len(req.paths) > 0 {
+			v.Files = mergeGitFiles(req.base, v.Files, req.paths)
+			if len(v.Files) > 5000 {
+				v.Files = nil
+				err = fmt.Errorf("变更超过 5000 项，请在更小的项目中查看")
+			}
+		}
 		if err != nil {
 			v.Message = err.Error()
 			return v
@@ -255,6 +275,9 @@ func inspectWithCache(ctx context.Context, dir string, req reviewRequest, sessio
 	} else {
 		v.Message = "不支持的比较模式"
 		return v
+	}
+	if req.base != nil && !slices.ContainsFunc(v.Files, func(f reviewFile) bool { return f.Path == req.Path }) {
+		req.Path = ""
 	}
 	if cache != nil && len(v.Files) > 0 {
 		if req.Path == "" {

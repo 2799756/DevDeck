@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -107,6 +108,7 @@ func seedParallel(ctx context.Context, root string, t *parallelTree) error {
 type treeApplication struct {
 	legacy bool
 	treePreview
+	conflictPaths                                           []string
 	initial, source, target, sourceHead, targetHead, result string
 	patch                                                   []byte
 }
@@ -140,46 +142,62 @@ func prepareApplication(ctx context.Context, root, path string) (p treeApplicati
 		}
 		p.legacy, p.initial = true, strings.TrimSpace(string(raw))
 	}
-	if p.source, err = parallelSnapshot(ctx, path); err != nil {
-		return p, err
-	}
-	if p.target, err = parallelSnapshot(ctx, root); err != nil {
-		return p, err
+	// 两端使用独立临时索引，可与工作树保护检查同时进行。
+	var wg sync.WaitGroup
+	var sourceErr, targetErr, ignoredErr, stagedErr error
+	wg.Go(func() { p.source, sourceErr = parallelSnapshot(ctx, path) })
+	wg.Go(func() { p.target, targetErr = parallelSnapshot(ctx, root) })
+	wg.Go(func() { p.Blocked, ignoredErr = parallelIgnoredNotice(ctx, path) })
+	wg.Go(func() { _, stagedErr = runGit(ctx, path, "diff", "--cached", "--quiet") })
+	wg.Wait()
+	for _, e := range []error{sourceErr, targetErr, ignoredErr} {
+		if e != nil {
+			return p, e
+		}
 	}
 	p.Stamp = strings.Join([]string{p.targetHead, p.sourceHead, p.initial, p.source, p.target}, ":")
-	ignored, err := runGit(ctx, path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
-	if err != nil {
-		return p, err
-	}
-	if len(ignored) > 0 {
-		p.Blocked = "工作树有被忽略的文件，请先移出需保留的内容"
-	}
-	if _, e := runGit(ctx, path, "diff", "--cached", "--quiet"); e != nil {
+	if stagedErr != nil {
 		p.Blocked = "工作树有暂存内容，请先取消暂存并保留修改"
 	}
 	p.result = p.source
 	if p.source == p.initial || p.target == p.source {
 		p.result = p.target
 	} else if p.target != p.initial {
-		raw, e := runGit(ctx, root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base="+p.initial, p.target, p.source)
+		raw, e := runGit(ctx, root, "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--merge-base="+p.initial, p.target, p.source)
 		if e != nil {
+			if p.Blocked != "" {
+				return p, nil
+			}
 			p.Blocked = "预合并失败，请检查 Git 版本和仓库状态"
-			if _, names, ok := strings.Cut(string(raw), "\n"); ok && strings.TrimSpace(names) != "" {
-				p.Blocked = "工作树与主目录存在冲突：" + strings.ReplaceAll(strings.TrimSpace(names), "\n", "、")
+			if tree, names, ok := strings.Cut(string(raw), "\x00"); ok && strings.TrimRight(names, "\x00") != "" {
+				p.result = tree
+				p.conflictPaths = strings.Split(strings.TrimRight(names, "\x00"), "\x00")
+				p.Blocked = "工作树与主目录存在冲突：" + strings.Join(p.conflictPaths, "、")
+				p.Stamp += ":" + tree
 			}
 			return p, nil
 		}
-		p.result = strings.TrimSpace(string(raw))
+		p.result = strings.TrimRight(string(raw), "\x00\r\n")
 	}
 	p.patch, err = parallelPatch(ctx, root, p.target, p.result)
 	return p, err
 }
 
-// inspectParallel 展示即将写入主目录的差异，冲突时展示任务自身修改。
+// inspectParallel 预演任务应用，冲突时只读取合并对象。
 func inspectParallel(ctx context.Context, root, path string) (treePreview, error) {
+	return previewParallel(ctx, root, path, nil)
+}
+
+// previewParallel 以相同快照预览冲突选择或最终补丁。
+func previewParallel(ctx context.Context, root, path string, resolution *treeResolution) (treePreview, error) {
 	p, err := prepareApplication(ctx, root, path)
 	if err != nil {
 		return p.treePreview, err
+	}
+	if resolution != nil || len(p.conflictPaths) > 0 {
+		if err = p.resolve(ctx, root, resolution); err != nil || resolution == nil {
+			return p.treePreview, err
+		}
 	}
 	from, to := p.target, p.result
 	if p.Blocked != "" {

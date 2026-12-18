@@ -47,6 +47,17 @@ func TestSentImages(t *testing.T) {
 	if out.Code != 404 {
 		t.Fatal("切换后仍可读取上一会话的图片")
 	}
+	d.latest.Chats[0].Messages = nil
+	d.latest.Chats[0].HistoryKey = "paged"
+	d.latest.Chats[0].historyDir = dir
+	d.latest.Selected = 1
+	if d.chatImage(t.Context(), m.ImageIDs[0]) != pic {
+		t.Fatal("分页后无法加载当前会话图片")
+	}
+	d.latest.Selected = 2
+	if d.chatImage(t.Context(), m.ImageIDs[0]) != "" {
+		t.Fatal("分页后跨会话读取了图片")
+	}
 }
 
 // TestImageMigration 验证旧图分离、分支复制和最后一条引用删除后的清理。
@@ -178,5 +189,60 @@ func TestDeleteIdleSession(t *testing.T) {
 	cmd.SendID = s.SendID
 	if err := store.handle(cmd, nil); err != nil || store.find(7) != nil {
 		t.Fatal("空闲会话无法直接删除", err)
+	}
+}
+
+// TestHistoryPage 验证索引读取、分页边界、版本隔离及实时状态回退。
+func TestHistoryPage(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	s := &chatSession{ID: 42, Project: "p", Dir: dir, Status: "已完成"}
+	for i := 1; i <= 125; i++ {
+		s.append(chatMessage{Label: "用户", Body: "消息", At: int64(i), User: true})
+	}
+	store := &chatStore{file: filepath.Join(dir, "agent-sessions.json"), items: []*chatSession{s}, limit: 3}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	store.db.Close()
+	loaded, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.db.Close()
+	list, err := loaded.workspaceList(dirs, 42, true)
+	if err != nil || len(list) != 1 || list[0].HistoryCount != 125 || len(list[0].Messages) != 0 || !loaded.find(42).lazy {
+		t.Fatal("选中不应加载全部历史", err)
+	}
+	d := &dashboard{history: loaded.db, latest: workspacePacket{Chats: list, Selected: 42}}
+	key := list[0].HistoryKey
+	read := func(key, before string) (historyWindow, error) {
+		return d.historyPage(httptest.NewRequest("GET", "/api/chat/history?id=42&key="+key+"&before="+before, nil))
+	}
+	for before, start := range map[string]int{"125": 65, "65": 5, "5": 0} {
+		page, e := read(key, before)
+		want := 60
+		if start == 0 {
+			want = 5
+		}
+		if e != nil || page.Start != start || len(page.Messages) != want || page.Messages[0].At != int64(start+1) {
+			t.Fatal(before, e, page.Start, len(page.Messages))
+		}
+	}
+	if _, err = read("stale", "125"); err == nil {
+		t.Fatal("接受了过期版本")
+	}
+	if _, err = read(key, "126"); err == nil {
+		t.Fatal("接受了越界位置")
+	}
+	list[0].historyDir = filepath.Join(dir, "other")
+	if _, err = read(key, "125"); err == nil {
+		t.Fatal("接受了错误目录")
+	}
+	live := loaded.find(42)
+	live.Status = "进行中"
+	list, err = loaded.workspaceList(dirs, 42, true)
+	if err != nil || list[0].HistoryKey != "" || len(list[0].Messages) != 125 {
+		t.Fatal("未恢复实时正文", err)
 	}
 }

@@ -195,7 +195,10 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .codeBlock pre:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .32); }
 
 /* 单层精致表格容器（避免双边框） */
-.mdTableWrap { overflow-x: auto; margin: 12px 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.mdTableBlock { margin: 12px 0; }
+.mdTableWrap { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.tableCopyBtn { display: block; margin: 4px 0 0 auto; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.tableCopyBtn:hover { background: var(--surface-hover); color: var(--ink); }
 .mdTable { width: 100%; border-collapse: collapse; font-size: max(13px, .93em); line-height: 1.6; }
 .mdTable th, .mdTable td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .mdTable th { background: var(--bg-subtle); font-weight: 600; color: var(--ink); }

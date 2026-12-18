@@ -107,7 +107,7 @@ func (store *chatStore) loadIndex() error {
 		return fmt.Errorf("并发设置无效")
 	}
 	store.storedLimit = store.limit
-	rows, err := store.db.Query("SELECT id,project,dir,header FROM sessions ORDER BY id DESC")
+	rows, err := store.db.Query("SELECT id,project,dir,header,message_count FROM sessions ORDER BY id DESC")
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,8 @@ func (store *chatStore) loadIndex() error {
 		var id int
 		var project, dir string
 		var raw []byte
-		if err := rows.Scan(&id, &project, &dir, &raw); err != nil {
+		var count int
+		if err := rows.Scan(&id, &project, &dir, &raw, &count); err != nil {
 			return err
 		}
 		s := new(chatSession)
@@ -125,6 +126,8 @@ func (store *chatStore) loadIndex() error {
 			continue
 		}
 		s.lazy, s.saved = true, true
+		s.historyCount = count
+		s.refreshHistoryKey()
 		s.CanSteer = false
 		store.items = append(store.items, s)
 	}
@@ -254,6 +257,7 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 		if err := writeSession(tx, s); err != nil {
 			return fmt.Errorf("保存会话 %d：%w", s.ID, err)
 		}
+		s.historyCount = len(s.Messages)
 		if lazy {
 			s.Messages = nil
 			s.lazy = true
@@ -299,6 +303,7 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 	}
 	for _, s := range dirty {
 		s.saved = true
+		s.refreshHistoryKey()
 		for i := range s.Messages {
 			s.Messages[i].images = nil
 		}

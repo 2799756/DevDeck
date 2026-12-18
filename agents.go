@@ -94,13 +94,14 @@ type agentEvent struct {
 	verification                           *testVerification
 	title, next                            string
 	tasks                                  []agentTask
-	edited                                 []string
+	edited                                 []sharedEdit
 	steering                               *steerResult
 	Interaction                            *codexInteraction
 	ActivityItem                           *agentActivity
 	Activity                               string
 	limits                                 []allowance
 	changes                                *roundChanges
+	finish                                 *turnFinish
 	Stat                                   *callStat
 	Meter                                  *codexTokens
 	ID                                     int
@@ -322,7 +323,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
-	edited          map[string]bool
+	edited          map[string][]writtenLine
 	steer           chan steerInput
 	profile, claude string
 	parallel        bool

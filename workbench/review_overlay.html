@@ -26,7 +26,7 @@
   <header class="modalHead reviewHead">
     <div class="topLeft">
       <h3>Git · {{ project?.Name || review.Project }}</h3>
-      <button type="button" class="topBranchPill" title="分支管理" v-if="review.Git" :disabled="review.Mode === 'round'" @click="gitPanel = gitPanel === 'branch' ? '' : 'branch'" :class="{ conflict: (gitQuickStatus?.Conflicts?.length || 0) > 0, dirty: (gitQuickStatus?.Dirty || 0) > 0 }">
+      <button type="button" class="topBranchPill" title="分支管理" v-if="review.Git" :disabled="review.Mode === 'round'" @click="toggleGitDetail('branch')" :class="{ conflict: (gitQuickStatus?.Conflicts?.length || 0) > 0, dirty: (gitQuickStatus?.Dirty || 0) > 0 }">
         <span class="badgeDot" :class="(gitQuickStatus?.Conflicts?.length || 0) > 0 ? 'err' : (gitQuickStatus?.Dirty || 0) > 0 ? 'warn' : ''"></span>
         <span class="branchLabel">{{ review.Git.Branch || '分离头指针' }}</span>
         <template v-if="gitQuickStatus && (gitQuickStatus.Ahead || gitQuickStatus.Behind)">
@@ -42,14 +42,18 @@
         </button>
       </div>
       <div class="gitOpsRow" v-if="review.Mode !== 'round' && review.Git">
-        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('pull')">↓ 拉取</button>
-        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('push')">↑ 推送</button>
+        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('pull')">
+          ↓ 拉取<span v-if="gitQuickStatus?.Behind" class="gitCommitCount">{{ gitQuickStatus.Behind }}</span>
+        </button>
+        <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('push')">
+          ↑ 推送<span v-if="gitQuickStatus?.Ahead" class="gitCommitCount">{{ gitQuickStatus.Ahead }}</span>
+        </button>
       </div>
       <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy" @click="refreshReviewAndGit()">刷新</button>
       <div class="gitMenu" v-if="review.Git?.Recent?.length || (review.Git && review.Mode !== 'round') || (hasFork && project)">
         <button type="button" class="ghostBtn sm" title="仓库操作" aria-label="仓库操作" :aria-expanded="gitMenu === 'repo'" @click.stop="gitMenu = gitMenu === 'repo' ? '' : 'repo'">仓库 ▾</button>
         <div class="gitMenuList" v-if="gitMenu === 'repo'">
-          <button type="button" v-if="review.Git?.Recent?.length" @click="gitPanel = 'history'">提交记录</button>
+          <button type="button" v-if="review.Git && review.Mode !== 'round'" :disabled="waiting || review.Busy" @click="toggleGitDetail('history')">提交记录</button>
           <template v-if="review.Mode !== 'round' && review.Git">
             <button type="button" :disabled="waiting || review.Busy || gitRemoteBusy" @click="runGitRemoteOp('fetch')">获取</button>
             <button type="button" @click="gitPanel = 'pr'">PR 与检查</button>
@@ -109,10 +113,11 @@
     </details>
 
     <!-- 近期提交（点击复制短哈希） -->
-    <details open class="reviewSection" v-if="gitPanel === 'history' && review.Git?.Recent?.length">
+    <details open class="reviewSection" v-if="gitPanel === 'history' && review.Git">
       <summary @click.prevent>提交记录 · 点击复制编号</summary>
       <div class="reviewSectionBody">
         <div class="reviewListScroll">
+          <span v-if="!review.Git.Recent?.length">{{ waiting || review.Busy ? '正在读取提交…' : '暂无提交记录' }}</span>
           <button v-for="line in review.Git.Recent" :key="line" class="fileRow" type="button" :title="line" @click="copyPlainText(line.split(' ')[0], '已复制提交编号')">
             <span class="filePath monoText">{{ line }}</span>
           </button>

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // treeCompletion 仅在本次进程保留成功轮次的收尾资格，重启后交给用户确认。
@@ -16,8 +17,8 @@ type treeCompletion struct {
 	sendID  int64
 }
 
-// completeTrees 在调度线程串行收尾，目标仍在执行时等待下一次状态变更。
-func (store *chatStore) completeTrees(dirs map[string]string, reviewed int) bool {
+// completeTrees 在实际应用前通知页面，等待目标空闲的时间不计入本地耗时。
+func (store *chatStore) completeTrees(dirs map[string]string, reviewed int, applying func(int)) bool {
 	pending := store.treeQueue[:0]
 	changed := false
 	for _, c := range store.treeQueue {
@@ -33,8 +34,15 @@ func (store *chatStore) completeTrees(dirs map[string]string, reviewed int) bool
 			s.TreeIssue = "无法读取会话，请手动检查"
 			continue
 		}
-		if err := store.applyParallel(s, dirs, "", &c); err != nil {
+		if applying != nil {
+			applying(s.ID)
+		}
+		started := time.Now()
+		if err := store.applyParallel(s, dirs, "", &c, nil); err != nil {
 			s.TreeIssue = err.Error()
+		}
+		if n := len(s.Messages); n > 0 && !s.Messages[n-1].User {
+			s.Messages[n-1].LocalMillis += time.Since(started).Milliseconds()
 		}
 		s.saved = false
 		changed = true
@@ -65,7 +73,7 @@ func cleanStart(ctx context.Context, dir, start string) bool {
 	return err == nil && e == nil && strings.TrimSpace(string(head)) == start && current == base
 }
 
-// verifyFiles 将 Git 差异与 Agent 补丁、会话快照及当前文件逐一核对。
+// verifyFiles 以独立工作树的本轮快照核对 Git 差异和当前文件，允许脚本修改。
 func (c treeCompletion) verifyFiles(ctx context.Context, base, source string) error {
 	r, s := c.round, c.session
 	if r == nil || r.beforeDirty || r.session != s.ID || r.project != s.Project || r.dir != s.Dir || r.notice != "" || len(r.files) == 0 {
@@ -85,7 +93,7 @@ func (c treeCompletion) verifyFiles(ctx context.Context, base, source string) er
 		if r.files[path].undone {
 			return fmt.Errorf("部分改动已撤销")
 		}
-		root, err := r.checkCurrent(path)
+		root, err := r.checkSnapshot(path)
 		if err != nil {
 			return err
 		}

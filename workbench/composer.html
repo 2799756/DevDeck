@@ -1,3 +1,4 @@
+              <!-- include:chat_alerts.html -->
               <div v-if="unavailable.length" class="composerNote warn">未找到 {{unavailable.join('、')}} CLI <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(unavailable[0])">安装或选择路径</button></div>
               <div v-else-if="accountIssue" class="composerNote warn">{{accountIssue.message}} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(accountIssue.provider)">管理账号</button></div>
               <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider('Codex')">管理账号</button></div>
@@ -5,7 +6,7 @@
               <div v-if="modelChanged" class="composerNote info">{{ busy(active) ? '新模型用于后续排队或发送，当前任务保持原模型' : '下次发送将切换模型' }} · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="sharedFileNotice" class="composerNote info sharedFileNote" role="status">
-                <span>其他会话也修改了 {{ sharedFileNotice }}</span>
+                <span>并行会话的改动可能被覆盖，请检查 {{ sharedFileNotice }}</span>
                 <button v-if="!active.Detached" type="button" class="textBtn brand" @click="dismissSharedFile(true)">查看改动</button>
                 <button type="button" class="iconBtn xs" title="本轮不再提示此文件" aria-label="关闭并行修改提示" @click="dismissSharedFile()">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>

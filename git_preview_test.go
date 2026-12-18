@@ -96,6 +96,21 @@ func TestGitPreviewCache(t *testing.T) {
 	}
 }
 
+// TestReviewWorkspaceUpdate 验证设置刷新不会打断读取，项目迁移时仍取消预览。
+func TestReviewWorkspaceUpdate(t *testing.T) {
+	state := workspaceState{dirs: map[string]string{"p": t.TempDir()}}
+	p := workspacePacket{State: state, Selected: 7, Review: &reviewView{Project: "p", Session: 7, Busy: true}}
+	var c reviewController
+	c.onWorkspaceUpdate(&p, state)
+	if p.Review == nil || c.serial != 0 {
+		t.Fatal("设置刷新打断了 Git 预览")
+	}
+	c.onWorkspaceUpdate(&p, workspaceState{dirs: map[string]string{"p": t.TempDir()}})
+	if p.Review != nil || c.serial == 0 {
+		t.Fatal("目录变化后仍保留旧预览")
+	}
+}
+
 // TestGitPreviewLimits 验证最近使用顺序、条目数和差异正文上限。
 func TestGitPreviewLimits(t *testing.T) {
 	var c gitPreviewCache

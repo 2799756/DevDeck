@@ -56,7 +56,7 @@ export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; P
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
-export type Message = { At?:number; Millis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
 export type Stat = {
   Agent: string
   Model: string
@@ -104,6 +104,7 @@ export type Session = {
   InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
   TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
+  Finish?: {At:number;Millis:number;Checking:boolean}; TreeApplying?: boolean
   DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
   WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
   Activities?: Activity[]
@@ -144,6 +145,8 @@ export type Session = {
   Partial: string
   Approval: string
   Messages: Message[] | null
+  HistoryKey?: string
+  HistoryCount?: number
 }
 export type Draft = {
   readOnly?: boolean
@@ -306,9 +309,10 @@ export type WorkbenchCmd = {
   ID: number
   Request?: object
   ApprovalID?: string
+  Resolution?: {Stamp:string; Results:Record<string,string[]>}
   SendID?: number
   IDs?: number[]
-  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean }
+  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
 }
 
 declare global {

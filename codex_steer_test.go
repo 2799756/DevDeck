@@ -58,14 +58,47 @@ func TestShareWrite(t *testing.T) {
 	if !store.schedule(dirs, start) || store.jobs[1] == nil || store.jobs[2] == nil {
 		t.Fatal("共享写入未启动")
 	}
-	store.update(agentEvent{ID: 1, edited: []string{"file.go", ".env"}})
-	store.update(agentEvent{ID: 2, edited: []string{"other.go", ".env"}})
-	if a.SharedFile != "" || b.SharedFile != "" {
-		t.Fatal("不同文件或敏感路径触发误报")
+	// 模拟已完成的 Codex 补丁。
+	update := func(id int, path, diff string) {
+		c := reportedChange{Path: path, Diff: diff}
+		c.Kind.Type = "update"
+		store.update(agentEvent{ID: id, edited: sharedEdits(dir, []reportedChange{c})})
 	}
-	store.update(agentEvent{ID: 2, edited: []string{"FILE.go"}})
+	update(1, "file.go", "@@ -2 +2 @@\n-b\n+B\n")
+	update(1, ".env", "@@ -1 +1 @@\n-a\n+A\n")
+	update(2, ".env", "@@ -1 +1 @@\n-A\n+x\n")
+	update(2, "other.go", "@@ -2 +2 @@\n-B\n+x\n")
+	update(2, "FILE.go", "@@ -1,3 +1,4 @@\n+first\n a\n B\n-c\n+C\n")
+	if a.SharedFile != "" || b.SharedFile != "" {
+		t.Fatal("不同文件、敏感路径或仅上下文重叠触发误报")
+	}
+	update(2, "FILE.go", "@@ -3 +3 @@\n-B\n+new\n")
 	if a.SharedFile != "FILE.go" || b.SharedFile != a.SharedFile {
-		t.Fatal("双方未收到同文件提示")
+		t.Fatal("行号移动后未识别覆盖")
+	}
+}
+
+// TestSharedEditEvidence 核对行内容、删除和无法解析的补丁。
+func TestSharedEditEvidence(t *testing.T) {
+	add := sharedEdit{kind: "add"}
+	if !add.parse("first\nsecond") {
+		t.Fatal("新文件解析失败")
+	}
+	for _, tc := range []struct {
+		kind, diff string
+		want       bool
+	}{
+		{"update", "@@ -2 +2 @@\n-other\n+new\n", false},
+		{"update", "@@ -2 +1,0 @@\n-second\n", true},
+		{"update", "@@ -2 +2 @@\n-second\n", false},
+		{"delete", "", true},
+	} {
+		c := reportedChange{Path: "a.go", Diff: tc.diff}
+		c.Kind.Type = tc.kind
+		edit := sharedEdits(".", []reportedChange{c})[0]
+		if _, hit := edit.advance(append([]writtenLine(nil), add.added...)); hit != tc.want {
+			t.Errorf("%s %q: 覆盖判断为 %v", tc.kind, tc.diff, hit)
+		}
 	}
 }
 

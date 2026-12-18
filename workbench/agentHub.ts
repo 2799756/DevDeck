@@ -1,41 +1,37 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import type { createChat } from './chat'
-import type { AccountTasks } from './instances'
 import type { PanelState } from './panel'
 import type { createSettings } from './settings'
 import type { createUsage } from './usage'
 import { standaloneChat, type Profile, type Relay } from './types'
 
 type QuotaWindow = { label: string; remaining: number; reset: number; time: string; expired: boolean; low: boolean }
-type Account = AccountTasks & {
+type Account = {
   id: string; key: string; name: string; model: string; info: string; plan?: string
   p?: Profile; api?: Relay; current: boolean; preferred: boolean; disabled: boolean
   missing?: boolean; checking?: boolean; authenticating?: boolean; loggedIn?: boolean; needsLogin?: boolean
-  running: number; windows: QuotaWindow[]; remaining?: number; quota?: string; problem?: boolean
+  running: number; windows: QuotaWindow[]; queued?: boolean; quota?: string; problem?: boolean
 }
 type AccountGroup = { provider: string; label: string; items: Account[] }
 
-// 将账号、模型和客户端配置留在同一个管理弹窗内，导航不会改动会话。
+// 将账号和客户端配置留在同一个管理弹窗内，导航不会改动会话。
 export function createAgentHub(state: PanelState, chat: ReturnType<typeof createChat>,
   usage: ReturnType<typeof createUsage>, settings: ReturnType<typeof createSettings>) {
   const { instances } = chat
   const { relay } = chat.controls
   const { agentHubCards, agentHubOpen } = usage
   const hubProvider = ref('Codex')
-  const hubTab = ref<'accounts' | 'models' | 'diagnostics'>('models')
-  const hubSearch = ref(''), accountFilter = ref(''), accountSort = ref('')
-  const hubModelSearch = ref(''), starredOnly = ref(false), projectScope = ref(false)
-  const addProvider = ref('')
-  const hubLocked = computed(() => !!(addProvider.value || instances.form || instances.preview ||
+  const hubSearch = ref('')
+  const hubLocked = computed(() => !!(instances.form || instances.preview ||
     instances.saving || instances.dialogBusy || relay.form))
   const provider = computed(() => relay.open ? 'API' : hubProvider.value)
   const hubCard = computed(() => agentHubCards.value.find(c => c.name === provider.value))
-  const showAccounts = computed(() => relay.open || hubTab.value === 'accounts' || hubCard.value?.installed === false)
+  const showAccounts = computed(() => relay.open || (instances.ready && instances.agents.includes(provider.value)))
   const hubRoot = ref<HTMLElement>()
   const refreshingAccounts = ref(false)
   const now = ref(Date.now())
 
-  // 给每个周期标注本地重置时间，已到期的余量不参加告警和排序。
+  // 给每个周期标注本地重置时间，已到期的余量不参加告警。
   function quotaWindows(p: Profile): QuotaWindow[] {
     return instances.quotaWindows(p).map(w => {
       const reset = w.reset > 0 && Number.isFinite(new Date(w.reset).getTime()) ? w.reset : 0
@@ -51,7 +47,7 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
     const active = state.active.value
     const groups: AccountGroup[] = []
     for (const name of instances.agents) {
-      if (provider.value !== 'all' && provider.value !== name) continue
+      if (provider.value !== name) continue
       const claude = name === 'Claude Code'
       const rows = instances.allRows.filter(row => !!row.p.Claude === claude)
       const preferred = rows.find(row => !row.p.Disabled)?.p.Name
@@ -60,7 +56,6 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
       const items = rows.map(({p, count, login, ...row}): Account => {
         const status = instances.health[p.Name]
         const windows = quotaWindows(p)
-        const valid = windows.filter(w => !w.expired)
         const problem = !p.Disabled && (missing || !!(login && !status?.Checking && !row.loggedIn))
         return {
           ...row, p, id:p.Name, key:p.Name, name:p.Label || p.Name, disabled:!!p.Disabled,
@@ -68,21 +63,19 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
           plan:status?.Plan, missing, checking:status?.Checking, authenticating:status?.Authenticating,
           info:p.Disabled ? '已禁用' : missing ? '未安装 CLI' : login || '待检测',
           model:p.Model || '跟随 CLI', running:count, windows, problem,
-          remaining:valid.length ? Math.min(...valid.map(w => w.remaining)) : undefined,
           quota:!p.Disabled && !windows.length && !status?.Windows?.length && row.loggedIn ? status?.Quota : ''
         }
       })
       if (items.length) groups.push({provider:name, label:name, items})
     }
-    if (provider.value === 'all' || provider.value === 'API') {
+    if (provider.value === 'API') {
       for (const group of relay.groups) {
         const items = group.items.map((api): Account => {
-          const tasks = instances.taskSummary(api.ID)
           return {
-            ...tasks, api, id:api.ID, key:'api:' + api.ID, name:api.Name, model:api.Model, disabled:false,
+            api, id:api.ID, key:'api:' + api.ID, name:api.Name, model:api.Model, disabled:false,
             current:active?.Lead === 'API' && active.RelayID === api.ID, preferred:false,
             info:relay.protocols[api.Protocol] || api.Protocol, windows:[],
-            running:tasks.list.filter(s => state.busy(s)).length
+            running:state.saved.value.filter(s => s.RelayID === api.ID && state.busy(s)).length
           }
         })
         groups.push({provider:'API', label:group.label, items})
@@ -114,45 +107,13 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
     })
   }
 
-  // 未知和已重置的窗口排在有有效额度的账号之后，排序不改变默认账号。
-  function compareAccounts(a: Account, b: Account) {
-    if (accountSort.value === 'name') return a.name.localeCompare(b.name, 'zh-CN', { numeric:true })
-    if (a.remaining === undefined || b.remaining === undefined) return Number(a.remaining === undefined) - Number(b.remaining === undefined)
-    return accountSort.value === 'low' ? a.remaining - b.remaining : b.remaining - a.remaining
-  }
-
-  // 状态筛选可与多个关键词组合，不搜索目录、角色指令或任何密钥。
-  function matches(a: Account, filter: string) {
-    switch (filter) {
-      case 'current': return a.current
-      case 'default': return a.preferred
-      case 'running': return a.running > 0
-      case 'pending': return a.pending > 0
-      case 'attention': return a.problem || a.pending || a.errors || a.windows.some(w => w.low)
-      case 'low': return a.windows.some(w => w.low)
-      case 'disabled': return a.disabled
-      case 'login': return a.needsLogin
-      case 'unchecked': return a.info === '待检测' || a.windows.some(w => w.expired)
-      default: return true
-    }
-  }
-  const searched = computed(() => {
+  // 仅搜索账号公开信息，按原始顺序显示匹配项。
+  const directory = computed(() => {
     const terms = hubSearch.value.trim().toLowerCase().split(/\s+/)
     return accountGroups.value.map(g => ({...g, items:g.items.filter(a => {
       const text = [g.provider, g.label, a.name, a.id, a.model, a.info, a.plan, a.api?.Base].join(' ').toLowerCase()
       return terms.every(t => text.includes(t))
-    })}))
-  })
-  const directory = computed(() => searched.value.map(g => {
-    const items = g.items.filter(a => matches(a, accountFilter.value))
-    if (accountSort.value) items.sort(compareAccounts)
-    return {...g, items}
-  }).filter(g => g.items.length))
-  const quickFilters = computed(() => {
-    const rows = searched.value.flatMap(g => g.items)
-    const options = [['', '全部'], ['attention', '待处理'], ['running', '运行中']]
-    if (provider.value === 'all' || provider.value === 'Codex') options.push(['low', '低额度'])
-    return options.map(([id,label]) => ({id, label, count:rows.filter(a => matches(a,id)).length}))
+    })})).filter(g => g.items.length)
   })
 
   // 单个账号检测中时仍可刷新其他账号，正在提交整个批次时阻止重复点击。
@@ -178,49 +139,25 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
     }
   }
 
-  // 清空当前列表的限制，保留用户选定的排序。
-  function clearAccountFilters() {
-    accountFilter.value = hubSearch.value = ''
-  }
-
   // 换页时清理行内操作，避免在另一个账号上留下移除确认。
   function clearAccountActions() {
-    instances.expanded = instances.removing = instances.exporting = relay.remove = ''
+    instances.removing = instances.exporting = relay.remove = ''
     instances.includeRole = false
   }
-  watch([hubSearch, accountFilter, hubTab], clearAccountActions)
+  watch(hubSearch, clearAccountActions)
 
   // 按提供商切换管理范围，表单和系统选择器打开时禁止跳转。
   function chooseProvider(name: string) {
     if (hubLocked.value) return
-    clearAccountFilters()
+    hubSearch.value = ''
     clearAccountActions()
-    hubModelSearch.value = accountSort.value = ''
-    starredOnly.value = projectScope.value = false
     hubProvider.value = name
     relay.open = name === 'API'
     instances.claudeTab = name === 'Claude Code'
-    hubTab.value = name === 'all' || name === 'API' || (instances.ready && instances.agents.includes(name)) ? 'accounts' : 'models'
     instances.feedback = relay.notice = ''
   }
 
-  // 直接从供应商行进入登录、已有目录或 API 表单，不再连续选择两次。
-  function startAccount(method: string, name = addProvider.value) {
-    addProvider.value = ''
-    if (hubLocked.value) return
-    if (method === 'template') {
-      void instances.dialog('import')
-      return
-    }
-    chooseProvider(name)
-    if (name === 'API') {
-      if (!relay.busy && !relay.error) relay.edit()
-    } else if (instances.ready && instances.agents.includes(name) && hubCard.value?.installed !== false) {
-      instances.editProfile(undefined, method === 'login')
-    }
-  }
-
-  // 保留总览的搜索、筛选和滚动位置，编辑独立副本后原地返回。
+  // 保留当前提供商的搜索和滚动位置，编辑独立副本后原地返回。
   function editDirectoryAccount(name: string, id: string) {
     if (hubLocked.value) return
     clearAccountActions()
@@ -257,32 +194,6 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
     else chat.controls.useHubAccount(a.id, name)
   }
 
-  // 模型使用与对话选择器相同的检索规则，账号搜索不会影响此处。
-  const hubModels = computed(() => {
-    const name = provider.value
-    if (!hubCard.value) return []
-    const models = usage.modelGroups(name, hubModelSearch.value).flatMap(g => g.items)
-    return starredOnly.value ? models.filter(m => usage.favorite(name, m.id)) : models
-  })
-  // 活动项目变更后重新选择作用范围，避免沿用上一个项目的选择。
-  watch(() => state.project.value?.ID, () => { projectScope.value = false })
-  const scopedModel = computed(() => projectScope.value && state.project.value ? usage.projectDefaultModel(provider.value) :
-    settings.globalSettings.value.agent.defaultModels[provider.value] || '')
-  const scopedEffort = computed(() => projectScope.value && state.project.value ? usage.projectDefaultEffort(provider.value) :
-    settings.globalSettings.value.agent.defaultEfforts[provider.value] || '')
-  const scopedEfforts = computed(() => (projectScope.value && state.project.value ? hubCard.value?.projectEfforts : hubCard.value?.efforts) || [])
-  // 模型和推理强度都按所选作用范围保存，避免连点造成回执乱序。
-  const modelSaving = ref(false)
-  async function saveModelPreference(value: string, effort = false) {
-    if (modelSaving.value || !hubCard.value || hubLocked.value || (projectScope.value && !state.project.value)) return
-    const save = projectScope.value ?
-      (effort ? usage.setProjectDefaultEffort : usage.setProjectDefaultModel) :
-      (effort ? usage.setGlobalDefaultEffort : usage.setGlobalDefaultModel)
-    modelSaving.value = true
-    try { await save(provider.value, value) }
-    finally { modelSaving.value = false }
-  }
-
   // 键盘查找只作用于弹窗，退出时先关闭行内操作或清除本页检索。
   function hubKey(e: KeyboardEvent) {
     if (e.isComposing) return
@@ -299,12 +210,9 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
       }
     }
     if (e.key !== 'Escape') return
-    if (instances.removing || instances.exporting || relay.remove || instances.expanded) clearAccountActions()
-    else if (showAccounts.value && (hubSearch.value || accountFilter.value)) clearAccountFilters()
-    else if (hubTab.value === 'models' && (hubModelSearch.value || starredOnly.value)) {
-      hubModelSearch.value = ''
-      starredOnly.value = false
-    } else return
+    if (instances.removing || instances.exporting || relay.remove) clearAccountActions()
+    else if (hubSearch.value) hubSearch.value = ''
+    else return
     e.preventDefault()
     e.stopPropagation()
   }
@@ -316,22 +224,17 @@ export function createAgentHub(state: PanelState, chat: ReturnType<typeof create
       chooseProvider(state.active.value?.Lead || 'Codex')
       nextTick(() => hubRoot.value?.focus())
     } else {
-      clearAccountFilters()
-      addProvider.value = ''
+      hubSearch.value = ''
       clearAccountActions()
     }
   }, {flush:'sync'})
   watch(() => !!(instances.form || instances.preview), editing => {
     if (!editing) instances.claudeTab = provider.value === 'Claude Code'
   })
-  watch(() => instances.ready, ready => {
-    if (ready && agentHubOpen.value && instances.agents.includes(provider.value)) hubTab.value = 'accounts'
-  })
   return {
-    directory, accountGroups, hubProvider, hubCard, hubTab, hubRoot, hubKey, hubLocked, chooseProvider,
-    showAccounts, accountFilter, accountSort, hubSearch, quickFilters, clearAccountFilters,
-    checkingAccounts, checkable, refreshAccounts, addProvider, startAccount, editDirectoryAccount,
-    useDirectoryAccount, needsNewSession, hubModelSearch, hubModels, starredOnly, projectScope,
-    scopedModel, scopedEffort, scopedEfforts, modelSaving, saveModelPreference,
+    directory, accountGroups, hubProvider, hubCard, hubRoot, hubKey, hubLocked, chooseProvider,
+    showAccounts, hubSearch,
+    checkingAccounts, checkable, refreshAccounts, editDirectoryAccount,
+    useDirectoryAccount, needsNewSession,
   }
 }

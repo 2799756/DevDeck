@@ -421,7 +421,12 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     }))
   })
 
-  // 打开面板只读取工作台快照，避免启动外部进程。
+  // 侧栏直达和面板内切换到账号额度时都刷新一次。
+  watch(() => dashboard.value && usageTab.value === '账号额度', open => {
+    if (open && !checking.value) void command('refreshUsage')
+  })
+
+  // 打开用量中心时默认显示概览并读取快照。
   function showUsage(open: boolean) {
     if (open) usageTab.value = '概览'
     dashboard.value = open

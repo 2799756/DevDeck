@@ -209,3 +209,28 @@ func TestClaudeNpmPath(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentFinishTiming 验证收尾期间保留正文和任务占用，历史耗时不包含文件检查。
+func TestAgentFinishTiming(t *testing.T) {
+	root := t.TempDir()
+	s := &chatSession{ID: 1, Project: "p", Dir: root, Lead: "Codex", Status: "进行中", CanSteer: true}
+	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{1: &agentJob{}}}
+	dirs := map[string]string{"p": root}
+	store.update(agentEvent{ID: 1, Delta: "正文"})
+	end := time.Now().Add(-3 * time.Second).UnixMilli()
+	f := &turnFinish{At: end, Millis: 12000, Checking: true}
+	store.update(agentEvent{ID: 1, finish: f})
+	item := store.snapshot(dirs, 1)[0]
+	if item.Finish != f || item.Partial != "正文" || item.CanSteer || item.Status != "进行中" || len(item.Messages) != 0 {
+		t.Fatal("收尾状态异常", item)
+	}
+	store.update(agentEvent{ID: 1, Agent: "Codex", Stage: "回答", Body: "正文", Done: true})
+	item = store.snapshot(dirs, 1)[0]
+	if item.Finish != nil || item.Status != "已完成" || len(item.Messages) != 1 {
+		t.Fatal("完成状态异常", item)
+	}
+	m := item.Messages[0]
+	if m.At != end || m.Millis != 12000 || m.LocalMillis < 3000 {
+		t.Fatal("收尾耗时计入模型时间", m)
+	}
+}

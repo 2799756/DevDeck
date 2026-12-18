@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -288,14 +287,19 @@ func compareRound(dir string, q agentRequest, a, b treeImage) *roundChanges {
 	return v
 }
 
-// checkCurrent 重新验证项目身份及磁盘内容，禁止覆盖本轮以后的编辑。
+// checkCurrent 仅允许撤销或重做能由 Agent 补丁完整解释的改动。
 func (v *roundChanges) checkCurrent(path string) (*os.Root, error) {
+	if pair := v.files[path]; pair != nil && !pair.verified {
+		return nil, fmt.Errorf("无法核实全部改动来自 Agent，可能包含手动编辑，仅供预览")
+	}
+	return v.checkSnapshot(path)
+}
+
+// checkSnapshot 核对项目身份和磁盘内容，防止覆盖本轮结束后的编辑。
+func (v *roundChanges) checkSnapshot(path string) (*os.Root, error) {
 	pair := v.files[path]
 	if pair == nil || !reviewable(path) {
 		return nil, fmt.Errorf("文件不在本轮清单中")
-	}
-	if !pair.verified {
-		return nil, fmt.Errorf("无法核实全部改动来自 Agent，可能包含手动编辑，仅供预览")
 	}
 	pair, e := pair.loaded()
 	if e != nil {
@@ -565,25 +569,8 @@ func matchesPatch(before, after, diff string) bool {
 			if m == nil {
 				return false
 			}
-			parse := func(start, count string) (int, int) {
-				n, e := strconv.Atoi(start)
-				if e != nil {
-					return -1, -1
-				}
-				k := 1
-				if count != "" {
-					k, e = strconv.Atoi(count[1:])
-					if e != nil {
-						return -1, -1
-					}
-				}
-				if k > 0 {
-					n--
-				}
-				return n, k
-			}
-			i, n := parse(m[1], m[2])
-			j, k := parse(m[3], m[4])
+			i, n := patchRange(m[1], m[2])
+			j, k := patchRange(m[3], m[4])
 			if i < oldPos || j < newPos || i-oldPos != j-newPos {
 				return false
 			}

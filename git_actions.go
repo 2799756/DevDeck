@@ -20,18 +20,28 @@ type gitSummary struct {
 	CanCommit bool
 }
 
-// startGitOverview 在生成文件预览期间读取仓库信息，最后用实际预览计算操作摘要。
-func startGitOverview(ctx context.Context, dir string) func(reviewView) *gitSummary {
+// startGitOverview 仅展开菜单时读取历史或分支，分支写入仍复核引用清单。
+func startGitOverview(ctx context.Context, dir string, req reviewRequest) func(reviewView) *gitSummary {
 	statusResult := startGitRead(ctx, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none")
-	logResult := startGitRead(ctx, dir, "log", "-12", "--format=%h %s", "--no-show-signature")
+	var logResult, refsResult func() ([]byte, error)
+	if req.Detail == "history" {
+		logResult = startGitRead(ctx, dir, "log", "-12", "--format=%h %s", "--no-show-signature")
+	}
 	prefixResult := startGitRead(ctx, dir, "rev-parse", "--show-prefix")
-	refsResult := startGitRead(ctx, dir, "for-each-ref", "--count=100", "--format=%(refname:short)", "refs/heads")
+	if req.Detail == "branch" || req.Op == "branch" || req.Op == "switch" {
+		refsResult = startGitRead(ctx, dir, "for-each-ref", "--count=100", "--format=%(refname:short)", "refs/heads")
+	}
 	rawResult := startGitRead(ctx, dir, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", "--")
 	return func(v reviewView) *gitSummary {
 		status, err := statusResult()
-		log, logErr := logResult()
+		var log, refs []byte
+		if logResult != nil {
+			log, _ = logResult()
+		}
 		prefix, prefixErr := prefixResult()
-		refs, refErr := refsResult()
+		if refsResult != nil {
+			refs, _ = refsResult()
+		}
 		raw, rawErr := rawResult()
 		if err != nil {
 			return nil
@@ -45,7 +55,7 @@ func startGitOverview(ctx context.Context, dir string) func(reviewView) *gitSumm
 				g.Branch += " · " + ab
 			}
 		}
-		if logErr == nil {
+		if len(log) > 0 {
 			for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 				if line != "" {
 					r := []rune(line)
@@ -59,9 +69,11 @@ func startGitOverview(ctx context.Context, dir string) func(reviewView) *gitSumm
 		if prefixErr != nil || len(prefix) > 1 {
 			return g
 		}
-		if refErr == nil && len(refs) > 0 {
+		if len(refs) > 0 {
 			g.Branches = strings.Split(strings.TrimSpace(string(refs)), "\n")
-			g.Clean = true
+		}
+		if refsResult == nil || len(refs) > 0 {
+			g.Clean = !strings.Contains(string(status), "# branch.oid (initial)")
 			for _, line := range strings.Split(string(status), "\n") {
 				if line != "" && !strings.HasPrefix(line, "# ") {
 					g.Clean = false

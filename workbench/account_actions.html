@@ -1,13 +1,7 @@
 <!-- 主操作跟随账号状态，低频配置和破坏性操作收进更多菜单。 -->
 <div class="accountActions" @keydown.esc="$event.currentTarget.querySelector(':popover-open') && $event.stopPropagation()">
   <button v-if="a.disabled" class="primary" :disabled="hubLocked || !!a.running || a.checking" @click="instances.changeProfile('saveProfile',{...a.p,Disabled:false})">启用</button>
-  <button v-else-if="a.missing && hubProvider==='all'" class="primary" :disabled="hubLocked" @click="chooseProvider(g.provider)">安装 CLI</button>
   <button v-else-if="a.needsLogin && !a.missing" class="primary" :disabled="hubLocked || !!a.running || a.queued" :title="a.running || a.queued?'任务结束后可登录':''" @click="command('loginProfile',0,{Profile:a.id})">登录</button>
-  <button v-else-if="!a.missing && !a.authenticating && (!a.current || needsNewSession(a))" class="useAccount"
-          :disabled="hubLocked || (a.api && !!relay.error)" @click="useDirectoryAccount(g.provider,a)"
-          :title="needsNewSession(a)?'用此账号新建会话，保留原会话和草稿':'使用此账号继续当前草稿'">
-    {{needsNewSession(a)?'新建会话':'使用'}}
-  </button>
   <button :disabled="hubLocked || a.authenticating || (a.api && (relay.busy || !!relay.error))"
           :aria-label="'编辑 · '+a.name" @click="editDirectoryAccount(g.provider,a.id)">编辑</button>
   <button :disabled="hubLocked || (a.api && (relay.busy || !!relay.error))"
@@ -17,6 +11,11 @@
   </button>
   <div popover="auto" :style="{'position-anchor':'--account-'+gi+'-'+ai}" :id="'account-menu-'+gi+'-'+ai"
        class="accountMenu" @keydown.esc.stop @click="$event.target.closest('button') && $event.currentTarget.hidePopover()">
+    <button v-if="!a.disabled && !a.needsLogin && !a.missing && !a.authenticating && (!a.current || needsNewSession(a))"
+            :disabled="hubLocked || (a.api && !!relay.error)" @click="useDirectoryAccount(g.provider,a)"
+            :title="needsNewSession(a)?'用此账号新建会话，保留原会话和草稿':'使用此账号继续当前草稿'">
+      {{needsNewSession(a)?'新建会话':'使用'}}
+    </button>
     <template v-if="a.p">
       <div class="accountDetails">
         <strong>{{a.name}}</strong>
@@ -25,6 +24,9 @@
         <div>{{instances.usage(a.id)}}</div>
         <div v-if="instances.health[a.id]?.Checked">上次检测 {{instances.health[a.id].Checked}}</div>
       </div>
+      <button v-if="!a.preferred && !a.disabled" :disabled="hubLocked || a.checking || a.authenticating"
+              :aria-label="'设为默认 · '+a.name" title="后续新会话默认使用此账号"
+              @click="instances.changeProfile('defaultProfile',a.p)">设为默认</button>
       <template v-if="!a.missing && !a.disabled">
         <button :disabled="a.checking || a.authenticating" @click="command('probeProfile',0,{Profile:a.id})">{{a.p.Claude?'检测登录':'刷新登录与额度'}}</button>
         <button :disabled="a.checking || !!a.running || a.queued" @click="command('loginProfile',0,{Profile:a.id})">{{a.loggedIn?'重新登录':'登录'}}</button>

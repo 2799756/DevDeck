@@ -208,6 +208,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		}
 		// 每个阶段独立记账，协作时只有最终汇总的 Codex 可以使用用户选择的写入权限。
 		assigned := false
+		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
 
 			stage := "回答"
@@ -226,10 +227,25 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			stat := callStat{resumed: q.Thread != "", Agent: name, Model: q.choice(name), Stage: stage}
 			started := time.Now()
+			var ended time.Time
+			// 仅最终回答进入收尾，协作中的分派和子任务不改变会话状态。
+			finish := func(body string, err error) (string, error) {
+				ended = time.Now()
+				if name == q.Lead && (stage == "回答" || stage == "汇总") && ctx.Err() == nil {
+					emit(agentEvent{ID: q.ID, Agent: name, finish: &turnFinish{
+						At: ended.UnixMilli(), Millis: ended.Sub(started).Milliseconds(),
+						Checking: name != "API" && q.canWrite(name, stage),
+					}})
+				}
+				return body, err
+			}
 			var meter *codexTokens
 			defer func() {
-				stat.At = time.Now().UnixMilli()
-				stat.Millis = time.Since(started).Milliseconds()
+				if ended.IsZero() {
+					ended = time.Now()
+				}
+				stat.At = ended.UnixMilli()
+				stat.Millis = ended.Sub(started).Milliseconds()
 				stat.Failed = callErr != nil
 				if meter != nil {
 					stat.ContextSize = meter.ModelContextWindow
@@ -249,7 +265,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if name == "API" {
 				relay := q.relay
 				relay.idle = q.idle
-				return relay.turn(ctx, prompt, &stat)
+				return finish(relay.turn(ctx, prompt, &stat))
 			}
 			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
 			turn := q
@@ -287,13 +303,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					return "", ctx.Err()
 				}
 				defer func() { changes = compareRound(dir, q, before, boundedTree(context.Background(), dir)) }()
+				started = time.Now()
 			}
 			switch name {
 			case "Antigravity":
 				if q.AgyModel != "" {
 					args = append(args, "--model", q.AgyModel)
 				}
-				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return agyTurn(r, w, turn, prompt, &stat, emit) })
+				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return finish(agyTurn(r, w, turn, prompt, &stat, emit)) })
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
 				role := q.claude.Role
@@ -317,7 +334,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
 					sent := make(chan error, 1)
 					go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
-					answer, err := claudeTaskStream(r, turn, &stat, emit)
+					answer, err := finish(claudeTaskStream(r, turn, &stat, emit))
 					if err != nil {
 						return "", err
 					}
@@ -343,7 +360,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}()
 				}
 				return agentTransport(ctx, args, dir, true, func(r, w *os.File) (string, error) {
-					return codexTurn(ctx, r, w, turn, dir, prompt, job.decisions, func(e agentEvent) {
+					return finish(codexTurn(ctx, r, w, turn, dir, prompt, job.decisions, func(e agentEvent) {
 						if e.Meter != nil {
 							q.idle.observe(e)
 							meter = e.Meter
@@ -353,7 +370,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 							stat.Model = e.Model
 						}
 						emit(e)
-					})
+					}))
 				})
 			}
 		}

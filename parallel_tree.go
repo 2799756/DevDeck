@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -71,21 +72,61 @@ func newParallelTree(root string, id int) (*parallelTree, error) {
 	return t, nil
 }
 
-// cleanTree 同时检查暂存、未跟踪和可能在清理时丢失的忽略文件。
-func cleanTree(ctx context.Context, dir string, removing bool) error {
-	args := []string{"status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"}
-	if removing {
-		args = append(args, "--ignored=matching")
+// parallelIgnoredNotice 列出需保留的忽略项，仅放行有同级包清单的依赖目录。
+func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
+	raw, err := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return "", err
 	}
-	raw, err := runGit(ctx, dir, args...)
+	var paths []string
+	count := 0
+	for name := range strings.SplitSeq(string(raw), "\x00") {
+		if name == "" {
+			continue
+		}
+		if name == "node_modules/" || strings.HasSuffix(name, "/node_modules/") {
+			deps := filepath.Join(dir, name)
+			info, e := os.Lstat(deps)
+			manifest, m := os.Lstat(filepath.Join(filepath.Dir(deps), "package.json"))
+			if e == nil && info.IsDir() && m == nil && manifest.Mode().IsRegular() {
+				continue
+			}
+		}
+		count++
+		if len(paths) < 5 {
+			paths = append(paths, name)
+		}
+	}
+	if count == 0 {
+		return "", nil
+	}
+	list := strings.Join(paths, "、")
+	if count > len(paths) {
+		list += fmt.Sprintf(" 等 %d 项", count)
+	}
+	return "工作树有被忽略的文件或目录：" + list + "，请先移出需保留的内容", nil
+}
+
+// cleanTree 检查暂存和未跟踪内容，移除前重新核对忽略项。
+func cleanTree(ctx context.Context, dir string, removing bool) error {
+	raw, err := runGit(ctx, dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
 	if len(raw) > 0 {
 		if removing {
-			return fmt.Errorf("独立工作树还有未提交、未跟踪或被忽略的文件，请先提交或移出需保留的文件")
+			return fmt.Errorf("独立工作树还有未提交或未跟踪的文件，请先提交或移出需保留的文件")
 		}
 		return fmt.Errorf("目标目录有未提交的修改，请先处理再合并")
+	}
+	if removing {
+		notice, err := parallelIgnoredNotice(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if notice != "" {
+			return fmt.Errorf("%s", notice)
+		}
 	}
 	return nil
 }
@@ -107,15 +148,18 @@ func (t *parallelTree) discardUnused(root string) {
 	}
 }
 
-type treePreview struct{ Base, Branch, Stamp, Summary, Patch, Blocked string }
+type treePreview struct {
+	Base, Branch, Stamp, Summary, Patch, Blocked string
+	Conflicts                                    []treeConflict `json:",omitempty"`
+}
 
 // finishParallel 串行复核会话和预览版本，仅应用预览中的内容，失败保留现场。
 func (store *chatStore) finishParallel(s *chatSession, dirs map[string]string, stamp string) error {
-	return store.applyParallel(s, dirs, stamp, nil)
+	return store.applyParallel(s, dirs, stamp, nil, nil)
 }
 
 // applyParallel 复用手动与自动应用的分支、版本和冲突检查。
-func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion) error {
+func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion, resolution *treeResolution) error {
 	automatic := completion != nil
 	t := s.Parallel
 	root := dirs[s.Project]
@@ -135,6 +179,11 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	p, err := prepareApplication(ctx, root, t.Path)
 	if err != nil {
 		return err
+	}
+	if !automatic && resolution != nil {
+		if err = p.resolve(ctx, root, resolution); err != nil {
+			return err
+		}
 	}
 	if p.Blocked != "" {
 		return fmt.Errorf("%s", p.Blocked)

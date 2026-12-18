@@ -305,6 +305,13 @@ func applyGitBatchOrRemote(ctx context.Context, dir, op, path string) (string, e
 		args = []string{"merge", "--abort"}
 	case "fetch":
 		args = []string{"fetch", "--prune"}
+	case "autoFetch":
+		// 禁用交互认证，保留手动获取的 FETCH_HEAD 和本地标签。
+		_, err := runGitWithEnv(ctx, dir, "", nil, []string{
+			"GCM_INTERACTIVE=never", "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never",
+		}, "-c", "credential.interactive=false", "-c", "core.askPass=", "fetch",
+			"--quiet", "--no-write-fetch-head", "--no-prune", "--no-tags", "--no-recurse-submodules")
+		return "", err
 	case "pull":
 		args = []string{"pull", "--ff-only"}
 	case "push":

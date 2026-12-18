@@ -526,19 +526,8 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			}
 			if q.Write && q.report != nil && p.TurnID == response.Turn.ID && p.Item.Type == "fileChange" && p.Item.Status == "completed" {
 				q.report(p.Item.Changes)
-				// 只传递路径用于并行会话提示，避免复制补丁正文。
-				var paths []string
-				for _, change := range p.Item.Changes {
-					paths = append(paths, change.Path)
-					if change.Kind.MovePath != nil {
-						paths = append(paths, *change.Kind.MovePath)
-					}
-					if len(paths) >= 1024 {
-						break
-					}
-				}
-				if len(paths) > 0 {
-					emit(agentEvent{ID: q.ID, Agent: "Codex", edited: paths})
+				if edits := sharedEdits(dir, p.Item.Changes); len(edits) > 0 {
+					emit(agentEvent{ID: q.ID, Agent: "Codex", edited: edits})
 				}
 			}
 			if p.Item.Type == "agentMessage" && p.Item.Phase != "commentary" {

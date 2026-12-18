@@ -277,7 +277,7 @@ export function renderMarkdown(source: string, session = 0): string {
       const tbody = `<tbody>${rows
         .map(r => `<tr>${headers.map((_, idx) => `<td>${renderInline(r[idx] ?? '')}</td>`).join('')}</tr>`)
         .join('')}</tbody>`
-      out.push(`<div class="mdTableWrap"><table class="mdTable">${thead}${tbody}</table></div>`)
+      out.push(`<div class="mdTableBlock"><div class="mdTableWrap"><table class="mdTable">${thead}${tbody}</table></div><button type="button" class="tableCopyBtn">复制表格</button></div>`)
       continue
     }
 

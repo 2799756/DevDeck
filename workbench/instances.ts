@@ -1,15 +1,13 @@
 import {computed,ref,reactive,watch} from 'vue'
 import {confirmAction} from './confirm'
-import type {Packet,Profile,Session,Template} from './types'
+import type {Packet,Profile,Template} from './types'
 import type {PanelState} from './panel'
 import type {createApi} from './api'
 import type {createUsage} from './usage'
 
-export type AccountTasks = {list:Session[]; pending:number; errors:number; queued:boolean}
-
 // 实例设置复用工作台命令、会话和接口，保持目录由原生端校验。
-export function createInstances(state:PanelState,api:ReturnType<typeof createApi>,usageState:ReturnType<typeof createUsage>,select:(s:Session)=>void) {
- const {saved,filter,command,active,draft}=state
+export function createInstances(state:PanelState,api:ReturnType<typeof createApi>,usageState:ReturnType<typeof createUsage>) {
+ const {saved,command,active,draft}=state
  const agents=['Codex','Claude Code']
  const ready=ref(false)
   let serial=Date.now()
@@ -130,49 +128,19 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
     feedback.value='请核对模型和角色指令，保存后生效'
   }
 
-  // 按实际绑定提取任务，优先展示需要操作的会话。
-  function tasks(p:Profile | string) {
-    const provider=typeof p==='string'?'API':p.Claude?'Claude Code':'Codex'
-    const priority:Record<string,number>={'待确认':0,'进行中':1,'等待中':2,'超时':3,'失败':3}
-    return saved.value.filter(s=>{
-      if(typeof p==='string' ? s.RelayID!==p : (p.Claude?s.ClaudeProfile:s.Profile)!==p.Name)return false
-      return s.Status in priority && (s.Status!=='失败' || !s.FailedAgent || s.FailedAgent===provider)
-    }).sort((a,b)=>priority[a.Status]-priority[b.Status] || (b.Started||0)-(a.Started||0))
-  }
-
-  // 总览和提供商页共用任务摘要，折叠时也能看到待确认和异常数量。
-  function taskSummary(p:Profile | string):AccountTasks {
-    const list=tasks(p)
-    return {list, pending:list.filter(s=>s.Status==='待确认').length,
-      errors:list.filter(s=>s.Status==='失败'||s.Status==='超时').length,
-      queued:list.some(s=>s.Status==='等待中')}
-  }
-
   // 账号状态与导航选择解耦，避免在总览中串用另一提供商的默认账号。
   const allRows = computed(() => configs.value.map(p => {
     const status = health.value[p.Name]
     const count = running.value[p.Name] || 0
     const login = status?.Checking && !status.Authenticating ? '检测中…' : status?.Login
     return {
-      p, ...taskSummary(p), count, login,
+      p, count, login,
+      queued:saved.value.some(s=>s.Status==='等待中' && (p.Claude?s.ClaudeProfile:s.Profile)===p.Name),
       needsLogin: !p.Disabled && !status?.Checking && login==='未登录',
       loggedIn: login?.startsWith('已登录'),
     }
   }))
   const accountRows = computed(()=>allRows.value.filter(row=>!!row.p.Claude===claudeTab.value))
-
-  // 定位原会话，解除不匹配的筛选。
-  function openTask(s:Session) {
-    filter.value='全部'
-    state.query.value=''
-    usageState.agentHubOpen.value=false
-    select(s)
-  }
-
-  // 绑定当前发送编号，避免迟到的停止命令取消下一轮任务。
-  function stopTask(s:Session) {
-    if (s.SendID && s.Progress!=='正在停止') void command('stop',s.ID,undefined,undefined,s.SendID)
-  }
 
   // 按账号类型统计本地会话，用量不依赖当前打开的提供商页。
   function usage(name:string) {
@@ -305,10 +273,10 @@ export function createInstances(state:PanelState,api:ReturnType<typeof createApi
    return hint
  }
  return reactive({
-   expanded:'', autoSwitch, managedHome, loginAfterSave, newSessionProfile, quotaWindows, allRows, accountRows,
+   autoSwitch, managedHome, loginAfterSave, newSessionProfile, quotaWindows, allRows, accountRows,
    ready, issue, refresh, agents, receive, choose, selected, currentAccount, catalogs, dialogBusy, exporting,
-   includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate, tasks, taskSummary,
-   openTask, stopTask, claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable,
+   includeRole, preview, targetName, canAdd, targets, dialog, stageTemplate, applyTemplate,
+   claudeTab, group, groupError, defaultName, claudes, usage, configs, allowed, addable,
    health, running, form, adding, removing, saving, feedback, formModels, formEfforts, config, editProfile,
    closeEditor, changeProfile, profiles, profileError, modelProfile, modelError,
  })

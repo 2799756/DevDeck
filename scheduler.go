@@ -69,44 +69,6 @@ func (store *chatStore) overlappingWrite(dir string, allowSame bool) bool {
 	return false
 }
 
-// noteSharedFiles 只比较并行任务主动上报的文件，不把整目录快照当作写入证据。
-func (store *chatStore) noteSharedFiles(s *chatSession, paths []string) {
-	job := store.jobs[s.ID]
-	if job == nil || !s.Write {
-		return
-	}
-	if job.edited == nil {
-		job.edited = make(map[string]bool)
-	}
-	root := writeRoot(job.dir)
-	for _, name := range paths {
-		if filepath.IsAbs(name) {
-			rel, err := filepath.Rel(job.dir, name)
-			if err != nil {
-				continue
-			}
-			name = rel
-		}
-		name = filepath.ToSlash(filepath.Clean(name))
-		if len(name) > 1024 || !reviewable(name) {
-			continue
-		}
-		key := strings.ToUpper(name)
-		if len(job.edited) < 1024 {
-			job.edited[key] = true
-		}
-		for id, other := range store.jobs {
-			if id == s.ID || !other.edited[key] || root != writeRoot(other.dir) {
-				continue
-			}
-			if peer := store.find(id); peer != nil {
-				s.SharedFile, peer.SharedFile = name, name
-				s.saved, peer.saved = false, false
-			}
-		}
-	}
-}
-
 // schedule 在串行事件循环中按顺序启动符合条件的任务，启动前重新检查目录。
 func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest, string) error) bool {
 	changed := false
@@ -161,12 +123,20 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 	return changed
 }
 
-// workspaceChats 向独立分组提供失关联记录，禁止直接对原目录执行操作。
+// workspaceChats 为完整工作区读取选中会话的全部消息。
 func (store *chatStore) workspaceChats(dirs map[string]string, selected int) ([]chatSession, error) {
-	if err := store.ensureBody(store.find(selected)); err != nil {
-		return nil, err
+	return store.workspaceList(dirs, selected, false)
+}
+
+// workspaceList 失关联记录沿用完整读取，正常历史会话允许独立分页。
+func (store *chatStore) workspaceList(dirs map[string]string, selected int, paged bool) ([]chatSession, error) {
+	s := store.find(selected)
+	if s != nil && (!paged || !s.belongsTo(dirs) || !s.canPageHistory()) {
+		if err := store.ensureBody(s); err != nil {
+			return nil, err
+		}
 	}
-	list := store.snapshot(dirs, selected)
+	list := store.sessionSummaries(dirs, selected, paged)
 	for _, s := range store.items {
 		if s.belongsTo(dirs) {
 			continue

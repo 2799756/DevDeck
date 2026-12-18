@@ -79,6 +79,29 @@ func TestGitQuickStatus(t *testing.T) {
 	}
 }
 
+// TestGitAutoFetch 验证后台获取更新落后数且不改变本地文件和 HEAD。
+func TestGitAutoFetch(t *testing.T) {
+	remote, local := worktreeFixture(t), t.TempDir()
+	ctx := t.Context()
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", filepath.ToSlash(remote)}, {"fetch", "origin"}, {"checkout", "-B", "main", "--track", "origin/main"}} {
+		if _, err := runGit(ctx, local, args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	writePreviewFixture(t, local, "src/base.go", "local\n")
+	if _, err := runGit(ctx, remote, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=NUL", "commit", "--allow-empty", "-m", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyGitBatchOrRemote(ctx, local, "autoFetch", ""); err != nil {
+		t.Fatal(err)
+	}
+	s := readGitQuickStatus(ctx, local)
+	data, err := os.ReadFile(filepath.Join(local, "src/base.go"))
+	if err != nil || string(data) != "local\n" || s.Behind != 1 || s.Ahead != 0 || s.Dirty != 1 {
+		t.Fatal(s, err)
+	}
+}
+
 // TestGitRemoteOrBatch 验证批量操作和冲突标记拦截。
 func TestGitRemoteOrBatch(t *testing.T) {
 	d := worktreeFixture(t)

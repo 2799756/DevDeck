@@ -149,7 +149,7 @@ func previewGit(ctx context.Context, dir string, req reviewRequest, session int,
 		i := slices.IndexFunc(old.Files, func(f reviewFile) bool { return f.Path == req.Path })
 		if i >= 0 && !old.Files[i].Binary {
 			cache, g := *old.cache, *old.Git
-			v := cache.read(ctx, req, reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: old.Files, Git: &g})
+			v := cache.read(ctx, req, reviewView{Project: req.Project, Session: session, Mode: req.Mode, Files: old.Files, Git: &g, detail: old.detail})
 			if v.Patch != "" && cache.valid() {
 				g.bindPreview(v)
 				v.Git = &g
@@ -158,5 +158,10 @@ func previewGit(ctx context.Context, dir string, req reviewRequest, session int,
 		}
 	}
 	cache := newGitPreviewCache(ctx, dir)
+	if req.base != nil && old != nil && old.cache != nil && old.cache.dir == dir && old.Mode == req.Mode && old.cache.valid() && cache != nil {
+		cache.entries = old.cache.entries
+	} else {
+		req.paths = nil
+	}
 	return inspectWithCache(ctx, dir, req, session, nil, cache)
 }

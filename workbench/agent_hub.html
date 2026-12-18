@@ -1,31 +1,23 @@
 <!-- 管理页保留会话上下文，子弹窗和原生选择器开启时锁定底层导航。 -->
 <div v-if="agentHubOpen" class="modalVeil" @click.self="!hubLocked && (agentHubOpen=false)">
-<section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 与模型管理中心" ref="hubRoot" tabindex="-1" @keydown="hubKey">
+<section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 管理" ref="hubRoot" tabindex="-1" @keydown="hubKey">
   <header class="modalHead">
     <h3>Agent 管理</h3>
     <div class="topRight">
-      <template v-if="showAccounts && accountGroups.length">
-        <button v-if="accountGroups.some(g=>g.provider!=='API')" class="ghostBtn sm refreshAccounts"
+      <template v-if="showAccounts && accountGroups.length && hubCard?.installed!==false">
+        <button v-if="!relay.open" class="ghostBtn sm refreshAccounts"
                 type="button" :disabled="hubLocked || checkingAccounts || !checkable.length" @click="refreshAccounts()"
                 :title="'检测当前列表的 '+checkable.length+' 个本地账号，更新登录状态和额度'">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
           {{checkingAccounts?'刷新中…':'刷新状态'}}
         </button>
-        <button v-if="relay.open || hubProvider==='all' || (instances.canAdd && hubCard?.installed!==false)" class="primaryBtn sm" type="button"
-                :disabled="hubLocked || (relay.open ? relay.busy || !!relay.error : hubProvider!=='all' && !!instances.groupError)"
-                @click="relay.open ? relay.edit() : addProvider=hubProvider==='all'?'select':hubProvider">
+        <button v-if="relay.open || instances.canAdd" class="primaryBtn sm" type="button"
+                :disabled="hubLocked || (relay.open ? relay.busy || !!relay.error : !!instances.groupError)"
+                @click="relay.open ? relay.edit() : instances.editProfile(undefined,true)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-          添加账号
+          {{relay.open?'添加账号':'登录新账号'}}
         </button>
-        <button v-else-if="hubCard?.installed!==false" class="ghostBtn sm" :disabled="hubLocked" @click="instances.dialog('import')">导入模板</button>
       </template>
-      <button v-if="hubCard?.installed!==false && hubCard && hubTab==='models' && hubProvider!=='Claude Code'" class="ghostBtn sm" type="button"
-              :disabled="checking" @click="refreshAgentHub(instances.profiles.includes(instances.selected)?instances.selected:'',hubProvider)">
-        {{checking?'刷新中…':'刷新模型与额度'}}
-      </button>
-      <button v-if="hubTab==='diagnostics' && hubCard?.installed!==false" class="ghostBtn sm" type="button" aria-label="诊断全部 CLI" :disabled="diagnosing" @click="diagnoseCLI()">
-        {{diagnosing?'诊断中…':'诊断全部 CLI'}}
-      </button>
       <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" :disabled="hubLocked" @click="agentHubOpen=false">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
       </button>
@@ -34,10 +26,6 @@
 
   <div class="hubLayout">
     <nav class="providerRail" aria-label="提供商">
-      <button :aria-pressed="!relay.open && hubProvider==='all'" :disabled="hubLocked" @click="chooseProvider('all')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
-        全部账号<small>{{instances.configs.length+relay.accounts.length}}</small>
-      </button>
       <small>本地 CLI</small>
       <button v-for="c in agentHubCards" :key="c.name" :disabled="hubLocked" :aria-pressed="!relay.open && hubProvider===c.name" @click="chooseProvider(c.name)">
         <span class="agentIcon md" :data-agent="c.name" v-html="agentIconSvg(c.name)"></span>{{c.name}}
@@ -56,11 +44,11 @@
           <span class="agentIcon md" :data-agent="hubProvider" v-html="agentIconSvg(hubProvider)"></span>
           <h2>{{hubProvider}}</h2>
           <span class="cliState" :class="{missing:hubCard.installed===false}" :title="hubCard.path">{{hubCard.version?'v'+hubCard.version:hubCard.installed===false?'未安装':diagnosing?'检测中…':hubCard.installedLabel}}</span>
-          <nav v-if="hubCard.installed!==false" class="hubNav" aria-label="管理内容">
-            <button v-if="instances.ready && instances.agents.includes(hubProvider)" :disabled="hubLocked" :aria-pressed="hubTab==='accounts'" @click="hubTab='accounts'">账号管理</button>
-            <button :disabled="hubLocked" :aria-pressed="hubTab==='models'" @click="hubTab='models'">模型偏好</button>
-            <button :disabled="hubLocked" :aria-pressed="hubTab==='diagnostics'" @click="hubTab='diagnostics'">CLI 管理</button>
-          </nav>
+          <template v-if="hubCard.installed!==false">
+            <span v-if="hubProvider==='Antigravity'">{{hubCard.loginLabel}}</span>
+            <button class="ghostBtn sm checkUpdate" :disabled="!!cliBusy || cliPicking" @click="manageCLI(hubProvider,'checkCLI')">检查更新</button>
+            <button v-if="hubProvider==='Antigravity'" class="primaryBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'openCLI')">登录与账号管理</button>
+          </template>
         </div>
         <div v-if="hubCard.installed===false" class="cliSetup">
           <strong>{{globalSettings.agent.cliPaths?.[hubCard.name]?'找不到指定的 CLI':'安装 '+hubCard.name+' CLI'}}</strong>
@@ -85,52 +73,51 @@
       <template v-if="showAccounts && (hubCard?.installed!==false || accountGroups.length)">
         <!-- include:account_list.html -->
       </template>
-      <template v-else-if="hubCard && hubCard.installed!==false">
-        <template v-if="hubTab==='models'"><!-- include:hub_models.html --></template>
-        <section v-else class="providerDiagnostics">
-          <div class="cliBar">
-            <span class="diagBadge" :class="hubCard.badgeClass">{{hubCard.statusLabel}}</span>
-            <button class="ghostBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'checkCLI')">检查更新</button>
-            <button class="ghostBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'downloadCLI')">官方下载</button>
-            <button class="ghostBtn sm" :disabled="!!cliBusy||cliPicking" @click="chooseCLIPath(hubProvider)">选择路径</button>
-            <button v-if="globalSettings.agent.cliPaths?.[hubProvider]" class="ghostBtn sm" :disabled="!!cliBusy||cliPicking" @click="chooseCLIPath(hubProvider,true)">恢复自动查找</button>
-          </div>
-          <div v-if="hubCard.advice" class="diagAdvice">
-            <strong>{{hubCard.error || '状态说明'}}</strong>
-            <div>{{hubCard.advice}}</div>
-          </div>
-          <dl class="diagMetaGrid">
-            <dt>安装状态</dt><dd>{{hubCard.installedLabel}}</dd>
-            <dt>CLI 版本</dt><dd>{{hubCard.versionLabel}}</dd>
-            <dt>登录状态</dt><dd>{{hubCard.loginLabel}}</dd>
-            <template v-if="hubProvider==='Codex'">
-              <dt>服务主机</dt><dd title="当前 CLI 配置，切换启动环境后请重新诊断">{{hubCard.serviceHost || '未确认'}}</dd>
-            </template>
-            <template v-else>
-              <dt>账号信息</dt><dd>{{hubCard.accountHint || '未知（官方 CLI 未提供）'}}</dd>
-            </template>
-            <dt>CLI 路径</dt><dd :title="hubCard.path">{{hubCard.path || '—'}}</dd>
-            <dt>{{hubProvider==='Codex'?'默认账号额度':'官方额度'}}</dt>
-            <dd>
-              <div>{{hubCard.quotaText || '未知'}}</div>
-              <div v-if="hubCard.quotaPercent!==null" class="quotaMiniTrack">
-                <div class="quotaMiniFill" :class="{low:hubCard.quotaPercent<=globalSettings.usage.quotaLowPercent}" :style="{width:hubCard.quotaPercent+'%'}"></div>
-              </div>
-            </dd>
-          </dl>
-        </section>
-      </template>
+      <details v-if="hubCard && hubCard.installed!==false" class="providerDiagnostics">
+        <summary>更多设置与诊断</summary>
+        <div class="cliBar">
+          <span class="diagBadge" :class="hubCard.badgeClass">{{hubCard.statusLabel}}</span>
+          <button class="ghostBtn sm" type="button" aria-label="诊断全部 CLI" :disabled="diagnosing" @click="diagnoseCLI()">
+            {{diagnosing?'诊断中…':'诊断全部 CLI'}}
+          </button>
+          <button class="ghostBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'downloadCLI')">官方下载</button>
+          <button class="ghostBtn sm" :disabled="!!cliBusy||cliPicking" @click="chooseCLIPath(hubProvider)">选择路径</button>
+          <button v-if="globalSettings.agent.cliPaths?.[hubProvider]" class="ghostBtn sm" :disabled="!!cliBusy||cliPicking" @click="chooseCLIPath(hubProvider,true)">恢复自动查找</button>
+        </div>
+        <div v-if="showAccounts && accountGroups.length" class="cliBar">
+          <button v-if="instances.canAdd" class="ghostBtn sm" :disabled="hubLocked || !!instances.groupError" @click="instances.editProfile()">使用已有目录</button>
+          <button class="ghostBtn sm" :disabled="hubLocked" @click="instances.dialog('import')">导入模板</button>
+        </div>
+        <label v-if="!relay.open && hubProvider==='Codex' && instances.profiles.length>1" class="routingOption" title="仅参考最近 5 分钟检测结果，已有会话保持原账号。">
+          <input type="checkbox" v-model="instances.autoSwitch">默认账号额度用完时，新会话自动换号
+        </label>
+        <div v-if="hubCard.advice" class="diagAdvice">
+          <strong>{{hubCard.error || '状态说明'}}</strong>
+          <div>{{hubCard.advice}}</div>
+        </div>
+        <dl class="diagMetaGrid">
+          <dt>安装状态</dt><dd>{{hubCard.installedLabel}}</dd>
+          <dt>CLI 版本</dt><dd>{{hubCard.versionLabel}}</dd>
+          <dt>登录状态</dt><dd>{{hubCard.loginLabel}}</dd>
+          <template v-if="hubProvider==='Codex'">
+            <dt>服务主机</dt><dd title="当前 CLI 配置，切换启动环境后请重新诊断">{{hubCard.serviceHost || '未确认'}}</dd>
+          </template>
+          <template v-else>
+            <dt>账号信息</dt><dd>{{hubCard.accountHint || '未知（官方 CLI 未提供）'}}</dd>
+          </template>
+          <dt>CLI 路径</dt><dd :title="hubCard.path">{{hubCard.path || '—'}}</dd>
+          <dt>{{hubProvider==='Codex'?'默认账号额度':'官方额度'}}</dt>
+          <dd>
+            <div>{{hubCard.quotaText || '未知'}}</div>
+            <div v-if="hubCard.quotaPercent!==null" class="quotaMiniTrack">
+              <div class="quotaMiniFill" :class="{low:hubCard.quotaPercent<=globalSettings.usage.quotaLowPercent}" :style="{width:hubCard.quotaPercent+'%'}"></div>
+            </div>
+          </dd>
+        </dl>
+      </details>
     </main>
   </div>
   <!-- include:instances.html -->
   <!-- include:relay_accounts.html -->
-  <dialog v-if="addProvider" class="modalCard instancePane accountEditor" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()"
-          @keydown.stop @cancel.prevent="addProvider=''" aria-label="添加账号">
-    <header class="modalHead"><h3>添加账号</h3><button class="editorClose" @click="addProvider=''" aria-label="关闭添加账号">×</button></header>
-    <div class="editorBody">
-      <!-- include:account_sources.html -->
-      <p v-if="relay.error && addProvider==='select'" role="status" class="warning">{{relay.error}}</p>
-    </div>
-  </dialog>
 </section>
 </div>

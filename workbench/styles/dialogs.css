@@ -247,6 +247,10 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .reviewHead .reviewClose:hover { background: var(--red-soft); color: var(--red); }
 .reviewHead .topRight { gap: 6px; white-space: nowrap; }
 .reviewHead .gitOpsRow { flex-wrap: nowrap; border-left: 1px solid var(--line); padding-left: 8px; }
+.reviewHead .gitCommitCount {
+  min-width: 16px; padding: 0 4px; border-radius: 9px; background: var(--blue-soft); color: var(--blue);
+  font-size: 11px; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums;
+}
 .reviewHead .topBranchPill { min-width: 0; height: 30px; }
 .reviewHead .topRight button { min-height: 30px; }
 @container (max-width: 1060px) {

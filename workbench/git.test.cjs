@@ -11,7 +11,7 @@ const code = buildSync({
 }).outputFiles[0].text
 
 // 独立运行逻辑层，所有命令与 HTTP 请求均由测试捕获。
-async function fixture(handler = () => ({}), root = '') {
+async function fixture(handler = () => ({}), root = '', clock) {
   const calls = [], commands = [], messages = [], prompts = []
   const host = {
     document: mockDialog(text => host.confirm(text)),
@@ -19,7 +19,8 @@ async function fixture(handler = () => ({}), root = '') {
     async workbenchCommand(cmd) { commands.push(cmd) },
   }
   const mod = { exports: {} }
-  new Function('module', 'require', 'window', code)(mod, require, host)
+  if (clock) Object.assign(host, clock)
+  new Function('module', 'require', 'window', 'document', 'Date', 'EventSource', code)(mod, require, host, clock?.document, clock || Date, clock?.EventSource)
   const state = {
     current: ref('s'), active: ref({ ID: 's', Project: 'p' }), notice: ref(''),
     draft: ref({ text: '', write: true }), editor: ref(null), contextOpen: ref(true),
@@ -39,6 +40,68 @@ async function fixture(handler = () => ({}), root = '') {
   calls.length = 0
   return { g, state, host, calls, commands, messages, prompts }
 }
+
+test('后台获取按五分钟调度，聚焦限频，隐藏暂停，失败保留数字', async () => {
+  let now = 0, timer, count = 0
+  const clock = {
+    document: { hidden: false }, now: () => now,
+    setTimeout(fn, delay) { timer = { fn, delay }; return 1 },
+    clearTimeout() { timer = undefined },
+  }
+  const status = { IsRepo: true, Upstream: 'origin/main', Behind: 0 }
+  const { g, messages, state } = await fixture((path, method, body) => {
+    if (path.startsWith('/api/git/status?')) return { ...status }
+    assert.equal(body.op, 'autoFetch')
+    if (++count === 3) throw Error('offline')
+    status.Behind = count
+    return { status: { ...status } }
+  }, '', clock)
+  // 等待本地状态请求与 Vue 监听器完成。
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await settle()
+  assert.equal(timer.delay, 0)
+  timer.fn()
+  await settle()
+  assert.equal(g.gitQuickStatus.value.Behind, 1)
+  assert.equal(timer.delay, 300000)
+  now = 59000
+  g.syncGitVisibility()
+  await settle()
+  assert.equal(timer.delay, 241000)
+  clock.document.hidden = true
+  g.syncGitVisibility()
+  assert.equal(timer, undefined)
+  now = 61000
+  clock.document.hidden = false
+  g.syncGitVisibility()
+  await settle()
+  assert.equal(timer.delay, 0)
+  timer.fn()
+  await settle()
+  assert.equal(g.gitQuickStatus.value.Behind, 2)
+  now += 300000
+  timer.fn()
+  await settle()
+  assert.equal(count, 3)
+  assert.equal(g.gitQuickStatus.value.Behind, 2)
+  assert.deepEqual(messages, [])
+  assert.equal(timer.delay, 300000)
+  state.active.value.Project = ''
+  await settle()
+  assert.equal(timer, undefined)
+})
+
+test('上游合并成功静默刷新，冲突时仍提示', async () => {
+  for (const conflict of [false, true]) {
+    const status = { Conflicts: conflict ? ['a.ts'] : [] }
+    const output = conflict ? '合并出现冲突，请逐个解决' : 'Auto-merging a.ts'
+    const { g, messages, commands } = await fixture(() => ({ status, output }))
+    await g.runGitRemoteOp('mergeUpstream')
+    assert.deepEqual(messages, conflict ? [output] : [])
+    assert.deepEqual(g.gitQuickStatus.value, status)
+    assert.equal(commands.at(-1).Review.Path, 'a.ts')
+  }
+})
 
 test('批量与远端操作确认、状态更新及文件刷新', async () => {
   const { g, calls, commands, host, prompts } = await fixture((path, method, body) => ({ status: { Branch: body?.op }, output: 'ok' }))
@@ -220,6 +283,51 @@ test('目录折叠按路径隔离，筛选与平铺保留同名文件及原始�
   g.review.value.Mode = 'index'
   await nextTick()
   assert.equal(g.reviewRows.value[1].folded, false)
+})
+
+test('Git 预读随窗口可见性启停并绑定工作树', async () => {
+  const clock={document:{hidden:false},EventSource:class {},clearTimeout(){}}
+  const {g,state,commands}=await fixture(()=>({IsRepo:true}), '', clock)
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  await settle()
+  assert.equal(commands.at(-1).Action,'watchGit')
+  clock.document.hidden=true
+  g.syncGitVisibility()
+  state.active.value.WorktreeDir='tree'
+  await settle()
+  assert.equal(commands.at(-1).Action,'pauseGit')
+  clock.document.hidden=false
+  g.syncGitVisibility()
+  await settle()
+  assert.equal(commands.at(-1).Action,'watchGit')
+  assert.equal(commands.at(-1).Request.WorktreeDir,'tree')
+})
+
+test('Git 重开立即展示上次差异，后台确认前不得写入', async () => {
+  const {g,commands,state}=await fixture()
+  g.review.value.Git.Stamp='old'
+  g.closeChanges()
+  await g.openChanges('work')
+  assert.match(g.review.value.Patch,/new/)
+  assert.equal(g.review.value.Git.Stamp,'')
+  assert.equal(g.review.value.Busy,true)
+  await g.gitAction('stage')
+  assert.equal(commands.at(-1).Action,'review')
+  state.active.value.WorktreeDir='other'
+  g.closeChanges()
+  await g.openChanges('work')
+  assert.equal(g.review.value.Patch,'')
+})
+
+test('Git 分支与历史仅在展开时请求',async()=>{
+  const {g,commands}=await fixture()
+  g.toggleGitDetail('history')
+  assert.equal(commands.at(-1).Review.Detail,'history')
+  g.waiting.value=false
+  g.toggleGitDetail('history')
+  assert.equal(commands.length,1)
+  g.toggleGitDetail('branch')
+  assert.equal(commands.at(-1).Review.Detail,'branch')
 })
 
 test('编译并渲染真实审查模板', async () => {

@@ -103,9 +103,9 @@ func TestParallelLifecycle(t *testing.T) {
 	}
 }
 
-// TestParallelAutoFinish 在临时仓库验证自动收尾、待处理改动和会话保留。
+// TestParallelAutoFinish 验证缺少补丁记录仍可自动应用，轮次结束后的编辑仍会拦截。
 func TestParallelAutoFinish(t *testing.T) {
-	for _, mode := range []string{"empty", "verified", "unverified", "foreign", "manual", "failed", "conflict"} {
+	for _, mode := range []string{"empty", "verified", "unverified", "foreign", "edited", "manual", "failed", "conflict"} {
 		t.Run(mode, func(t *testing.T) {
 			root := worktreeFixture(t)
 			for _, kv := range []string{"user.name=Test", "user.email=test@example.invalid", "commit.gpgSign=false", "core.hooksPath=NUL"} {
@@ -123,17 +123,20 @@ func TestParallelAutoFinish(t *testing.T) {
 			s := &chatSession{ID: 1, Status: "进行中", Dir: tree.Path, WorktreeDir: tree.Path, ProjectRoot: root, Project: "p", Parallel: tree, Write: true}
 			store := &chatStore{items: []*chatSession{s}}
 			var r *roundChanges
-			if mode == "verified" || mode == "unverified" || mode == "foreign" || mode == "conflict" {
+			if mode == "verified" || mode == "unverified" || mode == "foreign" || mode == "edited" || mode == "conflict" {
 				before := boundedTree(t.Context(), tree.Path)
 				writePreviewFixture(t, tree.Path, "src/base.go", "changed\n")
 				r = compareRound(tree.Path, agentRequest{ID: 1, Project: "p"}, before, boundedTree(t.Context(), tree.Path))
 				for _, file := range r.files {
-					file.verified = true
+					file.verified = mode != "unverified" && mode != "edited"
 				}
 				r.archiveFiles()
 				defer r.discard()
 				if mode == "foreign" {
 					writePreviewFixture(t, tree.Path, "other.txt", "external")
+				}
+				if mode == "edited" {
+					writePreviewFixture(t, tree.Path, "src/base.go", "external\n")
 				}
 				if mode == "conflict" {
 					writePreviewFixture(t, root, "src/base.go", "other\n")
@@ -162,12 +165,18 @@ func TestParallelAutoFinish(t *testing.T) {
 			if mode == "verified" {
 				other := &chatSession{ID: 2, Dir: root, Status: "进行中"}
 				store.items = append(store.items, other)
-				if store.completeTrees(dirs, 0) || len(store.treeQueue) != 1 {
+				if store.completeTrees(dirs, 0, func(int) { t.Fatal("排队期间不应开始应用") }) || len(store.treeQueue) != 1 {
 					t.Fatal("未等待主目录任务结束")
 				}
 				other.Status = "已完成"
 			}
-			store.completeTrees(dirs, 0)
+			applying := false
+			store.completeTrees(dirs, 0, func(id int) {
+				applying = id == s.ID && s.Status == "已完成" && s.Parallel != nil
+			})
+			if applying != (mode != "manual" && mode != "failed") {
+				t.Fatal("工作树应用进度不正确", mode)
+			}
 			if mode == "empty" || mode == "verified" || mode == "unverified" {
 				if s.TreeIssue != "" || s.Parallel != nil || s.Dir != root || s.Status != "已完成" {
 					t.Fatalf("未自动收尾：%s", s.TreeIssue)
@@ -190,6 +199,9 @@ func TestParallelAutoFinish(t *testing.T) {
 				}
 				if mode != "manual" && mode != "failed" && s.TreeIssue == "" {
 					t.Fatal("缺少手动处理提示")
+				}
+				if mode == "edited" && !strings.Contains(s.TreeIssue, "本轮之后变化") {
+					t.Fatal(s.TreeIssue)
 				}
 				if mode == "conflict" && (!strings.Contains(s.TreeIssue, "冲突") || !strings.Contains(s.TreeIssue, "base.go")) {
 					t.Fatal(s.TreeIssue)
@@ -277,23 +289,66 @@ func TestParallelTerminal(t *testing.T) {
 	}
 }
 
-// TestParallelIgnored 验证忽略文件及未登记目录不会被自动清理。
+// TestParallelIgnored 验证混合忽略项仅提示需保留的路径，清理前重新检查。
 func TestParallelIgnored(t *testing.T) {
 	root := worktreeFixture(t)
-	writePreviewFixture(t, root, ".gitignore", "private.tmp\n")
+	writePreviewFixture(t, root, ".gitignore", "private.tmp\n.env\nnode_modules/\n")
+	writePreviewFixture(t, root, "workbench/package.json", "{}")
 	commitParallelFixture(t, root)
 	tree, err := newParallelTree(root, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
+	writePreviewFixture(t, tree.Path, "workbench/node_modules/pkg/index.js", "dependency")
 	writePreviewFixture(t, tree.Path, "private.tmp", "keep")
+	writePreviewFixture(t, tree.Path, "workbench/.env", "keep")
+	writePreviewFixture(t, tree.Path, "node_modules/private.txt", "keep")
 	p, err := inspectParallel(t.Context(), root, tree.Path)
-	if err != nil || p.Blocked == "" {
-		t.Fatal("未提示忽略文件", err)
+	if err != nil || !strings.Contains(p.Blocked, "private.tmp") || !strings.Contains(p.Blocked, "workbench/.env") ||
+		!strings.Contains(p.Blocked, "node_modules/") || strings.Contains(p.Blocked, "workbench/node_modules") {
+		t.Fatal("忽略项提示不正确", p.Blocked, err)
 	}
 	tree.discardUnused(root)
 	if !validDir(tree.Path) {
 		t.Fatal("清理了仍有忽略文件的工作树")
+	}
+}
+
+// TestParallelDependencies 验证依赖不进入补丁，预览后新增的配置仍会阻止清理。
+func TestParallelDependencies(t *testing.T) {
+	root := worktreeFixture(t)
+	ctx := t.Context()
+	writePreviewFixture(t, root, ".gitignore", "node_modules/\n.env\n")
+	writePreviewFixture(t, root, "workbench/package.json", "{}")
+	commitParallelFixture(t, root)
+	tree, err := newParallelTree(root, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree.Path, "workbench/node_modules/pkg/index.js", "dependency")
+	writePreviewFixture(t, tree.Path, "task.txt", "task")
+	p, err := prepareApplication(ctx, root, tree.Path)
+	if err != nil || p.Blocked != "" {
+		t.Fatal(p.Blocked, err)
+	}
+	if err = applyPatch(ctx, root, p.patch); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree.Path, ".env", "keep")
+	if err = clearAppliedTree(ctx, root, tree, p); err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatal("未保护新增配置", err)
+	}
+	if err = os.Remove(filepath.Join(tree.Path, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err = clearAppliedTree(ctx, root, tree, p); err != nil {
+		t.Fatal(err)
+	}
+	if validDir(tree.Path) || validDir(filepath.Join(root, "workbench/node_modules")) {
+		t.Fatal("依赖目录未随工作树清理或被复制到了主目录")
+	}
+	if data, e := os.ReadFile(filepath.Join(root, "task.txt")); e != nil || string(data) != "task" {
+		t.Fatal("任务改动未应用", e)
 	}
 }
 
@@ -391,5 +446,131 @@ func TestParallelDirtyApplication(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(root, file))
 	if strings.ReplaceAll(string(data), "\r", "") != "first\n1\n2\n3\n4\n5\n6\n7\n8\n9\nsecond\n" || head != git("rev-parse", "HEAD") || index != git("diff", "--cached") {
 		t.Fatalf("内容或暂存区被覆盖 %q", data)
+	}
+}
+
+// TestParallelResolve 验证逐块解决、保留自动合并与暂存内容，拒绝过期结果。
+func TestParallelResolve(t *testing.T) {
+	root := worktreeFixture(t)
+	ctx := t.Context()
+	dirs := map[string]string{"p": root}
+	store := &chatStore{}
+	if err := store.handle(chatCommand{Action: "send", ID: 4, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", DevelopmentMode: "parallel"}}, dirs); err != nil {
+		t.Fatal(err)
+	}
+	s := store.find(4)
+	s.Status = "已完成"
+	store.queue = nil
+	tree := s.Dir
+	writePreviewFixture(t, root, "src/base.go", "main\n")
+	writePreviewFixture(t, root, "local.txt", "local")
+	if _, err := runGit(ctx, root, "add", "local.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree, "src/base.go", "task\n")
+	writePreviewFixture(t, tree, "extra.txt", "extra")
+	p, err := inspectParallel(ctx, root, tree)
+	if err != nil || len(p.Conflicts) != 1 || len(p.Conflicts[0].Blocks) != 1 {
+		t.Fatal(err, p)
+	}
+	b := p.Conflicts[0].Blocks[0]
+	if b.Left != "main\n" || b.Right != "task\n" {
+		t.Fatal(b)
+	}
+	r := &treeResolution{Stamp: p.Stamp, Results: map[string][]string{"src/base.go": {"both\n"}}}
+	resolved, err := previewParallel(ctx, root, tree, r)
+	if err != nil || resolved.Blocked != "" || !strings.Contains(resolved.Patch, "+both") || !strings.Contains(resolved.Patch, "extra.txt") {
+		t.Fatal(err, resolved)
+	}
+	cmd := chatCommand{Action: "finishTree", ID: 4, ApprovalID: resolved.Stamp, Resolution: r}
+	r.Results["src/base.go"][0] = "changed"
+	if err = store.handle(cmd, dirs); err == nil {
+		t.Fatal("未拦截未预览的编辑")
+	}
+	r.Results["src/base.go"][0] = "both\n"
+	writePreviewFixture(t, root, "src/base.go", "changed\n")
+	if err = store.handle(cmd, dirs); err == nil {
+		t.Fatal("未拦截过期预览")
+	}
+	writePreviewFixture(t, root, "src/base.go", "main\n")
+	if err = store.handle(cmd, dirs); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := runGit(ctx, root, "diff", "--cached", "--name-only")
+	if err != nil || strings.TrimSpace(string(staged)) != "local.txt" || validDir(tree) {
+		t.Fatal(err, string(staged))
+	}
+	for path, want := range map[string]string{"src/base.go": "both", "extra.txt": "extra"} {
+		data, e := os.ReadFile(filepath.Join(root, path))
+		if e != nil || strings.TrimSpace(string(data)) != want {
+			t.Fatal(path, e, string(data))
+		}
+	}
+}
+
+// TestParallelConflictBlocks 验证多处冲突之间的自动合并，以及删除冲突保护。
+func TestParallelConflictBlocks(t *testing.T) {
+	root := worktreeFixture(t)
+	ctx := t.Context()
+	const file = "src/多处 冲突.txt"
+	const gap = "1\n2\n3\n4\n5\n"
+	writePreviewFixture(t, root, file, "first\n"+gap+"center\n"+gap+"last\n")
+	commitParallelFixture(t, root)
+	tree, err := newParallelTree(root, 28)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, root, file, "main\n"+gap+"center\n"+gap+"main-end\n")
+	writePreviewFixture(t, tree.Path, file, "task\n"+gap+"auto\n"+gap+"task-end\n")
+	p, err := inspectParallel(ctx, root, tree.Path)
+	if err != nil || len(p.Conflicts) != 1 || len(p.Conflicts[0].Blocks) != 2 {
+		t.Fatal(err, p)
+	}
+	blocks := p.Conflicts[0].Blocks
+	r := &treeResolution{Stamp: p.Stamp, Results: map[string][]string{file: {blocks[0].Left, blocks[1].Right}}}
+	resolved, err := previewParallel(ctx, root, tree.Path, r)
+	if err != nil || !strings.Contains(resolved.Patch, "+auto") || !strings.Contains(resolved.Patch, "+task-end") || strings.Contains(resolved.Patch, "+task\n") {
+		t.Fatal(err, resolved)
+	}
+	if err = os.Remove(filepath.Join(tree.Path, "src/base.go")); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, root, "src/base.go", "changed")
+	p, err = inspectParallel(ctx, root, tree.Path)
+	if err != nil || len(p.Conflicts) != 2 || p.Conflicts[0].Path != "src/base.go" || p.Conflicts[0].Issue == "" {
+		t.Fatal(err, p)
+	}
+	r.Stamp = p.Stamp
+	r.Results["src/base.go"] = []string{"unsafe"}
+	if _, err = previewParallel(ctx, root, tree.Path, r); err == nil {
+		t.Fatal("不能用文本片段覆盖删除冲突")
+	}
+}
+
+// TestParallelConflictBatch 覆盖同批多文件、中文路径、重复对象和二进制冲突。
+func TestParallelConflictBatch(t *testing.T) {
+	root := worktreeFixture(t)
+	tree, err := newParallelTree(root, 52)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go", "g.go", "目录/中文 文件.go"} {
+		writePreviewFixture(t, root, name, "main\n")
+		writePreviewFixture(t, tree.Path, name, "task\n")
+	}
+	writePreviewFixture(t, root, "blob.bin", "main\x00")
+	writePreviewFixture(t, tree.Path, "blob.bin", "task\x00")
+	p, e := inspectParallel(t.Context(), root, tree.Path)
+	if e != nil || len(p.Conflicts) != 9 {
+		t.Fatal(e, p.Blocked)
+	}
+	for _, c := range p.Conflicts {
+		if c.Path == "blob.bin" {
+			if c.Issue == "" {
+				t.Fatal("二进制冲突不可直接编辑")
+			}
+		} else if len(c.Blocks) != 1 || c.Blocks[0].Left != "main\n" || c.Blocks[0].Right != "task\n" {
+			t.Fatal(c)
+		}
 	}
 }

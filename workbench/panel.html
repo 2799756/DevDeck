@@ -188,7 +188,7 @@
           </button>
         </div>
         <div class="popAnchor settingsRow" @click.stop>
-          <button class="iconBtn agentEntry" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub(); chooseProvider('all')">
+          <button class="iconBtn agentEntry" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 2v2.5M6 8v2m4-2v2M1 8v2m14-2v2"/></svg>
             <span>Agent 管理</span>
           </button>
@@ -288,20 +288,9 @@
         </header>
 
         <!-- 轻量状态提示条 -->
-        <div v-if="notice" class="inlineAlert info">
-          <span>{{ notice }}</span>
-          <button class="iconBtn xs" @click="notice = ''" aria-label="关闭">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-          </button>
-        </div>
-        <div v-if="deleting === current" class="inlineAlert warn">
-          <span>{{ active.Status === '已归档' ? '确认永久删除这条本地归档记录？' : '当前草稿含未发送内容，确认丢弃？' }}</span>
-          <div class="rowGapSm">
-            <button class="subtleBtn xs" @click="deleting = 0">取消</button>
-            <button v-if="active.Status === '已归档'" class="dangerBtn xs" @click="command('delete'); deleting = 0">确认删除</button>
-            <button v-else class="dangerBtn xs" @click="closeDraft(active)">确认丢弃</button>
-          </div>
-        </div>
+        <template v-if="active.Detached">
+          <!-- include:chat_alerts.html -->
+        </template>
         <div v-if="active.Detached" class="inlineAlert warn">
           <span>原项目已移除，仅支持查看历史</span>
           <div class="rowGapSm">
@@ -313,8 +302,11 @@
           </div>
         </div>
 
-        <!-- ============ 情况 1：空会话（Claude / Codex 居中式主页，绝不重叠截断！） ============ -->
-        <div v-if="!active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
+        <div v-if="loadingHistory && !busy(active)" class="emptyCenterStage" role="status">
+          {{historyError || '正在加载历史消息…'}}
+          <button v-if="historyDelayed || historyError" class="subtleBtn" @click="select(active)">重新加载</button>
+        </div>
+        <div v-else-if="!active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
           <div class="heroBlock">
             <div class="startSymbol"><!-- include:brand.html --></div>
             <h1 class="heroTitle">今天想做什么？</h1>
@@ -367,12 +359,12 @@
                 </div>
               </details>
 
-              <button v-if="historyOffset" class="textBtn" @click="loadOlder">查看更早消息（还有 {{ historyOffset }} 条）</button>
-              <template v-for="{m, i, showHead, approvals, groups, files, time, preview} in replyRows" :key="active.ID+'-'+i">
-              <article v-if="(m.User && time) || timeline.before.get(i)?.length" class="msgItem isAgent">
+              <button v-if="historyOffset" class="textBtn" :disabled="fetchingHistory" @click="loadOlder">{{ fetchingHistory ? '正在加载更早消息…' : historyError ? historyError+' · 重试' : '查看更早消息（还有 '+historyOffset+' 条）' }}</button>
+              <template v-for="{m, i, showHead, approvals, groups, hasProcess, files, time, preview, prior} in replyRows" :key="active.ID+'-'+i">
+              <article v-if="(m.User && time) || prior?.length" class="msgItem isAgent">
                 <div v-if="time" class="replyHead"><small class="replyTime">{{ time }}</small></div>
-                <div v-if="timeline.before.get(i)?.length" class="workProcess">
-                  <template v-for="group in workGroups(timeline.before.get(i))" :key="group.key">
+                <div v-if="prior?.length" class="workProcess">
+                  <template v-for="group in workGroups(prior)" :key="group.key">
                     <!-- include:work_steps.html -->
                   </template>
                 </div>
@@ -385,7 +377,7 @@
                 <div v-if="m.User" class="userBubble">
                   <div v-if="m.ImageIDs?.length" class="attachStrip">
                     <button v-for="(id,index) in m.ImageIDs" :key="index" class="attachThumb" type="button" @click="lightbox='/api/chat-image?id='+id">
-                      <img :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
+                      <img v-if="!active.HistoryKey || selectedSnapshot===active.ID" :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
                     </button>
                   </div>
                   <div v-if="files" class="sentFiles">
@@ -401,15 +393,22 @@
                     <span class="agentName">{{ agentDisplayName((m.Label || active.Lead).replace(/ · 回答$/, '')) }}</span>
                   </template>
                   <small v-if="m.Fallback" class="accountFallback" :title="m.Fallback">本轮使用备用账号 · {{m.Fallback}}</small>
-                  <small v-if="time" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '')">{{ time }}</small>
-                  <button v-if="approvals || groups.length" type="button" class="iconBtn xs replyToggle"
-                    :aria-expanded="expandedReplies.has(i)" :aria-label="expandedReplies.has(i) ? '收起详情' : '展开详情'"
-                    @click="toggleReplyDetails(i)">
+                  <small v-if="time" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '') + (m.LocalMillis ? ' · 本地收尾 ' + replyDuration(m.LocalMillis) : '')">{{ time }}</small>
+                  <button v-if="hasProcess" type="button" class="iconBtn xs replyToggle"
+                    :aria-expanded="!collapsedProcesses.has(i)" :aria-label="collapsedProcesses.has(i) ? '展开执行过程' : '收起执行过程'"
+                    @click="toggleProcess(i)">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
                   </button>
+                  <button v-if="approvals && !collapsedProcesses.has(i)" type="button" class="textBtn"
+                    :aria-expanded="expandedReplies.has(i)" :aria-label="expandedReplies.has(i) ? '收起审批记录' : '展开审批记录'"
+                    @click="toggleReplyDetails(i)">
+                    审批记录
+                  </button>
                 </div>
-                <div v-if="!m.User && expandedReplies.has(i)" class="workProcess">
-                  <!-- include:approval_history.html -->
+                <div v-if="!m.User && !collapsedProcesses.has(i) && (groups.length || (approvals && expandedReplies.has(i)))" class="workProcess">
+                  <template v-if="expandedReplies.has(i)">
+                    <!-- include:approval_history.html -->
+                  </template>
                   <template v-for="group in groups" :key="group.key">
                     <!-- include:work_steps.html -->
                   </template>
@@ -446,12 +445,12 @@
 
               </template>
 
-              <div v-if="!newerCount && (active.Parallel || active.TreeIssue || active.TreeApplied) && !active.Detached && active.Status!=='已归档' && !busy(active) && !active.Follows?.length" class="treeResult">
-                <span v-if="active.TreeWaiting">等待应用到主目录…</span>
+              <div v-if="!newerCount && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && (!busy(active) || active.TreeApplying) && !active.Follows?.length" class="treeResult">
+                <span v-if="active.TreeApplying" role="status">正在应用到主目录…</span>
+                <span v-else-if="active.TreeWaiting">等待应用到主目录…</span>
                 <span v-else-if="active.TreeIssue" role="status">{{ active.TreeIssue }}</span>
-                <span v-else-if="active.TreeApplied" role="status">已应用到主目录，未自动暂存或提交</span>
                 <template v-if="active.Parallel && !active.TreeWaiting">
-                  <button class="ghostBtn sm" @click="gitQuickStatus?.Dirty ? openChanges('work') : gitQuickStatus?.Staged ? openChanges('index') : finishTree(active)">查看改动</button>
+                  <button class="ghostBtn sm" :disabled="treeFinishing" @click="finishTree(active,true)">{{ active.TreeIssue?.includes('冲突') ? '查看冲突' : '查看改动' }}</button>
                   <button class="primaryBtn sm" :disabled="treeFinishing" @click="finishTree(active)" :title="'应用到 '+active.Parallel.Base+'，不暂存或提交'">{{ treeFinishing ? '检查中…' : '应用到主目录' }}</button>
                 </template>
               </div>
@@ -468,21 +467,22 @@
                   <div class="userText">{{ outgoing.text }}</div>
                 </div>
               </article>
-              <article v-if="busy(active) || liveGroups.length" class="msgItem isAgent">
+              <article v-if="!active.TreeApplying && (busy(active) || liveGroups.length)" class="msgItem isAgent">
                 <div :class="showLiveHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showLiveHead">
                     <span class="agentIcon lg pulsing" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
                     <span class="agentName" :title="active.Actual">{{ agentDisplayName(active.Lead) }}</span>
                   </template>
                   <span v-if="liveStatus" class="replyStatus" role="status">{{ liveStatus }}</span>
-                  <small v-if="active.Status==='进行中' && active.Started" class="replyTime live" title="进行中">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}<component :is="RunTime" :started="timeline.started" /></small>
-                  <button v-if="liveGroups.length" type="button" class="iconBtn xs replyToggle"
+                  <small v-if="active.Finish" class="replyTime" title="模型工作耗时">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}{{ finishedTime }}</small>
+                  <small v-else-if="active.Status==='进行中' && active.Started" class="replyTime live" title="进行中">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}<component :is="RunTime" :started="timeline.started" /></small>
+                  <button v-if="hasLiveProcess" type="button" class="iconBtn xs replyToggle"
                     :aria-expanded="liveExpanded" :aria-label="liveExpanded ? '收起执行过程' : '展开执行过程'"
                     @click="liveExpanded = !liveExpanded">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
                   </button>
                 </div>
-                <div v-if="liveGroups.length && liveExpanded" class="workProcess">
+                <div v-if="liveExpanded && liveGroups.length" class="workProcess">
                   <template v-for="group in liveGroups" :key="group.key">
                     <!-- include:work_steps.html -->
                   </template>
@@ -613,18 +613,21 @@
   </section>
 </div>
 
-  <div v-if="treePreview && active" class="modalVeil" @click.self="treePreview=undefined">
+  <!-- include:tree_conflict.html -->
+  <div v-else-if="treePreview && active" class="modalVeil" @click.self="treePreview=undefined">
     <section class="modalCard treeMerge" role="dialog" aria-modal="true" aria-label="检查并行开发结果">
       <header class="modalHead"><h3>应用并清理</h3><button class="iconBtn" aria-label="关闭" @click="treePreview=undefined">×</button></header>
       <div class="settingsBody">
         <strong>{{ treePreview.Branch }} → {{ treePreview.Base }}</strong>
-        <p class="settingsSecDesc">将以下修改应用到主目录，保留原有暂存内容，不自动暂存或提交。成功后清理工作树并归档会话。</p>
+        <p v-if="treeDraft && !treePreview.Patch" class="spendWarnBanner">合并结果与主目录相同。确认后将清理工作树并归档会话，未选用的工作树内容不会保留。</p>
+        <p v-else class="settingsSecDesc">将以下修改应用到主目录，保留原有暂存内容，不自动暂存或提交。成功后清理工作树并归档会话。</p>
         <p v-if="treePreview.Blocked" role="alert" class="spendWarnBanner">{{ treePreview.Blocked }}</p>
         <pre>{{ treePreview.Summary || '没有新增文件差异' }}</pre>
         <pre v-if="treePreview.Patch" class="treePatch">{{ treePreview.Patch }}</pre>
       </div>
       <footer class="modalFoot">
-        <button class="ghostBtn sm" @click="treePreview=undefined; openChanges('work')">审查未提交修改</button>
+        <button v-if="treeDraft" class="ghostBtn sm" @click="treePreview=treeDraft">返回编辑冲突</button>
+        <button v-else class="ghostBtn sm" @click="treePreview=undefined; openChanges('work')">审查未提交修改</button>
         <div class="rowGap">
           <button class="ghostBtn sm" @click="treePreview=undefined">取消</button>
           <button class="primaryBtn sm" :disabled="!!treePreview.Blocked || busy(active)" @click="confirmTreeMerge()">确认应用并清理</button>

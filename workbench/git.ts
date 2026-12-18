@@ -18,6 +18,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
 
   // ============ 变更审查（Diff） ============
   const review = ref<Review | null>(null)
+  const recentWork = ref<Review | null>(null)
   const reviewDismissed = ref(false)
   const side = ref<'Patch' | 'Before' | 'After'>('Patch')
   const findPath = ref('')
@@ -67,7 +68,8 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   })
   const groupByDirectory = ref(true)
   const foldedDirs = ref(new Set<string>())
-  watch([current, () => review.value?.Project, () => review.value?.Mode], () => foldedDirs.value.clear())
+  // 关闭弹窗不清空折叠目录，切换会话或比较范围时再清理。
+  watch([current, () => review.value?.Mode ?? recentWork.value?.Mode], () => foldedDirs.value.clear())
 
   // 目录按完整路径独立折叠，搜索时临时平铺命中路径。
   function toggleDirectory(path: string) {
@@ -253,7 +255,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
       void gitAction(r.Mode==='index'?'unstage':'stage')
   })
 
-  // 打开变更，撤销操作只使用已预览的检查点。
+  // 首次打开立即显示读取状态，撤销操作只使用已预览的检查点。
   async function openChanges(mode: string, path = '', action = 'review', roundID = '', fileOnly = false) {
     const s = active.value
     const r = review.value
@@ -273,25 +275,52 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     reviewDismissed.value = false
     const round = mode === 'round' && (action === 'undoFile' ? previous : roundID || previous)
     side.value = 'Patch'
-    if (r?.Mode !== mode) findPath.value = ''
+    if ((r ?? recentWork.value)?.Mode !== mode) findPath.value = ''
     confirming.value = ''
     waiting.value = true
+    if (!r && action === 'review') {
+      const last = recentWork.value
+      const cached = !path && last?.Mode===mode && last.Session===s.ID && last.Project===s.Project ? last : null
+      review.value = cached ? {...cached,Busy:true,Message:'',Git:cached.Git && {...cached.Git,Stamp:''}} : {
+        Session: s.ID, Project: s.Project, Mode: mode, Path: path, Busy: true,
+        Files: null, Token: '', Message: '', Patch: '', At: 0,
+      }
+    }
+    const pendingReview = review.value
+    const detail = gitPanel.value
     try {
       await window.workbenchCommand({
         Action: action,
         ID: s.ID,
         ...(s.WorktreeDir && {Request:{WorktreeDir:s.WorktreeDir}}),
-        Review: { Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '', ...(round && { RoundID: round }), ...(fileOnly && mode !== 'round' && { FileOnly: true }) },
+        Review: {
+          Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '',
+          ...(round && { RoundID: round }),
+          ...((detail === 'branch' || detail === 'history') && { Detail: detail }),
+          ...(fileOnly && mode !== 'round' && { FileOnly: true }),
+        },
       })
     } catch (err) {
+      if (review.value !== pendingReview) return
+      if (!r) review.value = null
       pendingStage=''
       notice.value = String(err)
       waiting.value = false
     }
   }
 
+  // 展开时才请求分支或历史，沿用已选文件。
+  function toggleGitDetail(detail: 'branch' | 'history') {
+    const r = review.value
+    if (!r?.Git || r.Busy || waiting.value) return
+    gitPanel.value = gitPanel.value === detail ? '' : detail
+    if (gitPanel.value) void openChanges(r.Mode, r.Path)
+  }
+
   // 一次关闭所有 Git 子视图，忽略关闭前已排队的预览快照。
   function closeChanges() {
+    const r=review.value
+    if(r?.Git && r.Mode!=='round' && !r.Busy && !waiting.value) recentWork.value=r
     pendingStage=''
     mergeDraft.value=null
     reviewDismissed.value = true
@@ -343,7 +372,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     if (conflicts) changes.push(`冲突 ${conflicts}`)
     const sync = s.Upstream ? `${s.Upstream} · 领先 ${s.Ahead} · 落后 ${s.Behind}` : '未设置上游分支'
     return {
-      mode: 'work',
+      mode: recentWork.value?.Mode==='index' ? 'index' : 'work',
       title: `查看工作区变更 · ${s.Branch || 'HEAD'}\n${changes.join(' · ')}\n${sync}`,
       dot: conflicts ? 'err' : s.Dirty || s.Staged ? 'warn' : '',
     }
@@ -399,10 +428,74 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     activeCommentIdx.value = -1
     diffCommentDraft.value = ''
   }, { flush: 'sync' })
-  watch([projectID,treeDir], () => {
+  const fetchInterval = 5 * 60_000
+  const lastFetch = new Map<string, number>()
+  const fetching = new Set<string>()
+  const fetchKey = computed(() => {
+    const s = gitQuickStatus.value
+    return projectID.value && s?.IsRepo && s.Upstream
+      ? JSON.stringify([projectID.value, treeDir.value, s.Upstream]) : ''
+  })
+  let fetchTimer: number | undefined
+
+  // 按上次尝试时间安排下一次获取，隐藏时取消计时。
+  function scheduleFetch(onFocus = false) {
+    if (typeof document === 'undefined') return
+    window.clearTimeout(fetchTimer)
+    const key = fetchKey.value
+    if (!key || document.hidden || state.mockHost || fetching.has(key)) return
+    const elapsed = Date.now() - (lastFetch.get(key) ?? -Infinity)
+    const due = elapsed >= (onFocus ? 60_000 : fetchInterval)
+    const delay = due ? (gitRemoteBusy.value ? 10_000 : 0) : Math.min(fetchInterval, fetchInterval - elapsed)
+    fetchTimer = window.setTimeout(() => void autoFetch(key), delay)
+  }
+
+  // 后台只更新当前仓库状态，不打断预览或覆盖较新的操作结果。
+  async function autoFetch(key: string) {
+    if (document.hidden || key !== fetchKey.value || fetching.has(key)) return
+    if (gitRemoteBusy.value) return scheduleFetch()
+    fetching.add(key)
+    const version = statusVersion
+    try {
+      const { status } = await apiRequest<{ status: GitRemoteStatus }>('/api/git/op', 'POST',
+        { project: projectID.value, op: 'autoFetch', ...treeBody.value })
+      if (key !== fetchKey.value || document.hidden || gitRemoteBusy.value) return
+      if (version === statusVersion && status.IsRepo) gitQuickStatus.value = status
+      else await refreshGitQuickStatus(projectID.value, true)
+    } catch {
+      // 离线或凭据不可用时保留原数字，按正常间隔重试。
+    } finally {
+      lastFetch.set(key, Date.now())
+      fetching.delete(key)
+      if (key === fetchKey.value) scheduleFetch()
+    }
+  }
+
+  // 恢复可见或焦点时同时检查本地状态和远程获取间隔。
+  function syncGitVisibility() {
+    scheduleFetch(true)
+    if (document.hidden) monitorGit(false)
+    else void refreshGitQuickStatus(projectID.value,false,true)
+  }
+
+  watch(fetchKey, () => scheduleFetch())
+  // 仅为当前可见项目预读，窗口隐藏时释放监听。
+  function monitorGit(enabled: boolean) {
+    const s = active.value
+    if (!s || state.mockHost || typeof EventSource === 'undefined') return
+    void window.workbenchCommand({
+      Action: enabled ? 'watchGit' : 'pauseGit', ID: s.ID,
+      ...(s.WorktreeDir && { Request: { WorktreeDir: s.WorktreeDir } }),
+      Review: { Project: s.Project, Mode: 'work', Path: '', Token: '' },
+    }).catch(() => { /* 重连或恢复焦点时重新订阅。 */ })
+  }
+
+  watch([current,projectID,treeDir], () => {
+    recentWork.value=null
+    foldedDirs.value.clear()
     statusVersion++
     gitQuickStatus.value = null
-    void refreshGitQuickStatus()
+    void refreshGitQuickStatus(projectID.value,false,true)
   }, { immediate: true, flush: 'sync' })
   // 宿主回传新的预览版本时同步本地 Git 写入结果。
   watch(() => review.value?.Git?.Version ?? review.value?.Git?.Stamp, stamp => {
@@ -410,14 +503,17 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   })
 
   // 只接收当前项目最后一次查询结果。
-  async function refreshGitQuickStatus(project = projectID.value) {
+  async function refreshGitQuickStatus(project = projectID.value, silent = false, monitor = false) {
     if (!project || project !== projectID.value || state.mockHost || (typeof document !== 'undefined' && document.hidden)) return
     const version = ++statusVersion
     try {
       const result = await apiRequest<GitRemoteStatus>('/api/git/status?project=' + encodeURIComponent(project)+treeQuery.value)
-      if (version === statusVersion) gitQuickStatus.value = result
-    } catch (err) {
       if (version === statusVersion) {
+        gitQuickStatus.value = result
+        if(monitor && typeof document!=='undefined' && !document.hidden)monitorGit(!!result.IsRepo)
+      }
+    } catch (err) {
+      if (version === statusVersion && !silent) {
         gitQuickStatus.value = null
         showToast(String(err))
       }
@@ -481,7 +577,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     await Promise.all([refreshGitQuickStatus(), r && openChanges(r.Mode, r.Path)])
   }
 
-  // 确认批量修改或远端同步后刷新当前预览。
+  // 确认操作后刷新预览，上游合并无冲突时静默完成。
   async function runGitRemoteOp(op: 'mergeUpstream' | 'abortMerge' | 'stageAll' | 'unstageAll' | 'discardFile' | 'resolveConflict' | 'fetch' | 'pull' | 'push', path = '') {
     const version=scope
     const project = review.value ? reviewProject() : projectID.value
@@ -502,7 +598,13 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
       if (project !== projectID.value || version!==scope) return
       statusVersion++
       gitQuickStatus.value = result.status
-      showToast(result.output?.trim().slice(0, 180) || 'Git 操作完成')
+      if ((op === 'fetch' || op === 'pull') && fetchKey.value) {
+        lastFetch.set(fetchKey.value, Date.now())
+        scheduleFetch()
+      }
+      if (op !== 'mergeUpstream' || result.status.Conflicts?.length) {
+        showToast(result.output?.trim().slice(0, 180) || 'Git 操作完成')
+      }
       const r = review.value
       if (r && reviewProject()) await openChanges(r.Mode, op === 'discardFile' ? '' : r.Path)
     } catch (err) {
@@ -719,7 +821,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
 
   return {
     stageFromMenu, openMerge, mergeDraft, mergeBlock, saveMerge,
-    gitQuickStatus, gitEntry, gitRemoteBusy, refreshGitQuickStatus, runGitRemoteOp, refreshReviewAndGit,
+    gitQuickStatus, gitEntry, gitRemoteBusy, refreshGitQuickStatus, syncGitVisibility, runGitRemoteOp, refreshReviewAndGit,
     aiCommitBusy, generateCommitMessage, prInfo, prLoading, prCreating, prForm, loadGitPR,
     onPRSectionToggle, submitCreatePR, prCheckClass, sendConflictsToAgent,
     diffComments, activeCommentIdx, diffCommentDraft, commentLine, openDiffCommentBox, submitDiffComment,
@@ -728,7 +830,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, reviewDismissed, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
-    gitMenu, gitPanel, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
+    gitMenu, gitPanel, toggleGitDetail, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }
 }

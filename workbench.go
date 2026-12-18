@@ -415,6 +415,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	var win *workbenchWindow
 	var reviewer reviewController
+	defer reviewer.stopLive()
 	defer reviewer.close(&packet)
 	var commands <-chan chatCommand
 	var done <-chan struct{}
@@ -613,7 +614,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				default:
 				}
 			}
-			reviewer.close(&packet)
+			reviewer.onWorkspaceUpdate(&packet, state)
 			// 仅登记执行根目录，独立对话不参与项目列表、服务和任务统计。
 			if state.dirs == nil {
 				state.dirs = make(map[string]string)
@@ -639,6 +640,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.DailyBuckets = nil
 			}
 		case <-done:
+			reviewer.stopLive()
 			reviewer.close(&packet)
 			win = nil
 			commands = nil
@@ -753,6 +755,16 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					}
 				}
 
+			case "watchGit", "pauseGit":
+				// 预读和隐藏不推送空快照，避免打断正在打开的弹窗。
+				reviewer.handle(&packet, store, cmd, func(f func()) {
+					dispatch(func() {
+						before := packet.Review
+						f()
+						skipSnapshot = before == packet.Review
+					})
+				})
+				continue
 			case "review", "undoFile", "closeReview", "gitAction":
 				reviewer.handle(&packet, store, cmd, dispatch)
 			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI":
@@ -853,9 +865,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.DailyBuckets = nil
 			case "usage":
 				reporting = true
-				// 打开面板仅汇总本地数据，外部查询由刷新按钮显式触发。
+				// 概览仅汇总本地数据，额度查询由前端单独触发。
 			case "refreshUsage":
-				// 输入框状态栏也可手动刷新，无需开启用量报表。
+				// 对话自动刷新和手动刷新共用查询，无需开启用量报表。
 				if !packet.Checking {
 					packet.Checking = true
 					current, h := profileCtx, helper
@@ -887,6 +899,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.MentionProject = ""
 				packet.MentionFiles = nil
 				packet.MentionDirs = nil
+				if packet.Selected != cmd.ID {
+					reviewer.stopLive()
+				}
 				reviewer.close(&packet)
 				packet.Selected = cmd.ID
 			case "ready":
@@ -941,7 +956,22 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			if packet.Review != nil {
 				reviewed = packet.Review.Session
 			}
-			if store.completeTrees(packet.State.dirs, reviewed) {
+			if store.completeTrees(packet.State.dirs, reviewed, func(id int) {
+				// 先推送已完成的回答，避免同步 Git 操作期间页面继续计时。
+				if win == nil {
+					return
+				}
+				view := packet
+				chats, err := store.workspaceList(packet.State.dirs, packet.Selected, true)
+				if err != nil {
+					return
+				}
+				for i := range chats {
+					chats[i].TreeApplying = chats[i].ID == id
+				}
+				view.Chats = chats
+				win.enqueue(view)
+			}) {
 				save()
 			}
 		}
@@ -950,6 +980,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		if reporting {
 			packet.Rows = store.usageRows(packet.State.dirs)
 			packet.DailyBuckets = store.dailyBuckets()
+		}
+		if l := reviewer.live; l != nil && (l.id != packet.Selected || win == nil) {
+			reviewer.stopLive()
 		}
 		if win == nil {
 			store.releaseBodies(0)
@@ -968,7 +1001,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Health = maps.Clone(health)
 		packet.Catalogs = maps.Clone(catalogs)
 
-		packet.Chats, err = store.workspaceChats(packet.State.dirs, packet.Selected)
+		packet.Chats, err = store.workspaceList(packet.State.dirs, packet.Selected, true)
 		if err != nil {
 			packet.Notice = err.Error()
 			packet.Chats, _ = store.workspaceChats(packet.State.dirs, 0)

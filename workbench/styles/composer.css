@@ -5,6 +5,11 @@
 }
 .composerWrap { width: 100%; max-width: 840px; margin: 0 auto; position: relative; }
 .composerWrap.centered { max-width: 720px; }
+.composerWrap .inlineAlert {
+  margin-bottom: 7px; padding: 6px 11px; border: none; border-radius: var(--radius-sm);
+}
+.composerWrap .inlineAlert > span { min-width: 0; overflow-wrap: anywhere; max-height: 16vh; overflow-y: auto; }
+.composerWrap .inlineAlert > :last-child { flex: none; }
 .composerNote {
   font-size: 12px; padding: 6px 11px; border-radius: var(--radius-sm); margin-bottom: 7px;
   border: 1px solid transparent;

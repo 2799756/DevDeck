@@ -72,9 +72,9 @@ function createState() {
     if (request?.text && d && !d.text) d.text = request.text
     pending.value.delete(id)
   }
-  // 判断会话是否正在处理或等待回执。
+  // 自动应用期间也锁定会话，避免向即将清理的工作树发送任务。
   function busy(s: Session) {
-    return s.Status === '等待中' || s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
+    return !!s.TreeApplying || s.Status === '等待中' || s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
   }
 
   // 统一发送命令，失败时解除发送锁。
@@ -142,7 +142,7 @@ function workGroups(items?:Activity[]){
       continue
     }
     const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
-    const group={key:a.ID,steps:[a],icon,expandable:command || (!!a.Detail && !a.Files?.length)}
+    const group={key:a.ID,steps:[a],icon,expandable:command || !!a.Detail || !!a.Files?.length}
     groups.push(group)
     if(compact || command) batch=group
   }
@@ -174,7 +174,10 @@ function toggleFileDiffs(event:MouseEvent){
 // 在操作标题显示文件数或命令数。
 function workLabel(steps:Activity[]){
   if(steps[0].Files?.length) return steps[0].Detail || '已变更 '+steps[0].Files.length+' 个文件'
-  if(steps[0].Kind==='command') return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
+  if(steps[0].Kind==='command') {
+    if(steps.every(a=>a.Status==='done')) return '已运行 '+steps.length+' 条命令'
+    return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
+  }
   if(steps.length===1) return steps[0].Title
   const searches=steps.filter(a=>a.Kind==='search').length
   const reads=steps.length-searches
@@ -188,42 +191,52 @@ function setup() {
   function isInteraction(m: Message) {
     return !m.User && (m.Label === '权限审批' || m.Label === '交互提问')
   }
-  // 仅拆分当前轮次的实时活动，按引导时间保留显示顺序。
-  const timeline = computed(() => {
+  // 分页后仍用原始消息序号匹配引导和活动。
+  function splitTimeline(end:number, items?:Activity[], visible?:Set<number>) {
     const session = state.active.value
     const messages = session?.Messages || []
+    const offset=Math.max(0,(session?.HistoryCount||0)-messages.length)
     const before = new Map<number, Activity[]>()
     const cuts: number[] = []
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]
+    for (let i = end - 1; i >= offset; i--) {
+      const m = messages[i-offset]
       if (isInteraction(m)) continue
       if (!m.User || m.Label !== '你 · 引导') break
+      if (visible && !visible.has(i)) continue
       cuts.push(i)
       before.set(i, [])
     }
     cuts.reverse()
     const live:Activity[] = []
-    for (const item of session?.Activities || []) {
-      const index = cuts.find(i => item.StartedAt && item.StartedAt <= (messages[i].At || 0))
+    for (const item of items || []) {
+      const index = cuts.find(i => item.StartedAt && item.StartedAt <= (messages[i-offset].At || 0))
       if (index === undefined) live.push(item)
       else before.get(index)!.push(item)
     }
-    const last = messages[cuts[cuts.length - 1]]
+    const last = messages[cuts[cuts.length - 1]-offset]
     return { before, live, started: last?.At || session?.Started, continued: !!last }
+  }
+  const timeline = computed(() => {
+    const session = state.active.value
+    return splitTimeline(session?.HistoryCount || session?.Messages?.length || 0, session?.Activities)
   })
   // 推理阶段只在标题显示，避免重复列入步骤。
   const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
     !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))))
   // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
   const liveExpanded = ref(true)
+  // 整轮开关同时控制引导前后的执行过程，不改变单组命令的默认折叠方式。
+  const hasLiveProcess = computed(() => liveGroups.value.length > 0 ||
+    Array.from(timeline.value.before.values()).some(items => workGroups(items).length > 0))
   watch([state.current, () => state.active.value?.Started], () => {
     liveExpanded.value = true
   }, {flush:'sync'})
-  // 正文出现后隐藏常规进度，保留停止和确认提示。
+  // 正文出现后仍显示收尾、停止和确认提示。
   const liveStatus = computed(() => {
     const s = state.active.value
     if (!s || !state.busy(s)) return ''
     if (s.Progress === '正在停止') return s.Progress
+    if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
     if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return '待确认'
     if (s.Partial) return ''
     if (s.Status === '等待中') return '排队中'
@@ -246,6 +259,7 @@ function setup() {
   function segmentTime(m: Message, i: number) {
     if (m.User && m.Label !== '你 · 引导') return ''
     const messages = state.active.value?.Messages || []
+    i-=Math.max(0,(state.active.value?.HistoryCount||0)-messages.length)
     let prev = messages[--i]
     while (prev && isInteraction(prev)) prev = messages[--i]
     const continued = prev?.User && prev.Label === '你 · 引导'
@@ -255,12 +269,19 @@ function setup() {
     } else if (m.User || millis <= 0) return ''
     return (continued ? '继续工作了 ' : '工作了 ') + replyDuration(millis)
   }
+  // 引导后只展示最后一段，普通回答直接使用模型结束时的耗时。
+  const finishedTime = computed(() => {
+    const f = state.active.value?.Finish
+    if (!f) return ''
+    const {continued, started} = timeline.value
+    return replyDuration(continued && started ? Math.max(0,f.At-started) : f.Millis)
+  })
   // 仅计时组件订阅时钟，避免每秒重绘整段对话。
   function RunTime({started}: {started:number}) {
     return replyDuration(now.value - started, true)
   }
   if (typeof document !== 'undefined') {
-    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && s.Started))
+    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && s.Started && !s.Finish))
     let timer: number | undefined
     // 多个会话共用一个时钟，隐藏窗口或任务结束时停止。
     function syncClock() {
@@ -340,6 +361,12 @@ function setup() {
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
   const expandedPrompts = ref(new Set<number>())
+  const collapsedProcesses = ref(new Set<number>())
+  watch(state.current, () => collapsedProcesses.value.clear(), {flush:'sync'})
+  // 按回复独立收起或恢复整轮过程，正文始终可见。
+  function toggleProcess(i:number) {
+    if (!collapsedProcesses.value.delete(i)) collapsedProcesses.value.add(i)
+  }
   watch(state.current, () => expandedPrompts.value.clear(), {flush:'sync'})
   // 按消息独立切换正文，保留原文供复制和重发。
   function togglePrompt(i:number) {
@@ -353,12 +380,27 @@ function setup() {
       end += char.length
     }
   }
-  // 只为已挂载的回复分组，过滤无可见步骤的空入口。
-  const replyRows = computed(() => chat.historyRows.value.map(row => ({
-    ...row, time:segmentTime(row.m, row.i), groups:workGroups(row.m.Activities),
-    preview:row.m.User ? promptPreview(row.m.Body) : undefined,
-    files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
-  })))
+  // 历史回复沿用实时顺序，分页或搜索隐藏引导时保留回复中的说明。
+  const replyRows = computed(() => {
+    const rows = chat.historyRows.value
+    const visible = new Set(rows.map(row => row.i))
+    const before = new Map<number, Activity[]>()
+    const replies = rows.map(row => {
+      const segment = row.m.Activities?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
+      const groups = workGroups(segment?.live)
+      let hasProcess = groups.length > 0
+      segment?.before.forEach((items, i) => {
+        if (workGroups(items).length) hasProcess = true
+        if (!collapsedProcesses.value.has(row.i)) before.set(i, items)
+      })
+      return {
+        ...row, time:segmentTime(row.m, row.i), groups, hasProcess,
+        preview:row.m.User ? promptPreview(row.m.Body) : undefined,
+        files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
+      }
+    })
+    return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
+  })
   const hub = createAgentHub(state, chat, usage, settings)
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
   const { controls, taskCenter, ...chatBindings } = chat
@@ -371,9 +413,9 @@ function setup() {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openGitFileMenu, ...hub, standaloneChat,
-    replyRows, expandedPrompts, togglePrompt, workGroups, workLabel, timeline, liveGroups, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
+    replyRows, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, hasLiveProcess, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
-    formatEffortLabel, formatEffortShort, formatDuration, replyDuration,
+    formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。
     createWorktreeSession(wt: Parameters<typeof git.createWorktreeSession>[0]) {

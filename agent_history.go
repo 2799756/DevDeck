@@ -25,6 +25,7 @@ type chatMessage struct {
 	Tasks         []agentTask       `json:",omitempty"`
 	At            int64             `json:",omitempty"`
 	Millis        int64             `json:",omitempty"`
+	LocalMillis   int64             `json:",omitempty"`
 	Activities    []agentActivity   `json:",omitempty"`
 	Label, Body   string
 	User, Context bool
@@ -65,6 +66,12 @@ type compactRecord struct {
 	Before, After, Saved int
 }
 
+// turnFinish 记录模型返回的时点和耗时，不包含后续文件核对。
+type turnFinish struct {
+	At, Millis int64
+	Checking   bool
+}
+
 type chatSession struct {
 	SharedFile                                    string `json:",omitempty"`
 	CanSteer                                      bool   `json:",omitempty"`
@@ -79,6 +86,9 @@ type chatSession struct {
 	Profile, ProfileKey, ClaudeProfile, ClaudeKey string
 	Diagnosis, FailedAgent                        string
 	Started                                       int64
+	Finish                                        *turnFinish `json:",omitempty"`
+	finish                                        *turnFinish
+	TreeApplying                                  bool            `json:",omitempty"`
 	TreeIssue                                     string          `json:",omitempty"`
 	TreeApplied                                   bool            `json:",omitempty"`
 	TreeWaiting                                   bool            `json:",omitempty"`
@@ -120,6 +130,11 @@ type chatSession struct {
 	Actual, Progress, Approval, Partial           string
 	Write                                         bool
 	Messages                                      []chatMessage
+	HistoryKey                                    string `json:",omitempty"`
+	HistoryCount                                  int    `json:",omitempty"`
+	historyKey                                    string
+	historyCount                                  int
+	historyDir                                    string
 	Thread                                        string
 	Dir                                           string
 	Pinned                                        bool  `json:",omitempty"`
@@ -139,6 +154,7 @@ type chatCommand struct {
 	Review         reviewRequest
 	IDs            []int
 	ApprovalID     string
+	Resolution     *treeResolution `json:",omitempty"`
 	SendID         int64
 	Action         string
 	Request        agentRequest
@@ -282,19 +298,39 @@ func (s *chatSession) append(m chatMessage) {
 	}
 }
 
-// snapshot 仅向页面传递当前选中会话的正文，隐藏本机目录和原生线程编号。
+// canPageHistory 仅对已落盘且没有正在执行任务的会话开放分页。
+func (s *chatSession) canPageHistory() bool {
+	return s.saved && s.historyKey != "" && s.historyCount > 0 && !s.interrupted()
+}
+
+// snapshot 为需要完整正文的调用方保留原有读取方式。
 func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSession {
+	return store.sessionSummaries(dirs, selected, false)
+}
+
+// sessionSummaries 已保存的空闲对话通过独立接口分页，实时会话仍推送完整状态。
+func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, paged bool) []chatSession {
 	list := []chatSession{}
 	for _, s := range store.items {
 		if !s.belongsTo(dirs) {
 			continue
 		}
-		if s.ID == selected {
+		separate := paged && s.canPageHistory()
+		if s.ID == selected && !separate {
 			if store.ensureBody(s) != nil {
 				continue
 			}
 		}
 		item := *s
+		if separate {
+			item.HistoryKey, item.HistoryCount = s.historyKey, s.historyCount
+			item.historyDir = s.Dir
+			item.Messages = nil
+			if s.ID == selected && !s.lazy {
+				item.Messages = s.Messages[max(0, len(s.Messages)-historyPageSize):]
+			}
+		}
+		item.Finish = s.finish
 		item.TreeWaiting = slices.ContainsFunc(store.treeQueue, func(c treeCompletion) bool { return c.session == s && s.SendID == c.sendID })
 		item.CanSteer = s.CanSteer && store.jobs[s.ID] != nil && s.Status == "进行中" && s.steering == 0
 		item.AwaitingInput = s.Interaction != nil && len(s.Interaction.Questions) > 0 && s.Status == "待确认"
@@ -369,6 +405,11 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if len(e.edited) > 0 {
 		store.noteSharedFiles(s, e.edited)
+		return
+	}
+	if e.finish != nil {
+		s.finish = e.finish
+		s.CanSteer = false
 		return
 	}
 	if r := e.steering; r != nil {
@@ -531,7 +572,11 @@ func (store *chatStore) update(e agentEvent) {
 			s.Activities = nil
 			for i, a := range activities {
 				if a.Status == "running" || a.Status == "waiting" {
-					a.Millis = max(0, time.Now().UnixMilli()-a.StartedAt)
+					end := time.Now().UnixMilli()
+					if s.finish != nil {
+						end = s.finish.At
+					}
+					a.Millis = max(0, end-a.StartedAt)
 					a.Status = "done"
 					if e.Failed || e.Stage == "已停止" || a.Kind == "approval" {
 						a.Status = "failed"
@@ -543,6 +588,11 @@ func (store *chatStore) update(e agentEvent) {
 		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"}
 		if e.Done {
 			msg.Verification = s.Verification
+			if f := s.finish; f != nil {
+				msg.At, msg.Millis = f.At, f.Millis
+				msg.LocalMillis = max(0, time.Now().UnixMilli()-f.At)
+				s.finish = nil
+			}
 		}
 		if msg.Context && e.Agent == "API" && len(s.Stats) != 0 {
 			msg.Fallback = s.Stats[len(s.Stats)-1].fallback
@@ -644,7 +694,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
 		if cmd.Action == "finishTree" {
-			return store.finishParallel(s, dirs, cmd.ApprovalID)
+			return store.applyParallel(s, dirs, cmd.ApprovalID, nil, cmd.Resolution)
 		}
 		if cmd.Action == "relink" {
 			dir := dirs[cmd.Request.Project]
@@ -1097,6 +1147,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Activities = nil
 	s.Tasks = nil
 	s.turnMillis = 0
+	s.finish = nil
 	s.TreeIssue, s.TreeApplied = "", false
 	s.Verification, s.testsPassed = nil, false
 	s.planning = q.Plan

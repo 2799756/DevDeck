@@ -186,19 +186,29 @@ func (d *dashboard) matches(token string) bool {
 	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(d.sessionToken)) == 1
 }
 
-// chatImage 只在当前会话快照中查找，释放锁后再解码原图。
+// chatImage 仅允许读取当前会话的图片，分页时按会话和图片编号查询落盘引用。
 func (d *dashboard) chatImage(ctx context.Context, id string) string {
 	d.mu.Lock()
 	db, selected := d.history, d.latest.Selected
 	var messages []chatMessage
 	var follows []followEntry
+	var paged *chatSession
 	for _, s := range d.latest.Chats {
 		if s.ID == selected {
 			messages, follows = s.Messages, s.Follows
+			if s.HistoryKey != "" {
+				paged = &s
+			}
 			break
 		}
 	}
 	d.mu.Unlock()
+	if paged != nil && db != nil {
+		var url string
+		if db.QueryRowContext(ctx, `SELECT i.url FROM chat_images i JOIN sessions s ON s.id=i.session_id WHERE i.session_id=? AND i.id=? AND s.project=? AND s.dir=?`, selected, id, paged.Project, paged.historyDir).Scan(&url) == nil {
+			return url
+		}
+	}
 	for n := 0; n < len(messages)+len(follows); n++ {
 		var m chatImages
 		if n < len(messages) {
@@ -318,6 +328,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 	ok := object{"ok": true}
 	if r.Method == "GET" {
 		switch r.URL.Path {
+		case "/api/chat/history":
+			return d.historyPage(r)
 		case "/api/settings":
 			return settingsResponse(), nil
 		case "/api/diagnostic-report":
@@ -583,6 +595,7 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		Project, Path, Op, TargetDir, Branch, Title, Body, Base, WorktreeDir string
 		Stamp                                                                string
 		Result                                                               *string
+		Resolution                                                           *treeResolution
 		Line                                                                 int
 		NewBranch, Draft                                                     bool
 	}
@@ -632,7 +645,7 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 		}
 		switch q.Op {
 		case "preview":
-			return inspectParallel(ctx, p.Dir, q.TargetDir)
+			return previewParallel(ctx, p.Dir, q.TargetDir, q.Resolution)
 		case "create":
 			return createGitWorktree(ctx, p.Dir, q.TargetDir, q.Branch, q.NewBranch)
 		case "remove":

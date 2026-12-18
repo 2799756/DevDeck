@@ -6,6 +6,7 @@ import (
 )
 
 type reviewController struct {
+	live    *gitLive
 	writing bool
 	serial  int
 	cancel  context.CancelFunc
@@ -23,8 +24,29 @@ func (c *reviewController) close(p *workspacePacket) {
 	p.Review = nil
 }
 
+// onWorkspaceUpdate 保留设置刷新期间的预览，重新激活或项目目录失效时取消。
+func (c *reviewController) onWorkspaceUpdate(p *workspacePacket, state workspaceState) {
+	if l := c.live; l != nil && (state.Activate || state.dirs[l.project] != l.root) {
+		c.stopLive()
+	}
+	r := p.Review
+	if !state.Activate && r != nil && r.Session == p.Selected && state.dirs[r.Project] != "" && state.dirs[r.Project] == p.State.dirs[r.Project] {
+		return
+	}
+	c.close(p)
+}
+
 // handle 将一次性撤销操作绑定到预览的检查点和文件，Git 写入需匹配预览摘要。
 func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatCommand, dispatch func(func())) {
+	if cmd.Action == "pauseGit" {
+		if cmd.ID == p.Selected {
+			c.stopLive()
+		}
+		return
+	}
+	if cmd.Action == "watchGit" && (cmd.ID != p.Selected || cmd.ID <= 0 || cmd.Review.Project == standaloneChat || c.writing) {
+		return
+	}
 	if c.writing {
 		// 关闭只隐藏预览，保留写入上下文和调度锁。
 		if cmd.Action == "closeReview" {
@@ -67,6 +89,23 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			}
 		}
 	}
+	if cmd.Action == "watchGit" {
+		c.startLive(p, root, dir, req.Project, dispatch)
+		return
+	}
+	if l := c.live; l != nil && (l.id != cmd.ID || l.dir != dir || l.project != req.Project) {
+		c.stopLive()
+	}
+	if cmd.Action == "review" && p.Review == nil && (req.Mode == "work" || req.Mode == "index") && req.Path == "" && c.live != nil {
+		if v := c.live.last; v != nil && v.Mode == req.Mode {
+			c.close(p)
+			p.Review = v
+			if !c.live.reading && time.Since(c.live.refreshed) > 30*time.Second {
+				c.live.requestRefresh()
+			}
+			return
+		}
+	}
 	round := s.findRoundByID(cmd.ID, req.Project, dir, req.RoundID)
 	message := ""
 	if cmd.Action == "gitAction" {
@@ -79,6 +118,7 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			p.Notice = "预览已失效或存在写入任务，请刷新"
 			return
 		}
+		req.Detail = v.detail
 		c.writing = true
 	}
 	if cmd.Action == "undoFile" {
@@ -99,8 +139,11 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 		}
 	}
 	var previous *reviewView
-	if cmd.Action == "review" && req.FileOnly {
+	if cmd.Action == "review" && req.Mode != "round" {
 		previous = p.Review
+		if previous == nil && c.live != nil {
+			previous = c.live.last
+		}
 	}
 	c.close(p)
 	seq := c.serial
@@ -108,6 +151,11 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	c.cancel = cancel
 	p.Review = &reviewView{Session: cmd.ID, Project: req.Project, Mode: req.Mode, Path: req.Path, Busy: true}
+	if previous != nil && previous.Mode == req.Mode && previous.Session == cmd.ID && previous.Project == req.Project && req.Path == previous.Path {
+		copyView := *previous
+		copyView.Busy = true
+		p.Review = &copyView
+	}
 	// 冻结撤销状态供异步读取，文件正文为不可变切片。
 	var snapshot *roundChanges
 	if round != nil && req.Mode == "round" {
@@ -151,6 +199,10 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			}
 			if s.writeConflict(dir) || round != s.findRoundByID(cmd.ID, req.Project, dir, req.RoundID) {
 				result.Token = ""
+			}
+			if c.live != nil && result.Git != nil && req.Mode != "round" && c.live.dir == dir {
+				c.live.last = &result
+				c.live.refreshed = time.Now()
 			}
 			p.Review = &result
 		})
