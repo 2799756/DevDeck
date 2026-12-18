@@ -44,7 +44,7 @@ type cliResult struct {
 // compareCLI 将版本号按数值比较，避免将非 WinGet 安装的新版降级。
 func compareCLI(local, latest string) cliResult {
 	if local == "" {
-		return cliResult{Message: "无法读取本机版本，请检查 CLI 路径"}
+		return cliResult{Message: "无法读取本机版本，请重新连接"}
 	}
 	if latest == "" {
 		return cliResult{Message: "未能读取 WinGet 版本"}
@@ -62,7 +62,7 @@ func compareCLI(local, latest string) cliResult {
 	return cliResult{Message: local + " → " + latest, UpdateAvailable: true}
 }
 
-var agyTerminalOpen atomic.Bool
+var agyAccountBusy atomic.Bool
 
 // agySwitchPath 只识别用户已安装的控制台程序，不自动下载或读取其凭据。
 func agySwitchPath() string {
@@ -73,44 +73,41 @@ func agySwitchPath() string {
 	return path
 }
 
-// openAgyTerminal 仅由用户点击后进入官方登录或本机的账号选择器。
-func openAgyTerminal(switching bool) error {
-	path, err := resolveAgentCLI("agy.exe")
-	if err != nil {
-		return fmt.Errorf("请先安装 Antigravity CLI：%w", err)
+// authorizeAgy 通过官方浏览器授权登录，仅明确选择第三方切号时才打开终端。
+func authorizeAgy(parent context.Context, switching bool) error {
+	if !agyAccountBusy.CompareAndSwap(false, true) {
+		return fmt.Errorf("请先完成 Antigravity 账号操作")
 	}
-	if switching {
-		path = agySwitchPath()
-		if path == "" {
-			return fmt.Errorf("未找到 agy-swap，请使用官方终端登录")
-		}
-	}
-	if !agyTerminalOpen.CompareAndSwap(false, true) {
-		return fmt.Errorf("请在已打开的 Antigravity 终端中继续")
-	}
+	defer agyAccountBusy.Store(false)
 	cwd, err := os.MkdirTemp("", "devdeck-agy-")
 	if err != nil {
-		agyTerminalOpen.Store(false)
 		return fmt.Errorf("创建登录目录失败：%w", err)
+	}
+	defer os.Remove(cwd)
+	if !switching {
+		if err := runAccountAuth(parent, cwd, []string{"agy.exe", "login"}); err != nil {
+			return fmt.Errorf("Antigravity 登录未完成，请重试")
+		}
+		return nil
+	}
+	path := agySwitchPath()
+	if path == "" {
+		return fmt.Errorf("账号切换工具不可用，请重新登录")
 	}
 	var si windows.StartupInfo
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
 	if err = windows.CreateProcess(u(path), u(windows.ComposeCommandLine([]string{path})), nil, nil, false, windows.CREATE_NEW_CONSOLE, nil, u(cwd), &si, &pi); err != nil {
-		agyTerminalOpen.Store(false)
-		_ = os.Remove(cwd)
-		return fmt.Errorf("启动 Antigravity CLI 失败：%w", err)
+		return fmt.Errorf("打开 Antigravity 切换窗口失败：%w", err)
 	}
 	_ = windows.CloseHandle(pi.Thread)
 	// 调用方已在后台执行，关闭后再刷新账号目录，不在交互时提前解除切号保护。
-	defer agyTerminalOpen.Store(false)
 	defer windows.CloseHandle(pi.Process)
 	_, err = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-	_ = os.Remove(cwd)
 	return err
 }
 
-// manageCLI 后台执行包管理，输出只提取公开版本号。
+// manageCLI 重试前先识别已安装的程序，后台安装完成后再次确认是否可用。
 func manageCLI(parent context.Context, dir, agent, action string) (cliResult, error) {
 	source, ok := cliSources[agent]
 	if !ok {
@@ -120,14 +117,19 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 		return cliResult{}, openURL(source.url)
 	}
 	if (action == "openCLI" || action == "switchAgy") && agent == "Antigravity" {
-		return cliResult{Message: "已关闭账号终端，正在刷新登录和模型"}, openAgyTerminal(action == "switchAgy")
+		return cliResult{}, authorizeAgy(parent, action == "switchAgy")
+	}
+	if action == "installCLI" {
+		if _, err := resolveAgentCLI(agentArgs(agent)[0]); err == nil {
+			return cliResult{}, nil
+		}
 	}
 	args, err := cliPackageArgs(agent, action)
 	if err != nil {
 		return cliResult{}, err
 	}
 	if action != "checkCLI" && currentSettings().Agent.CLIPaths[agent] != "" {
-		return cliResult{}, fmt.Errorf("已指定 CLI 路径，请在原安装位置更新或恢复自动查找")
+		return cliResult{}, fmt.Errorf("请在原安装位置更新或恢复自动查找")
 	}
 	// 使用 Windows 应用执行别名，避免安装时误调用项目中的同名程序。
 	winget := filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WindowsApps", "winget.exe")
@@ -135,7 +137,7 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 		return cliResult{}, fmt.Errorf("无法定位 Windows 应用目录，请使用官方下载")
 	}
 	if args[0], err = exec.LookPath(winget); err != nil {
-		return cliResult{}, fmt.Errorf("未找到 WinGet，请使用官方下载")
+		return cliResult{}, fmt.Errorf("系统不支持自动安装，请从官网下载")
 	}
 	timeout := 8 * time.Minute
 	if action == "checkCLI" {
@@ -146,9 +148,9 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 	raw, err := runAgentCLI(ctx, args, dir, "")
 	if err != nil {
 		if ctx.Err() != nil {
-			return cliResult{}, fmt.Errorf("WinGet 操作超时或已取消：%w", ctx.Err())
+			return cliResult{}, fmt.Errorf("操作超时或已取消：%w", ctx.Err())
 		}
-		return cliResult{}, fmt.Errorf("WinGet 未完成操作，请检查网络、安装来源或使用官方下载")
+		return cliResult{}, fmt.Errorf("操作未完成，请检查网络后重试或从官网下载")
 	}
 	if action == "checkCLI" {
 		latest := parseCLIVersion(raw)
@@ -164,28 +166,27 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 		return result, nil
 	}
 	if _, err = resolveAgentCLI(agentArgs(agent)[0]); err != nil {
-		return cliResult{Message: "已完成安装，请选择 CLI 路径或重启 DevDeck"}, nil
+		return cliResult{}, fmt.Errorf("安装后仍未找到 %s，请重新打开 DevDeck 再试", agent)
 	}
-	return cliResult{Message: "已完成，正在重新检测"}, nil
+	return cliResult{}, nil
 }
 
-// profileAuth 按账号隔离官方登录和退出，不将认证输出传给界面。
+// profileAuth 只向官方程序传入当前账号的独立配置目录。
 func profileAuth(parent context.Context, dir string, p agentProfile, logout bool) error {
-	if !p.Claude && !logout {
-		return loginCodex(parent, dir, p.Home)
+	action := "login"
+	if logout {
+		action = "logout"
 	}
+	if p.Claude {
+		return runAccountAuth(withInstances(parent, "", p.Home), dir, []string{"claude.exe", "auth", action})
+	}
+	return runAccountAuth(withInstances(parent, p.Home, ""), dir, []string{"codex.exe", action})
+}
+
+// runAccountAuth 在受控进程中等待浏览器授权，将登录输出直接丢弃。
+func runAccountAuth(parent context.Context, dir string, args []string) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	args := []string{"codex.exe", "logout"}
-	if p.Claude {
-		ctx = withInstances(ctx, "", p.Home)
-		args = []string{"claude.exe", "auth", "logout"}
-		if !logout {
-			args[2] = "login"
-		}
-	} else {
-		ctx = withInstances(ctx, p.Home, "")
-	}
 	_, err := agentTransport(ctx, args, filepath.Clean(dir), false, func(r, w *os.File) (string, error) {
 		w.Close()
 		_, err := io.Copy(io.Discard, r)

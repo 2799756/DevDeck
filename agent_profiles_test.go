@@ -59,6 +59,56 @@ func TestProfileOwnership(t *testing.T) {
 	}
 }
 
+// TestFirstRunProfiles 验证首次使用识别默认目录，显式配置、移除记录和本机限制始终优先。
+func TestFirstRunProfiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	for _, name := range []string{".codex", ".claude"} {
+		if err := os.Mkdir(filepath.Join(home, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]agentProfiles
+		want  []string
+	}{
+		{"首次使用", nil, []string{"Codex", "Claude"}},
+		{"显式移除", map[string]agentProfiles{"codex-profiles.json": {}, "claude-profiles.json": {}}, nil},
+		{"受限目录", map[string]agentProfiles{"codex-allowed.json": {{Name: "Work", Home: t.TempDir()}}}, []string{"Claude"}},
+		{"已有配置", map[string]agentProfiles{"codex-profiles.json": {{Name: "Work", Home: t.TempDir()}}}, []string{"Work", "Claude"}},
+		{"跨平台重名", map[string]agentProfiles{"claude-profiles.json": {{Name: "Codex", Home: t.TempDir()}}}, []string{"Codex"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for file, profiles := range tc.files {
+				if err := writeProfileJSON(filepath.Join(dir, file), profiles); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := chatStore{file: filepath.Join(dir, "sessions.json")}
+			if err := store.loadInstances(); err != nil || store.claudeError != "" {
+				t.Fatal(err, store.claudeError)
+			}
+			var names []string
+			for _, p := range store.profiles {
+				names = append(names, p.Name)
+			}
+			if !slices.Equal(names, tc.want) {
+				t.Fatalf("账号 %v，期望 %v", names, tc.want)
+			}
+			if tc.files == nil {
+				if store.profiles[0].Home != filepath.Join(home, ".codex") || store.profiles[0].Claude || !store.profiles[1].Claude {
+					t.Fatal("默认账号目录或类型错误")
+				}
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+					t.Fatal("自动识别不应写入配置", err)
+				}
+			}
+		})
+	}
+}
+
 // TestProfileManagedHome 验证首次登录自动分配独立目录，并遵守已有账号限制。
 func TestProfileManagedHome(t *testing.T) {
 	dir := t.TempDir()

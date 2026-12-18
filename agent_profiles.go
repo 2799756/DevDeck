@@ -260,7 +260,31 @@ func writeProfileJSON(file string, value any) error {
 	return atomicWrite(file, data)
 }
 
-// loadInstances 加载当前用户的实例与可选的 Codex 目录白名单。
+// localProfile 首次使用时识别官方默认目录，不读取凭据，也不覆盖已配置的账号。
+func localProfile(claude bool, existing agentProfiles) agentProfiles {
+	if len(existing) >= 64 {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return nil
+	}
+	p := agentProfile{Name: "Codex", Home: filepath.Join(home, ".codex")}
+	if claude {
+		p = agentProfile{Name: "Claude", Home: filepath.Join(home, ".claude"), Claude: true, Color: "#bf6342"}
+	}
+	if info, err := os.Stat(p.Home); err != nil || !info.IsDir() {
+		return nil
+	}
+	for _, other := range existing {
+		if strings.EqualFold(other.Name, p.Name) || strings.EqualFold(other.Home, p.Home) {
+			return nil
+		}
+	}
+	return agentProfiles{p}
+}
+
+// loadInstances 优先使用明确保存的账号，空列表表示用户已移除，受限设备不自动添加 Codex。
 func (store *chatStore) loadInstances() error {
 	store.managed = true
 	profiles, profileErr := loadProfiles(filepath.Join(filepath.Dir(store.file), "codex-profiles.json"))
@@ -271,18 +295,16 @@ func (store *chatStore) loadInstances() error {
 	if profileErr == nil {
 		profileErr = allowed.permit(profiles)
 	}
-	if profileErr == nil {
-		store.profiles = profiles
-	}
 	store.allowed = allowed
 	claudes, ce := loadProfiles(filepath.Join(filepath.Dir(store.file), "claude-profiles.json"))
-	if ce == nil && claudes == nil {
-		if home, e := os.UserHomeDir(); e == nil {
-			path := filepath.Join(home, ".claude")
-			if info, e := os.Stat(path); e == nil && info.IsDir() {
-				claudes = agentProfiles{{Name: "Claude", Home: path, Claude: true, Color: "#bf6342"}}
-			}
+	if profileErr == nil {
+		if profiles == nil && allowed == nil {
+			profiles = localProfile(false, claudes)
 		}
+		store.profiles = profiles
+	}
+	if ce == nil && claudes == nil {
+		claudes = localProfile(true, store.profiles)
 	}
 	if ce == nil {
 		combined := append(store.profiles, claudes...)

@@ -178,7 +178,6 @@ export type Profile = {
   Name:string; Home:string; Label:string; Color:string; Role:string; Model:string; Effort:string
   Disabled:boolean; Limit:number; Timeout:number
 }
-export type Template = Pick<Profile,'Label'|'Color'|'Role'|'Model'|'Effort'|'Limit'|'Timeout'> & {Provider:string}
 type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Authenticating?:boolean; Checked:string }
 
 export type AgyAccount={ID:string;Label:string;Model:string;Effort:string}
@@ -190,7 +189,7 @@ export type Packet = {
  Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
   DailyBuckets?: DailyBucket[] | null
   WeekTokens?: number[]
-  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string
+  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
   Dark?: boolean
@@ -204,7 +203,7 @@ export type Packet = {
   Review?: Review | null
   Stars?: string[]
   AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
-  AgyError?: string
+  AgyError?: string; AgyChecking?: boolean; AgyNeedsLogin?: boolean
   Limits?: Quota[]
   ProfileLimits?: Record<string,Quota[]>
   Rows?: Stat[]

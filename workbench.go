@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -134,6 +135,7 @@ type workspacePacket struct {
 	WeekTokens                  [7]int64
 	CLIBusy, CLIMessage         string
 	CLIAgent                    string
+	CLISeq                      int64
 	CLIUpdate                   bool
 	Diagnostics                 []cliDiagnostic
 	Diagnosing                  bool
@@ -151,6 +153,7 @@ type workspacePacket struct {
 	AgyAccounts                 []agyAccount
 	AgyCurrent, AgyProfileError string
 	AgySwitcher                 bool
+	AgyChecking, AgyNeedsLogin  bool
 	AgyError                    string
 	Limits                      []allowance
 	ProfileLimits               map[string][]allowance
@@ -243,7 +246,7 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 	win.packets <- packet
 }
 
-// runWorkspaceLoop 串行处理项目变更、窗口重连和 Agent 事件，窗口生命周期独立于会话。
+// runWorkspaceLoop 串行处理项目、登录回执和会话事件，后台操作不阻塞窗口。
 func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState, open func() (*workbenchWindow, error), modelsForWindow func(context.Context) ([]codexModel, error)) {
 	if store.db != nil {
 		store.db.SetMaxIdleConns(1)
@@ -289,7 +292,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		_ = json.Unmarshal(raw, &packet.Stars)
 	}
 	reporting := false
-	querying := false
 	if err != nil {
 		packet.Notice = "读取历史失败，原文件已保留，本次暂停保存"
 		go warn(err)
@@ -341,7 +343,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	defer stopProbes()
 	var pendingLimits []allowance
 	var probedDefault bool
-	// 批量刷新只并发启动三个 CLI，避免账号多时同时拉起过多进程。
+	// 批量刷新最多并发检测三个账号，未登录的结果也记录时间，便于之后自动复查。
 	probeSlots := make(chan struct{}, 3)
 	check := func(name string) {
 		if health[name].Checking {
@@ -368,8 +370,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			result, err := probe(ctx, filepath.Dir(store.file), p.Home)
 			if err != nil && result.Login == "" {
-				result.Login = "连接失败，请检查 CLI 和登录状态"
+				result.Login = "暂时无法连接，请重试"
 			}
+			result.CheckedAt = time.Now().Unix()
 			dispatch(func() {
 				if health[name].Checking {
 					health[name] = profileStatus{agentHealth: result, Checked: time.Now().Format("15:04:05")}
@@ -434,12 +437,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var lastModels, lastAgy time.Time
 	var mentionSeq int
 	var stopMentions context.CancelFunc
+	// 先确认共享登录再加载模型，区分未登录、检测中与网络错误。
 	queryModels := func() {
-		if querying || agyTerminalOpen.Load() || time.Since(lastAgy) < 15*time.Second {
+		if packet.AgyChecking || agyAccountBusy.Load() || time.Since(lastAgy) < 15*time.Second || slices.Contains(packet.MissingCLI, "Antigravity") {
 			return
 		}
 		lastAgy = time.Now()
-		querying = true
+		packet.AgyChecking = true
 		current := lastAgy
 		go func() {
 			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
@@ -453,7 +457,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if current != lastAgy {
 					return
 				}
-				querying = false
+				packet.AgyChecking = false
+				packet.AgyNeedsLogin = errors.Is(e, errAgyLogin)
+				if packet.AgyNeedsLogin {
+					account = ""
+				}
 				if packet.AgyCurrent != "" && packet.AgyCurrent != account || account == "gemini" || account == "custom" || account == "" {
 					packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
 				}
@@ -462,7 +470,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.Stars = catalog.favorites(packet.Stars)
 				packet.AgyError = ""
 				if e != nil {
-					packet.AgyError = "无法读取模型，请检查 agy acp 版本及登录状态"
+					packet.AgyError = "暂时无法获取 Antigravity 模型，请重试"
 					if account == "" {
 						packet.AgyError = e.Error()
 					}
@@ -478,7 +486,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 	}
-	// PATH 检查不启动程序，打开工作台即可提示缺失的客户端。
+	// 仅查找本机程序，不启动客户端。
 	checkCLI()
 	refresh := func() {
 		checkCLI()
@@ -532,7 +540,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			resetDefault()
 			packet.AgyCatalog, packet.AgyError = nil, ""
 			lastAgy = time.Time{}
-			querying = false
+			packet.AgyChecking, packet.AgyNeedsLogin = false, false
 			for name := range queries {
 				clearCatalog(name)
 			}
@@ -557,9 +565,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					}
 					packet.Diagnostics = results
 					packet.Diagnosing = false
-					if packet.CLIMessage == "已完成，正在重新检测" {
-						packet.CLIMessage = ""
-					}
 				})
 			}()
 		}
@@ -713,11 +718,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				name := cmd.Request.Profile
 				p, e := store.profiles.resolve(name)
 				if packet.CLIBusy == "installCLI" || packet.CLIBusy == "updateCLI" {
-					packet.Notice = "请等待 CLI 安装或更新完成"
+					packet.Notice = "请等待安装或更新完成"
 					break
 				}
 				if e != nil || health[name].Checking || store.running(name) > 0 || store.allowed.permit(agentProfiles{p}) != nil || slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.codex.Name == name || q.claude.Name == name }) {
-					packet.Notice = "请先停止该实例任务并检查实例配置"
+					packet.Notice = "请确认账号可用，并等待该账号的任务结束"
 					break
 				}
 				logout := cmd.Action == "logoutProfile"
@@ -725,6 +730,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if logout {
 					label = "正在退出…"
 				}
+				previous := health[name]
 				health[name] = profileStatus{Checking: true, Authenticating: true, agentHealth: agentHealth{Login: label}}
 				clearCatalog(name)
 				go func() {
@@ -732,7 +738,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					dispatch(func() {
 						delete(health, name)
 						if err != nil {
-							health[name] = profileStatus{agentHealth: agentHealth{Login: "账号操作未完成，请重试或使用官方 CLI"}}
+							// 保留退出前的有效状态，首次授权取消后仍可在原账号上重试。
+							health[name] = previous
+							packet.Notice = "退出未完成，请重试"
+							if !logout {
+								health[name] = profileStatus{agentHealth: agentHealth{Login: "未登录", CheckedAt: time.Now().Unix()}}
+								packet.Notice = "登录未完成，请重试"
+							}
 							return
 						}
 						if base.codex == p.Home || base.claude == p.Home {
@@ -801,10 +813,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					break
 				}
 				agent, action := cmd.Request.Lead, cmd.Action
-				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate = agent, "", false
+				// 回传发起操作的编号，只有对应的安装完成后才能继续登录。
+				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = agent, "", false, cmd.SendID
 				if action == "openCLI" || action == "switchAgy" {
-					if agent != "Antigravity" || store.agyBusy() || agyTerminalOpen.Load() {
-						packet.CLIMessage = "请先结束 Antigravity 的运行、排队任务及已打开的登录终端"
+					if agent != "Antigravity" || store.agyBusy() || agyAccountBusy.Load() {
+						packet.CLIMessage = "请先结束 Antigravity 正在进行的任务和账号操作"
 						break
 					}
 				}
@@ -828,14 +841,22 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							return
 						}
 						packet.CLIMessage, packet.CLIUpdate = result.Message, result.UpdateAvailable
-						if action == "switchAgy" || action == "openCLI" {
-							packet.AgyCatalog, packet.AgyCurrent, packet.Diagnostics = nil, "", nil
-							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
-							lastAgy, querying = time.Time{}, false
-							queryModels()
-							diagnose(false, "")
+						// 安装后只检查刚连接的提供商，已安装的其他账号继续使用原有连接。
+						if action == "installCLI" {
+							checkCLI()
+							packet.Diagnostics = slices.DeleteFunc(slices.Clone(packet.Diagnostics), func(d cliDiagnostic) bool { return d.Agent == agent })
+							if agent == "Codex" && base.codex != "" {
+								lastModels = time.Time{}
+								refresh()
+							}
 						}
-						if action == "installCLI" || action == "updateCLI" {
+						if action == "switchAgy" || action == "openCLI" || action == "installCLI" && agent == "Antigravity" {
+							packet.AgyCatalog, packet.AgyCurrent, packet.AgyError = nil, "", ""
+							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+							lastAgy, packet.AgyChecking, packet.AgyNeedsLogin = time.Time{}, false, false
+							queryModels()
+						}
+						if action == "updateCLI" {
 							diagnose(true, cmd.Request.Profile)
 						}
 					})
@@ -890,7 +911,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			case "agyModels":
 				queryModels()
 			case "refreshAgyModels":
-				if !querying {
+				if !packet.AgyChecking {
 					lastAgy = time.Time{}
 					queryModels()
 				}
@@ -907,7 +928,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.DailyBuckets = nil
 			case "usage":
 				reporting = true
-				// 概览仅汇总本地数据，额度查询由前端单独触发。
+				// 进入账号页时也能识别从官网安装的组件，不要求重启工作台。
+				checkCLI()
 			case "refreshUsage":
 				// 对话自动刷新和手动刷新共用查询，无需开启用量报表。
 				if !packet.Checking {
@@ -963,7 +985,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						request.Lead = session.Lead
 					}
 					if request.usesAgy() {
-						if agyTerminalOpen.Load() || packet.CLIBusy == "openCLI" || packet.CLIBusy == "switchAgy" {
+						if agyAccountBusy.Load() || packet.CLIBusy == "openCLI" || packet.CLIBusy == "switchAgy" {
 							packet.Notice = "请先关闭账号管理终端并刷新 Antigravity 登录"
 							break
 						}

@@ -23,7 +23,7 @@ type agyAccount struct {
 func agyIdentity(status string) (string, error) {
 	text, ok := strings.CutPrefix(strings.TrimSpace(status), "Signed in as ")
 	if !ok || len(text) > 512 || strings.ContainsAny(text, "\r\n") {
-		return "", fmt.Errorf("无法识别 agy 登录身份，请更新 CLI 后重新检测")
+		return "", fmt.Errorf("无法识别 Antigravity 账号，请刷新后重试")
 	}
 	email, _, _ := strings.Cut(text, " ")
 	local, domain, ok := strings.Cut(email, "@")
@@ -74,12 +74,12 @@ func currentAgyAccount(parent context.Context, dir string) (string, error) {
 		if errors.As(err, &exit) && exit.code == 1 {
 			return "", errAgyLogin
 		}
-		return "", fmt.Errorf("无法查询 Antigravity 登录，请确认 CLI 支持 login --status")
+		return "", fmt.Errorf("暂时无法确认 Antigravity 登录状态，请重试")
 	}
 	return agyIdentity(raw)
 }
 
-var errAgyLogin = errors.New("Antigravity 未登录，请在官方终端登录后刷新")
+var errAgyLogin = errors.New("请先登录 Antigravity")
 
 // usesAgy 覆盖独立调用、协作者和原生上下文维护。
 func (q agentRequest) usesAgy() bool {

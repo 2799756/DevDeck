@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -187,10 +188,46 @@ func TestLocalCodexHandshake(t *testing.T) {
 	t.Logf("官方服务返回 %d 个模型", len(models))
 }
 
-// TestClaudeNpmPath 验证只识别官方包内程序，原生安装优先。
+// TestCodexNpmPath 用临时目录验证官方 npm 包布局，只解析原生程序且优先使用已安装版本。
+func TestCodexNpmPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	t.Setenv("LOCALAPPDATA", root)
+	t.Setenv("USERPROFILE", root)
+	if err := os.WriteFile(filepath.Join(root, "codex.cmd"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveAgentCLI("codex.exe"); err == nil {
+		t.Fatal("不应执行包装脚本")
+	}
+	pkg, target := "codex-win32-x64", "x86_64-pc-windows-msvc"
+	if runtime.GOARCH == "arm64" {
+		pkg, target = "codex-win32-arm64", "aarch64-pc-windows-msvc"
+	}
+	base := filepath.Join(root, "node_modules", "@openai", "codex")
+	for _, file := range []string{
+		filepath.Join(base, "vendor", target, "codex", "codex.exe"),
+		filepath.Join(base, "node_modules", "@openai", pkg, "vendor", target, "bin", "codex.exe"),
+		filepath.Join(root, "codex.exe"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := resolveAgentCLI("codex.exe"); err != nil || got != file {
+			t.Fatalf("程序定位错误 %q %v", got, err)
+		}
+	}
+}
+
+// TestClaudeNpmPath 隔离用户安装目录，验证只识别官方包内程序，原生安装优先。
 func TestClaudeNpmPath(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	t.Setenv("USERPROFILE", dir)
 	npm := filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
 	if err := os.MkdirAll(filepath.Dir(npm), 0700); err != nil {
 		t.Fatal(err)

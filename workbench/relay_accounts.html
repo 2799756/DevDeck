@@ -1,80 +1,43 @@
-<!-- 总览和 API 页共用同一份编辑草稿。 -->
-<div class="instancePane relayPane">
-  <dialog v-if="relay.form" class="modalCard accountEditor" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @keydown.stop @cancel.prevent="relay.closeEditor()" aria-labelledby="apiEditorTitle">
-    <header class="modalHead"><h3 id="apiEditorTitle">{{relay.form.ID?'编辑':'添加'}} API 账号</h3><button class="editorClose" aria-label="关闭 API 账号编辑" title="关闭 (Esc)" :disabled="relay.busy" @click="relay.closeEditor()">×</button></header>
-    <form id="apiAccountForm" class="editorBody" @submit.prevent="relay.submit('saveRelay',relay.form)" autocomplete="off">
-    <fieldset :disabled="relay.busy" class="relayForm">
-      <div class="fields">
-        <label>供应商
-          <select :value="relay.preset" :disabled="!!relay.form.ID" @change="relay.applyPreset($event.target.value)">
-            <option v-for="p in relay.presets" :key="p.name" :value="p.base">{{p.name}}</option>
+<!-- 新账号和已保存账号在原位填写，只让当前这一行接触临时密钥。 -->
+<form class="relayForm" autocomplete="off" @submit.prevent="relay.submit('saveRelay',api)" @keydown.esc.stop.prevent="relay.closeEditor()">
+  <fieldset class="fields" :disabled="relay.locked(api)">
+    <template v-if="!api.ID">
+      <label>供应商
+        <select :value="relay.preset" @change="relay.applyPreset($event.target.value)">
+          <option v-for="p in relay.presets" :key="p.name" :value="p.base">{{p.name}}</option>
+        </select>
+      </label>
+      <label>账号名称<input required maxlength="64" v-model.trim="api.Name" placeholder="如工作账号"></label>
+      <template v-if="!relay.preset">
+        <label>接口根地址<input type="url" required v-model.trim="api.Base" @input="relay.clearKeys()" spellcheck="false" placeholder="https://example.com/v1"></label>
+        <label>请求协议
+          <select v-model="api.Protocol" @change="relay.clearModels()">
+            <option v-for="(label,id) in relay.protocols" :key="id" :value="id">{{label}}</option>
           </select>
         </label>
-        <label>账号名称<input required maxlength="64" v-model.trim="relay.form.Name" placeholder="如工作账号"></label>
-        <label class="wide" v-if="!relay.preset">接口根地址
-          <input type="url" :disabled="!!relay.form.ID" required v-model.trim="relay.form.Base" @input="relay.clearKeys()" spellcheck="false" placeholder="https://example.com/v1">
-        </label>
-        <div v-else class="wide apiHost" role="group" aria-label="接口根地址">{{ relay.form.Base }}</div>
-        <label class="wide">API Key
-          <div class="tools path">
-            <input type="password" autocomplete="new-password" :required="!relay.form.ID" v-model="relay.key" @input="relay.clearModels()" :placeholder="relay.form.ID?'留空保留原密钥':'粘贴密钥'">
-            <button type="button" :disabled="!relay.form.Base || (!relay.form.ID && !relay.key)" @click="relay.submit('listRelayModels',relay.form)">获取模型</button>
-          </div>
-        </label>
-        <label class="wide">默认模型
-          <input required maxlength="200" v-model.trim="relay.form.Model" spellcheck="false" :list="relay.models.length?'relayModelOptions':undefined"
-                 :placeholder="relay.models.length?'输入关键词搜索，也可直接填写模型 ID':'获取模型或直接填写模型 ID'">
-          <datalist v-if="relay.models.length" id="relayModelOptions" aria-label="可用模型">
-            <option v-for="m in relay.models" :key="m" :value="m"></option>
-          </datalist>
-          <small v-if="relay.models.length && relay.form.Model && !relay.models.includes(relay.form.Model)">列表中没有这个模型，将使用手动输入的 ID。</small>
-        </label>
+      </template>
+    </template>
+    <label>API 密钥
+      <input type="password" autocomplete="new-password" :required="!api.ID" :value="relay.form?.ID===api.ID?relay.key:''"
+             @input="relay.changeKey(api,$event.target.value)" :placeholder="api.ID?'留空保留原密钥':'粘贴密钥'">
+    </label>
+    <label>模型
+      <div class="tools path">
+        <input required maxlength="200" :value="api.Model" @input="relay.change(api,{Model:$event.target.value})" spellcheck="false"
+               :list="relay.form?.ID===api.ID && relay.models.length?'relayModels':undefined" placeholder="选择或输入模型">
+        <datalist v-if="relay.form?.ID===api.ID && relay.models.length" id="relayModels" aria-label="可用模型">
+          <option v-for="m in relay.models" :key="m" :value="m"></option>
+        </datalist>
+        <button type="button" :disabled="!api.Base || (!api.ID && !relay.key)" @click="relay.submit('listRelayModels',api)">获取模型</button>
       </div>
-      <div class="tools probeTools">
-        <button type="button" :disabled="!relay.form.Model || !relay.form.Base || (!relay.form.ID && !relay.key)" @click="relay.submit('testRelay',relay.form)">测试调用</button>
-        <small>发送一条测试消息，可能计费</small>
-      </div>
-      <details class="keySettings" :open="!relay.preset || !!relay.form.FallbackID || !!relay.form.Effort">
-        <summary>协议与备用账号</summary>
-        <div class="fields">
-          <label>请求协议
-            <select :disabled="!!relay.form.ID" v-model="relay.form.Protocol" @change="relay.clearModels();relay.form.Effort=''">
-              <option v-for="(label,id) in relay.protocols" :key="id" :value="id">{{label}}</option>
-            </select>
-          </label>
-          <label v-if="relay.form.Protocol!=='messages'">推理强度
-            <select :value="relay.form.Effort || ''" @change="relay.form.Effort=$event.target.value">
-              <option value="">跟随模型</option>
-              <option v-for="e in ['minimal','low','medium','high','xhigh']" :key="e" :value="e">{{formatEffortLabel(e)}}</option>
-            </select>
-          </label>
-          <label class="wide" v-if="relay.accounts.some(a=>a.ID!==relay.form.ID)">备用账号
-            <select :value="relay.form.FallbackID || ''" @change="relay.form.FallbackID=$event.target.value">
-              <option value="">关闭</option>
-              <option v-for="b in relay.accounts.filter(a=>a.ID!==relay.form.ID)" :key="b.ID" :value="b.ID">{{b.Name}} · {{b.Model}} · {{b.Base}}</option>
-            </select>
-          </label>
-          <small class="wide" v-if="relay.form.FallbackID">连接失败、限流或服务端错误时，将本轮消息和历史发至备用账号，重试一次。</small>
-        </div>
-      </details>
-    <details class="keySettings" :open="relay.form.Rotate || relay.replaceKeys">
-      <summary>多密钥设置<span v-if="relay.form.KeyCount"> · 已配置 {{relay.form.KeyCount}} 个</span></summary>
-      <label><input type="checkbox" v-model="relay.form.Rotate"> 按发送顺序轮询同一账号的密钥</label>
-      <small>仅添加属于同一账号、权限一致的密钥。关闭轮询只使用主密钥。</small>
-      <label v-if="relay.form.KeyCount>1"><input type="checkbox" v-model="relay.replaceKeys" @change="relay.extraKeys=[]"> 替换全部额外密钥，留空将移除</label>
-      <div v-for="(_,idx) in relay.extraKeys" :key="idx" class="tools">
-        <input required type="password" autocomplete="new-password" v-model.trim="relay.extraKeys[idx]" :placeholder="'额外密钥 '+(idx+1)">
-        <button type="button" @click="relay.extraKeys.splice(idx,1)">移除</button>
-      </div>
-      <button v-if="!(relay.form.KeyCount>1) || relay.replaceKeys" :disabled="relay.extraKeys.length>=15" type="button" @click="relay.replaceKeys=true;relay.extraKeys.push('')">添加额外密钥</button>
-    </details>
-      <small>密钥由 Windows 当前用户加密保存。API 账号仅支持文本对话，无项目文件权限。</small>
-    </fieldset>
-    </form>
-    <footer class="modalFoot">
-      <span role="status">{{relay.error||relay.notice}}</span>
-      <button :disabled="relay.busy" @click="relay.closeEditor()">取消</button>
-      <button class="primary" type="submit" form="apiAccountForm" :disabled="relay.busy || !!relay.error">{{relay.busy?'处理中…':'保存账号'}}</button>
-    </footer>
-  </dialog>
-</div>
+    </label>
+    <small class="wide apiHost" v-if="!api.ID && relay.preset" aria-label="接口根地址">{{api.Base}}</small>
+    <label v-if="api.KeyCount>1" class="accountOption"><input type="checkbox" :checked="api.Rotate" @change="relay.change(api,{Rotate:$event.target.checked})">轮流使用已保存的 {{api.KeyCount}} 个密钥</label>
+    <label v-if="api.FallbackID" class="accountOption"><input type="checkbox" checked @change="relay.change(api,{FallbackID:''})">失败时转发至 {{relay.accounts.find(b=>b.ID===api.FallbackID)?.Name || '备用账号'}}</label>
+  </fieldset>
+  <div v-if="relay.form?.ID===api.ID" class="relayActions">
+    <span role="status">{{relay.error || relay.notice}}</span>
+    <button v-if="relay.accounts.length || relay.formDirty" type="button" :disabled="relay.busy" @click="relay.closeEditor()">取消</button>
+    <button v-if="!api.ID || relay.formDirty" class="primary" type="submit" :disabled="relay.busy || !!relay.error || !api.Name.trim()">{{api.ID?'保存':'添加账号'}}</button>
+  </div>
+</form>

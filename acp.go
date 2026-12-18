@@ -125,7 +125,7 @@ func (c *acpClient) reject(f acpFrame) error {
 	return c.out.Encode(rpcFields{"jsonrpc": "2.0", "id": f.ID, "error": rpcFields{"code": -32601, "message": "Unsupported request"}})
 }
 
-// response 校验响应编号和结果，错误仅展示可识别的诊断，不泄露服务端原始数据。
+// response 校验响应编号和结果，未登录时复用账号页的提示，不泄露服务端原始数据。
 func (f acpFrame) response(requestID, method string, dest any) error {
 	if f.Method != "" || string(f.ID) != requestID {
 		return fmt.Errorf("ACP %s 响应编号不匹配", method)
@@ -133,7 +133,7 @@ func (f acpFrame) response(requestID, method string, dest any) error {
 	if f.Error != nil {
 		switch f.Error.Code {
 		case -32000:
-			return fmt.Errorf("Antigravity 尚未登录，请在官方终端运行 agy 完成登录")
+			return errAgyLogin
 		case -32002:
 			return fmt.Errorf("Antigravity 原会话不存在，请检查登录账号或切换到本地历史")
 		case -32601:

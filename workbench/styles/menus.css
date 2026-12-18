@@ -50,8 +50,7 @@
 /* 仅动作项使用蓝色悬停，表单行和危险操作保留各自的配色。 */
 .ctxItem:is(:hover, :focus-visible):enabled,
 button.menuItem:is(:hover, :focus-visible):enabled,
-.gitMenuList button:is(:hover, :focus-visible):enabled,
-.instancePane .accountMenu button:is(:hover, :focus-visible):enabled {
+.gitMenuList button:is(:hover, :focus-visible):enabled {
   background: var(--action-fill);
   color: white;
   box-shadow: none;
@@ -61,8 +60,7 @@ button.menuItem:is(:hover, :focus-visible):enabled small { color: inherit; }
 .ctxItem.danger { color: var(--red); }
 .ctxItem.danger:is(:hover, :focus-visible):enabled,
 button.menuItem.danger:is(:hover, :focus-visible):enabled,
-.gitMenuList button.discardChange:is(:hover, :focus-visible):enabled,
-.instancePane .accountMenu button.danger:is(:hover, :focus-visible):enabled {
+.gitMenuList button.discardChange:is(:hover, :focus-visible):enabled {
   background: var(--danger-solid); color: white;
 }
 .ctxCheck {

@@ -1,8 +1,11 @@
               <!-- include:chat_alerts.html -->
-              <div v-if="unavailable.length" class="composerNote warn">未找到 {{unavailable.join('、')}} CLI <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(unavailable[0])">安装或选择路径</button></div>
-              <div v-else-if="accountIssue" class="composerNote warn">{{accountIssue.message}} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider(accountIssue.provider)">管理账号</button></div>
-              <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">{{ modelError }} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider('Codex')">管理账号</button></div>
-              <div v-else-if="agyError && team.includes('Antigravity')" class="composerNote warn">{{ agyError }} <button type="button" class="textBtn" @click="openAgentHub();chooseProvider('Antigravity')">管理账号</button></div>
+              <div v-if="unavailable.length" class="composerNote info">{{unavailable[0]}} 尚未连接 <button type="button" class="textBtn" @click="connectFromChat(unavailable[0])">开始使用</button></div>
+              <div v-else-if="accountIssue" class="composerNote info">{{accountIssue.message}}
+                <button v-if="accountIssue.login!==undefined" type="button" class="textBtn" @click="connectFromChat(accountIssue.provider,accountIssue.login)">登录</button>
+                <button v-else-if="!accountIssue.waiting" type="button" class="textBtn" @click="openAgentHub();chooseProvider(accountIssue.provider)">选择账号</button>
+              </div>
+              <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">暂时无法获取 Codex 模型 <button type="button" class="textBtn" @click="instances.refresh()">重试</button></div>
+              <div v-else-if="agyError && team.includes('Antigravity')" class="composerNote warn">暂时无法连接 Antigravity <button type="button" class="textBtn" :disabled="agyChecking" @click="command('refreshAgyModels')">{{agyChecking?'连接中…':'重试'}}</button></div>
               <div v-if="modelChanged" class="composerNote info">{{ busy(active) ? '新模型用于后续排队或发送，当前任务保持原模型' : '下次发送将切换模型' }} · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="sharedFileNotice" class="composerNote info sharedFileNote" role="status">
@@ -44,8 +47,8 @@
 
               <div v-if="active.Lead==='API'" class="relayInfo">
                  <span>{{relay.selected ? '仅文本 · '+relay.selected.Base : '账号已移除，请切换账号'}}</span>
-                 <button v-if="!providers.has(current)" class="textBtn" @click="selectLead(active,'Codex')">返回 CLI</button>
-                 <button class="textBtn" @click="openAgentHub();relay.open=true">管理账号</button>
+                 <button v-if="!providers.has(current)" class="textBtn" @click="selectLead(active,'Codex')">返回 Codex</button>
+                 <button class="textBtn" @click="openAgentHub();chooseProvider('API')">选择账号</button>
                </div>
                <div class="composerCard">
               <div v-if="!filePicker && (options.length || suffix)" class="suggestMenu">
@@ -76,24 +79,21 @@
                   </button>
                 </nav>
                 <div class="pickerBody">
-                  <div class="pickerAccounts" v-if="instances.ready || relay.accounts.length">
+                  <div class="pickerAccounts" v-if="switchableAgents.length || relay.accounts.length">
                     <div v-if="relay.accounts.length" class="relayChoice">
-                  <select aria-label="切换 API 账号" :disabled="busy(active)" :value="active.RelayID || ''" @change="relay.choose($event.target.value)">
-                    <option value="" disabled>API 账号</option>
-                    <option v-for="a in relay.accounts" :key="a.ID" :value="a.ID">{{a.Name}} · {{a.Model}}</option>
-                  </select>
-                </div>
-                <div v-if="instances.ready && active.Lead!=='API'" class="rowGap instancePick">
-                <label v-for="agent in team.filter(a=>a!=='Antigravity')" :key="agent">{{agent}}
-                  <select class="selectCtrl" :aria-label="agent+' 实例'" :disabled="busy(active)" :title="providers.has(active.ID)?'切换账号将新建会话':'选择 CLI 账号'"
-                    :value="agent==='Codex'?active.Profile||instances.profiles[0]:active.ClaudeProfile||instances.claudes[0]?.Name"
-                    @change="switchAccount($event.target.value,agent)">
-                    <option v-for="p in instances.configs.filter(p=>!!p.Claude===(agent==='Claude Code') && !p.Disabled)" :key="p.Name" :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{p.Label||p.Name}}</option>
-                  </select>
-                </label>
-
-              </div>
-
+                      <select aria-label="切换 API 账号" :disabled="busy(active)" :value="active.RelayID || ''" @change="relay.choose($event.target.value)">
+                        <option value="" disabled>API 账号</option>
+                        <option v-for="a in relay.accounts" :key="a.ID" :value="a.ID">{{a.Name}} · {{a.Model}}</option>
+                      </select>
+                    </div>
+                    <div v-if="switchableAgents.length" class="rowGap instancePick">
+                      <label v-for="agent in switchableAgents" :key="agent">{{agent}}
+                        <select class="selectCtrl" :aria-label="agent+' 账号'" :disabled="busy(active)" :title="providers.has(active.ID)?'切换账号将新建会话':'选择账号'"
+                                :value="instances.accountFor(agent)" @change="switchAccount($event.target.value,agent)">
+                          <option v-for="p in instances.configs.filter(p=>!!p.Claude===(agent==='Claude Code') && !p.Disabled)" :key="p.Name" :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{p.Label||p.Name}}</option>
+                        </select>
+                      </label>
+                    </div>
                   </div>
                   <label class="pickerSearch">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>

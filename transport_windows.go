@@ -151,7 +151,7 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	return body, nil
 }
 
-// start 在原生后台登记任务，异步执行并将事件交回会话管理循环。
+// start 确认连接和账号就绪后登记任务，异步执行并将事件交回会话管理循环。
 func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(func()), publish func(agentEvent)) error {
 	if err := q.validate(dir); err != nil {
 		return err
@@ -159,7 +159,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	if sessions[q.ID] != nil {
 		return fmt.Errorf("该会话正在运行")
 	}
-	if q.usesAgy() && agyTerminalOpen.Load() {
+	if q.usesAgy() && agyAccountBusy.Load() {
 		return fmt.Errorf("请先完成 Antigravity 账号操作")
 	}
 	// 发出首个模型请求前确认所选团队程序齐全，避免协作中途因缺少 CLI 失败。
@@ -168,7 +168,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			continue
 		}
 		if _, err := resolveAgentCLI(agentArgs(name)[0]); err != nil {
-			return fmt.Errorf("未找到 %s，请安装官方 %s 并加入 PATH", name, agentArgs(name)[0])
+			return fmt.Errorf("暂时无法使用 %s，请在 Agent 管理中重新连接", name)
 		}
 	}
 	if q.timeout == 0 {

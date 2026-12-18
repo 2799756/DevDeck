@@ -24,8 +24,8 @@
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
 /* 选择器与短菜单共用描边和投影。深色菜单底色更亮，危险操作需要更亮的文字。 */
-.accountMenu, .menuPopover, .contextMenu, .gitMenuList { --red: light-dark(#b92736, #ff9191); }
-.accountMenu, .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+.menuPopover, .contextMenu, .gitMenuList { --red: light-dark(#b92736, #ff9191); }
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
   background: var(--popover-bg);
   border: 1px solid var(--line-strong);
   border-radius: 13px;
@@ -33,7 +33,7 @@
 }
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .accountMenu, .menuPopover, .contextMenu, .gitMenuList {
+    .menuPopover, .contextMenu, .gitMenuList {
       background: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
       backdrop-filter: blur(20px) saturate(145%);
     }

@@ -17,27 +17,23 @@ import type { createServices } from './services'
 
 // 管理会话交互、草稿与工作台事件流。
 export function createChat(state: PanelState, api: ReturnType<typeof createApi>, git: ReturnType<typeof createGit>, usage: ReturnType<typeof createUsage>, services: ReturnType<typeof createServices>, settings: ReturnType<typeof createSettings>, ready: Promise<void>) {
-  const instances=createInstances(state, api, usage)
+  const instances=createInstances(state, usage)
   const agyAccounts=ref<AgyAccount[]>([]),agyCurrent=ref(''),agySwitcher=ref(false),agyProfileError=ref('')
+  const agyChecking=ref(false),agyNeedsLogin=ref(false)
   const agyAccount=computed(()=>agyAccounts.value.find(a=>a.ID===agyCurrent.value))
   const agyName=ref(''),agySaving=ref(0),agyFeedback=ref('')
-  const agyDefault=ref(''),agyLevel=ref('')
-  // 切换登录或保存完成后再重设表单，普通流式快照保留编辑中的内容。
+  // 切换登录或保存完成后再重设别名，普通快照不打断输入。
   function resetAgyForm(){
     agyName.value=agyAccount.value?.Label||''
-    const selected=usage.modelSelection('Antigravity',agyAccount.value?.Model,agyAccount.value?.Effort)
-    agyDefault.value=selected.model
-    agyLevel.value=selected.effort
   }
-  // 当前身份来自原生检测，账号别名和模型偏好只在本机保存。
-  async function saveAgyAccount(remove?:AgyAccount){
+  // 只更新当前账号的名称，已有的模型和推理强度原样保存。
+  async function saveAgyAccount(){
     if(agySaving.value || agyProfileError.value)return
-    if(remove && !await confirmAction('移除账号偏好','只移除 '+remove.Label+' 的本地设置，保留登录和原会话。',true))return
-    const account=remove || {ID:agyCurrent.value,Label:agyName.value.trim(),Model:agyDefault.value,Effort:agyLevel.value}
-    if(!account.ID || !account.Label)return
+    const account={ID:agyCurrent.value,Label:agyName.value.trim(),Model:agyAccount.value?.Model||'',Effort:agyAccount.value?.Effort||''}
+    if(!account.ID || !account.Label || account.Label===agyAccount.value?.Label){resetAgyForm();return}
     agySaving.value=++serial
     agyFeedback.value=''
-    try{await window.workbenchCommand({Action:remove?'removeAgyAccount':'saveAgyAccount',AgyAccount:account,ID:0,SendID:agySaving.value})}
+    try{await window.workbenchCommand({Action:'saveAgyAccount',AgyAccount:account,ID:0,SendID:agySaving.value})}
     catch{agyFeedback.value='保存失败，请检查工作台连接';agySaving.value=0}
   }
   const {globalSettings,matchesShortcut}=settings
@@ -235,6 +231,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     return [...names]
   })
+  // 只有多个账号可切换，或当前绑定已不可用时，才显示账号选择框。
+  const switchableAgents = computed(() => team.value.filter(name=>{
+    if(!instances.ready || !instances.agents.includes(name))return false
+    const accounts=name==='Codex'?instances.profiles:instances.claudes.map(p=>p.Name)
+    return accounts.length>1 || accounts.length===1 && !accounts.includes(instances.accountFor(name))
+  }))
   // 按需获取当前参与者的模型目录。
   function prepare() {
     if (team.value.includes('Antigravity') && !agy.value.length) void command('agyModels')
@@ -787,7 +789,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   let waitingForFirstFrame = services.framed.value
-  // 合并工作区状态，按已确认的发送编号清理附件。
+  // 合并工作区、账号和安装进度，只处理与当前请求一致的回执。
   window.receiveWorkspace = packet => {
     instances.receive(packet)
     relay.receive(packet)
@@ -852,7 +854,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if(agySaving.value && packet.Changed===agySaving.value){
       agySaving.value=0
-      agyFeedback.value=packet.ChangeError||'已更新账号偏好'
+      agyFeedback.value=packet.ChangeError||''
       if(!packet.ChangeError)resetAgyForm()
     }
     stars.value = [...new Set((Stars??[]).map(key=>key.startsWith('Antigravity|')
@@ -873,11 +875,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
     }
     agyError.value = AgyError ?? ''
+    agyChecking.value=!!packet.AgyChecking
+    agyNeedsLogin.value=!!packet.AgyNeedsLogin
     dailyBuckets.value = DailyBuckets ?? []
     usage.weekTokens.value = packet.WeekTokens ?? []
     cliUpdate.value=!!packet.CLIUpdate
     cliBusy.value=packet.CLIBusy||''
     cliAgent.value=packet.CLIAgent||''
+    cliSeq.value=packet.CLISeq||0
     cliMessage.value=packet.CLIMessage||''
     diagnostics.value = Diagnostics ?? []
     diagnosing.value = !!Diagnosing
@@ -1423,15 +1428,24 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return agent==='Codex' ? instances.config(instances.selected)?.Label?.trim() || agent : agent
   }
   const agentUsage=computed(()=>usage.composerUsage(instances.profiles[0]))
-  // 进入可见对话时按实际账号刷新，避免工作台快照更新反复触发查询。
-  watch(() => servicesOpen.value || pageHidden.value ? undefined : active.value?.ID, id => {
+  // 只在进入会话或换号时核对可见账号，后台快照不重复触发。
+  const visibleAccount = computed(() => {
     const s = active.value
-    if (id === undefined || !s || s.RelayID) return
+    if (!s || servicesOpen.value || pageHidden.value || s.RelayID || missing.value.includes(s.Lead)) return
+    return instances.accountFor(s.Lead)
+  })
+  watch([() => active.value?.ID, () => active.value?.Lead, visibleAccount], ([,,name]) => {
+    const s = active.value
+    if (name===undefined || !s || usage.agentHubOpen.value) return
+    const p = name && instances.config(name)
+    if (p && !p.Disabled && !!p.Claude === (s.Lead==='Claude Code') && !instances.health[p.Name]) {
+      void instances.probe(p.Name,true)
+      return
+    }
     if (agentUsage.value.refresh) {
       if (!checking.value) void command('refreshUsage')
     } else if (s.Lead === 'Codex' && s.Profile && instances.profiles.includes(s.Profile)) {
-      const status = instances.health[s.Profile]
-      if (!status?.Checking && !status?.Authenticating) void command('probeProfile', 0, {Profile: s.Profile})
+      void instances.probe(s.Profile,true)
     }
   })
   const controls={relay,useHubAccount,switchAccount,findOpen,findField,toggleFind,promptOptions,folderInput,readSelection,dismissComposerMenus,directories,filePicker,pickFiles,attachFile,attachFiles,lightbox,customPrompts,promptHistory,addPrompt,deletePrompt,usePrompt,onlyMatches,highlightJump,visibleMessages,showLiveHead,matchIndex,jumpMessage,trackScroll,scrollBottom,scrollLocked,atBottom,agentUsage}
@@ -1664,8 +1678,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     if(s.Lead==='API'&&(!relay.selected||d.files.length||d.images.length)){notice.value='请选择有效的 API 账号，仅支持文本对话';return}
-    if(unavailable.value.length){notice.value='请先安装 '+unavailable.value.join('、')+' CLI';return}
-    if(accountIssue.value && !accountIssue.value.warning){notice.value=accountIssue.value.message;return}
+    if(unavailable.value.length){notice.value='请先连接 '+unavailable.value.join('、');return}
+    if(accountIssue.value){notice.value=accountIssue.value.message;return}
     if (s.Detached || !d.text.trim() || busy(s)) return
     agentPopover.value = false
     if (s.Status !== '已归档') filter.value = '全部'
@@ -1763,12 +1777,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 搜索历史对话（Ctrl+K） ============
 
   const unavailable = computed(() => team.value.filter(a => missing.value.includes(a)))
-  // 已绑定的会话切号后先提示，防止丢失未发送的草稿。
+  // 登录中保留草稿，明确未登录时直接提供授权，原会话仍要求匹配原账号。
   const accountIssue = computed(() => {
     const bound=active.value?.AgyProfile
+    if(team.value.includes('Antigravity') && !agyCurrent.value){
+      if(cliBusy.value==='openCLI' || cliBusy.value==='switchAgy')return {provider:'Antigravity',message:'请完成 Antigravity 登录',waiting:true}
+      if(agyNeedsLogin.value && !agyChecking.value)return {provider:'Antigravity',message:'登录 Antigravity 后即可开始对话',login:''}
+    }
     if(team.value.includes('Antigravity') && bound && agyCurrent.value && bound!==agyCurrent.value){
       const name=agyAccounts.value.find(a=>a.ID===bound)?.Label||'原账号'
-      return {provider:'Antigravity',message:'请切回 Antigravity 的'+name+'并刷新，或新建会话',warning:false}
+      return {provider:'Antigravity',message:'请切回 Antigravity 的'+name+'，或新建会话'}
     }
     return instances.issue(team.value)
   })
@@ -1946,33 +1964,31 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const diagnosing = ref(false)
 
-  const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false)
-  // 固定供应商及操作类型，安装和更新前明确显示安装来源。
-  async function manageCLI(agent:string,action:string){
-    if(cliBusy.value || cliPicking.value)return
-    if(action==='switchAgy' && (!agySwitcher.value || !await confirmAction('切换 Antigravity 账号','将打开本机已安装的第三方 agy-swap。切换会改变系统共享登录，可能影响其他客户端。请在终端中选择账号。')))return
+  const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false),cliSeq=ref(0)
+  // 安装和更新须确认来源，独立回执编号用于首次连接后继续登录。
+  async function manageCLI(agent:string,action:string,request?:number){
+    if(cliBusy.value || cliPicking.value)return false
+    if(action==='switchAgy' && (!agySwitcher.value || !await confirmAction('切换 Antigravity 账号','将打开本机已安装的第三方 agy-swap。切换会改变系统共享登录，可能影响其他客户端。请在终端中选择账号。')))return false
     if(['installCLI','updateCLI'].includes(action)){
       const verb=action==='installCLI'?'安装':'更新'
-      if(!await confirmAction(verb+agent,'通过 WinGet 官方源'+verb+' '+agent+' CLI，并接受该安装包的许可协议。'))return
+      if(!await confirmAction(verb+' '+agent,'DevDeck 将通过 Windows 程序包管理器'+verb+' '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
     }
-    await command(action,0,{Lead:agent,Profile:instances.selected})
+    if(cliBusy.value || cliPicking.value)return false
+    try {
+      await window.workbenchCommand({Action:action,ID:0,Request:{Lead:agent,Profile:instances.selected},SendID:request})
+      return true
+    } catch {
+      notice.value='连接中断，请重试'
+      return false
+    }
   }
-  // 仅保存系统选择器返回的路径，重建模型连接使新路径立即生效。
-  async function chooseCLIPath(agent:string,reset=false){
+  // 用户以前指定的程序失效时恢复自动查找，不要求重新选择文件。
+  async function restoreAgent(agent:string){
     if(cliBusy.value || cliPicking.value)return
     cliPicking.value=true
     try{
       const paths={...globalSettings.value.agent.cliPaths}
-      if(reset)delete paths[agent]
-      else{
-        const result=await api.apiRequest<{Folder:string;Canceled:boolean;Error:string}>('/api/dialog/instance','POST',{Kind:'cli'})
-        if(result.Canceled)return
-        if(result.Error)throw Error(result.Error)
-        const binary=agent==='Codex'?'codex.exe':agent==='Claude Code'?'claude.exe':'agy.exe'
-        if(result.Folder.split(/[\\/]/).at(-1)?.toLowerCase()!==binary)throw Error('请选择 '+binary)
-        if(!await confirmAction('使用此 CLI','后续任务会执行 '+result.Folder+'，请确认文件来源可信。'))return
-        paths[agent]=result.Folder
-      }
+      delete paths[agent]
       const old=globalSettings.value.agent.cliPaths
       globalSettings.value.agent.cliPaths=paths
       if(!await settings.persistSettings()){globalSettings.value.agent.cliPaths=old;return}
@@ -1981,11 +1997,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     finally{cliPicking.value=false}
   }
   // 清除登录前确认当前账号，保留配置和会话记录。
-  async function logoutProfile(name:string){
-    if(await confirmAction('退出登录','退出 '+name+' 的官方 CLI 登录？账号配置及历史记录会保留。',true))await command('logoutProfile',0,{Profile:name})
+  async function logoutProfile(name:string,label=name){
+    if(await confirmAction('退出登录','退出 '+label+'？共用此账号的其他应用也可能需要重新登录。账号设置和历史记录会保留。',true))await command('logoutProfile',0,{Profile:name})
   }
-  // 打开管理页按需读取版本，避免持续轮询。
-  watch(usage.agentHubOpen,open=>{if(open && !diagnostics.value.length)void diagnoseCLI()})
   // 诊断安装版本与官方登录状态。
 
   async function diagnoseCLI() {
@@ -2244,8 +2258,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const queue = follow.value[current.value]
     if (queue?.[0]?.Paused) return '请先处理已暂停的追加消息'
     if (queue?.length >= 3) return '追加队列已满（3 条）'
-    if (unavailable.value.length) return '请先安装 '+unavailable.value.join('、')+' CLI'
-    if (accountIssue.value && !accountIssue.value.warning) return accountIssue.value.message
+    if (unavailable.value.length) return '请先连接 '+unavailable.value.join('、')
+    if (accountIssue.value) return accountIssue.value.message
     if (draft.value?.fast && !fastTier.value) return '模型不支持 Fast，请移除后再排队'
     if (selectedPermission.value.disabled) return selectedPermission.value.hint
     return steerBlock.value
@@ -2287,7 +2301,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!busy(s)) return {
       kind: 'send', title: '发送 (Enter)',
       disabled: !d.text.trim() || d.loading || contextOpen.value ||
-        (s.Lead === 'API' && !relay.selected) || (!!accountIssue.value && !accountIssue.value.warning) || !!unavailable.value.length,
+        (s.Lead === 'API' && !relay.selected) || !!accountIssue.value || !!unavailable.value.length,
     }
     if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
     if (s.Progress === '正在停止') return { kind: 'stop', title: '正在停止', disabled: true }
@@ -2592,8 +2606,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   return {
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, pickEffort, modelKeysDown},
     pendingView, maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, worktreeHint, taskCenter, sharedFileNotice, dismissSharedFile,
-    instances, agentDisplayName, filteredProjects, relink, agents, team,
-    agyAccount,agyCurrent,agyAccounts,agySwitcher,agyProfileError,agySaving,agyFeedback,agyName,agyDefault,agyLevel,saveAgyAccount,
+    instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, cliSeq,
+    agyAccount,agyCurrent,agyAccounts,agySwitcher,agyChecking,agyNeedsLogin,agyProfileError,agySaving,agyFeedback,agyName,saveAgyAccount,
     toggleAgentPopover, visible, testsFailed, hasDraftContent,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
@@ -2606,6 +2620,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
     treeDraft, treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, previewTreeResolution,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, chooseCLIPath, logoutProfile,
+    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, restoreAgent, logoutProfile,
   }
 }

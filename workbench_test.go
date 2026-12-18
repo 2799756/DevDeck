@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +214,82 @@ func TestProfileAuthGuard(t *testing.T) {
 	q.Effort = "high"
 	if p.checkAgentAccounts(q, nil) == nil {
 		t.Fatal("未校验实际使用的 Codex 模型能力")
+	}
+}
+
+// TestAccountSetupWorkspace 在空目录模拟安装失败、重试识别和未完成的授权，不运行真实客户端。
+func TestAccountSetupWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"PATH", "USERPROFILE", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+	original := currentSettings()
+	defer storeSettings(original)
+	settings := original
+	settings.Agent.CLIPaths = nil
+	storeSettings(settings)
+	store := &chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
+	win := &workbenchWindow{make(chan chatCommand, 1), make(chan workspacePacket, 1), make(chan struct{})}
+	updates := make(chan workspaceState, 1)
+	updates <- workspaceState{Activate: true}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) { return win, nil }, nil)
+	}()
+	defer func() {
+		close(updates)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("工作台未正常退出")
+		}
+	}()
+	await := func(ready func(workspacePacket) bool) workspacePacket {
+		timer := time.NewTimer(4 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case p := <-win.packets:
+				if ready(p) {
+					return p
+				}
+			case <-timer.C:
+				t.Fatal("未收到对应的账号回执")
+			}
+		}
+	}
+	first := await(func(p workspacePacket) bool { return p.InstanceReady })
+	if len(first.Configs) != 0 || len(first.MissingCLI) != 3 {
+		t.Fatal("未隔离本机账号或程序，停止测试")
+	}
+	win.commands <- chatCommand{Action: "openCLI", SendID: 100, Request: agentRequest{Lead: "Antigravity"}}
+	agy := await(func(p workspacePacket) bool { return p.CLISeq == 100 && p.CLIBusy == "" })
+	if agy.CLIMessage == "" || strings.Contains(agy.CLIMessage, dir) || agyAccountBusy.Load() {
+		t.Fatal("授权启动失败后应释放账号锁且不暴露程序路径")
+	}
+	install := func(seq int64) workspacePacket {
+		win.commands <- chatCommand{Action: "installCLI", SendID: seq, Request: agentRequest{Lead: "Claude Code"}}
+		return await(func(p workspacePacket) bool { return p.CLISeq == seq && p.CLIBusy == "" })
+	}
+	if p := install(101); p.CLIMessage == "" || p.CLIAgent != "Claude Code" || !slices.Contains(p.MissingCLI, "Claude Code") {
+		t.Fatal("安装失败的回执缺少状态或来源")
+	}
+	win.commands <- chatCommand{Action: "addLoginProfile", SendID: 102, Config: agentProfile{Name: "Test", Claude: true}}
+	added := await(func(p workspacePacket) bool { return p.Changed == 102 })
+	if added.ChangeError != "" || len(added.Configs) != 1 || added.Configs[0].Home == "" {
+		t.Fatal("未成功分配登录账号", added.ChangeError)
+	}
+	win.commands <- chatCommand{Action: "loginProfile", Request: agentRequest{Profile: "Test"}}
+	failed := await(func(p workspacePacket) bool { h, ok := p.Health["Test"]; return ok && !h.Checking })
+	if failed.Health["Test"].Login != "未登录" || failed.Health["Test"].Authenticating || strings.Contains(failed.Notice, dir) {
+		t.Fatal("授权未完成后应允许重试，且不能展示本机路径")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "claude.exe"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p := install(103); p.CLIMessage != "" || slices.Contains(p.MissingCLI, "Claude Code") || len(p.Configs) != 1 {
+		t.Fatal("重试前应重新识别已安装的组件，并保留已有账号")
 	}
 }
 

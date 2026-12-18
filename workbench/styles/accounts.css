@@ -1,64 +1,40 @@
-/* ============ Agent 管理中心：提供商导航、CLI 实例与 API 账号（与全局表单体系完全统一） ============ */
-.providerRail > small { display: block; margin: 0 10px 8px; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
-.providerRail button + small { margin-top: 16px; }
+/* 提供商和账号在一页展示，名称和常用操作就地修改。 */
 .providerRail button {
-  display: flex; width: 100%; align-items: center; gap: 7px; white-space: nowrap;
+  display: flex; width: 100%; align-items: center; gap: 9px; white-space: nowrap;
   padding: 8px 10px; border-radius: var(--radius-row); margin-bottom: 3px;
   text-align: left; font-size: var(--fs-label); color: var(--ink-2);
 }
 .providerRail button:hover { background: var(--surface-hover); color: var(--ink); }
-.providerRail button[aria-pressed=true] {
-  background: var(--action-fill); color: white; font-weight: 500;
-}
-.providerRail button small {
-  margin-left: auto; padding: 1px 6px; min-width: 21px; text-align: center;
-  color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums;
-}
+.providerRail button[aria-pressed=true] { background: var(--selected); color: var(--ink); font-weight: 600; }
+.providerRail .agentIcon.md { border-radius: var(--radius-sm); }
 .providerRail button > svg { width: 20px; height: 20px; margin: 0 3px; color: var(--muted); }
-.providerRail button[aria-pressed=true] > :is(small, svg) { color: inherit; }
-
 .providerBody {
   overflow: auto; overscroll-behavior: contain; min-width: 0; min-height: 0;
   padding: 0 var(--page-inset) var(--page-inset); container-type: inline-size;
 }
-.providerTitle { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 4px 10px; overflow-wrap: anywhere; }
-:is(.providerTitle, .providerRail) .agentIcon.md { border-radius: var(--radius-sm); }
-/* 未安装状态放在提供商名称下方，避免长名称挤掉提示。 */
-.providerRail button:has(.installHint) { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 0; }
-.providerRail button:has(.installHint) .agentIcon { grid-row: 1 / 3; }
-.providerRail button .installHint { grid-column: 2; margin: 0; padding: 0; color: var(--amber); }
 .providerBody .apiHint { color: var(--muted); font-size: var(--fs-control); margin: 0 0 14px; }
-.apiIcon { display: inline-grid; place-items: center; flex: none; color: var(--blue); background: var(--blue-soft); }
-.apiIcon, .accountGroup .agentIcon.md { width: 23px; height: 23px; border-radius: var(--radius-pill); }
-.instancePane .apiIcon svg, .accountGroup .agentIcon.md svg { width: 15px; height: 15px; }
+.providerBody .instanceBlank { border: 0; background: transparent; padding: 22px 8px; overflow-wrap: anywhere; }
+.providerBody .instanceBlank .agentIcon svg { width: 24px; height: 24px; }
+.providerBody .instanceBlank strong { font-size: var(--fs-base); }
+.providerBody .instanceBlank + .directory { margin-top: 12px; }
 .agentPage button:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 75%, transparent); outline-offset: -2px; }
-
-.providerDiagnostics {
-  margin-top: 18px; padding: 12px 16px; border-radius: var(--radius-md);
-  background: var(--surface); border: 1px solid var(--line); font-size: var(--fs-label);
+@media (prefers-reduced-motion: no-preference) {
+  .refreshAccounts[aria-busy=true] svg { animation: accountRefresh 1s linear infinite; }
+  @keyframes accountRefresh { to { transform: rotate(1turn); } }
 }
-.providerDiagnostics summary {
-  display: flex; align-items: center; gap: 9px; list-style: none; cursor: pointer; color: var(--ink-2);
+.diagNotice, .cliInfo {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  margin-bottom: 12px; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere;
 }
-.providerDiagnostics summary::before {
-  content: ""; flex: none; width: 7px; height: 7px; border: solid var(--muted);
-  border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
-}
-.providerDiagnostics[open] summary::before { transform: translateY(-2px) rotate(45deg); }
-.providerDiagnostics summary:hover { color: var(--ink); }
-.providerDiagnostics[open] summary { margin-bottom: 14px; }
-.providerDiagnostics .diagMetaGrid dd { user-select: text; }
-.providerDiagnostics .diagMetaGrid { gap: 16px; margin-bottom: 0; }
-.providerDiagnostics .diagAdvice { margin-top: 12px; }
-
+.diagNotice { padding: 6px 10px; border-radius: var(--radius-sm); background: var(--amber-soft); color: var(--amber); }
+.diagNotice span { flex: 1; }
+.diagNotice .textBtn { color: inherit; }
+.agyHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 /* 统一实例与 API 表单及操作按钮体系 */
 .instancePane { max-width: 100%; font-size: var(--fs-label); color: var(--ink); }
 .instancePane > p, .instancePane small { color: var(--muted); line-height: 1.6; }
 .instancePane > p { margin: 0 0 14px; font-size: var(--fs-control); }
-.instancePane h2 { margin: 0 0 8px; font-size: var(--fs-title); font-weight: 600; }
 .instancePane .tools, .instancePick, .instancePick label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.instancePane .tools strong { margin-right: auto; font-size: var(--fs-base); font-weight: 650; }
-.instancePane .tools i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; }
 .instancePane button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: 30px; padding: 0 11px; border-radius: var(--radius-sm);
@@ -68,17 +44,15 @@
 }
 .instancePane button svg { width: 13.5px; height: 13.5px; }
 .instancePane button:hover:enabled { background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright); }
-.instancePane button.primary, .instancePane button.chosen {
+.instancePane button.primary {
   background: var(--accent-grad); color: var(--accent-fg);
   border-color: light-dark(rgba(0, 0, 0, .20), rgba(255, 255, 255, .26));
   box-shadow: var(--shadow-primary);
 }
 .instancePane button.primary:hover:enabled { background: var(--accent-grad-hover); color: var(--accent-fg); }
-.instancePane button.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 32%, var(--line)); background: var(--ctrl-grad); }
-.instancePane button.danger:hover:enabled { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 48%, transparent); color: var(--red); }
 .instancePane .warning { color: var(--red); font-size: var(--fs-sm); }
 
-.instancePane select, .instancePane input:not([type=checkbox]):not([type=color]), .instancePane textarea {
+.instancePane select, .instancePane input:not([type=checkbox]) {
   font: inherit; font-size: var(--fs-label); color: var(--ink);
   border: 1px solid var(--line-strong); background: var(--input-bg);
   box-shadow: var(--shadow-inset);
@@ -88,35 +62,32 @@
 }
 .instancePane select { background: var(--ctrl-grad); box-shadow: var(--shadow-sm); }
 .instancePane select:enabled:hover { background: var(--ctrl-grad-hover); border-color: var(--line-bright); }
-.instancePane select:focus, .instancePane input:focus, .instancePane textarea:focus {
+.instancePane select:focus, .instancePane input:focus {
   border-color: var(--line-bright); box-shadow: var(--focus-ring);
 }
-.instancePane input[type=color] {
-  width: 56px; height: 32px; padding: 3px; border-radius: var(--radius-sm);
-  border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer;
+.instancePane .removeAccount, .instancePane .rowLink {
+  color: var(--muted); background: transparent; border: 0; box-shadow: none; padding-inline: 6px;
 }
-/* 编辑器只滚动表单区，操作栏始终可见。 */
-.accountEditor {
-  margin: auto; padding: 0; width: min(600px, 94vw); max-height: 90dvh; color: var(--ink);
-  container-type: inline-size;
+.instancePane .removeAccount { width: 30px; }
+.instancePane .removeAccount svg { width: 16px; height: 16px; }
+.instancePane .removeAccount:hover:enabled { background: var(--red-soft); color: var(--red); }
+.instancePane .rowLink:hover:enabled { background: var(--surface-hover); color: var(--ink); }
+.accountEntry .accountName input.accountLabel[type=text] {
+  field-sizing: content; min-width: 36px; max-width: 100%; min-height: 24px; margin-left: -5px;
+  font-size: var(--fs-base); font-weight: 550; padding: 1px 4px; text-overflow: ellipsis;
+  border: 1px solid transparent; background: transparent; box-shadow: none;
 }
-.accountEditor:not([open]) { display: none; }
-.accountEditor .editorClose { font-size: 20px; width: 30px; padding: 0; border: none; box-shadow: none; color: var(--muted); }
-.editorBody { padding: 16px 20px; overflow: auto; overscroll-behavior: contain; min-height: 0; }
-.editorBody fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
-.templatePreview { display: grid; gap: 12px; }
-.templatePreview p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
-.templatePreview label { display: grid; gap: 6px; }
-.accountIdentity { padding: 10px 12px; background: var(--bg-subtle); border-radius: 8px; overflow-wrap: anywhere; }
-.accountIdentity small { margin-left: 10px; }
-.accountIdentity div { font: var(--fs-sm) var(--font-mono); color: var(--muted); margin-top: 4px; user-select: text; }
-.accountEditor .modalFoot span { flex: 1; min-width: 0; max-height: 14vh; overflow: auto; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.accountEditor .fields textarea { resize: vertical; min-height: 70px; }
+.accountName input.accountLabel[type=text]:enabled:not(:read-only):hover { background: var(--surface-hover); }
+.accountName input.accountLabel[type=text]:not(:read-only):focus {
+  background: var(--input-bg); border-color: var(--line-bright); box-shadow: var(--focus-ring);
+}
+.accountOption { display: flex; align-items: center; gap: 7px; margin: 12px 0 0; color: var(--ink-2); font-size: var(--fs-sm); cursor: pointer; }
+.accountOption input[type=checkbox] { margin: 0; }
 .instancePane .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0 0; }
 .instancePane .fields label { display: grid; gap: 6px; font-size: var(--fs-control); font-weight: 500; color: var(--ink-2); }
 .instancePane .path input { flex: 1; }
 .instancePane .wide { grid-column: 1 / -1; }
-.instancePane .checkline, .instancePane .rolePreview {
+.instancePane .checkline {
   background: var(--surface); border: 1px solid var(--line); padding: 10px 13px;
   border-radius: 9px; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--fs-control); margin-bottom: 12px;
 }
@@ -126,61 +97,36 @@
 .accountSearch { display: flex; align-items: center; position: relative; min-width: 0; }
 .accountSearch > svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
 .accountTools .accountSearch input[type=search] { width: 100%; height: 34px; padding-left: 33px; border-radius: var(--radius-pill); }
-.routingOption { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; line-height: 1.6; font-size: var(--fs-control); color: var(--ink-2); cursor: pointer; }
-.routingOption input { margin: 0; }
-.accountPolicy { display: block; margin: 0 0 12px; }
 .accountGroup + .accountGroup { margin-top: 20px; }
 .accountGroup h3 { display: flex; gap: 7px; align-items: center; margin: 0 0 8px; font-size: var(--fs-label); color: var(--ink); overflow-wrap: anywhere; }
-.accountGroup h3 button.groupLink { gap: 7px; font-size: var(--fs-label); font-weight: 650; color: var(--ink); }
 .accountGroup h3 small { font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
-.accountGroup h3 button > svg { color: var(--muted); }
 .accountTable {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-md); box-shadow: var(--shadow-card); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md); overflow: hidden;
 }
 .accountEntry { padding: 14px 16px; overflow-wrap: anywhere; }
 .accountEntry + .accountEntry { border-top: 1px solid var(--line); }
-.accountEntry.current { background: color-mix(in srgb, var(--selected) 45%, transparent); }
-.accountEntry:not(.current):hover { background: var(--surface-hover); }
 .accountEntry.disabled .accountInfo { color: var(--muted); }
-.accountEntry.disabled .accountName i { background: var(--muted) !important; }
-.accountHeader { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 18px; }
+.accountHeader { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 43px; }
+.accountName button.defaultAccount {
+  padding: 2px 5px; color: var(--blue); font-size: var(--fs-xs); line-height: 1.45; height: auto;
+  box-shadow: none; border: 0; background: transparent; flex: none;
+}
+.accountName button.defaultAccount:hover:enabled { background: var(--blue-soft); color: var(--blue); }
 .accountInfo { min-width: 0; }
 .accountName, .accountMeta, .accountActions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.accountActions { grid-column: 3; gap: 3px; justify-content: flex-end; }
-.accountName strong { display: flex; min-width: 0; gap: 7px; font-size: var(--fs-base); font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums; }
-.accountName i { flex: none; width: 9px; height: 9px; margin-top: calc(.75em - 4.5px); border-radius: 50%; }
+.accountActions { grid-column: 3; justify-content: flex-end; gap: 4px; }
 .accountName small {
-  color: white; background: var(--action-fill); padding: 2px 7px; border-radius: var(--radius-xs);
+  color: var(--ink-2); background: var(--bg-subtle); padding: 2px 7px; border-radius: var(--radius-xs);
   font-size: var(--fs-xs); font-weight: 500; line-height: 1.45;
 }
-.accountName .defaultLabel { background: var(--surface-2); color: var(--ink-2); }
-.accountName .quotaPlan { background: var(--surface-2); color: var(--muted); text-transform: capitalize; }
-.accountPath { font: var(--fs-sm) var(--font-mono); }
-.accountMeta, .probeResult { margin-top: 5px; gap: 4px 12px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; }
-.accountModel, .accountEntry .relayModel { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.accountEntry .relayModel { font-size: var(--fs-xs); margin-top: 3px; user-select: text; }
+.accountName small.current { color: var(--blue); background: var(--blue-soft); }
+.quotaPlan { text-transform: capitalize; }
+.accountMeta { margin-top: 3px; gap: 2px 10px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; }
 .accountMeta .signedIn { color: var(--green); }
 .accountMeta .needsLogin { color: var(--amber); }
-/* 账号行的登录与启用用中性底色，编辑和更多操作仅在悬停时着色。 */
-.instancePane .accountActions > button.primary {
-  color: var(--ink); background: var(--ctrl-grad); border-color: var(--line-strong);
-  box-shadow: var(--shadow-sm);
-}
-.instancePane .accountActions > button.primary:hover:enabled { background: var(--ctrl-grad-hover); color: var(--ink); }
-.instancePane .accountMeta button, .instancePane .accountActions > button:not(.primary) {
-  border: 0; background: transparent; box-shadow: none; color: var(--ink-2); padding: 0 8px;
-}
-.instancePane .accountMeta button {
-  color: var(--blue); height: auto; min-height: 20px; padding: 0; font-size: var(--fs-sm); flex-wrap: wrap; line-height: 1.55;
-}
-.instancePane .accountMeta button:hover:enabled { background: transparent; color: var(--ink); text-decoration: underline; }
-.instancePane .accountActions > button:not(.primary):is(:hover, :focus-visible):enabled { background: var(--selected); color: var(--ink); }
-.accountActions > button[popovertarget] svg { width: 16px; height: 16px; }
-.instancePane .accountMenu button.danger { border-top: 1px solid var(--line); margin-top: 4px; }
-
-/* 只显示官方上报的窗口，低余量同时用颜色和数字标识。 */
-.accountWindows { display: flex; gap: 14px; flex-wrap: wrap; }
+/* 仅显示官方上报的额度周期，提醒同时使用颜色和数值。 */
+.accountWindows { display: flex; gap: 14px; flex-wrap: wrap; max-width: 276px; }
 .quotaWindow { display: grid; width: 131px; grid-template-columns: auto 1fr; gap: 5px 4px; align-items: center; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .quotaWindow strong { justify-self: end; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
 .quotaWindow .quotaBar { grid-column: 1 / -1; grid-row: 2; height: 5px; border-radius: 8px; background: var(--surface-2); overflow: hidden; }
@@ -191,28 +137,7 @@
 .quotaWindow.expired button.groupLink { grid-column: 1 / -1; color: var(--blue); font-size: var(--fs-xs); justify-self: start; }
 .accountQuota { font-size: var(--fs-xs); }
 
-.accountMenu {
-  position: fixed; inset: auto; top: anchor(bottom); right: anchor(right); position-try-fallbacks: flip-block;
-  margin: 5px 0; width: min(268px, 90vw); max-height: min(440px, 60vh); overflow: auto;
-  padding: 5px; color: var(--ink); overflow-wrap: anywhere;
-}
-.accountDetails { padding: 8px 10px 12px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.7; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.accountDetails strong { color: var(--ink); font-size: var(--fs-label); }
-.accountDetails .accountPath { margin: 4px 0; user-select: text; }
-.instancePane .accountMenu button { width: 100%; justify-content: flex-start; border: 0; box-shadow: none; font-weight: 500; background: transparent; }
-.accountInlinePanel {
-  margin-top: 12px; padding: 12px 14px; border-radius: 9px;
-  background: var(--bg-subtle); border: 1px solid var(--line-strong);
-  display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-control);
-}
-.accountInlinePanel.danger {
-  background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 30%, transparent);
-  flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap;
-}
-.accountInlinePanel p { margin: 0; color: var(--ink-2); }
-
 /* API 中转账号卡片与选择器 */
-.relayModel { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; font-family: var(--font-mono); }
 .relayInfo { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: var(--fs-sm); color: var(--muted); }
 .relayInfo span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relayChoice select, .instancePick .selectCtrl {
@@ -227,8 +152,6 @@
 }
 .instancePick select:disabled { appearance: none; opacity: 1; color: var(--muted); }
 .composerLeft .instancePick select:enabled:hover { background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); }
-.relayPane .fields label { display: grid; gap: 6px; }
-.relayPane .fields .wide { grid-column: 1 / -1; }
 .pickerAccounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
 .pickerAccounts:empty { display: none; }
 .pickerAccounts .instancePick { padding: 0; }
@@ -239,69 +162,57 @@
 .pickerAccounts select:enabled:hover { background: var(--ctrl-grad-hover); }
 .accountHint { max-width: 88px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted); }
 .accountFallback { color: var(--amber); font-size: var(--fs-sm); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.accountAdvanced summary, .keySettings summary { cursor: pointer; color: var(--ink-2); font-weight: 550; }
-.keySettings { margin: 16px 0; }
-.keySettings > * + * { margin-top: 10px; }
-.keySettings label, .keySettings small { display: block; }
-.keySettings .tools input { flex: 1; }
 .instancePane button.groupLink { background: transparent; border: 0; padding: 0; height: auto; line-height: 1.6; box-shadow: none; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
 .instancePane button.groupLink:hover:enabled { background: transparent; color: var(--brand); }
 
-/* 客户端入口固定在提供商标题下，账号操作仍在各自的卡片中。 */
-.cliSetup {
-  display: grid; justify-items: center; gap: 16px; padding: clamp(20px, 6vh, 56px) 12px;
-  background: var(--surface); background-image: var(--sheen); border: 1px solid var(--line);
-  border-radius: var(--radius-md); box-shadow: var(--shadow-sm); margin-bottom: 16px;
-}
-.cliSetup strong { font-size: var(--fs-title); }
-.cliSetup .cliBar { margin: 0; justify-content: center; gap: 12px; }
-.cliSetup .cliBar span, .cliBar small { font-size: var(--fs-sm); color: var(--muted); }
-.cliSetup .textBtn { padding: 0; }
-.cliState { font-size: var(--fs-sm); color: var(--muted); }
-.cliState.missing { color: var(--amber); }
-.cliBar, .cliInfo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.cliInfo { font-size: var(--fs-sm); color: var(--ink-2); }
-.relayPane .editorBody select { max-width: 100%; min-width: 0; }
-
-.relayForm .fields { margin-top: 0; gap: 12px; }
-.relayForm .path select { flex: 1; min-width: 0; }
+.newRelay { border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: 15px 16px; margin-bottom: 14px; background: var(--surface); }
+.newRelay:last-child { margin-bottom: 0; }
+.relayForm .fields { min-width: 0; border: 0; padding: 0; margin: 0; gap: 12px; }
+.relayForm .fields label, .relayForm .fields .path { min-width: 0; }
+.relayForm .fields .accountOption { display: flex; margin-top: 0; }
+.relayForm .fields input:not([type=checkbox]), .relayForm .fields select { width: 100%; min-width: 0; }
 .relayForm .apiHost { font: var(--fs-xs) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
-.relayForm .probeTools { margin-top: 12px; }
-.relayForm .keySettings { margin: 14px 0; }
-.relayForm .keySettings .fields { margin-top: 10px; }
-.relayForm .keySettings .fields label { display: grid; }
-.accountEditor .fields label, .accountEditor .fields .path { min-width: 0; }
-.accountEditor .fields input:not([type=color]), .accountEditor .fields select { min-width: 0; }
-.accountEditor .fields input:not([type=color]):not([type=checkbox]), .accountEditor .fields select, .accountEditor .fields textarea { width: 100%; }
-.accountAdvanced { border-top: 1px solid var(--line); padding-top: 14px; }
+.relayForm .path { flex-wrap: nowrap; }
+.relayForm .path button { flex: none; }
+.relayActions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.relayActions span { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.relayActions button { flex: none; }
+.accountEntry:has(.relayForm) .accountHeader { min-height: 30px; margin-bottom: 10px; }
 
-@container (max-width: 725px) {
+@container (min-width: 631px) {
+  .accountHeader:has(.accountWindows) { grid-template-columns: minmax(0, 1fr) auto 154px; }
+  .accountHeader:has(.accountWindows) .accountName { flex-wrap: nowrap; }
+  .accountName small { white-space: nowrap; }
+}
+@container (max-width: 630px) {
   .accountHeader { grid-template-columns: minmax(0, 1fr) auto; }
   .accountEntry { padding: 13px; }
   .accountWindows, .accountQuota { grid-row: 2; grid-column: 1 / -1; }
-  .accountWindows { gap: 18px; }
+  .accountWindows { gap: 18px; max-width: none; }
   .quotaWindow { width: auto; flex: 1 1 125px; max-width: 240px; }
   .accountActions { grid-column: 2; grid-row: 1; }
 }
-@container (max-width: 540px) {
+@container (max-width: 416px) {
   .accountHeader { grid-template-columns: minmax(0, 1fr); }
   .accountActions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
 }
-@container (max-width: 460px) {
-  .accountEditor .fields { grid-template-columns: minmax(0, 1fr); }
-  .accountEditor .editorBody { padding: 13px; }
+@container (max-width: 480px) {
+  .relayForm .fields { grid-template-columns: minmax(0, 1fr); }
+  .relayActions { flex-wrap: wrap; gap: 6px; }
+  .relayActions span:not(:empty) { order: -1; flex-basis: 100%; }
 }
-@container settingsDialog (max-width: 850px) {
+@container settingsDialog (max-width: 760px) {
   .providerRail button { padding-inline: 6px; gap: 5px; }
   .providerRail .agentIcon.md, .providerRail button > svg { width: 20px; height: 20px; margin: 0; }
+  .hubLayout .modalPageHead { display: flex; }
+  .hubLayout .modalPageActions { flex: 1 1 auto; justify-content: flex-end; }
 }
 @container settingsDialog (max-width: 590px) {
   .providerRail { gap: 4px; }
-  .providerRail button, .providerRail button:has(.installHint) { display: flex; width: auto; flex: none; margin: 0; padding: 6px 8px; }
-  .providerRail small { display: none; }
+  .providerRail button { width: auto; flex: none; margin: 0; padding: 6px 8px; }
 }
 @container settingsDialog (max-width: 530px) {
-  .modalPageActions .refreshAccounts svg { display: none; }
+  .hubLayout .modalSide h3 { display: none; }
   .providerRail button { padding: 4px 7px; font-size: var(--fs-sm); gap: 4px; }
   .providerRail .agentIcon.md, .providerRail button > svg { width: 19px; height: 19px; margin: 0; }
 }

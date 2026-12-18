@@ -1,81 +1,19 @@
-<!-- 独立编辑器在筛选列表外挂载，草稿不随账号的状态变化而销毁。 -->
-<div class="instancePane">
-  <dialog v-if="instances.preview || instances.form" class="modalCard accountEditor" aria-labelledby="accountEditorTitle"
-          @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()"
-          @keydown.stop @cancel.prevent="instances.closeEditor()" @click.stop @mousedown.stop>
-    <header class="modalHead">
-      <h3 id="accountEditorTitle">{{instances.preview?'核对模板':instances.loginAfterSave?'登录新账号':instances.adding?'添加账号':'编辑账号'}} · {{instances.claudeTab?'Claude Code':'Codex'}}</h3>
-      <button type="button" class="editorClose" aria-label="关闭账号编辑" title="关闭 (Esc)" :disabled="!!instances.saving || instances.dialogBusy" @click="instances.closeEditor()">×</button>
-    </header>
-    <div v-if="instances.preview" class="editorBody templatePreview">
-      <p>{{instances.preview.Provider}} · {{instances.preview.Label || '未命名'}} · {{instances.preview.Model || '跟随 CLI'}} · {{instances.preview.Effort || '默认推理'}}</p>
-      <p>并发 {{instances.preview.Limit || 3}} · 空闲超时 {{instances.preview.Timeout || 3}} 分钟</p>
-      <p v-if="instances.preview.Role" class="rolePreview">{{instances.preview.Role}}</p>
-      <p v-else>没有附带角色指令，将保留目标实例原有指令。</p>
-      <label>应用到<select v-model="instances.targetName">
-        <option v-if="instances.canAdd" value="">新实例</option>
-        <option v-for="p in instances.targets" :key="p.Name" :value="p.Name">{{p.Label || p.Name}} · {{p.Name}}</option>
-      </select></label>
-      <p>标识、目录和登录信息不会被替换。请核对指令后再保存。</p>
-    </div>
-    <form v-else id="accountEditorForm" class="editorBody" @submit.prevent="instances.changeProfile(instances.adding?'addProfile':'saveProfile',instances.form)">
-      <fieldset :disabled="!!instances.saving || instances.dialogBusy">
-        <p v-if="instances.adding" class="modalSub">{{instances.managedHome?'保存后会自动创建独立目录，并打开浏览器登录。':'每个账号使用一个独立的配置目录。'}}</p>
-        <div v-else class="accountIdentity">
-          <strong>{{instances.form.Name}}</strong><small>账号标识和配置目录只读</small>
-          <div>{{instances.form.Home}}</div>
-        </div>
-        <div class="fields">
-          <label v-if="instances.adding && !instances.managedHome" class="wide">账号标识（保存后不可改）
-            <select v-if="!instances.claudeTab && instances.allowed" v-model="instances.form.Name" @change="instances.form.Home=instances.allowed.find(p=>p.Name===instances.form.Name).Home">
-              <option v-for="p in instances.addable" :key="p.Name">{{p.Name}}</option>
-            </select>
-            <input v-else required maxlength="32" v-model.trim="instances.form.Name">
-          </label>
-          <label :class="{wide:instances.loginAfterSave}">显示名称<input maxlength="32" v-model.trim="instances.form.Label" :placeholder="instances.form.Name"></label>
-          <label v-if="!instances.loginAfterSave">标识颜色<input type="color" v-model="instances.form.Color"></label>
-          <label v-if="instances.adding && !instances.managedHome" class="wide">配置目录 · {{instances.claudeTab?'CLAUDE_CONFIG_DIR':'CODEX_HOME'}}<div class="tools path"><input required v-model.trim="instances.form.Home" :disabled="!instances.claudeTab && !!instances.allowed" placeholder="已有配置目录的绝对路径"><button v-if="instances.claudeTab || !instances.allowed" type="button" :disabled="instances.dialogBusy" @click.prevent="instances.dialog('folder')">浏览…</button></div></label>
-          <template v-if="!instances.loginAfterSave">
-          <template v-if="instances.claudeTab">
-            <label>默认模型<input list="claudeModels" v-model.trim="instances.form.Model" maxlength="128" @input="instances.form.Effort=''" placeholder="跟随 CLI 或输入模型 ID">
-              <datalist id="claudeModels"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist>
-            </label>
-            <label>推理强度<select v-model="instances.form.Effort" :disabled="!instances.form.Model"><option value="">{{instances.form.Model?'跟随模型':'先选择默认模型'}}</option>
-              <option v-for="level in ['low','medium','high','xhigh','max']" :key="level" :value="level">{{formatEffortLabel(level)}}</option></select>
-            </label>
-            <div class="wide">模型和推理强度需由当前账号支持。协作任务采用参与实例中最短的空闲超时时间。</div>
-          </template>
-          <template v-else>
-          <label>默认模型<select v-model="instances.form.Model" @change="instances.form.Effort=''">
-            <option value="">跟随 CLI</option>
-            <option v-if="instances.form.Model && !instances.formModels.some(m=>m.Model===instances.form.Model)">{{instances.form.Model}}</option>
-            <option v-for="m in instances.formModels" :key="m.Model">{{m.Model}}</option>
-          </select></label>
-          <label>默认推理强度<select v-model="instances.form.Effort" :disabled="!instances.form.Model">
-            <option value="">{{instances.form.Model?'跟随模型':'先选择默认模型'}}</option>
-            <option v-if="instances.form.Effort && !instances.formEfforts.some(e=>e.ReasoningEffort===instances.form.Effort)" :value="instances.form.Effort">{{formatEffortLabel(instances.form.Effort)}}</option>
-            <option v-for="e in instances.formEfforts" :key="e.ReasoningEffort" :value="e.ReasoningEffort">{{formatEffortLabel(e.ReasoningEffort)}}</option>
-          </select></label>
-          <div v-if="instances.adding || instances.form.Disabled" class="wide">保存并启用后，可在此选择模型。</div>
-          <div v-else-if="instances.modelProfile===instances.form.Name && instances.modelError" class="wide warning">{{instances.modelError}}<button type="button" @click="command('instanceModels',0,{Profile:instances.form.Name})">重试</button></div>
-          </template>
-          </template>
-          <details v-if="!instances.loginAfterSave" class="wide accountAdvanced" :open="!!instances.form.Role || instances.form.Limit!==3 || instances.form.Timeout!==3">
-            <summary>高级设置 · 并发、空闲超时与角色指令</summary>
-            <div class="fields">
-          <label>并发上限<input required type="number" min="1" max="32" v-model.number="instances.form.Limit"></label>
-          <label title="有新进度时重新计时，执行命令和等待审批期间暂停计时">空闲超时（分钟）<input required type="number" min="1" max="240" v-model.number="instances.form.Timeout"></label>
-          <label class="wide">角色指令（勿填密钥）<textarea rows="4" maxlength="1200" v-model="instances.form.Role" placeholder="例如，专注于代码审查，优先说明风险和验证方法。"></textarea></label>
-            </div>
-          </details>
-        </div>
-      </fieldset>
-    </form>
-    <footer class="modalFoot">
-      <span role="status">{{instances.feedback || instances.groupError}}</span>
-      <button type="button" :disabled="!!instances.saving || instances.dialogBusy" @click="instances.closeEditor()">取消</button>
-      <button v-if="instances.preview" type="button" class="primary" :disabled="!!instances.groupError || (!instances.canAdd && !instances.targetName)" @click="instances.applyTemplate">继续编辑</button>
-      <button v-else form="accountEditorForm" type="submit" class="primary" :disabled="!!instances.saving || instances.dialogBusy">{{instances.saving?'保存中…':instances.loginAfterSave?'保存并登录':'保存设置'}}</button>
-    </footer>
-  </dialog>
+<!-- 修改显示名称不改变原账号绑定。 -->
+<div class="accountInfo">
+  <div class="accountName">
+    <input class="accountLabel" type="text" maxlength="32" autocomplete="off" spellcheck="false"
+           :aria-label="'账号名称 · '+a.name" :title="a.name+'（点击改名）'"
+           :readonly="hubLocked || a.checking || a.authenticating || !!instances.groupError"
+           :value="rename?.id===a.id?rename.label:a.name" :placeholder="a.name"
+           @input="rename={id:a.id,label:$event.target.value}" @blur="renameAccount(a)"
+           @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+           @keydown.esc.stop="if(!$event.isComposing){rename=undefined;$event.target.blur()}">
+    <small v-if="a.current || a.preferred" :class="{current:a.current}" :title="a.preferred?'新会话默认使用此账号':''">{{a.current ? (a.preferred?'当前会话 · 默认':'当前会话') : '默认'}}</small>
+    <button v-if="!a.disabled && !a.preferred && !a.problem && !a.checking && !a.authenticating" class="defaultAccount"
+            :disabled="hubLocked" title="新会话默认使用此账号" @click="instances.changeProfile('defaultProfile',a.p)">设为默认</button>
+  </div>
+  <div v-if="a.info || a.plan" class="accountMeta">
+    <span v-if="a.info" :class="{signedIn:a.loggedIn && !a.disabled && !a.missing,needsLogin:a.problem}" :title="instances.health[a.id]?.Checked">{{a.info}}</span>
+    <span v-if="a.plan && !a.disabled && !a.missing" class="quotaPlan">{{a.plan}}</span>
+  </div>
 </div>

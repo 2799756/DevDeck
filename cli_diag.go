@@ -69,7 +69,7 @@ func codexServiceHost(c *codexRPC) string {
 	return u.Hostname()
 }
 
-// diagnoseAgent 通过已有隐藏窗口和作业对象执行版本与只读协议探测。
+// diagnoseAgent 在后台检测程序和登录状态，未登录时引导用户从账号页授权。
 func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDiagnostic {
 	d := cliDiagnostic{Agent: agent, Binary: agentArgs(agent)[0], LoginStatus: "unknown", CheckedAt: time.Now().UnixMilli()}
 	path, err := resolveAgentCLI(d.Binary)
@@ -142,7 +142,7 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			id, loginErr := currentAgyAccount(ctx, dir)
 			switch {
 			case loginErr == errAgyLogin:
-				d.LoginStatus, d.Advice = "unauthenticated", "ACP v1 握手成功，请在官方终端登录后刷新。"
+				d.LoginStatus, d.Advice = "unauthenticated", "请先登录 Antigravity"
 			case loginErr != nil:
 				d.Advice = "ACP v1 握手成功。" + loginErr.Error()
 			case id == "gemini" || id == "custom":

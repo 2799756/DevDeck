@@ -102,15 +102,3 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 	}
 	return h, nil
 }
-
-// loginCodex 由官方 CLI 打开浏览器，登录输出不传入界面或历史记录。
-func loginCodex(ctx context.Context, dir, home string) error {
-	ctx, cancel := context.WithTimeout(withInstances(ctx, home, ""), 5*time.Minute)
-	defer cancel()
-	_, err := agentTransport(ctx, []string{"codex.exe", "login"}, dir, false, func(r, w *os.File) (string, error) {
-		w.Close()
-		_, err := io.Copy(io.Discard, r)
-		return "", err
-	})
-	return err
-}

@@ -52,8 +52,12 @@
   .settingsBody .settingRow + .settingRow { padding-top: 9px; }
 }
 
-/* Agent 管理中心弹窗 */
-.agentPage { width: min(960px, 100%); height: min(660px, 90vh); max-height: 100%; outline: none; }
+/* 少量账号按内容收紧弹窗，长列表只滚动右侧。 */
+.agentPage {
+  width: min(848px, 100%); min-height: min(280px, 90dvh, 100%);
+  max-height: min(660px, 90dvh, 100%); outline: none;
+}
+.agentPage .hubLayout { flex-basis: auto; }
 
 .instanceBlank {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
@@ -66,7 +70,6 @@
 .instanceBlank span { font-size: var(--fs-control); }
 
 @media (max-width: 1000px) {
-  .agentPage .subtlePill { display: none; }
   .settingsBody { padding: 16px; }
 }
 @media (max-height: 640px) {

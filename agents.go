@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -116,7 +117,32 @@ type agentEvent struct {
 
 type agentCall func(context.Context, string, string, string) (string, error)
 
-// resolveAgentCLI 优先使用用户指定的程序，兼容尚未刷新 PATH 的 WinGet 安装。
+// npmCodexPath 仅从官方 npm 包定位当前架构的原生程序，不执行命令脚本。
+func npmCodexPath() string {
+	shim, err := exec.LookPath("codex.cmd")
+	if err != nil || !filepath.IsAbs(shim) {
+		return ""
+	}
+	arch, target := "x64", "x86_64-pc-windows-msvc"
+	if runtime.GOARCH == "arm64" {
+		arch, target = "arm64", "aarch64-pc-windows-msvc"
+	}
+	scope := filepath.Join(filepath.Dir(shim), "node_modules", "@openai")
+	root := filepath.Join(scope, "codex")
+	for _, pkg := range []string{
+		filepath.Join(root, "node_modules", "@openai", "codex-win32-"+arch),
+		filepath.Join(scope, "codex-win32-"+arch), root,
+	} {
+		for _, bin := range []string{"bin", "codex"} {
+			if path, err := exec.LookPath(filepath.Join(pkg, "vendor", target, bin, "codex.exe")); err == nil {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+// resolveAgentCLI 依次识别指定路径、原生安装、npm 包和尚未刷新 PATH 的 WinGet 安装。
 func resolveAgentCLI(name string) (string, error) {
 	if !filepath.IsAbs(name) {
 		for agent, path := range currentSettings().Agent.CLIPaths {
@@ -126,6 +152,11 @@ func resolveAgentCLI(name string) (string, error) {
 		}
 	}
 	path, err := exec.LookPath(name)
+	if err != nil && name == "codex.exe" {
+		if found := npmCodexPath(); found != "" {
+			return found, nil
+		}
+	}
 	if err != nil && name == "claude.exe" {
 		if shim, e := exec.LookPath("claude.cmd"); e == nil && filepath.IsAbs(shim) {
 			if found, e := exec.LookPath(filepath.Join(filepath.Dir(shim), "node_modules", "@anthropic-ai", "claude-code", "bin", name)); e == nil {

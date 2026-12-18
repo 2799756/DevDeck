@@ -957,8 +957,8 @@ test('Antigravity 新会话跟随当前账号偏好，切号不发送原会话�
   assert.equal(vm.agyName,'工作')
   vm.openAgentHub()
   const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
-  assert.match(hub,/检查更新.*官方终端登录.*当前账号 · 工作.*保存当前账号/s)
-  assert.doesNotMatch(hub,/全部账号|模型偏好|hubNav/)
+  assert.match(hub,/账号名称.*工作.*当前账号.*切换账号/s)
+  assert.doesNotMatch(hub,/全部账号|模型偏好|hubNav|检查更新|官方终端登录|更多设置|CLI|<details|保存当前账号/)
   vm.agentHubOpen=false
   vm.agyName='工作2'
   await vm.saveAgyAccount()
@@ -1854,11 +1854,13 @@ test('诊断合并官方数据，模型能力和最近收藏分组无重复',()=
     MissingCLI:['Antigravity'], Limits:[{Agent:'Codex',Remaining:32,Name:'5h'}],
     Models:Array.from({length:7},(_,i)=>({Model:'m'+i,ContextWindow:128000,InputModalities:['image'],ServiceTiers:[{ID:'priority'}]}))})
   const [card,,agy]=vm.agentHubCards
-  assert.equal(card.loginLabel,'已登录')
-  assert.equal(card.serviceHost,'relay.example')
-  assert.equal(card.quotaPercent,32)
-  assert.equal(agy.installedLabel,'未安装')
-  assert.ok(card.models[0].image && card.models[0].fast && card.models[0].context==='128K')
+  assert.equal(card.installed,true)
+  assert.equal(card.connectionError,false)
+  assert.equal(agy.installed,false)
+  assert.equal(vm.diagnostics[0].ServiceHost,'relay.example')
+  assert.equal(vm.knownLimits[0].Remaining,32)
+  const first=vm.modelGroups('Codex')[0].items[0]
+  assert.ok(first.image && first.fast && first.context==='128K')
   for(let i=0;i<7;i++){vm.draft.model='m'+i;vm.changeModel('Codex')}
   assert.deepEqual(Array.from(vm.globalSettings.agent.recentModels.Codex),['m6','m5','m4','m3','m2'])
   assert.deepEqual(Array.from(vm.modelGroups('Codex'),g=>g.items.length),[1,5,1])
@@ -3492,14 +3494,10 @@ test('实例管理保留开发分支的三方协作，提交两侧账号绑定',
   assert.equal(send.Request.Second,'Antigravity')
   const row={...vm.active,SendID:send.SendID,Status:'等待中',InstanceTokens:{Codex:55}}
   window.receiveWorkspace({...packet,Chats:[row],ProcessedSend:send.SendID})
-  const i=vm.instances
-  assert.match(i.usage('Blue'),/55 tokens/)
-  i.stageTemplate({...Configs[0],Provider:'Codex'},'Blue')
-  i.applyTemplate()
-  assert.equal(i.form.Home,'')
-  const render=new Function('Vue',require('@vue/compiler-dom').compile(require('./template.cjs')('instances.html'),{prefixIdentifiers:true}).code)(vue)
-  const html=await require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>()=>render(vm,[])}))
-  assert.match(html,/保存设置/)
+  vm.openAgentHub()
+  const html=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
+  assert.match(html,/账号名称 · Blue/)
+  assert.doesNotMatch(html,/CODEX_HOME|配置目录|已有配置目录的绝对路径|模板|运行参数|账号设置|<details|<dialog/)
 })
 
 test('编辑另一实例不覆盖会话模型列表，禁用后阻止错误发送',async()=>{
@@ -3510,9 +3508,12 @@ test('编辑另一实例不覆盖会话模型列表，禁用后阻止错误发�
   window.receiveWorkspace(packet)
   vm.create('p')
   await vue.nextTick()
-  vm.instances.editProfile(Configs[1])
+  vm.openAgentHub()
+  vm.rename={id:'Green',label:'备用'}
+  vm.renameAccount(vm.directory[0].items[1])
+  assert.equal(actions.find(a=>a.Action==='saveProfile').Config.Label,'备用')
   window.receiveWorkspace(packet)
-  assert.equal(vm.instances.formModels[0].Model,'b')
+  assert.equal(vm.instances.catalogs.Green.Models[0].Model,'b')
   assert.equal(vm.models[0].Model,'a')
   vm.instances.choose('Green',false)
   await vue.nextTick()
@@ -3773,30 +3774,35 @@ test('长文件按行分块，保留行号、转义和末块高度',()=>{
  assert.match(vm.previewBlocks[40].rows[10].html,/&lt;/)
 })
 
-test('账号编辑独立弹窗可取消，保存失败保留草稿，成功返回列表',async()=>{
- const {vm,window}=panel()
- const Configs=[{Name:'Blue',Home:'D:/blue'}]
- const packet={InstanceReady:true,Configs,Chats:[],Models:[],State:{Projects:[]}}
+test('账号编辑直接在原行改名，只改标签，收到对应回执后解锁',async()=>{
+ const {vm,window,actions}=panel()
+ const p={Name:'Blue',Home:'D:/blue',Model:'dev',Limit:4,Role:'原指令',Timeout:27}
+ const packet={InstanceReady:true,Configs:[p],Chats:[],Models:[],State:{Projects:[]}}
  window.receiveWorkspace(packet)
  vm.openAgentHub()
- const i=vm.instances
- i.editProfile()
- assert.match(await renderPanel(vm),/accountEditorForm/)
- await i.closeEditor()
+ const row=vm.directory[0].items[0]
+ const html=await renderPanel(vm)
+ assert.match(html,/class="accountLabel".*账号名称 · Blue/s)
+ assert.doesNotMatch(html,/accountEditorForm|运行参数|导入模板|D:\/blue|原指令/)
+ vm.rename={id:'Blue',label:' Blue '}
+ vm.renameAccount(row)
  assert.equal(vm.hubLocked,false)
- i.editProfile(Configs[0])
- i.form.Label='修改名称'
- await i.changeProfile('saveProfile',i.form)
- assert.ok(i.saving)
- await i.closeEditor()
- assert.equal(i.form.Label,'修改名称')
- i.receive({...packet,Changed:i.saving,ChangeError:'保存失败'})
- assert.equal(i.form.Label,'修改名称')
- assert.equal(i.feedback,'保存失败')
- await i.changeProfile('saveProfile',i.form)
- i.receive({...packet,Changed:i.saving})
- assert.equal(i.form,undefined)
+ vm.rename={id:'Blue',label:' 工作 '}
+ vm.renameAccount(row)
+ const cmd=actions.find(a=>a.Action==='saveProfile')
+ assert.deepEqual({...cmd.Config},{...p,Label:'工作'})
+ assert.equal(p.Label,undefined)
+ assert.equal(vm.hubLocked,true)
+ window.receiveWorkspace({...packet,Changed:cmd.SendID-1})
+ assert.equal(vm.hubLocked,true)
+ window.receiveWorkspace({...packet,Changed:cmd.SendID,ChangeError:'保存失败'})
+ assert.equal(vm.instances.feedback,'保存失败')
+ assert.equal(vm.directory[0].items[0].name,'Blue')
  assert.equal(vm.hubLocked,false)
+ vm.rename={id:'Blue',label:'工作'}
+ vm.renameAccount(row)
+ window.receiveWorkspace({...packet,Changed:vm.instances.saving,Configs:[cmd.Config]})
+ assert.equal(vm.directory[0].items[0].name,'工作')
  assert.equal(vm.agentHubOpen,true)
 })
 
@@ -3854,7 +3860,7 @@ test('Agent 管理只刷新筛选出的可检测账号，批次执行中重复�
   assert.equal(vm.checkable.length,0)
 })
 
-test('Agent 管理检测到 CLI 已不可用时仍可查看账号，旧列表点击不会新建草稿',async()=>{
+test('Agent 管理在连接失效时仍可查看账号，旧列表点击不会新建草稿',async()=>{
   const {vm,window}=panel()
   const packet={InstanceReady:true,Configs:[{Name:'One'}],Chats:[],State:{Projects:[]}}
   window.receiveWorkspace(packet)
@@ -3864,7 +3870,7 @@ test('Agent 管理检测到 CLI 已不可用时仍可查看账号，旧列表点
   window.receiveWorkspace({...packet,MissingCLI:['Codex']})
   assert.equal(vm.showAccounts,true)
   assert.equal(vm.checkable.length,0)
-  assert.match(await renderPanel(vm),/未安装 CLI/)
+  assert.match(await renderPanel(vm),/重新连接 Codex[\s\S]*账号名称 · One/)
   vm.useDirectoryAccount('Codex',row)
   assert.equal(vm.active,undefined)
   assert.equal(vm.agentHubOpen,true)
@@ -3879,22 +3885,18 @@ test('Agent 管理编辑账号保留搜索，切换提供商清空搜索',async(
   vm.openAgentHub()
   vm.chooseProvider('Claude Code')
   vm.hubSearch='开发'
-  vm.editDirectoryAccount('Claude Code','Review')
-  assert.equal(vm.instances.form.Claude,true)
-  assert.match(await renderPanel(vm),/编辑账号 · Claude Code/)
-  vm.instances.form.Label='开发二组'
-  await vm.instances.changeProfile('saveProfile',vm.instances.form)
-  window.receiveWorkspace({...packet,Changed:vm.instances.saving,Configs:[Configs[0],{...vm.instances.form}]})
+  vm.rename={id:'Review',label:'开发二组'}
+  vm.renameAccount(vm.directory[0].items[0])
+  window.receiveWorkspace({...packet,Changed:vm.instances.saving,Configs:[Configs[0],{...Configs[1],Label:'开发二组'}]})
   assert.equal(vm.hubProvider,'Claude Code')
   assert.equal(vm.hubSearch,'开发')
   assert.equal(vm.directory[0].items[0].name,'开发二组')
   vm.chooseProvider('API')
   assert.equal(vm.hubSearch,'')
   vm.hubSearch='开发'
-  vm.editDirectoryAccount('API','api')
+  vm.relay.changeKey(Relays[0],'temporary-value')
   assert.equal(vm.relay.form.ID,'api')
-  assert.match(await renderPanel(vm),/编辑 API 账号/)
-  vm.relay.key='temporary-value'
+  assert.match(await renderPanel(vm),/账号名称 · 开发 API.*获取模型/s)
   window.confirm=message=>{assert.doesNotMatch(message,/temporary-value/);return false}
   await vm.relay.closeEditor()
   assert.equal(vm.relay.key,'temporary-value')
@@ -3974,7 +3976,7 @@ test('Agent 管理无项目时新建独立对话，有附件时使用 API 不转
   assert.equal(vm.drafts[old].files[0],'示例.txt')
 })
 
-test('Agent 管理在同一页显示版本更新和账号，编辑时保留模型目录',async()=>{
+test('Agent 管理只显示账号和可用操作，不展示二级菜单或额外表单',async()=>{
   const {vm,window}=panel()
   const Configs=[{Name:'One',Label:'测试'}]
   const Models=['gpt-5.4','gpt-5.4-mini'].map(Model=>({Model,SupportedReasoningEfforts:[{ReasoningEffort:'medium'}]}))
@@ -3982,35 +3984,36 @@ test('Agent 管理在同一页显示版本更新和账号，编辑时保留模�
   await vue.nextTick()
   vm.openAgentHub()
   const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
-  assert.match(hub,/检查更新[\s\S]*测试/)
-  assert.doesNotMatch(hub,/全部账号|待处理|运行中|低额度|模型偏好|CLI 管理|账号排序|筛选账号|搜索账号/)
-  vm.editDirectoryAccount('Codex','One')
-  assert.equal(vm.instances.formModels.length,2)
+  assert.match(hub,/刷新状态[\s\S]*添加账号[\s\S]*账号名称 · 测试/)
+  assert.doesNotMatch(hub,/全部账号|待处理|运行中|低额度|模型偏好|CLI|账号排序|筛选账号|搜索账号|检查更新|更多设置|更多操作|>编辑<|accountMenu|popovertarget|>管理<|<details|<dialog|模板|并发上限|空闲超时/)
+  assert.equal(vm.instances.catalogs.One.Models.length,2)
 })
 
-test('Agent 管理的 API 模型检测只标记发起账号，忽略过期结果',async()=>{
-  const {vm,window,actions}=panel()
-  const Relays=['a','b'].map(ID=>({ID,Name:ID,Base:'https://example.invalid',Model:'demo',Protocol:'chat'}))
-  const packet={InstanceReady:true,Configs:[],Chats:[],Relays,State:{Projects:[{ID:'p'}]}}
-  window.receiveWorkspace(packet)
-  vm.openAgentHub()
-  vm.chooseProvider('API')
-  const r=vm.relay
-  assert.match(await renderPanel(vm),/class="accountMeta"[^]*?检测模型[^]*?class="accountActions"/)
-  await r.submit('probeRelay',Relays[1])
-  assert.equal(((await renderPanel(vm)).match(/检测中…/g)||[]).length,1)
-  const cmd=actions.findLast(a=>a.Action==='probeRelay')
-  assert.equal(JSON.stringify(cmd.Relay),'{"ID":"b"}')
-  r.receive({...packet,RelaySeq:cmd.SendID-1,RelayNotice:'旧结果'})
-  assert.equal(r.busy,true)
-  assert.doesNotMatch(r.probeMessage,/旧结果/)
-  r.receive({...packet,RelaySeq:cmd.SendID,RelayNotice:'模拟检测完成'})
-  assert.equal(r.busy,false)
-  assert.equal(r.probeID,'b')
-  const html=await renderPanel(vm)
-  assert.match(html,/编辑 · a[\s\S]*模拟检测完成[\s\S]*编辑 · b/)
-  assert.equal((html.match(/模拟检测完成/g)||[]).length,1)
-  assert.ok(!actions.some(a=>a.Action==='testRelay'))
+test('Agent 管理的 API 模型在原行获取，忽略过期结果并隔离密钥',async()=>{
+ const {vm,window,actions}=panel()
+ const Relays=['a','b'].map(ID=>({ID,Name:ID,Base:'https://example.invalid',Model:'demo',Protocol:'chat'}))
+ const packet={InstanceReady:true,Configs:[],Chats:[],Relays,State:{Projects:[{ID:'p'}]}}
+ window.receiveWorkspace(packet)
+ vm.openAgentHub()
+ vm.chooseProvider('API')
+ const r=vm.relay
+ const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
+ assert.equal((hub.match(/获取模型/g)||[]).length,2)
+ assert.doesNotMatch(hub,/测试调用|复制设置|多密钥设置|<details|<dialog|>管理<|>编辑</)
+ r.changeKey(Relays[1],'temporary-b')
+ await r.submit('listRelayModels',Relays[0])
+ assert.ok(!actions.some(a=>a.Action==='listRelayModels'))
+ await r.submit('listRelayModels',Relays[1])
+ const cmd=actions.findLast(a=>a.Action==='listRelayModels')
+ assert.equal(cmd.Relay.ID,'b')
+ assert.equal(cmd.Relay.Key,'temporary-b')
+ r.receive({...packet,RelaySeq:cmd.SendID-1,RelayModels:['old']})
+ assert.equal(r.models.length,0)
+ r.receive({...packet,RelaySeq:cmd.SendID,RelayModels:['new'],RelayNotice:'获得 1 个模型'})
+ assert.equal(r.models[0],'new')
+ assert.equal(r.draftFor(Relays[0]).Name,'a')
+ assert.equal(r.draftFor(Relays[1]).ID,'b')
+ assert.ok(!actions.some(a=>a.Action==='testRelay'))
 })
 
 test('Agent 管理按多个关键词搜索，区分默认与显式绑定',async()=>{
@@ -4027,23 +4030,32 @@ test('Agent 管理按多个关键词搜索，区分默认与显式绑定',async(
  assert.equal(vm.directory[0].items[0].preferred,true)
  vm.hubSearch='DEMO codex'
  assert.equal(vm.directory[0].items[0].name,'Red')
+ assert.doesNotMatch(await renderPanel(vm),/设为默认/)
+ vm.instances.health.Red={Login:'已登录'}
  assert.match(await renderPanel(vm),/设为默认/)
  vm.chooseProvider('API')
  assert.equal(vm.hubSearch,'')
 })
 
-test('API 复制设置仅带入公开接口参数，新账号必须重新填写密钥',async()=>{
- const {vm}=panel()
+test('API 账号单页修改只提交对应行，保留已保存的轮询和备用账号',async()=>{
+ const {vm,window,actions}=panel()
+ const a={Name:'原账号',ID:'one',Base:'https://example.org/v1',Protocol:'responses',Model:'demo',KeyCount:2,Rotate:true,FallbackID:'two'}
+ const b={...a,ID:'two',Name:'备用',FallbackID:''}
+ window.receiveWorkspace({State:{Projects:[]},Relays:[a,b],Chats:[]})
  vm.openAgentHub()
  vm.chooseProvider('API')
- const a={Name:'原账号',ID:'one',Base:'https://example.org/v1',Protocol:'responses',Model:'demo',KeyCount:2,Rotate:true}
- vm.relay.accounts=[a]
- assert.match(await renderPanel(vm),/复制设置（不含密钥）/)
- vm.relay.duplicate(a)
- assert.deepEqual({...vm.relay.form},{Name:'',ID:'',Base:a.Base,Protocol:a.Protocol,Model:a.Model})
- assert.equal(vm.relay.key,'')
- assert.equal(vm.relay.extraKeys.length,0)
- assert.match(await renderPanel(vm),/添加 API 账号/)
+ vm.relay.change(a,{Model:'new'})
+ vm.relay.change(b,{Model:'bad'})
+ assert.equal(vm.relay.form.ID,'one')
+ assert.equal(vm.relay.form.Model,'new')
+ assert.equal(vm.relay.accounts[0].Model,'demo')
+ const html=await renderPanel(vm)
+ assert.match(html,/轮流使用已保存的 2 个密钥/)
+ assert.match(html,/失败时转发至 备用/)
+ await vm.relay.submit('saveRelay',vm.relay.form)
+ const sent=actions.at(-1).Relay
+ assert.deepEqual({...sent},{...a,Model:'new',Key:''})
+ assert.equal(sent.ExtraKeys,undefined)
 })
 
 test('Agent 管理 API 分组搜索，新账号按保存回执登录，密钥按接口隔离',async()=>{
@@ -4060,30 +4072,20 @@ test('Agent 管理 API 分组搜索，新账号按保存回执登录，密钥按
  assert.equal(vm.directory[0].items.length,2)
  assert.doesNotMatch((await renderPanel(vm)).split('class="instancePane directory"').at(-1).split('</main>')[0],/Reviewer/)
  vm.chooseProvider('Codex')
- vm.instances.editProfile(undefined,true)
- vm.instances.form.Name='New'
- await vm.instances.changeProfile('addProfile',vm.instances.form)
- vm.instances.receive({...packet,Changed:vm.instances.saving,Configs:[...Configs,{Name:'New'}]})
- assert.ok(actions.some(a=>a.Action==='loginProfile' && a.Request.Profile==='New'))
+ await vm.addHubAccount()
+ const added=actions.find(a=>a.Action==='addLoginProfile')
+ vm.instances.receive({...packet,Changed:added.SendID,Configs:[...Configs,added.Config]})
+ assert.ok(actions.some(a=>a.Action==='loginProfile' && a.Request.Profile===added.Config.Name))
  vm.chooseProvider('API')
  vm.relay.edit()
  vm.relay.key='fake-one'
- vm.relay.extraKeys=['fake-two']
- vm.relay.replaceKeys=true
- vm.relay.form.Rotate=true
  vm.relay.applyPreset(Relays[0].Base)
- assert.equal(vm.relay.extraKeys.length,0)
- assert.equal(vm.relay.form.Rotate,false)
  assert.equal(vm.relay.key,'')
- assert.match(await renderPanel(vm),/额外密钥/)
+ assert.doesNotMatch(await renderPanel(vm),/额外密钥|测试调用|复制设置/)
  vm.relay.key='fake-primary'
- vm.relay.extraKeys=['fake-second']
- vm.relay.replaceKeys=true
- vm.relay.form.Rotate=true
  await vm.relay.submit('saveRelay',vm.relay.form)
- assert.equal(actions.at(-1).Relay.ExtraKeys[0],'fake-second')
+ assert.equal(actions.at(-1).Relay.Key,'fake-primary')
  assert.equal(vm.relay.key,'')
- assert.equal(vm.relay.extraKeys.length,0)
 })
 
 test('额度切换仅影响新会话，跳过过期、满载和未确认账号',()=>{
@@ -4119,7 +4121,7 @@ test('Agent 管理保留排队账号的登录保护',async()=>{
   assert.match(await renderPanel(vm),/<button [^>]*disabled[^>]*title="任务结束后可登录"[^>]*>登录<\/button>/)
 })
 
-test('Agent 管理直接展示登录状态，诊断默认收起',async()=>{
+test('Agent 管理操作直接放在账号行，只有连接异常才显示恢复操作',async()=>{
  const {vm,window}=panel()
  const Configs=[{Name:'Blue',Home:'D:/blue'},{Name:'Red',Home:'D:/red'}]
  const Chats=['待确认','失败'].map((Status,i)=>({ID:'task'+i,Profile:'Blue',Title:'任务'+i,Project:'p',Status,Messages:[]}))
@@ -4129,11 +4131,17 @@ test('Agent 管理直接展示登录状态，诊断默认收起',async()=>{
  const [blue,red]=vm.instances.accountRows
  assert.equal(blue.loggedIn,true)
  assert.equal(red.needsLogin,true)
- const html=await renderPanel(vm)
+ const html=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
  assert.match(html,/已登录（ChatGPT）/)
  assert.match(html,/>登录<\/button>/)
- assert.match(html,/<details class="providerDiagnostics">/)
- assert.doesNotMatch(html,/class="taskList"|class="taskToggle"/)
+ assert.equal((html.match(/class="removeAccount"/g)||[]).length,2)
+ assert.match(html,/退出登录/)
+ assert.doesNotMatch(html,/taskList|taskToggle|更多设置|更多操作|编辑|accountMenu|诊断|检测登录|跟随 CLI|D:\/blue|D:\/red|模板|运行参数|设为默认|>管理<|<details|<dialog/)
+ window.receiveWorkspace({InstanceReady:true,Configs,Chats,Models:[],State:{Projects:[{ID:'p',Name:'项目'}]},
+   Diagnostics:[{Agent:'Codex',Installed:true,Version:'0.179.0',Path:'C:/codex.exe',Error:'诊断超时'}]})
+ const warn=await renderPanel(vm)
+ assert.match(warn,/class="diagNotice"[\s\S]*Codex 连接异常[\s\S]*重试/)
+ assert.doesNotMatch(warn,/诊断超时|CLI 路径|C:\/codex\.exe|更多设置/)
 })
 
 test('提供商管理区分当前账号与默认值，切换已发送会话时隔离历史',async()=>{
@@ -4143,12 +4151,14 @@ test('提供商管理区分当前账号与默认值，切换已发送会话时�
  window.receiveWorkspace(packet)
  vm.create('p')
  vm.openAgentHub()
- assert.equal(vm.instances.currentAccount,'Blue')
- assert.match(await renderPanel(vm),/D:\/blue/)
+ assert.equal(vm.directory[0].items.find(a=>a.current).id,'Blue')
+ const list=await renderPanel(vm)
+ assert.match(list,/当前会话 · 默认/)
+ assert.doesNotMatch(list,/D:\/blue/)
  vm.useHubAccount('Red','Codex')
  assert.equal(vm.active.Profile,'Blue')
  vm.chooseProvider('Claude Code')
- assert.equal(vm.instances.currentAccount,'')
+ assert.equal(vm.directory[0].items.some(a=>a.current),false)
  vm.useHubAccount('Review','Claude Code')
  assert.equal(vm.agentHubOpen,false)
  assert.equal(vm.active.Lead,'Claude Code')
@@ -4165,7 +4175,7 @@ test('提供商管理区分当前账号与默认值，切换已发送会话时�
  assert.equal(saved.Lead,'Claude Code')
 })
 
-test('供应商首次使用按安装、添加账号、登录、发送的顺序引导',async()=>{
+test('供应商首次使用从对话直接登录，授权期间不发送或清空原稿',async()=>{
  const {vm,window,actions}=panel()
  const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Configs:[],ModelError:'还没有模型'}
  window.receiveWorkspace({...packet,MissingCLI:['Codex']})
@@ -4173,21 +4183,21 @@ test('供应商首次使用按安装、添加账号、登录、发送的顺序�
  vm.draft.text='hello'
  assert.equal(vm.composerAction.disabled,true)
  const html=await renderPanel(vm)
- assert.match(html,/安装或选择路径/)
- assert.doesNotMatch(html,/请先添加 Codex 账号|还没有模型/)
+ assert.match(html,/Codex 尚未连接[\s\S]*开始使用/)
+ assert.doesNotMatch(html,/安装或选择路径|未找到 Codex CLI|还没有模型/)
  window.receiveWorkspace(packet)
  assert.equal(vm.accountIssue.provider,'Codex')
- assert.match(await renderPanel(vm),/请先添加 Codex 账号/)
- vm.openAgentHub()
+ assert.match(await renderPanel(vm),/登录 Codex 后即可开始对话/)
+ vm.connectFromChat('Codex')
  const empty=await renderPanel(vm)
- assert.match(empty,/登录新账号/)
- assert.match(empty,/使用已有目录/)
- vm.instances.editProfile(undefined,true)
- assert.doesNotMatch(await renderPanel(vm),/已有配置目录的绝对路径/)
- const name=vm.instances.form.Name
- await vm.instances.changeProfile('addProfile',vm.instances.form)
+ assert.doesNotMatch(empty,/使用已有目录|已有配置目录的绝对路径|账号标识|accountEditorForm/)
+ await vm.connectProvider()
+ assert.equal(actions.filter(a=>a.Action==='addLoginProfile').length,1)
  const cmd=actions.find(a=>a.Action==='addLoginProfile')
+ const name=cmd.Config.Name
  assert.equal(cmd.Config.Home,'')
+ window.receiveWorkspace({...packet,Changed:cmd.SendID-1})
+ assert.ok(!actions.some(a=>a.Action==='loginProfile'))
  const saved={...packet,Changed:cmd.SendID,Configs:[{Name:name,Home:'D:/mock'}]}
  window.receiveWorkspace(saved)
  window.receiveWorkspace({...saved,Health:{[name]:{Checking:true,Authenticating:true,Login:'等待浏览器登录'}}})
@@ -4195,39 +4205,215 @@ test('供应商首次使用按安装、添加账号、登录、发送的顺序�
  assert.equal(vm.composerAction.disabled,true)
  vm.send(vm.active)
  assert.ok(!actions.some(a=>a.Action==='send'))
+ assert.equal(vm.draft.text,'hello')
  window.receiveWorkspace({...saved,Health:{[name]:{Login:'未登录'}}})
- assert.equal(vm.accountIssue.warning,true)
- assert.equal(vm.composerAction.disabled,false)
+ assert.equal(vm.accountIssue.login,name)
+ assert.equal(vm.composerAction.disabled,true)
  assert.match(await renderPanel(vm),/Codex 账号未登录/)
  window.receiveWorkspace({...saved,Health:{[name]:{Login:'已登录'}},Models:[{Model:'demo'}],ModelError:''})
+ await vue.nextTick()
+ assert.equal(vm.agentHubOpen,false)
+ assert.equal(vm.draft.text,'hello')
  assert.equal(vm.models[0].Model,'demo')
  assert.equal(vm.composerAction.disabled,false)
  vm.send(vm.active)
  assert.equal(actions.find(a=>a.Action==='send').Request.Lead,'Codex')
 })
 
-test('受限账号只提供允许目录，全部添加时保留明确提示',async()=>{
+test('受限账号自动使用唯一授权配置，全部添加后不再显示目录或添加入口',async()=>{
  const {vm,window,actions}=panel()
  const Allowed=[{Name:'Local',Home:'D:/local'}]
  const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Allowed,Configs:[]}
  window.receiveWorkspace(packet)
  vm.openAgentHub()
- vm.instances.editProfile(undefined,true)
- assert.equal(vm.instances.managedHome,false)
- assert.equal(vm.instances.form.Home,Allowed[0].Home)
- await vm.instances.changeProfile('addProfile',vm.instances.form)
+ await vm.connectProvider()
  const cmd=actions.find(a=>a.Action==='addProfile')
  assert.equal(cmd.Config.Name,'Local')
+ assert.equal(cmd.Config.Home,Allowed[0].Home)
  assert.ok(!actions.some(a=>a.Action==='addLoginProfile'))
  window.receiveWorkspace({...packet,Changed:cmd.SendID,Configs:Allowed})
  assert.equal(vm.instances.canAdd,false)
- assert.match(await renderPanel(vm),/本机允许的 Codex 目录已全部添加/)
- vm.instances.editProfile(undefined,true)
- assert.equal(vm.instances.form,undefined)
+ assert.equal(actions.filter(a=>a.Action==='probeProfile' && a.Request.Profile==='Local').length,1)
+ assert.ok(!actions.some(a=>a.Action==='loginProfile'))
+ const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
+ assert.match(hub,/账号名称 · Local/)
+ assert.doesNotMatch(hub,/目录|添加账号|登录新账号|D:\/local/)
+ await vm.instances.addAccount()
+ assert.equal(actions.filter(a=>a.Action==='addProfile').length,1)
  vm.chooseProvider('Claude Code')
- vm.instances.editProfile(undefined,true)
- assert.equal(vm.instances.managedHome,true)
- assert.equal(vm.instances.form.Home,'')
+ await vm.addHubAccount()
+ const other=actions.find(a=>a.Action==='addLoginProfile')
+ assert.equal(other.Config.Claude,true)
+ assert.equal(other.Config.Home,'')
+})
+
+test('首次连接只有匹配的安装成功回执能继续登录，重发和过期消息无效',async()=>{
+ const {vm,window,actions}=panel()
+ const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Configs:[],MissingCLI:['Codex']}
+ window.receiveWorkspace(packet)
+ vm.create('p')
+ vm.draft.text='保留内容'
+ window.confirm=()=>true
+ vm.connectFromChat('Codex')
+ await vm.connectProvider()
+ await vue.nextTick()
+ const install=actions.filter(a=>a.Action==='installCLI')
+ assert.equal(install.length,1)
+ const CLISeq=install[0].SendID
+ assert.ok(CLISeq>0)
+ const result={...packet,MissingCLI:[],CLIAgent:'Codex',CLISeq}
+ window.receiveWorkspace({...result,CLISeq:CLISeq-1})
+ await vue.nextTick()
+ assert.equal(vm.installRequest,CLISeq)
+ window.receiveWorkspace({...result,CLIBusy:'installCLI'})
+ await vue.nextTick()
+ assert.ok(!actions.some(a=>a.Action==='addLoginProfile'))
+ window.receiveWorkspace(result)
+ await vue.nextTick()
+ window.receiveWorkspace(result)
+ await vue.nextTick()
+ assert.equal(vm.installRequest,0)
+ const add=actions.filter(a=>a.Action==='addLoginProfile')
+ assert.equal(add.length,1)
+ const account=add[0].Config
+ const saved={...result,Changed:add[0].SendID,Configs:[account]}
+ window.receiveWorkspace(saved)
+ await vue.nextTick()
+ assert.equal(actions.filter(a=>a.Action==='loginProfile').length,1)
+ assert.equal(vm.agentHubOpen,true)
+ window.receiveWorkspace({...saved,Health:{[account.Name]:{Login:'已登录（ChatGPT）'}}})
+ await vue.nextTick()
+ assert.equal(vm.agentHubOpen,false)
+ assert.equal(vm.draft.text,'保留内容')
+ assert.ok(!actions.some(a=>a.Action==='send'))
+})
+
+test('首次连接取消、失败、关闭页面和切换提供商都不继续登录',async()=>{
+ for(const kind of ['cancel','fail','close','switch','agent','missing']){
+   const {vm,window,actions}=panel()
+   const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Configs:[],MissingCLI:['Codex']}
+   window.receiveWorkspace(packet)
+   vm.openAgentHub()
+   window.confirm=()=>kind!=='cancel'
+   await vm.connectProvider()
+   const install=actions.find(a=>a.Action==='installCLI')
+   if(kind==='cancel')assert.equal(install,undefined)
+   else assert.ok(install)
+   if(kind==='close'){vm.agentHubOpen=false;vm.openAgentHub()}
+   if(kind==='switch'){vm.chooseProvider('Claude Code');vm.chooseProvider('Codex')}
+   window.receiveWorkspace({...packet,CLISeq:install?.SendID,CLIAgent:kind==='agent'?'Claude Code':'Codex',
+     MissingCLI:kind==='missing'?['Codex']:[],CLIMessage:kind==='fail'?'下载中断':''})
+   await vue.nextTick()
+   assert.equal(vm.installRequest,0,kind)
+   assert.ok(!actions.some(a=>['addLoginProfile','loginProfile','openCLI'].includes(a.Action)),kind)
+ }
+})
+
+test('首次连接识别已有登录，手动打开和中途换页不自动关闭',async()=>{
+ const {vm,window,actions}=panel()
+ const p={Name:'Work',Home:'D:/work'}
+ const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Configs:[p]}
+ const logged={...packet,Health:{Work:{Login:'已登录'}}}
+ window.receiveWorkspace({...packet,MissingCLI:['Codex']})
+ window.confirm=()=>true
+ vm.create('p')
+ await vm.connectFromChat('Codex')
+ const CLISeq=actions.find(a=>a.Action==='installCLI').SendID
+ window.receiveWorkspace({...packet,CLIAgent:'Codex',CLISeq})
+ await vue.nextTick()
+ assert.equal(actions.filter(a=>a.Action==='probeProfile').length,1)
+ window.receiveWorkspace({...logged,CLISeq,CLIAgent:'Codex'})
+ await vue.nextTick()
+ assert.ok(!actions.some(a=>a.Action==='loginProfile'||a.Action==='addLoginProfile'))
+ assert.equal(vm.agentHubOpen,false)
+ vm.openAgentHub()
+ window.receiveWorkspace(logged)
+ await vue.nextTick()
+ assert.equal(vm.agentHubOpen,true)
+ vm.agentHubOpen=false
+ window.receiveWorkspace({...packet,Health:{Work:{Login:'未登录'}}})
+ vm.connectFromChat('Codex','Work')
+ assert.equal(actions.filter(a=>a.Action==='loginProfile').length,1)
+ vm.chooseProvider('Claude Code')
+ window.receiveWorkspace(logged)
+ await vue.nextTick()
+ assert.equal(vm.hubProvider,'Claude Code')
+ assert.equal(vm.agentHubOpen,true)
+})
+
+test('首次使用多个受限账号只显示名字，确认未登录后再授权且不重复检测',async()=>{
+ const {vm,window,actions}=panel()
+ const Allowed=[{Name:'A',Label:'工作',Home:'D:/a'},{Name:'B',Label:'个人',Home:'D:/b'}]
+ const packet={State:{Projects:[{ID:'p'}]},InstanceReady:true,Chats:[],Configs:[],Allowed}
+ window.receiveWorkspace(packet)
+ vm.openAgentHub()
+ await vm.connectProvider()
+ const html=await renderPanel(vm)
+ assert.match(html,/选择账号.*工作.*个人/s)
+ assert.doesNotMatch(html,/D:\/a|D:\/b|账号标识|accountEditor/)
+ assert.ok(!actions.some(a=>a.Action==='addProfile'))
+ await vm.addHubAccount('B')
+ const add=actions.find(a=>a.Action==='addProfile')
+ assert.equal(add.Config.Home,'D:/b')
+ const result={...packet,Configs:[Allowed[1]],Changed:add.SendID}
+ window.receiveWorkspace(result)
+ await vue.nextTick()
+ assert.equal(actions.filter(a=>a.Action==='probeProfile').length,1)
+ assert.ok(!actions.some(a=>a.Action==='loginProfile'))
+ window.receiveWorkspace({...result,Health:{B:{Login:'未登录'}}})
+ await vue.nextTick()
+ window.receiveWorkspace({...result,Health:{B:{Login:'未登录'}}})
+ await vue.nextTick()
+ assert.deepEqual(actions.filter(a=>a.Action==='loginProfile').map(a=>a.Request.Profile),['B'])
+ window.receiveWorkspace({...result,Health:{B:{Login:'等待浏览器登录',Checking:true,Authenticating:true}}})
+ await vm.addHubAccount()
+ assert.equal(actions.filter(a=>a.Action==='addProfile').length,1)
+})
+
+test('账号管理移除前确认并重新检查任务，删除 API 只提交标识',async()=>{
+ const {vm,window,actions}=panel()
+ const Configs=[{Name:'A',Label:'工作',Home:'D:/mock'}]
+ const Relays=[{ID:'demo',Name:'API 工作',Base:'https://example.invalid',Protocol:'chat',Model:'demo'}]
+ const packet={State:{Projects:[]},InstanceReady:true,Chats:[],Configs,Relays,Health:{A:{Login:'已登录'}}}
+ window.receiveWorkspace(packet)
+ vm.openAgentHub()
+ const row=vm.directory[0].items[0]
+ window.confirm=()=>false
+ await vm.removeDirectoryAccount(row)
+ window.confirm=()=>{window.receiveWorkspace({...packet,Running:{A:1}});return true}
+ await vm.removeDirectoryAccount(row)
+ assert.ok(!actions.some(a=>a.Action==='removeProfile'))
+ window.receiveWorkspace(packet)
+ window.confirm=message=>message.includes('工作')
+ await vm.removeDirectoryAccount(row)
+ assert.equal(actions.find(a=>a.Action==='removeProfile').Config.Name,'A')
+ window.receiveWorkspace({...packet,Configs:[],Changed:vm.instances.saving})
+ vm.chooseProvider('API')
+ const api=vm.directory[0].items[0]
+ await vm.removeDirectoryAccount(api)
+ assert.deepEqual({...actions.find(a=>a.Action==='deleteRelay').Relay},{ID:'demo'})
+})
+
+test('首次连接 Antigravity 只在确认未登录后引导浏览器授权，登录后回到草稿',async()=>{
+ const {vm,window,actions}=panel()
+ const packet={State:{Projects:[{ID:'p'}]},InstanceReady:true,Chats:[],Configs:[],AgyNeedsLogin:true,AgyError:'请先登录 Antigravity'}
+ window.receiveWorkspace(packet)
+ vm.create('p','','',false,'Antigravity')
+ vm.draft.text='继续写'
+ assert.equal(vm.accountIssue.login,'')
+ vm.connectFromChat('Antigravity')
+ await vue.nextTick()
+ assert.equal(actions.filter(a=>a.Action==='openCLI').length,1)
+ window.receiveWorkspace({...packet,CLIAgent:'Antigravity',CLIBusy:'openCLI'})
+ assert.equal(vm.composerAction.disabled,true)
+ window.receiveWorkspace({...packet,AgyNeedsLogin:false,AgyChecking:true,AgyError:''})
+ await vue.nextTick()
+ assert.equal(vm.agentHubOpen,true)
+ window.receiveWorkspace({...packet,AgyNeedsLogin:false,AgyCurrent:'a',AgyError:'',AgyCatalog:{Models:['demo']}})
+ await vue.nextTick()
+ assert.equal(vm.agentHubOpen,false)
+ assert.equal(vm.draft.text,'继续写')
+ assert.ok(!actions.some(a=>a.Action==='send'))
 })
 
 test('供应商管理刷新模型及重选路径后沿用当前账号',async()=>{
@@ -4244,26 +4430,26 @@ test('供应商管理刷新模型及重选路径后沿用当前账号',async()=>
  await vm.refreshAgentHub('two','Antigravity')
  assert.equal(actions.at(-2).Action,'refreshAgyModels')
  vm.globalSettings.agent.cliPaths={Codex:'D:/old/codex.exe','Claude Code':'D:/other/claude.exe'}
- await vm.chooseCLIPath('Codex',true)
+ await vm.restoreAgent('Codex')
  assert.equal(vm.globalSettings.agent.cliPaths.Codex,undefined)
  assert.equal(vm.globalSettings.agent.cliPaths['Claude Code'],'D:/other/claude.exe')
  assert.equal(actions.at(-1).Action,'refreshCLI')
  assert.equal(actions.at(-1).Request.Profile,'two')
 })
 
-test('供应商空目录显示安装与下载，安装和更新必须确认',async()=>{
+test('供应商空目录只提供开始使用，安装和更新必须确认',async()=>{
  const {vm,window,actions}=panel()
  const packet={State:{Projects:[{ID:'p'}]},Chats:[],InstanceReady:true,Configs:[],MissingCLI:['Codex','Claude Code','Antigravity']}
  window.receiveWorkspace(packet)
  vm.openAgentHub()
  const html=await renderPanel(vm)
- assert.match(html,/>安装 CLI</)
- assert.match(html,/>官方下载</)
- assert.doesNotMatch(html,/aria-label="搜索账号"/)
+ assert.match(html,/开始使用 Codex/)
+ assert.doesNotMatch(html,/安装 CLI|官网下载|选择路径|aria-label="搜索账号"/)
  window.confirm=()=>false
- await vm.manageCLI('Codex','installCLI')
+ await vm.connectProvider()
+ assert.equal(vm.installRequest,0)
  assert.ok(!actions.some(a=>a.Action==='installCLI'))
- window.confirm=msg=>msg.includes('WinGet') && msg.includes('Codex')
+ window.confirm=msg=>msg.includes('Windows 程序包管理器') && msg.includes('Codex') && msg.includes('许可协议')
  await vm.manageCLI('Codex','installCLI')
  assert.equal(actions.at(-1).Action,'installCLI')
  vm.chooseProvider('Codex')
@@ -4283,22 +4469,23 @@ test('API 备用账号仅在回复旁标明，未写入回答正文',async()=>{
  assert.equal(vm.active.Messages[1].Body,'收到')
 })
 
-test('供应商管理按安装状态提供下载、安装和版本检查入口',async()=>{
+test('供应商管理仅在准备失败时提供下载，正常使用不展示底层程序信息',async()=>{
  const {vm,window,actions}=panel()
- window.receiveWorkspace({State:{Projects:vm.projects},Chats:[],InstanceReady:true,MissingCLI:['Antigravity'],Diagnostics:[{Agent:'Codex',Version:'1.2.3',Installed:true}]})
+ const packet={State:{Projects:vm.projects},Chats:[],InstanceReady:true,MissingCLI:['Antigravity'],Diagnostics:[{Agent:'Codex',Version:'1.2.3',Installed:true}]}
+ window.receiveWorkspace(packet)
  vm.openAgentHub()
  vm.chooseProvider('Antigravity')
  const missing=await renderPanel(vm)
- assert.match(missing,/>安装 CLI</)
- assert.match(missing,/>官方下载</)
- assert.match(missing,/>选择路径</)
+ assert.match(missing,/开始使用 Antigravity/)
+ assert.doesNotMatch(missing,/安装 CLI|官网下载|选择路径/)
+ window.receiveWorkspace({...packet,CLIAgent:'Antigravity',CLIMessage:'系统不支持自动安装'})
+ assert.match(await renderPanel(vm),/系统不支持自动安装[\s\S]*重试[\s\S]*官网下载/)
  await vm.manageCLI('Antigravity','downloadCLI')
  assert.equal(actions.at(-1).Request.Lead,'Antigravity')
  vm.chooseProvider('Codex')
  const ready=await renderPanel(vm)
- assert.match(ready,/v1\.2\.3/)
- assert.match(ready,/>检查更新</)
- assert.doesNotMatch(ready,/>安装 CLI</)
+ assert.match(ready,/登录 Codex/)
+ assert.doesNotMatch(ready,/v1\.2\.3|检查更新|安装 CLI|官网下载|选择路径/)
 })
 
 test('供应商管理在保存前获取模型并保留本次密钥，关闭时清空',async()=>{
@@ -4343,13 +4530,18 @@ test('提供商切换只显示对应账号，编辑中保护草稿',async()=>{
  assert.match(await renderPanel(vm),/accountTable/)
  vm.chooseProvider('Claude Code')
  assert.equal(vm.instances.group[0].Name,'B2')
- vm.instances.editProfile(vm.instances.group[0])
- vm.chooseProvider('API')
- assert.equal(vm.relay.open,false)
- vm.instances.form=undefined
+ assert.doesNotMatch(await renderPanel(vm),/账号名称 · A1|运行参数|模板/)
  vm.chooseProvider('API')
  assert.equal(vm.relay.open,true)
+ await vue.nextTick()
  assert.match(await renderPanel(vm),/添加账号/)
+ vm.relay.key='draft-key'
+ vm.chooseProvider('Codex')
+ assert.equal(vm.relay.open,true)
+ vm.relay.key=''
+ vm.chooseProvider('Codex')
+ assert.equal(vm.relay.open,false)
+ assert.equal(vm.relay.form,undefined)
 })
 
 test('归档入口可检索和恢复旧对话，返回时保留原草稿', () => {

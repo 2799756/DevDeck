@@ -1,6 +1,6 @@
 import type { createSettings } from './settings'
 import type { createApi } from './api'
-import { agentMeta, formatModelName } from './format'
+import { formatModelName } from './format'
 import { computed, ref, watch } from 'vue'
 import type { DailyBucket, Stat, Quota, CLIDiagnostic, ProjectRuleFile, ProjectSettingsPayload } from './types'
 import { formatCompactTokens } from './api'
@@ -155,7 +155,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   }
   const quotaForecast=computed(()=>knownLimits.value.filter(q=>q.Reset>Date.now()&&spending.value.agents.has(q.Agent))
     .map(q=>q.Agent+' '+q.Name+' 余 '+q.Remaining+'%，距重置约 '+Math.ceil((q.Reset-Date.now())/60000)+' 分钟').join(' · '))
-  // 根据目录数据生成选择器和管理中心共用的能力标签。
+  // 只在模型选择器中计算能力标签。
   function modelInfo(a:string,id:string){
     const m=a==='Codex'?models.value.find(m=>m.Model===id):undefined
     const size=m?.ContextWindow||m?.ContextSize||rows.value.find(r=>r.Agent===a && r.Model===id && r.ContextSize>0)?.ContextSize
@@ -203,22 +203,11 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const projectDefaultModel=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a]).model
   // 查看当前项目的显式等级覆盖。
   const projectDefaultEffort=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a],state.project.value?.DefaultEfforts?.[a]).effort
+  // 账号页仅需要连接状态，不为每个提供商构建版本、路径和模型清单。
   const agentHubCards=computed(()=>['Codex','Claude Code','Antigravity'].map(name=>{
     const d=diagnostics.value.find(d=>d.Agent===name)
-    const installed=d?.Installed??(missing.value.includes(name)?false:undefined)
-    const quotas=knownLimits.value.filter(q=>q.Agent===name)
-    const error=d?.Error||(name==='Codex'?state.modelError.value:name==='Antigravity'?state.agyError.value:'')
-    const model=globalDefault(name).model
-    return {name,installed,version:d?.Version,vendor:agentMeta(name).vendor,path:d?.Path,serviceHost:d?.ServiceHost,accountHint:d?.AccountHint,error,
-      advice:d?.Advice||(installed===false?'请安装官方 CLI 并检查 PATH':error?'检查 CLI 登录和网络连接后重新诊断':''),
-      installedLabel:installed===undefined?'未知':installed?'已安装':'未安装',versionLabel:d?.Version||'未知',
-      badgeClass:installed===false?'err':!d?'unknown':d.Compatible?'ok':'warn',
-      statusLabel:installed===false?'未安装':!d?'待诊断':d.Compatible?'兼容':'请检查版本',
-      loginLabel:d?.LoginStatus==='ready'?'已登录':d?.LoginStatus==='unauthenticated'?'未登录':'状态未知',
-      quotaText:quotas.map(q=>q.Name+' 剩余 '+q.Remaining+'%').join(' · '),
-      quotaPercent:quotas.length?Math.min(...quotas.map(q=>q.Remaining)):null,
-      models:choices(name).map(id=>modelInfo(name,id)),efforts:effortOptions(name,model),
-      projectEfforts:effortOptions(name,projectDefaultModel(name)||model)}
+    const installed=missing.value.includes(name)?false:d?.Installed
+    return {name,installed,connectionError:d?.Compatible===false || !!d?.Error}
   }))
   // 官方额度查询要求先启用统计，月度预警也需要完整日汇总。
   const monthlyReporting=computed(()=>globalSettings.value.usage.monthlyUSDWarn>0)
@@ -232,10 +221,9 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     else await command('models')
     await command('refreshUsage')
   }
-  // 打开时只请求缺失的模型目录。
+  // 进入管理页后按所选账号查询，避免同时启动其他提供商。
   function openAgentHub(){
     agentHubOpen.value=true
-    if(!models.value.length || !agy.value.length) void command('models')
   }
   // 写入全局偏好，模型切换时清除旧等级。
   async function setGlobal(a:string,value:string,model:boolean){
