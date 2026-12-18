@@ -54,9 +54,13 @@ export type Model = {
 }
 export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number; Limited?:boolean }
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
-export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed' }
+export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
-export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Steer?:boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+// 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
+export function isSteer(m?:Message) {
+  return !!m?.User && (m.Steer === true || m.Label==='你 · 引导' || m.Label?.startsWith('你 · 引导 · ') || m.Label?.startsWith('你 · 引导（图片已清理）'))
+}
 export type Stat = {
   Agent: string
   Model: string
@@ -100,7 +104,7 @@ export type Session = {
   Verification?: Verification
   RelayID?:string
   AwaitingInput?:boolean
-  Interaction?: {TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
+  Interaction?: {Agent?:string; TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Multi?:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
   InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
   TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
@@ -115,6 +119,7 @@ export type Session = {
   Steps?: { Text: string; Done: boolean }[]
   ClaudeEffort?: string
   AgyEffort?: string
+  AgyProfile?: string
   Native?: boolean
   ReviewCount?: number
   HasReview?: boolean
@@ -150,6 +155,8 @@ export type Session = {
 }
 export type Draft = {
   readOnly?: boolean
+  acceptEdits?:boolean
+  review?: boolean
   fullFor?: string
   plan?: boolean
   ce: string
@@ -174,7 +181,9 @@ export type Profile = {
 export type Template = Pick<Profile,'Label'|'Color'|'Role'|'Model'|'Effort'|'Limit'|'Timeout'> & {Provider:string}
 type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Authenticating?:boolean; Checked:string }
 
+export type AgyAccount={ID:string;Label:string;Model:string;Effort:string}
 export type Packet = {
+  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgySwitcher?:boolean;AgyProfileError?:string
  RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
  Configs?:Profile[]; Allowed?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
@@ -194,7 +203,7 @@ export type Packet = {
   MentionQuery?: string
   Review?: Review | null
   Stars?: string[]
-  AgyModels?: string[]
+  AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
   AgyError?: string
   Limits?: Quota[]
   ProfileLimits?: Record<string,Quota[]>
@@ -279,6 +288,7 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
+  AgyAccount?:AgyAccount
  Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
   Answers?:string[]
  Config?:Profile
@@ -330,6 +340,7 @@ declare global {
 
 
 export type FollowItem = {
+  Helper?:string; Second?:string; FastTier?:string
   AttachedFiles?: string[]
   UploadedFiles?: {Name:string; Text:string}[]
   ImageIDs?: string[]

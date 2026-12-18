@@ -26,6 +26,12 @@ type codexTests struct {
 	overflow *testVerification
 }
 
+// verify 使用同一调用的命令和目录更新结果，严格区分显示用的摘要与直接测试。
+func (tests *codexTests) verify(event *agentEvent, dir, cwd, command, status, output string, exitCode *int) {
+	event.verification = tests.record(dir, cwd, command, status, output, exitCode)
+	event.testPassed = event.verification != nil && event.verification.Status == "passed" && isTestCommand(command) && cwd != "" && writeRoot(cwd) == writeRoot(dir)
+}
+
 // sandboxProblem 识别沙箱初始化和子进程创建受阻的常见提示。
 func sandboxProblem(raw string) bool {
 	s := strings.ToLower(raw)

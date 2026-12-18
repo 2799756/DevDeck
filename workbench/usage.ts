@@ -62,6 +62,27 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const agentHubOpen=ref(false), diagnostics=ref<CLIDiagnostic[]>([]), missing=ref<string[]>([])
   const modelSearch=ref<Record<string,string>>({})
   const {globalSettings,persistSettings}=settings
+  // 旧 agy 将推理等级拼在模型 id 末尾，仅拆分当前目录明确支持的组合。
+  function modelSelection(agent:string, model='', effort='') {
+    const catalog=state.agyCatalog.value
+    if(agent!=='Antigravity' || !catalog?.Models?.length) return {model,effort}
+    const i=model.lastIndexOf('-')
+    if(i>0 && !catalog.Models.includes(model)){
+      const base=model.slice(0,i), level=model.slice(i+1)
+      const levels=catalog.Efforts?.[base]
+      if(catalog.Models.includes(base) && levels?.includes(level)){
+        model=base
+        if(!levels.includes(effort))effort=level
+      }
+    }
+    if(effort && (model==='' || catalog.Models.includes(model)) && !catalog.Efforts?.[model]?.includes(effort))effort=''
+    return {model,effort}
+  }
+  // 偏好随下次设置保存迁移，不为一次目录查询改写用户配置文件。
+  function globalDefault(agent:string) {
+    const pref=globalSettings.value.agent
+    return modelSelection(agent,pref.defaultModels[agent],pref.defaultEfforts[agent])
+  }
   const {apiRequest,showToast}=api
   const rules=ref<ProjectRuleFile[]>([]), ruleStatus=ref('')
   let ruleRequest=0
@@ -138,7 +159,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   function modelInfo(a:string,id:string){
     const m=a==='Codex'?models.value.find(m=>m.Model===id):undefined
     const size=m?.ContextWindow||m?.ContextSize||rows.value.find(r=>r.Agent===a && r.Model===id && r.ContextSize>0)?.ContextSize
-    return {id,label:formatModelName(id,a),image:!!m?.InputModalities?.includes('image'),
+    return {id,label:formatModelName(id,a),image:a==='Antigravity'?!!state.agyCatalog.value?.Image:!!m?.InputModalities?.includes('image'),
       fast:!!(m?.ServiceTiers?.some(t=>['fast','priority'].includes(t.ID))||m?.AdditionalSpeedTiers?.includes('fast')),
       context:size?formatCompactTokens(size):''}
   }
@@ -157,7 +178,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       }).filter(x=>needle && x.rank<3).sort((x,y)=>x.rank-y.rank).map(x=>x.m)
       return [{title:items.length?'':'没有匹配的模型',items}]
     }
-    const recent=globalSettings.value.agent.recentModels[a]??[]
+    const recent=[...new Set((globalSettings.value.agent.recentModels[a]??[]).map(id=>modelSelection(a,id).model))]
     const rest=list.filter(m=>!favorite(a,m.id))
     return [
       {title:'★ 收藏模型',items:list.filter(m=>favorite(a,m.id))},
@@ -169,24 +190,25 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   function rememberModel(a:string,id:string){
     const recent=globalSettings.value.agent.recentModels
     if(!id || recent[a]?.[0]===id) return
-    recent[a]=[id,...(recent[a]??[]).filter(m=>m!==id)].slice(0,5)
+    recent[a]=[...new Set([id,...(recent[a]??[]).map(m=>modelSelection(a,m).model)])].slice(0,5)
     void persistSettings()
   }
   // 默认值只提供当前模型可用的等级。
   function effortOptions(a:string,id:string){
+    if(a==='Antigravity') return state.agyCatalog.value?.Efforts?.[id] ?? []
     if(a!=='Codex') return ['low','medium','high','xhigh','max']
     return models.value.find(m=>m.Model===id)?.SupportedReasoningEfforts?.map(e=>e.ReasoningEffort)??[]
   }
   // 查看当前项目的显式模型覆盖。
-  const projectDefaultModel=(a:string)=>state.project.value?.DefaultModels?.[a]??''
+  const projectDefaultModel=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a]).model
   // 查看当前项目的显式等级覆盖。
-  const projectDefaultEffort=(a:string)=>state.project.value?.DefaultEfforts?.[a]??''
+  const projectDefaultEffort=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a],state.project.value?.DefaultEfforts?.[a]).effort
   const agentHubCards=computed(()=>['Codex','Claude Code','Antigravity'].map(name=>{
     const d=diagnostics.value.find(d=>d.Agent===name)
     const installed=d?.Installed??(missing.value.includes(name)?false:undefined)
     const quotas=knownLimits.value.filter(q=>q.Agent===name)
     const error=d?.Error||(name==='Codex'?state.modelError.value:name==='Antigravity'?state.agyError.value:'')
-    const model=globalSettings.value.agent.defaultModels[name]
+    const model=globalDefault(name).model
     return {name,installed,version:d?.Version,vendor:agentMeta(name).vendor,path:d?.Path,serviceHost:d?.ServiceHost,accountHint:d?.AccountHint,error,
       advice:d?.Advice||(installed===false?'请安装官方 CLI 并检查 PATH':error?'检查 CLI 登录和网络连接后重新诊断':''),
       installedLabel:installed===undefined?'未知':installed?'已安装':'未安装',versionLabel:d?.Version||'未知',
@@ -219,7 +241,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   async function setGlobal(a:string,value:string,model:boolean){
     const agent=globalSettings.value.agent
     const oldModel=agent.defaultModels[a], oldEffort=agent.defaultEfforts[a]
-    if(model) agent.defaultModels[a]=value
+    agent.defaultModels[a]=model?value:globalDefault(a).model
     agent.defaultEfforts[a]=model?'':value
     if(!await persistSettings()){
       agent.defaultModels[a]=oldModel
@@ -237,7 +259,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       const detail=state.mockHost?undefined:(await apiRequest<ProjectSettingsPayload>('/api/projects/'+encodeURIComponent(id))).project
       const defaultModels={...(detail?detail.defaultModels:p.DefaultModels)}
       const defaultEfforts={...(detail?detail.defaultEfforts:p.DefaultEfforts)}
-      if(model) defaultModels[a]=value
+      defaultModels[a]=model?value:modelSelection(a,defaultModels[a]).model
       defaultEfforts[a]=model?'':value
       if(detail) await apiRequest('/api/projects/save','POST',{project:{...detail,defaultModels,defaultEfforts}})
       const current=state.projects.value.find(p=>p.ID===id)
@@ -454,7 +476,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   return {
     dailyBuckets, weekTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
-    filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite,
+    filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,
     choices, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, rules, ruleStatus, loadRules, contextMeter, compactions,

@@ -47,7 +47,7 @@
           <template v-if="hubCard.installed!==false">
             <span v-if="hubProvider==='Antigravity'">{{hubCard.loginLabel}}</span>
             <button class="ghostBtn sm checkUpdate" :disabled="!!cliBusy || cliPicking" @click="manageCLI(hubProvider,'checkCLI')">检查更新</button>
-            <button v-if="hubProvider==='Antigravity'" class="primaryBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'openCLI')">登录与账号管理</button>
+            <button v-if="hubProvider==='Antigravity'" class="primaryBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'openCLI')">官方终端登录</button>
           </template>
         </div>
         <div v-if="hubCard.installed===false" class="cliSetup">
@@ -70,6 +70,9 @@
       </template>
       <p v-else-if="relay.open" class="apiHint">API 只接收对话文本和历史，无权访问项目文件。</p>
 
+      <template v-if="hubProvider==='Antigravity' && hubCard && hubCard.installed!==false">
+        <!-- include:agy_account.html -->
+      </template>
       <template v-if="showAccounts && (hubCard?.installed!==false || accountGroups.length)">
         <!-- include:account_list.html -->
       </template>

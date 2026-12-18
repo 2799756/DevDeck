@@ -1,4 +1,4 @@
-import { standaloneChat } from './types'
+import { isSteer, standaloneChat } from './types'
 import { defineComponent, h } from 'vue'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
@@ -9,7 +9,7 @@ import { createAgentHub } from './agentHub'
 import { createGit } from './git'
 import { createApi } from './api'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem } from './types'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem, Packet } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
@@ -51,7 +51,8 @@ function createState() {
   const center=ref(false)
   const shortcuts=ref(true)
   const stars = ref<string[]>([])
-  const agy = ref<string[]>([])
+  const agyCatalog = ref<Packet['AgyCatalog']>()
+  const agy = computed(() => agyCatalog.value?.Models ?? [])
   const agyError = ref('')
   const contextOpen = ref(false)
   // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
@@ -104,7 +105,7 @@ function createState() {
     project, draft, models, efforts, history, editor,
     notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
     query, center, shortcuts, stars,
-    agy, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
+    agy, agyCatalog, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
 }
 
@@ -201,7 +202,7 @@ function setup() {
     for (let i = end - 1; i >= offset; i--) {
       const m = messages[i-offset]
       if (isInteraction(m)) continue
-      if (!m.User || m.Label !== '你 · 引导') break
+      if (!isSteer(m)) break
       if (visible && !visible.has(i)) continue
       cuts.push(i)
       before.set(i, [])
@@ -237,7 +238,7 @@ function setup() {
     if (!s || !state.busy(s)) return ''
     if (s.Progress === '正在停止') return s.Progress
     if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
-    if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return '待确认'
+    if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return s.AwaitingInput || s.Interaction?.Questions?.length ? '待回答' : '待确认'
     if (s.Partial) return ''
     if (s.Status === '等待中') return '排队中'
     if (liveGroups.value.some(g => g.steps.some(a => a.Status === 'running'))) return '执行中'
@@ -245,6 +246,16 @@ function setup() {
     const progress = s.Progress?.replace(s.Lead + ' · ', '')
     if (progress === '正在启动' && !chat.controls.showLiveHead.value) return '正在启动 ' + s.Lead
     return progress === '回答' ? '正在工作中' : progress || '正在提交'
+  })
+  // 执行中展示流光推进轨道，待确认或待回答时暂停，其余状态恢复静态线。
+  const liveTrack = computed<'running' | 'waiting' | ''>(() => {
+    const s = state.active.value
+    if (!s || !state.busy(s) || s.Progress === '正在停止') return ''
+    if (s.Status === '待确认' || s.Approval || s.AwaitingInput || s.Interaction?.Questions?.length || timeline.value.live.some(a => a.Status === 'waiting')) {
+      return 'waiting'
+    }
+    if (s.Status === '等待中') return ''
+    return 'running'
   })
   const now = ref(Date.now())
   // 侧栏和回复标题共用分秒格式，短回复保留十分之一秒。
@@ -257,12 +268,12 @@ function setup() {
   }
   // 引导截断上一段计时，审批记录不改变分段。普通回复沿用后端耗时。
   function segmentTime(m: Message, i: number) {
-    if (m.User && m.Label !== '你 · 引导') return ''
+    if (m.User && !isSteer(m)) return ''
     const messages = state.active.value?.Messages || []
     i-=Math.max(0,(state.active.value?.HistoryCount||0)-messages.length)
     let prev = messages[--i]
     while (prev && isInteraction(prev)) prev = messages[--i]
-    const continued = prev?.User && prev.Label === '你 · 引导'
+    const continued = isSteer(prev)
     let millis = m.Millis || 0
     if ((m.User || continued) && m.At && prev?.User && prev.At && m.At >= prev.At) {
       millis = m.At - prev.At
@@ -300,15 +311,23 @@ function setup() {
   }
   // 回答只保存在当前请求中，切换问题或会话时清除。
   const replies=ref<string[]>([])
+  const checkedReplies=ref<string[][]>([])
   const questions=computed(()=>state.active.value?.Interaction?.Questions||[])
   const fileApproval=computed(()=>state.active.value?.Interaction?.FileChange)
-  const complete=computed(()=>questions.value.length>0 && questions.value.every((_,i)=>replies.value[i]?.trim()))
-  watch([state.current, () => state.active.value?.ApprovalID], () => { replies.value = [] }, {flush:'sync'})
+  // 按题目合并多选与补充说明，不把回答留在草稿或历史记录里。
+  const replyValues=computed(()=>questions.value.map((q,i)=>q.Multi
+    ? [...(checkedReplies.value[i] || []), replies.value[i]?.trim()].filter(Boolean).join('、')
+    : replies.value[i] || ''))
+  const complete=computed(()=>replyValues.value.length>0 && replyValues.value.every(value=>value.trim()))
+  watch([state.current, () => state.active.value?.ApprovalID], () => {
+    replies.value = []
+    checkedReplies.value = questions.value.map(()=>[])
+  }, {flush:'sync', immediate:true})
   // 按请求编号提交，重复或过期的提交由后台拦截。
   async function answerQuestions(){
     const s=state.active.value
     if(!s || !complete.value || !s.ApprovalID)return
-    try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:[...replies.value]})}
+    try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:replyValues.value})}
     catch(err){state.notice.value=String(err)}
   }
   const actions: ChatActions = {
@@ -413,7 +432,7 @@ function setup() {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
     toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openGitFileMenu, ...hub, standaloneChat,
-    replyRows, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, hasLiveProcess, liveExpanded, liveStatus, RunTime, replies, questions, complete, answerQuestions,
+    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

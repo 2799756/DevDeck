@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -130,9 +131,30 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			}
 		}
 	case "Antigravity":
-		_, err = agyModels(ctx, dir)
+		// 协议兼容与账号登录分开检测，不把未登录误报为版本过旧。
+		probe, cancel := context.WithCancel(ctx)
+		defer cancel()
+		_, err = agyTransport(probe, agentArgs(agent), dir, func(r, w *os.File) (string, error) {
+			_, err := connectACP(probe, r, w)
+			return "", err
+		})
 		if err == nil {
-			d.Advice = "已读取模型列表，账号由官方 CLI 管理"
+			id, loginErr := currentAgyAccount(ctx, dir)
+			switch {
+			case loginErr == errAgyLogin:
+				d.LoginStatus, d.Advice = "unauthenticated", "ACP v1 握手成功，请在官方终端登录后刷新。"
+			case loginErr != nil:
+				d.Advice = "ACP v1 握手成功。" + loginErr.Error()
+			case id == "gemini" || id == "custom":
+				d.Advice = "ACP v1 握手成功，使用独立模型提供方，未发送推理请求。"
+			default:
+				d.LoginStatus, d.Advice = "ready", "ACP v1 握手成功，已确认 Google 登录，未发送推理请求。"
+			}
+		} else {
+			d.Compatible = false
+			d.Error = "Antigravity ACP 握手失败"
+			d.Advice = "请更新 Antigravity CLI，确认 agy acp --help 可用后重新检测。"
+			return d
 		}
 	}
 	if err != nil {

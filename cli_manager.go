@@ -64,11 +64,26 @@ func compareCLI(local, latest string) cliResult {
 
 var agyTerminalOpen atomic.Bool
 
-// openAgyTerminal 使用独立控制台的交互标准流，防止在应用的数据目录中启动会话。
-func openAgyTerminal() error {
+// agySwitchPath 只识别用户已安装的控制台程序，不自动下载或读取其凭据。
+func agySwitchPath() string {
+	path, err := exec.LookPath("agy-swap.exe")
+	if err != nil || !filepath.IsAbs(path) {
+		return ""
+	}
+	return path
+}
+
+// openAgyTerminal 仅由用户点击后进入官方登录或本机的账号选择器。
+func openAgyTerminal(switching bool) error {
 	path, err := resolveAgentCLI("agy.exe")
 	if err != nil {
 		return fmt.Errorf("请先安装 Antigravity CLI：%w", err)
+	}
+	if switching {
+		path = agySwitchPath()
+		if path == "" {
+			return fmt.Errorf("未找到 agy-swap，请使用官方终端登录")
+		}
 	}
 	if !agyTerminalOpen.CompareAndSwap(false, true) {
 		return fmt.Errorf("请在已打开的 Antigravity 终端中继续")
@@ -87,14 +102,12 @@ func openAgyTerminal() error {
 		return fmt.Errorf("启动 Antigravity CLI 失败：%w", err)
 	}
 	_ = windows.CloseHandle(pi.Thread)
-	go func() {
-		defer agyTerminalOpen.Store(false)
-		defer windows.CloseHandle(pi.Process)
-		_, _ = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-		// 只回收空目录，保留用户在交互过程中创建的文件。
-		_ = os.Remove(cwd)
-	}()
-	return nil
+	// 调用方已在后台执行，关闭后再刷新账号目录，不在交互时提前解除切号保护。
+	defer agyTerminalOpen.Store(false)
+	defer windows.CloseHandle(pi.Process)
+	_, err = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+	_ = os.Remove(cwd)
+	return err
 }
 
 // manageCLI 后台执行包管理，输出只提取公开版本号。
@@ -106,8 +119,8 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 	if action == "downloadCLI" {
 		return cliResult{}, openURL(source.url)
 	}
-	if action == "openCLI" && agent == "Antigravity" {
-		return cliResult{Message: "在官方终端完成登录后，点击「刷新模型与额度」"}, openAgyTerminal()
+	if (action == "openCLI" || action == "switchAgy") && agent == "Antigravity" {
+		return cliResult{Message: "已关闭账号终端，正在刷新登录和模型"}, openAgyTerminal(action == "switchAgy")
 	}
 	args, err := cliPackageArgs(agent, action)
 	if err != nil {

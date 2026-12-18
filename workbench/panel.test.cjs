@@ -453,7 +453,7 @@ test('排队不可重复发送，未关联记录仅允许查看和管理', async
 
 test('三方自由组合、分开选模型、收藏置顶',()=>{
  const {vm,actions,window}=panel()
- window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Claude Code|haiku'],AgyModels:['demo'],Models:[{Model:'m'}]})
+ window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Claude Code|haiku'],AgyCatalog:{Models:['demo']},Models:[{Model:'m'}]})
  vm.draft.text='@Antigravity 分析接口，测试任务让 Claude Code 做'
  assert.equal(vm.team.join('/'),'Codex/Antigravity/Claude Code')
  assert.equal(vm.choices('Claude Code')[0],'haiku')
@@ -786,6 +786,47 @@ test('引导前后的进度说明在运行和完成后均保持顺序',async()=>
   }
 })
 
+test('带附件的引导兼容旧历史，分段计时与活动和审批顺序保持一致',async()=>{
+  const {vm,push}=panel()
+  const start=Date.now()-45000
+  const Messages=[
+    {At:start,Label:'你',User:true,Body:'开始'},
+    {At:start+5000,Label:'权限审批',Body:'允许'},
+    {At:start+10000,Label:'你 · 引导 · 附件 a.txt',User:true,Body:'第一段'},
+    {At:start+25000,Label:'你 · 附件 b.txt',User:true,Body:'第二段',Steer:true}
+  ]
+  const Activities=[1,16,30].map(n=>({Kind:'commentary',ID:String(n),Detail:'进度'+n,StartedAt:start+n*1000,Status:'done'}))
+  push([{...vm.active,Status:'进行中',Started:start,Messages,Activities}])
+  const html=await renderPanel(vm)
+  assert.equal((html.match(/class="steerBadge"/g)||[]).length,2)
+  assert.match(html,/工作了 00:10.*进度1.*a\.txt.*第一段.*继续工作了 00:15.*进度16.*b\.txt.*第二段.*进度30/s)
+  assert.equal(vm.timeline.started,start+25000)
+  push([{...vm.active,Status:'已完成',Activities:[],Messages:[...Messages,{At:start+45000,Label:'Codex',Body:'结束'}]}])
+  assert.match(await renderPanel(vm),/继续工作了 00:20/)
+})
+
+test('排队按新消息点名协作者，审批时忽略过期的立即补充能力',async()=>{
+  for(const Lead of ['Codex','Antigravity']){
+    const {vm,push,actions}=panel()
+    const s={...vm.active,Lead,SendID:5,CanSteer:true,Status:'待确认',Approval:'等待操作',ApprovalID:'a'}
+    push([s])
+    vm.draft.text='补充'
+    assert.equal(vm.defaultSteer,false)
+    assert.doesNotMatch(vm.composerAction.title+vm.followKeys,/立即补充/)
+    vm.keydown({key:'Enter',ctrlKey:true,preventDefault(){}})
+    assert.ok(!actions.some(a=>a.Action==='steer'))
+    push([{...s,Status:'进行中',Approval:'',ApprovalID:''}])
+    const agent=Lead==='Codex'?'Antigravity':'Codex'
+    vm.draft.text='@'+agent+' 和 @Claude Code 请协助'
+    assert.equal(vm.defaultSteer,false)
+    vm.runComposerAction({})
+    assert.equal(actions.at(-1).Action,'enqueueFollow')
+    assert.equal(actions.at(-1).Request.Helper,agent)
+    assert.equal(actions.at(-1).Request.Second,'Claude Code')
+    assert.equal(actions.at(-1).Request.Lead,Lead)
+  }
+})
+
 test('多次引导按段计时，审批不重置耗时，完成后保留各段时间',async()=>{
   const {vm,push}=panel()
   const start=Date.now()-63500
@@ -809,6 +850,8 @@ test('点击立即引导，确认前保留草稿，失败后可改为排队', as
   const {vm, push, actions} = panel()
   const a = {...vm.active, Status:'进行中', SendID:8, CanSteer:true}
   push([a])
+  // 等待切换会话触发的额度刷新，避免把它当成点击后的引导命令。
+  await vue.nextTick()
   vm.chooseMode('auto')
   vm.draft.text='调整方向'
   await vm.runComposerAction({})
@@ -831,7 +874,7 @@ test('权限菜单按主 Agent 收窄，计划不会继承完全访问', () => {
   for (const lead of ['Codex','Claude Code','Antigravity']) {
     const {vm,actions}=panel()
     vm.active.Lead=lead
-    assert.deepEqual(Array.from(vm.permissionOptions,x=>x.id),lead==='Codex'?['read','review','auto','full']:['read','auto','full'])
+    assert.deepEqual(Array.from(vm.permissionOptions,x=>x.id),lead==='Claude Code'?['read','auto','full']:['read','review','auto','full'])
     vm.chooseMode('full')
     vm.draft.text='修改项目'
     vm.send(vm.active)
@@ -845,6 +888,200 @@ test('权限菜单按主 Agent 收窄，计划不会继承完全访问', () => {
   vm.send(vm.active)
   assert.equal(actions.at(-1).Request.Permission,'')
   assert.equal(actions.at(-1).Request.Write,false)
+})
+
+test('Antigravity ACP 只展示服务端可用的模型能力，保留只读默认与独立审核',async()=>{
+  const {vm,window,actions}=panel()
+  const catalog={Models:['gemini-4-hydrogen'],Image:true,Auto:false,Efforts:{'':['low','high'],'gemini-4-hydrogen':['low','high']}}
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},AgyCatalog:catalog})
+  vm.active.Lead='Antigravity'
+  assert.equal(vm.selectedPermission.id,'read')
+  assert.equal(vm.canImage,true)
+  assert.deepEqual(Array.from(vm.choices('Antigravity')),catalog.Models)
+  assert.deepEqual(Array.from(vm.effortOptions('Antigravity','')),['low','high'])
+  assert.deepEqual(Array.from(vm.effortOptions('Antigravity','unknown')),[])
+  vm.chooseMode('auto')
+  assert.equal(vm.selectedPermission.id,'read')
+  vm.chooseMode('review')
+  assert.equal(vm.selectedPermission.id,'review')
+  vm.draft.text='@Codex 只读协作'
+  assert.equal(vm.canImage,false)
+  vm.draft.text='检查当前文件'
+  vm.draft.images.push('data:image/png;base64,abc')
+  vm.draft.ae='high'
+  vm.send(vm.active)
+  const q=actions.at(-1).Request
+  assert.equal(q.Review,true)
+  assert.equal(q.Write,false)
+  assert.equal(q.AgyEffort,'high')
+  assert.equal(q.ImageURL,'data:image/png;base64,abc')
+  assert.equal(q.FastTier,'')
+})
+
+test('Antigravity 自动编辑需要对应能力，压缩保留草稿与当前权限',()=>{
+  const {vm,window,actions}=panel()
+  const catalog={Models:['m'],Image:true,Auto:false,AcceptEdits:true,Efforts:{}}
+  const s={...vm.active,Lead:'Antigravity',Native:true,Messages:[],SendID:1}
+  const push=()=>window.receiveWorkspace({Chats:[s],State:{Projects:[{ID:'p'}]},AgyCatalog:{...catalog}})
+  push()
+  vm.chooseMode('accept-edits')
+  assert.equal(vm.selectedPermission.id,'accept-edits')
+  vm.draft.text='保留我的草稿'
+  catalog.AcceptEdits=false
+  push()
+  assert.equal(vm.selectedPermission.disabled,true)
+  vm.send(vm.active)
+  assert.ok(!actions.some(a=>a.Action==='send'))
+  assert.equal(vm.draft.text,'保留我的草稿')
+  catalog.AcceptEdits=true
+  push()
+  vm.openContext(vm.active)
+  vm.compact(vm.active)
+  const cmd=actions.at(-1)
+  assert.equal(cmd.Request.Compact,true)
+  assert.equal(cmd.Request.Write,false)
+  assert.equal(cmd.Request.Prompt,undefined)
+  assert.equal(vm.selectedPermission.id,'accept-edits')
+  assert.equal(vm.draft.text,'保留我的草稿')
+})
+
+test('Antigravity 新会话跟随当前账号偏好，切号不发送原会话草稿',async()=>{
+  const {vm,window,actions}=panel()
+  const account={ID:'a',Label:'工作',Model:'gemini',Effort:'high'}
+  const packet={Chats:[],State:{Projects:[{ID:'p'}]},AgyAccounts:[account],AgyCurrent:'a',
+    AgyCatalog:{Models:['gemini'],Efforts:{gemini:['high']},Auto:false,AcceptEdits:true}}
+  window.receiveWorkspace(packet)
+  vm.create('p','','',false,'Antigravity')
+  assert.equal(vm.draft.agy,'gemini')
+  assert.equal(vm.draft.ae,'high')
+  assert.equal(vm.agyName,'工作')
+  vm.openAgentHub()
+  const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
+  assert.match(hub,/检查更新.*官方终端登录.*当前账号 · 工作.*保存当前账号/s)
+  assert.doesNotMatch(hub,/全部账号|模型偏好|hubNav/)
+  vm.agentHubOpen=false
+  vm.agyName='工作2'
+  await vm.saveAgyAccount()
+  assert.equal(actions.at(-1).AgyAccount.Label,'工作2')
+  const old={...vm.active,SendID:4,AgyProfile:'a',Native:true}
+  window.receiveWorkspace({...packet,Chats:[old],AgyCurrent:'b'})
+  vm.select(old)
+  vm.draft.text='不能发给新账号'
+  vm.send(vm.active)
+  assert.match(vm.notice,/请切回.*工作/)
+  assert.equal(vm.draft.text,'不能发给新账号')
+  assert.ok(!actions.some(a=>a.Action==='send'))
+  window.receiveWorkspace({...packet,Chats:[old]})
+  vm.chooseMode('accept-edits')
+  vm.send(vm.active)
+  assert.equal(actions.at(-1).Request.Permission,'accept-edits')
+  assert.equal(actions.at(-1).Request.Write,true)
+  assert.equal(actions.at(-1).Request.Review,false)
+})
+
+test('Antigravity 和 Codex 重置后保持只读，不能继承完全访问',()=>{
+  for (const lead of ['Antigravity','Codex']) {
+    const {vm,actions}=panel()
+    Object.assign(vm.globalSettings.agent,{defaultLead:'Codex',defaultWrite:true,defaultFull:true})
+    vm.active.Lead=lead
+    vm.chooseMode('read')
+    const old=vm.active.ID
+    vm.resetSession()
+    assert.notEqual(vm.active.ID,old)
+    assert.equal(vm.active.Lead,lead)
+    assert.equal(vm.selectedPermission.id,'read')
+    assert.equal(vm.draft.fullFor,undefined)
+    vm.draft.text='只读查看'
+    vm.send(vm.active)
+    const q=actions.at(-1).Request
+    assert.equal(q.Write,false)
+    assert.equal(q.Review,false)
+    assert.equal(q.Permission,'')
+  }
+})
+
+test('Antigravity 旧模型的会话、收藏、最近和偏好按目录合并，独立同名模型优先',()=>{
+  const {vm,window,actions}=panel()
+  const base='gemini-4-neon', old=base+'-high'
+  const AgyCatalog={Models:[base,'carbon','custom','custom-low'],Efforts:{[base]:['low','high'],carbon:['low'],custom:['low']},Auto:false}
+  const pref=vm.globalSettings.agent
+  pref.defaultLead='Antigravity'
+  pref.defaultModels.Antigravity=old
+  pref.recentModels.Antigravity=[old,base]
+  const s={...vm.active,Lead:'Antigravity',AgyModel:old,Native:true,SendID:11}
+  vm.draft.agy=old
+  const p={ID:'p',DefaultModels:{Antigravity:'carbon'}}
+  window.receiveWorkspace({Chats:[s],State:{Projects:[p]},AgyCatalog, Stars:['Antigravity|'+old,'Antigravity|'+base,'Antigravity|custom-low']})
+  assert.equal(vm.draft.agy,base)
+  assert.equal(vm.draft.ae,'high')
+  assert.equal(vm.favorite('Antigravity',base),true)
+  assert.equal(vm.favorite('Antigravity','custom-low'),true)
+  assert.equal(vm.choices('Antigravity').includes(old),false)
+  vm.draft.text='继续'
+  vm.send(vm.active)
+  assert.equal(actions.at(-1).Request.AgyModel,base)
+  vm.create('p')
+  assert.equal(vm.draft.agy,'carbon')
+  assert.equal(vm.draft.ae,'')
+  vm.create('other')
+  assert.equal(vm.draft.agy,base)
+  assert.equal(vm.draft.ae,'high')
+})
+
+test('Antigravity 多选问题与自由补充按题号提交，切换问题后清空选择',async()=>{
+  const {vm,push,actions}=panel()
+  const item={...vm.active,Lead:'Antigravity',Status:'待确认',Approval:'问题',ApprovalID:'ask-1',
+    Interaction:{Questions:[{ID:'q1',Header:'颜色',Question:'选择',Multi:true,IsOther:true,Options:[{Label:'红'},{Label:'蓝'}]},{ID:'q2',Question:'备注'}]}}
+  push([item])
+  const html=await renderPanel(vm)
+  assert.match(html,/Antigravity 等待你的回答/)
+  assert.match(html,/可多选/)
+  vm.checkedReplies[0].push('红','蓝')
+  assert.equal(vm.complete,false)
+  vm.replies[0]='绿'
+  vm.replies[1]='下一题'
+  await vm.answerQuestions()
+  assert.deepEqual(Array.from(actions.at(-1).Answers),['红、蓝、绿','下一题'])
+  push([{...item,ApprovalID:'ask-2'}])
+  assert.equal(vm.complete,false)
+  assert.equal(vm.checkedReplies[0].length,0)
+})
+
+test('Antigravity ACP 刷新后自动模式不可用时保留草稿，不改变已有权限',()=>{
+  const {vm,window,actions}=panel()
+  const catalog={Models:['gemini'],Image:false,Auto:true,Efforts:{}}
+  const refresh=()=>window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p'}]},AgyCatalog:{...catalog}})
+  refresh()
+  vm.active.Lead='Antigravity'
+  vm.chooseMode('auto')
+  vm.draft.text='修改文件'
+  assert.equal(vm.selectedPermission.id,'auto')
+  catalog.Auto=false
+  refresh()
+  assert.equal(vm.selectedPermission.disabled,true)
+  assert.equal(vm.canImage,false)
+  vm.send(vm.active)
+  assert.match(vm.notice,/未提供自动模式/)
+  assert.equal(vm.draft.text,'修改文件')
+  assert.ok(!actions.some(a=>a.Action==='send'))
+  vm.chooseMode('review')
+  vm.send(vm.active)
+  assert.equal(actions.at(-1).Request.Review,true)
+})
+
+test('Antigravity ACP 审批显示正确来源，当前轮次可立即补充',async()=>{
+  const {vm,push,actions}=panel()
+  const s={...vm.active,Lead:'Antigravity',SendID:7,Status:'待确认',ApprovalID:'1',Approval:'允许操作',Interaction:{FileChange:{Files:[],Total:1}}}
+  push([s])
+  const html=await renderPanel(vm)
+  assert.match(html,/Antigravity 请求修改文件/)
+  assert.doesNotMatch(html,/Codex 请求修改文件/)
+  push([{...s,Status:'进行中',Approval:'',Interaction:null,CanSteer:true}])
+  vm.draft.text='先看测试'
+  await vm.enqueueFollow(vm.active,true)
+  assert.equal(actions.at(-1).Action,'steer')
+  assert.equal(actions.at(-1).SendID,7)
+  assert.equal(actions.at(-1).Request.Prompt,'先看测试')
 })
 
 test('Codex 只读不占写入权限，审核和自动可以切回', () => {
@@ -4545,4 +4782,31 @@ test('历史分页保留最近十个会话，读取失败可重试且不显示�
   assert.equal(requests.length,count+1)
   await new Promise(setImmediate)
   assert.equal(vm.active.Messages[0].Body,'k0 消息 65')
+})
+
+test('执行状态行在运行中显示推进轨道与动画，等待时暂停，停止和完成后恢复静态', async () => {
+  const {vm,push} = panel()
+  const base = {...vm.active,ID:88,Lead:'Codex',Status:'进行中',Started:Date.now(),
+    Messages:[{Label:'Codex · 回答',Body:'前一段'}]}
+  push([base]); vm.select(base)
+  let html = await renderPanel(vm)
+  assert.match(html,/class="replyHead"[\s\S]*class="workTrack" data-state="running"[\s\S]*class="workTrackRail"><span class="workTrackBeam"><\/span><\/span>/)
+  assert.equal(vm.liveTrack,'running')
+
+  push([{...base,Status:'待确认',Approval:'允许执行命令？'}])
+  html = await renderPanel(vm)
+  assert.match(html,/class="workTrack" data-state="waiting"/)
+  assert.equal(vm.liveTrack,'waiting')
+
+  push([{...base,Status:'等待中'}])
+  assert.equal(vm.liveTrack,'')
+  assert.doesNotMatch(await renderPanel(vm),/class="workTrack"/)
+
+  push([{...base,Progress:'正在停止'}])
+  assert.equal(vm.liveTrack,'')
+  assert.doesNotMatch(await renderPanel(vm),/class="workTrack"/)
+
+  push([{...base,Status:'已完成',Activities:[{ID:'1',Kind:'command',Status:'failed',Title:'命令'}]}])
+  assert.equal(vm.liveTrack,'')
+  assert.doesNotMatch(await renderPanel(vm),/class="workTrack"/)
 })

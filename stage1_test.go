@@ -212,6 +212,44 @@ func TestCodexServiceHost(t *testing.T) {
 	}
 }
 
+// TestFollowTeam 每条待发消息单独绑定团队，协作不应污染下一条独立任务。
+func TestFollowTeam(t *testing.T) {
+	for _, lead := range []string{"Codex", "Antigravity"} {
+		helper := "Antigravity"
+		if lead == helper {
+			helper = "Codex"
+		}
+		dir := t.TempDir()
+		s := &chatSession{ID: 7, Project: "p", Dir: dir, Lead: lead, Thread: "original", Status: "进行中", SendID: 41, CanSteer: true}
+		store := chatStore{items: []*chatSession{s}, jobs: agentSessions{7: {steer: make(chan steerInput, 1)}}}
+		dirs := map[string]string{"p": dir}
+		q := agentRequest{Lead: lead, Project: "p", Prompt: "合作", Helper: helper, Second: "Claude Code"}
+		cmd := chatCommand{Action: "enqueueFollow", ID: 7, SendID: 41, FollowID: 42, Request: q}
+		if err := store.handle(cmd, dirs); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.handle(chatCommand{Action: "steer", ID: 7, SendID: 41, FollowID: 43, QueuedID: 42}, dirs); err == nil {
+			t.Fatal("协作消息误入原轮次")
+		}
+		cmd.FollowID = 44
+		cmd.Request.Helper, cmd.Request.Second, cmd.Request.Prompt = "", "", "独立回答"
+		if err := store.handle(cmd, dirs); err != nil {
+			t.Fatal(err)
+		}
+		delete(store.jobs, 7)
+		store.update(agentEvent{ID: 7, Done: true, Agent: lead, Body: "已回答", Stage: "回答"})
+		if len(store.queue) != 1 || store.queue[0].Helper != helper || store.queue[0].Second != "Claude Code" || store.queue[0].Thread != "" || s.Thread != "" {
+			t.Fatal("排队没有切换团队")
+		}
+		store.queue = nil
+		s.Status = "进行中"
+		store.update(agentEvent{ID: 7, Done: true, Agent: lead, Body: "已协作", Stage: "汇总"})
+		if len(store.queue) != 1 || store.queue[0].Helper != "" || store.queue[0].Second != "" || s.Helper != "" || s.Thread != "" {
+			t.Fatal("未恢复独立对话")
+		}
+	}
+}
+
 // TestSteerQueuedFollow 验证追加失败保留原队列，成功只移除对应消息。
 func TestSteerQueuedFollow(t *testing.T) {
 	dir := t.TempDir()

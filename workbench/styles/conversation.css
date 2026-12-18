@@ -57,6 +57,36 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 }
 .replyTime.live { color: var(--brand); }
 
+/* 执行状态行光纤彗星流光推进线 */
+.replyHead:has(.workTrack)::after { display: none; }
+.workTrack {
+  flex: 1 1 0; min-width: 0; height: 14px; position: relative; overflow: hidden;
+  display: flex; align-items: center; container-type: inline-size; pointer-events: none;
+}
+.workTrackRail {
+  width: 100%; height: 1.5px; border-radius: 99px; position: relative; overflow: hidden;
+  background: var(--line);
+}
+.workTrackBeam {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 96px; border-radius: 99px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 36%, transparent), var(--brand) 92%, color-mix(in srgb, var(--brand) 65%, #ffffff));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workTrackBeam { animation: workTrackBeam 2.2s cubic-bezier(.45, 0, .25, 1) infinite; }
+}
+.workTrack[data-state="waiting"] .workTrackRail {
+  background: color-mix(in srgb, var(--amber) 24%, var(--line));
+}
+.workTrack[data-state="waiting"] .workTrackBeam {
+  background: linear-gradient(90deg, transparent, var(--amber), transparent);
+  opacity: .55;
+  animation-play-state: paused;
+}
+@keyframes workTrackBeam {
+  0% { transform: translateX(-100px); }
+  100% { transform: translateX(calc(100cqi + 16px)); }
+}
+
 /* 专业品牌矢量图标徽标（Codex / Claude Code / Antigravity） */
 .agentIcon {
   width: 20px; height: 20px; border-radius: 6px;

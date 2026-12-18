@@ -34,6 +34,16 @@ func runAgentCLI(ctx context.Context, args []string, dir, prompt string) (string
 	})
 }
 
+type agentExitError struct {
+	code    uint32
+	summary string
+}
+
+// Error 保留原有的退出提示，登录检测等调用方可直接读取退出码。
+func (e *agentExitError) Error() string {
+	return fmt.Sprintf("调用失败（退出码 %d）%s", e.code, e.summary)
+}
+
 // agentTransport 建立独立作业和双向管道，取消时回收整个进程树。
 func agentTransport(ctx context.Context, args []string, dir string, server bool, exchange func(*os.File, *os.File) (string, error)) (string, error) {
 	exe, err := resolveAgentCLI(args[0])
@@ -113,6 +123,9 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	writer.Close()
 	if !server && exchangeErr == nil {
 		_, err = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+	} else if server && len(args) > 1 && args[1] == "acp" {
+		// 给服务端短暂时间处理取消或 EOF，超时后仍由本次 Job 回收。
+		_, _ = windows.WaitForSingleObject(pi.Process, 500)
 	}
 	close(done)
 	<-closed
@@ -132,7 +145,7 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 			return "", err
 		}
 		if code != 0 {
-			return body, fmt.Errorf("调用失败（退出码 %d）%s", code, summary)
+			return body, &agentExitError{code: code, summary: summary}
 		}
 	}
 	return body, nil
@@ -145,6 +158,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	if sessions[q.ID] != nil {
 		return fmt.Errorf("该会话正在运行")
+	}
+	if q.usesAgy() && agyTerminalOpen.Load() {
+		return fmt.Errorf("请先完成 Antigravity 账号操作")
 	}
 	// 发出首个模型请求前确认所选团队程序齐全，避免协作中途因缺少 CLI 失败。
 	for _, name := range []string{q.Lead, q.Helper, q.Second} {
@@ -161,10 +177,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	ctx, cancelCause := context.WithCancelCause(withInstances(context.Background(), q.codex.Home, q.claude.Home))
 	cancel := func() { cancelCause(context.Canceled) }
 	job := &agentJob{profile: q.codex.Name, claude: q.claude.Name, parallel: q.parallel, project: q.Project, dir: dir, cancel: cancel, decisions: make(chan string, 1)}
-	if q.Lead == "Codex" && q.Helper == "" && !q.Compact {
+	if (q.Lead == "Codex" || q.Lead == "Antigravity") && q.Helper == "" && !q.Compact {
 		job.steer = make(chan steerInput, 1)
 		q.steer = job.steer
 	}
+	job.agy = q.usesAgy()
 	sessions[q.ID] = job
 	go func() {
 		defer cancel()
@@ -177,6 +194,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				q.idle.stop()
 			} else {
 				q.idle.observe(event)
+			}
+			// 过程说明结束后释放本段的界面标记，避免吞掉真正的最终回答。
+			if event.Agent == q.Lead && event.ActivityItem != nil && event.ActivityItem.Kind == "commentary" {
+				pendingHint = ""
 			}
 			// 仅主模型的最终回复携带界面提示。
 			if event.Agent == q.Lead && event.Delta != "" && !q.Compact {
@@ -206,7 +227,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				publish(event)
 			})
 		}
-		// 每个阶段独立记账，协作时只有最终汇总的 Codex 可以使用用户选择的写入权限。
+		// 每个阶段独立记账，协作时只有最终汇总的主 Agent 继承写入权限。
 		assigned := false
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
@@ -269,6 +290,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
 			turn := q
+			turn.verifyTests = name == q.Lead && (stage == "回答" || stage == "汇总")
+			if turn.Helper != "" {
+				turn.Thread = ""
+				turn.steer = nil
+			}
 			turn.Write = q.canWrite(name, stage)
 			turn.Review = turn.Write && q.Review
 			if !turn.Write {
@@ -291,26 +317,62 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						callErr = fmt.Errorf("未能确认原会话，已停止，请新建会话或交接")
 						return
 					}
-					if nativeUUID.MatchString(stat.nativeID) {
+					if nativeUUID.MatchString(stat.nativeID) || name == "Antigravity" && acpSessionID.MatchString(stat.nativeID) {
 						emit(agentEvent{ID: q.ID, Agent: name, Thread: stat.nativeID})
 					}
 				}()
 			}
-			if turn.Write && name != "Codex" {
-				// 两种 CLI 不提供可核验的完整补丁，只记录差异供预览。
+			if turn.Write {
+				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
 				before := boundedTree(ctx, dir)
+				eligible := q.autoStart == "" || cleanStart(ctx, dir, q.autoStart)
+				reports, record := changeReports(dir)
+				turn.report = record
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
-				defer func() { changes = compareRound(dir, q, before, boundedTree(context.Background(), dir)) }()
 				started = time.Now()
+				defer func() {
+					changes = compareRound(dir, q, before, boundedTree(context.Background(), dir))
+					changes.beforeDirty = !eligible
+					for path, pair := range changes.files {
+						pair.verified = reports(path, pair)
+					}
+				}()
 			}
 			switch name {
 			case "Antigravity":
-				if q.AgyModel != "" {
-					args = append(args, "--model", q.AgyModel)
+				if stage == "汇总" {
+					// 协作可能持续很久，汇总进程启动前确保仍是分派时的登录。
+					current, err := currentAgyAccount(ctx, dir)
+					if err != nil {
+						return "", err
+					}
+					if err = matchAgyAccount(q.agyProfile, current); err != nil {
+						return "", err
+					}
 				}
-				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) { return finish(agyTurn(r, w, turn, prompt, &stat, emit)) })
+				if !turn.Write || turn.Review || turn.Permission == "accept-edits" {
+					root, err := agyRoot()
+					if err != nil {
+						return "", err
+					}
+					mode := "read"
+					if turn.Review {
+						mode = "review"
+					} else if turn.Write {
+						mode = turn.Permission
+					}
+					var cleanup func()
+					args, cleanup, err = agyPolicyArgs(args, root, mode)
+					if err != nil {
+						return "", err
+					}
+					defer cleanup()
+				}
+				return agyTransport(ctx, args, dir, func(r, w *os.File) (string, error) {
+					return finish(agyTurn(ctx, r, w, turn, dir, prompt, &stat, job.decisions, emit))
+				})
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
 				role := q.claude.Role
@@ -341,24 +403,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					return answer, <-sent
 				})
 			default:
-				if turn.Write {
-					before := boundedTree(ctx, dir)
-					eligible := q.autoStart == "" || cleanStart(ctx, dir, q.autoStart)
-					reports, record := changeReports(dir)
-					turn.report = record
-					if ctx.Err() != nil {
-						return "", ctx.Err()
-					}
-					started = time.Now()
-					defer func() {
-						after := boundedTree(context.Background(), dir)
-						changes = compareRound(dir, q, before, after)
-						changes.beforeDirty = !eligible
-						for path, pair := range changes.files {
-							pair.verified = reports(path, pair)
-						}
-					}()
-				}
 				return agentTransport(ctx, args, dir, true, func(r, w *os.File) (string, error) {
 					return finish(codexTurn(ctx, r, w, turn, dir, prompt, job.decisions, func(e agentEvent) {
 						if e.Meter != nil {
@@ -374,9 +418,38 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				})
 			}
 		}
+		// 官方登录由本机共享，启动时再次核对，不能把排队的旧请求发给新账号。
+		if job.agy {
+			current, err := currentAgyAccount(ctx, dir)
+			if err == nil {
+				err = matchAgyAccount(q.agyProfile, current)
+			}
+			if err != nil {
+				emit(agentEvent{ID: q.ID, Agent: "Antigravity", Stage: "失败", Body: err.Error(), Done: true, Failed: true})
+				return
+			}
+			q.agyProfile = current
+			emit(agentEvent{ID: q.ID, agyProfile: current})
+		}
 		runAgentFlow(ctx, q, dir, call, emit)
 	}()
 	return nil
+}
+
+// agyTransport 先让 ACP 发出取消通知，管道阻塞时仍在有限时间内回收本次作业进程树。
+func agyTransport(ctx context.Context, args []string, dir string, exchange func(*os.File, *os.File) (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	managed, kill := context.WithCancel(context.WithoutCancel(ctx))
+	defer kill()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(500*time.Millisecond, kill) })
+	defer stop()
+	body, err := agentTransport(managed, args, dir, true, exchange)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return body, err
 }
 
 type instanceContext struct{}

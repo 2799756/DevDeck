@@ -115,51 +115,55 @@ func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSessio
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
-	Relays                  []relayInfo
-	RelayError, RelayNotice string
-	RelaySeq                int64
-	RelayModels             []string
-	RelayBusy               bool
-	ClaudeError             string
-	Configs, Allowed        agentProfiles
-	Health                  map[string]profileStatus
-	Running                 map[string]int
-	Changed                 int64
-	ChangeError             string
-	Profiles                []string
-	ProfileError            string
-	InstanceReady           bool
-	Catalogs                map[string]instanceCatalog
-	DailyBuckets            []dailyBucket `json:",omitempty"`
-	WeekTokens              [7]int64
-	CLIBusy, CLIMessage     string
-	CLIAgent                string
-	CLIUpdate               bool
-	Diagnostics             []cliDiagnostic
-	Diagnosing              bool
-	Dark, HasFork           bool
-	Openers                 []openerInfo
-	Desktop                 *desktopSnapshot `json:",omitempty"`
-	MissingCLI              []string
-	MentionProject          string
-	MentionQuery            string
-	MentionFiles            []string
-	MentionDirs             []string
-	Review                  *reviewView
-	Stars, AgyModels        []string
-	AgyError                string
-	Limits                  []allowance
-	ProfileLimits           map[string][]allowance
-	Rows                    []reportRow
-	Checking                bool
-	Delta                   string `json:",omitempty"`
-	Limit                   int
-	ProcessedSend           int64
-	State                   workspaceState
-	Chats                   []chatSession
-	Selected                int
-	Models                  []codexModel
-	Notice, ModelError      string
+	Relays                      []relayInfo
+	RelayError, RelayNotice     string
+	RelaySeq                    int64
+	RelayModels                 []string
+	RelayBusy                   bool
+	ClaudeError                 string
+	Configs, Allowed            agentProfiles
+	Health                      map[string]profileStatus
+	Running                     map[string]int
+	Changed                     int64
+	ChangeError                 string
+	Profiles                    []string
+	ProfileError                string
+	InstanceReady               bool
+	Catalogs                    map[string]instanceCatalog
+	DailyBuckets                []dailyBucket `json:",omitempty"`
+	WeekTokens                  [7]int64
+	CLIBusy, CLIMessage         string
+	CLIAgent                    string
+	CLIUpdate                   bool
+	Diagnostics                 []cliDiagnostic
+	Diagnosing                  bool
+	Dark, HasFork               bool
+	Openers                     []openerInfo
+	Desktop                     *desktopSnapshot `json:",omitempty"`
+	MissingCLI                  []string
+	MentionProject              string
+	MentionQuery                string
+	MentionFiles                []string
+	MentionDirs                 []string
+	Review                      *reviewView
+	Stars                       []string
+	AgyCatalog                  *agyCatalog
+	AgyAccounts                 []agyAccount
+	AgyCurrent, AgyProfileError string
+	AgySwitcher                 bool
+	AgyError                    string
+	Limits                      []allowance
+	ProfileLimits               map[string][]allowance
+	Rows                        []reportRow
+	Checking                    bool
+	Delta                       string `json:",omitempty"`
+	Limit                       int
+	ProcessedSend               int64
+	State                       workspaceState
+	Chats                       []chatSession
+	Selected                    int
+	Models                      []codexModel
+	Notice, ModelError          string
 }
 
 // 工作台生命周期和待发送快照均由 deck.mu 保护。
@@ -273,6 +277,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	syncProfiles()
 
 	dir := filepath.Dir(store.file)
+	agyProfiles := filepath.Join(dir, "agy-accounts.json")
+	if accounts, e := loadAgyAccounts(agyProfiles); e == nil {
+		packet.AgyAccounts = accounts
+	} else {
+		packet.AgyProfileError = e.Error()
+	}
+	packet.AgySwitcher = agySwitchPath() != ""
 	favorites := filepath.Join(dir, "model-stars.json")
 	if raw, e := os.ReadFile(favorites); e == nil {
 		_ = json.Unmarshal(raw, &packet.Stars)
@@ -424,7 +435,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var mentionSeq int
 	var stopMentions context.CancelFunc
 	queryModels := func() {
-		if querying || time.Since(lastAgy) < 15*time.Second {
+		if querying || agyTerminalOpen.Load() || time.Since(lastAgy) < 15*time.Second {
 			return
 		}
 		lastAgy = time.Now()
@@ -433,16 +444,28 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		go func() {
 			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 			defer cancel()
-			models, e := agyModels(ctx, dir)
+			account, e := currentAgyAccount(ctx, dir)
+			var catalog *agyCatalog
+			if e == nil {
+				catalog, e = agyModels(ctx)
+			}
 			dispatch(func() {
 				if current != lastAgy {
 					return
 				}
 				querying = false
-				packet.AgyModels = models
+				if packet.AgyCurrent != "" && packet.AgyCurrent != account || account == "gemini" || account == "custom" || account == "" {
+					packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+				}
+				packet.AgyCurrent = account
+				packet.AgyCatalog = catalog
+				packet.Stars = catalog.favorites(packet.Stars)
 				packet.AgyError = ""
 				if e != nil {
-					packet.AgyError = "请检查 agy 安装、版本及登录状态"
+					packet.AgyError = "无法读取模型，请检查 agy acp 版本及登录状态"
+					if account == "" {
+						packet.AgyError = e.Error()
+					}
 				}
 			})
 		}()
@@ -507,7 +530,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	diagnose := func(reset bool, selected string) {
 		if reset {
 			resetDefault()
-			packet.AgyModels, packet.AgyError = nil, ""
+			packet.AgyCatalog, packet.AgyError = nil, ""
 			lastAgy = time.Time{}
 			querying = false
 			for name := range queries {
@@ -767,12 +790,24 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			case "review", "undoFile", "closeReview", "gitAction":
 				reviewer.handle(&packet, store, cmd, dispatch)
-			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI":
+			case "saveAgyAccount", "removeAgyAccount":
+				packet.Changed = cmd.SendID
+				packet.ChangeError = ""
+				if e := packet.changeAgyAccount(agyProfiles, cmd.AgyAccount, cmd.Action == "removeAgyAccount"); e != nil {
+					packet.ChangeError = e.Error()
+				}
+			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI", "switchAgy":
 				if packet.CLIBusy != "" {
 					break
 				}
 				agent, action := cmd.Request.Lead, cmd.Action
 				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate = agent, "", false
+				if action == "openCLI" || action == "switchAgy" {
+					if agent != "Antigravity" || store.agyBusy() || agyTerminalOpen.Load() {
+						packet.CLIMessage = "请先结束 Antigravity 的运行、排队任务及已打开的登录终端"
+						break
+					}
+				}
 				if action == "installCLI" || action == "updateCLI" {
 					if len(store.jobs) > 0 || len(store.queue) > 0 {
 						packet.CLIMessage = "请等待运行和排队的任务结束"
@@ -793,6 +828,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 							return
 						}
 						packet.CLIMessage, packet.CLIUpdate = result.Message, result.UpdateAvailable
+						if action == "switchAgy" || action == "openCLI" {
+							packet.AgyCatalog, packet.AgyCurrent, packet.Diagnostics = nil, "", nil
+							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+							lastAgy, querying = time.Time{}, false
+							queryModels()
+							diagnose(false, "")
+						}
 						if action == "installCLI" || action == "updateCLI" {
 							diagnose(true, cmd.Request.Profile)
 						}
@@ -871,6 +913,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if !packet.Checking {
 					packet.Checking = true
 					current, h := profileCtx, helper
+					identity := packet.AgyCurrent
 					go func() {
 						ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 						defer cancel()
@@ -880,6 +923,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 								return
 							}
 							// 逐账号检测已替换整个窗口集合时，丢弃慢查询中该账号的旧额度。
+							if (identity != "" && identity != packet.AgyCurrent) || packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
+								limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Antigravity" })
+							}
 							if probedDefault {
 								limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Codex" })
 								probedDefault = false
@@ -910,10 +956,18 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.ProcessedSend = cmd.SendID
 				}
 				if cmd.Action == "send" || cmd.Action == "enqueueFollow" {
+					cmd.Request.AgyModel, cmd.Request.AgyEffort = packet.AgyCatalog.selection(cmd.Request.AgyModel, cmd.Request.AgyEffort)
 					request := cmd.Request
 					session := store.find(cmd.ID)
 					if cmd.Action == "enqueueFollow" && session != nil {
-						request.Lead, request.Helper, request.Second = session.Lead, session.Helper, session.Second
+						request.Lead = session.Lead
+					}
+					if request.usesAgy() {
+						if agyTerminalOpen.Load() || packet.CLIBusy == "openCLI" || packet.CLIBusy == "switchAgy" {
+							packet.Notice = "请先关闭账号管理终端并刷新 Antigravity 登录"
+							break
+						}
+						cmd.Request.agyProfile = packet.AgyCurrent
 					}
 					if e := packet.checkAgentAccounts(request, session); e != nil {
 						packet.Notice = e.Error()

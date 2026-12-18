@@ -1,0 +1,29 @@
+<!-- Antigravity 使用本机共享登录，账号偏好按身份保存。 -->
+<section class="providerDiagnostics">
+  <strong>当前账号 · {{agyAccount?.Label || (agyCurrent==='gemini'?'Gemini API':agyCurrent==='custom'?'自定义来源':agyCurrent?'Google · '+agyCurrent.slice(0,8):'待检测')}}</strong>
+  <div class="cliBar">
+    <button v-if="agySwitcher" class="ghostBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'switchAgy')">使用 agy-swap 切号</button>
+    <button class="ghostBtn sm" :disabled="!!cliBusy" @click="refreshAgentHub('','Antigravity')">刷新登录</button>
+  </div>
+  <small>Google 登录由本机共享。请先结束任务，在官方终端或切号工具中更换账号，关闭终端后刷新。已有会话需切回原账号才能续聊。</small>
+  <details>
+    <summary>账号偏好</summary>
+    <div v-if="agyCurrent" class="cliBar">
+      <input class="selectCtrl" v-model.trim="agyName" maxlength="32" aria-label="账号别名" placeholder="本地账号别名">
+      <select class="selectCtrl" v-model="agyDefault" aria-label="账号默认模型" @change="agyLevel=''">
+        <option value="">跟随全局模型</option>
+        <option v-for="m in hubCard.models" :key="m.id" :value="m.id">{{m.label||m.id}}</option>
+      </select>
+      <select class="selectCtrl" v-model="agyLevel" aria-label="账号推理强度" :disabled="!agyDefault">
+        <option value="">自动</option>
+        <option v-for="e in effortOptions('Antigravity',agyDefault)" :key="e" :value="e">{{formatEffortLabel(e)}}</option>
+      </select>
+      <button class="ghostBtn sm" :disabled="!agyName || !!agySaving || !!agyProfileError" @click="saveAgyAccount()">保存当前账号</button>
+    </div>
+    <div class="cliBar" v-for="a in agyAccounts" :key="a.ID">
+      <strong>{{a.Label}}</strong><small>{{a.ID===agyCurrent?'当前登录':'未选用'}} · {{a.Model||'跟随默认'}}</small>
+      <button class="textBtn" :disabled="!!agySaving" @click="saveAgyAccount(a)">移除偏好</button>
+    </div>
+  </details>
+  <small role="status">{{agyProfileError || agyFeedback}}</small>
+</section>

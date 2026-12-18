@@ -54,6 +54,8 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	verifyTests                   bool
+	agyProfile                    string
 	firstTurn                     bool
 	Permission                    string
 	steer                         chan steerInput
@@ -90,6 +92,7 @@ type agentTask struct {
 }
 
 type agentEvent struct {
+	agyProfile                             string
 	testPassed                             bool
 	verification                           *testVerification
 	title, next                            string
@@ -159,7 +162,7 @@ func agentArgs(name string) []string {
 	case "Codex":
 		return []string{"codex.exe", "app-server"}
 	case "Antigravity":
-		return []string{"agy.exe", "--mode", "default", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", agySettings}
+		return []string{"agy.exe", "acp", "--sandbox"}
 	case "Claude Code":
 		return []string{"claude.exe", "-p", "--output-format", "json", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"}
 	}
@@ -190,8 +193,11 @@ func (q agentRequest) validate(dir string) error {
 	if q.Second != "" && (q.Helper == "" || q.Second == q.Helper || q.Second == q.Lead || agentArgs(q.Second) == nil) {
 		return fmt.Errorf("协作者必须互不重复")
 	}
-	if (q.FastTier != "" || len(q.images()) > 0) && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
-		return fmt.Errorf("图片与 Fast 仅支持独立 Codex 对话")
+	if q.FastTier != "" && (q.Compact || q.Lead != "Codex" || q.Helper != "") {
+		return fmt.Errorf("Fast 仅支持独立 Codex 对话")
+	}
+	if len(q.images()) > 0 && (q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") || q.Helper != "") {
+		return fmt.Errorf("图片仅支持独立 Codex 或 Antigravity 对话")
 	}
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
@@ -224,18 +230,21 @@ func (q agentRequest) validate(dir string) error {
 		return fmt.Errorf("规划模式只能只读执行")
 	}
 	if q.Permission != "" {
-		if (q.Permission != "auto" && q.Permission != "full") || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
+		if (q.Permission != "auto" && q.Permission != "full" && !(q.Permission == "accept-edits" && q.Lead == "Antigravity")) || !q.Write || q.Review || q.Plan || q.Compact || q.Lead == "API" {
 			return fmt.Errorf("当前请求不支持所选权限")
 		}
-	} else if q.Write && q.Lead != "Codex" {
+	} else if q.Write && q.Lead != "Codex" && !(q.Lead == "Antigravity" && q.Review) {
 		return fmt.Errorf("请明确选择主 Agent 的写入权限")
 	}
-	for _, level := range []string{q.ClaudeEffort, q.AgyEffort} {
-		switch level {
-		case "", "low", "medium", "high", "xhigh", "max":
-		default:
-			return fmt.Errorf("思考等级无效")
-		}
+	switch q.ClaudeEffort {
+	case "", "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("Claude 思考等级无效")
+	}
+	switch q.AgyEffort {
+	case "", "none", "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("Antigravity 思考等级无效")
 	}
 	if !validClaudeModel(q.ClaudeModel) {
 		return fmt.Errorf("Claude 模型无效")
@@ -323,6 +332,7 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 }
 
 type agentJob struct {
+	agy             bool
 	edited          map[string][]writtenLine
 	steer           chan steerInput
 	profile, claude string
@@ -432,10 +442,14 @@ func agentDiagnosis(stage, body string) string {
 		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
 		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
-	case has("401", "unauthorized", "not logged", "authentication", "invalid api key"):
+	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "尚未登录", "身份验证失败"):
 		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
+	case has("403", "permission_denied", "forbidden") && !sandboxProblem(body):
+		return "服务拒绝访问。请检查当前账号的模型权限、项目配置和服务可用范围。"
 	case has("429", "rate limit", "quota", "usage limit"):
 		return "调用频率或额度受限。请检查额度重置时间或降低并发。"
+	case has("antigravity") && has("沙箱", "sandbox", "权限模式"):
+		return "请检查 Antigravity 的 Windows 沙箱支持，或选择只读、审核模式。"
 	case sandboxProblem(body):
 		return "Windows 沙箱无法启动或操作受限。请检查 Codex 实例的沙箱设置和项目访问权限，或切换到审核模式重试。"
 	case has("沙箱", "权限", "permission denied", "403"):

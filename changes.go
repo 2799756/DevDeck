@@ -520,15 +520,42 @@ func (s *chatStore) listCheckpoints(session int, project, dir string) []checkpoi
 // reportedChange 仅接受当前轮次已完成的文件操作。
 type reportedChange struct {
 	Path, Diff string
+	images     *reportedImages
 	Kind       struct {
 		Type     string
 		MovePath *string
 	}
 }
 
+// reportedImages 记录 ACP 完整文本的摘要，区分不存在和空文件，避免保留原始文本。
+type reportedImages struct {
+	before, after reportedImage
+}
+
+type reportedImage struct {
+	present bool
+	hash    [32]byte
+}
+
+// reportedText 将协议里的可选文本转成可连续核对的文件状态。
+func reportedText(s *string) reportedImage {
+	if s == nil {
+		return reportedImage{}
+	}
+	return reportedImage{true, sha256.Sum256([]byte(*s))}
+}
+
+// matches 逐字节比对快照摘要，缺失的文件不能匹配空文件。
+func (r reportedImage) matches(img fileImage) bool {
+	return r.present == img.present && (!r.present || r.hash == sha256.Sum256(img.data))
+}
+
 // matches 只允许上报内容完整覆盖快照差异的文件撤销。
 func (c reportedChange) matches(p *filePair) bool {
 	a, b := p.before, p.after
+	if c.images != nil {
+		return (!a.present || !b.present || a.mode == b.mode) && c.images.before.matches(a) && c.images.after.matches(b)
+	}
 	switch c.Kind.Type {
 	case "add":
 		return !a.present && b.present && string(b.data) == c.Diff
@@ -542,43 +569,42 @@ func (c reportedChange) matches(p *filePair) bool {
 
 var patchHeader = regexp.MustCompile(`^@@ -([0-9]+)(,[0-9]+)? \+([0-9]+)(,[0-9]+)? @@`)
 
-// matchesPatch 同时核对补丁前后行、上下文和未修改区域，不执行外部补丁命令。
+// matchesPatch 在内存中重放补丁，要求快照中的未修改区段也逐字节一致。
 func matchesPatch(before, after, diff string) bool {
+	text, ok := replayPatch(before, diff)
+	return ok && text == after
+}
+
+// replayPatch 严格校验新旧行号和上下文，支持连续编辑及文件末尾无换行标记。
+func replayPatch(before, diff string) (string, bool) {
 	if !strings.HasSuffix(diff, "\n") {
-		return false
+		return "", false
 	}
-	oldPos, newPos := 0, 0
-	oldLeft, newLeft := 0, 0
-	seen := false
-	take := func(src *string, line string) bool {
-		if !strings.HasPrefix(*src, line) {
-			return false
-		}
-		*src = (*src)[len(line):]
-		return true
-	}
-	for line := range strings.SplitAfterSeq(diff, "\n") {
-		if line == "" {
-			continue
-		}
+	var out strings.Builder
+	oldPos, newPos, oldLeft, newLeft := 0, 0, 0, 0
+	seen, ended := false, false
+	for diff != "" {
+		var line string
+		line, diff, _ = strings.Cut(diff, "\n")
 		if strings.HasPrefix(line, "@@") {
 			if oldLeft != 0 || newLeft != 0 {
-				return false
+				return "", false
 			}
 			m := patchHeader.FindStringSubmatch(line)
 			if m == nil {
-				return false
+				return "", false
 			}
 			i, n := patchRange(m[1], m[2])
 			j, k := patchRange(m[3], m[4])
 			if i < oldPos || j < newPos || i-oldPos != j-newPos {
-				return false
+				return "", false
 			}
 			for oldPos < i {
 				end := strings.IndexByte(before, '\n') + 1
-				if end == 0 || !take(&after, before[:end]) {
-					return false
+				if end == 0 || ended {
+					return "", false
 				}
+				out.WriteString(before[:end])
 				before = before[end:]
 				oldPos++
 				newPos++
@@ -590,30 +616,98 @@ func matchesPatch(before, after, diff string) bool {
 		if !seen && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ")) {
 			continue
 		}
-		if !seen || !strings.ContainsAny(line[:1], " +-") {
-			return false
+		if !seen || len(line) == 0 || !strings.ContainsAny(line[:1], " +-") {
+			return "", false
+		}
+		const marker = "\\ No newline at end of file\n"
+		text := line[1:]
+		noNewline := strings.HasPrefix(diff, marker)
+		if noNewline {
+			diff = diff[len(marker):]
+		} else {
+			text += "\n"
 		}
 		if line[0] != '+' {
-			if oldLeft <= 0 || !take(&before, line[1:]) {
-				return false
+			if oldLeft <= 0 || !strings.HasPrefix(before, text) || noNewline && (text == "" || text != before) {
+				return "", false
 			}
+			before = before[len(text):]
 			oldPos++
 			oldLeft--
 		}
 		if line[0] != '-' {
-			if newLeft <= 0 || !take(&after, line[1:]) {
-				return false
+			if newLeft <= 0 || ended || out.Len()+len(text) > maxReviewFile {
+				return "", false
 			}
+			out.WriteString(text)
+			ended = noNewline
 			newPos++
 			newLeft--
 		}
 	}
-	return seen && oldLeft == 0 && newLeft == 0 && before == after
+	if !seen || oldLeft != 0 || newLeft != 0 || ended && before != "" || out.Len()+len(before) > maxReviewFile {
+		return "", false
+	}
+	out.WriteString(before)
+	return out.String(), true
 }
 
-// changeReports 限制补丁缓存，重复编辑和超限时保守地禁用撤销。
+// matchReports 逐次核对同一文件的操作，任何一步缺少原文或涉及移动均保留为只读预览。
+func matchReports(items []reportedChange, p *filePair) bool {
+	if len(items) == 1 {
+		return items[0].matches(p)
+	}
+	if len(items) == 0 || p.before.present && p.after.present && p.before.mode != p.after.mode {
+		return false
+	}
+	if first := items[0].images; first != nil {
+		if !first.before.matches(p.before) {
+			return false
+		}
+		last := first.after
+		for _, c := range items[1:] {
+			if c.images == nil || c.images.before != last {
+				return false
+			}
+			last = c.images.after
+		}
+		return last.matches(p.after)
+	}
+	present, content := p.before.present, string(p.before.data)
+	for _, c := range items {
+		if c.images != nil || c.Kind.MovePath != nil {
+			return false
+		}
+		switch c.Kind.Type {
+		case "add":
+			if present || len(c.Diff) > maxReviewFile {
+				return false
+			}
+			present, content = true, c.Diff
+		case "delete":
+			if !present || content != c.Diff {
+				return false
+			}
+			present, content = false, ""
+		case "update":
+			if !present {
+				return false
+			}
+			next, ok := replayPatch(content, c.Diff)
+			if !ok {
+				return false
+			}
+			content = next
+		default:
+			return false
+		}
+	}
+	return present == p.after.present && content == string(p.after.data)
+}
+
+// changeReports 缓存有限的原生回执，只有连续的补丁或完整文本链才能通过来源核验。
 func changeReports(dir string) (func(string, *filePair) bool, func([]reportedChange)) {
-	reports := map[string]reportedChange{}
+	reports := map[string][]reportedChange{}
 	budget := maxRoundBytes
 	record := func(items []reportedChange) {
 		if reports == nil {
@@ -632,19 +726,22 @@ func changeReports(dir string) (func(string, *filePair) bool, func([]reportedCha
 			if !reviewable(path) {
 				continue
 			}
-			if _, duplicate := reports[path]; duplicate {
-				reports[path] = reportedChange{}
+			if c.images != nil {
+				c.Diff = ""
+			}
+			if prev, exists := reports[path]; exists && (prev == nil || len(prev) >= 128) {
+				reports[path] = nil
 				continue
 			}
-			if len(reports) >= maxReviewPaths || len(c.Diff) > budget {
+			if len(reports) >= maxReviewPaths || len(c.Diff)+128 > budget {
 				reports = nil
 				return
 			}
-			budget -= len(c.Diff)
-			reports[path] = c
+			budget -= len(c.Diff) + 128
+			reports[path] = append(reports[path], c)
 		}
 	}
-	return func(path string, p *filePair) bool { return reports[path].matches(p) }, record
+	return func(path string, p *filePair) bool { return matchReports(reports[path], p) }, record
 }
 
 // archiveFiles 按轮次写入临时文件，完整写入后才释放正文。
