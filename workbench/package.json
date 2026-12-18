@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "tsc --noEmit && node build.cjs",
-    "test": "node --test panel.test.cjs"
+    "test": "node --test panel.test.cjs format.test.cjs git.test.cjs"
   },
   "dependencies": {
     "vue": "3.5.47"

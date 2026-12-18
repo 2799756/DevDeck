@@ -1,37 +1,54 @@
-import { createApp, computed, nextTick, ref } from 'vue'
-
+import { isSteer, standaloneChat } from './types'
+import { defineComponent, h } from 'vue'
+import { highlightCode } from './format'
+import { createSettings } from './settings'
+import { createChat } from './chat'
+import { createServices } from './services'
+import { createUsage } from './usage'
+import { createAgentHub } from './agentHub'
+import { createGit } from './git'
+import { createApi } from './api'
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem, Packet } from './types'
+import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
+import { agentBadge, formatDuration } from './api'
+import { createApp } from 'vue'
 declare function render(): unknown
-type Status = '进行中' | '待确认' | '已完成' | '失败' | '已归档'
-type Project = { ID: string; Name: string }
-type Model = { Model: string; SupportedReasoningEfforts: { ReasoningEffort: string }[] }
-type Message = { Label: string; Body: string; User: boolean }
-type Session = {
-  ID: number; Project: string; Title: string; Status: Status
-  Lead: string; Helper: string; Model: string; Effort: string; Write: boolean
-  SendID: number; ApprovalID: string; Actual: string; Progress: string; Partial: string; Approval: string; Messages: Message[] | null
-}
-type Draft = { text: string; model: string; effort: string; write: boolean }
-type Packet = {
-  ProcessedSend: number; State: { Projects: Project[]; Select: string }; Selected: number; Chats: Session[]
-  Models: Model[] | null; Notice: string; ModelError: string
-}
-declare global {
-  interface Window {
-    workbenchCommand(cmd: {Action:string; ID:number; Request?:object; ApprovalID?:string; SendID?:number}): Promise<void>
-    receiveWorkspace(packet:Packet): void
-  }
+
+// 由浏览器同步选中项内容，单独裁剪长名称，避免覆盖下拉箭头。
+function mountSelectLabel(select: HTMLSelectElement) {
+  if (!('HTMLSelectedContentElement' in window) || select.multiple || select.size > 1) return
+  const label = document.createElement('button')
+  label.type = 'button'
+  label.append(document.createElement('selectedcontent'))
+  select.prepend(label)
 }
 
-// 维护页面草稿，运行状态和历史记录以原生后台为准。
-function setup() {
+// 打开或切换分类时只滚动导航，保留搜索框和表单的焦点。
+function revealModalTab(page: HTMLElement) {
+  const tab = page.parentElement?.querySelector<HTMLElement>('.modalSide :is([aria-current=page], [aria-pressed=true])')
+  tab?.scrollIntoView({block:'nearest', inline:'nearest'})
+}
+
+// 集中维护多个面板共用的响应式状态和命令通道。
+function createState() {
+  const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function'
+  const mockHost = typeof window.workbenchCommand === 'function'
+
+  const connectionState = ref<'loading' | 'online' | 'reconnecting' | 'unauthorized'>(isBrowser && !mockHost ? 'loading' : 'online')
+  const darkTheme = ref(false)
+  const sidebarOpen = ref(true)
+  const pinned = ref(false)
+  const hasFork = ref(false)
+  const openers = ref<OpenerInfo[]>([])
+  const agentPopover = ref(false)
   const projects = ref<Project[]>([])
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
   const sessions = computed(() => [...empty.value, ...saved.value])
-  const drafts = ref<Record<number,Draft>>({})
+  const drafts = ref<Record<number, Draft>>({})
   const current = ref(0)
-  const filter = ref<Status | '全部'>('全部')
-  const statuses: Status[] = ['进行中', '待确认', '已完成', '失败', '已归档']
+  const filter = ref<Status | '全部' | '任务' | '草稿'>('全部')
   const active = computed(() => sessions.value.find(s => s.ID === current.value))
   const project = computed(() => projects.value.find(p => p.ID === active.value?.Project))
   const draft = computed(() => drafts.value[current.value])
@@ -41,129 +58,407 @@ function setup() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, {seq:number; text:string}>())
+  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[] }>())
   const deleting = ref(0)
-  const agents = ['Codex', 'Claude Code']
-  let serial = Date.now()
-  let first = true
+  const limit = ref(3)
+  const targetProject = ref('')
+  const query = ref('')
+  const center=ref(false)
+  const shortcuts=ref(true)
+  const stars = ref<string[]>([])
+  const agyCatalog = ref<Packet['AgyCatalog']>()
+  const agy = computed(() => agyCatalog.value?.Models ?? [])
+  const agyError = ref('')
+  const contextOpen = ref(false)
+  // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
+  const outgoing = computed(() => {
+    const request = pending.value.get(current.value)
+    if (!request?.prompt || request.seq === active.value?.SendID) return
+    return {
+      text: request.prompt,
+      images: request.images,
+      files: request.files?.map(f => typeof f === 'string' ? f : f.Name).join('、'),
+    }
+  })
 
-  // 仅展示当前项目与状态下的会话。
-  function visible(id: string) {
-    return sessions.value.filter(s => s.Project === id &&
-      (filter.value === '全部' ? s.Status !== '已归档' : s.Status === filter.value))
+  // 发送未被接受时恢复原文，避免覆盖等待期间输入的新草稿。
+  function rejectSend(id: number) {
+    const request = pending.value.get(id)
+    const d = drafts.value[id]
+    if (request?.text && d && !d.text) d.text = request.text
+    pending.value.delete(id)
   }
-
-  // 归档、运行和审批期间禁止重复提交。
+  // 自动应用期间也锁定会话，避免向即将清理的工作树发送任务。
   function busy(s: Session) {
-    return s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
+    return !!s.TreeApplying || s.Status === '等待中' || s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
   }
 
-  // 向原生后台提交单个操作。
-  async function command(Action:string, ID=current.value, Request?:object, ApprovalID?:string, SendID?:number) {
-    try { await window.workbenchCommand({Action, ID, Request, ApprovalID, SendID}) }
-    catch (err) {
-      if (SendID && pending.value.get(ID)?.seq === SendID) pending.value.delete(ID)
-      notice.value = String(err)
+  // 统一发送命令，失败时解除发送锁。
+  async function command(Action: string, ID = current.value, Request?: object, ApprovalID?: string, SendID?: number) {
+    try {
+      await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID })
+    } catch (err) {
+      if (SendID && pending.value.get(ID)?.seq === SendID) {
+        rejectSend(ID)
+      }
+      notice.value = String((err as Error)?.message || err)
     }
   }
 
-  // 仅在用户跟随最新消息时滚动。
+  // 等待消息渲染后滚动到底部。
+  const scrollLocked=ref(false), atBottom=ref(true)
+  // 只在跟随模式下自动滚动。
   function scroll() {
-    nextTick(() => { if (history.value) history.value.scrollTop = history.value.scrollHeight })
+    nextTick(() => {
+      if (!scrollLocked.value && history.value) history.value.scrollTop = history.value.scrollHeight
+    })
   }
-
-  // 切换会话时按需获取正文，保留各自的编辑内容。
-  function select(s:Session) {
-    deleting.value = 0
-    current.value = s.ID
-    drafts.value[s.ID] ??= {text:'', model:s.Model, effort:s.Effort, write:s.Write}
-    void command('select',s.ID)
-    scroll()
+  return {
+    isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
+    hasFork, openers, agentPopover, projects, saved, empty,
+    sessions, drafts, current, filter, active,
+    project, draft, models, efforts, history, editor,
+    notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
+    query, center, shortcuts, stars,
+    agy, agyCatalog, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
   }
+}
 
-  // 重新匹配侧边栏筛选条件。
-  function reconcile() {
-    const list = projects.value.flatMap(p => visible(p.ID))
-    if (!list.some(s => s.ID === current.value)) {
-      if (list.length) select(list[0])
-      else current.value = 0
+export type PanelState = ReturnType<typeof createState>
+
+// 线性图标只使用本地路径，普通阶段用圆点表示。
+const workIcons = {
+  read:'M5 3h9l5 5v13H5z M13 3v6h6 M9 13h6 M9 17h5',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+  edit:'M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7 M9 15l1-4 9-9 3 3-9 9z',
+  command:'M4 5l7 7-7 7 M13 19h8',
+  tool:'M21 6a6 6 0 0 1-8 8l-7 7a2.8 2.8 0 0 1-4-4l7-7a6 6 0 0 1 8-8l-4 4 4 4z',
+  approval:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6',
+  thinking:'M12 5a3 3 0 0 0-6 0Q2 6 4 11q-4 5 1 7a3.5 3.5 0 0 0 7 0V5a3 3 0 0 1 6 0q4 1 2 6 4 5-1 7a3.5 3.5 0 0 1-7 0 M4 11q4 0 4 3 M20 11q-4 0-4 3',
+}
+
+// 连续命令折叠为一组，已完成的读取和搜索单独合并。
+function workGroups(items?:Activity[]){
+  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean}[]=[]
+  let batch:typeof groups[number] | undefined
+  for(const a of items||[]){
+    const compact=a.Status==='done' && (a.Kind==='read'||a.Kind==='search')
+    const thinking=a.Kind==='stage' && a.Title==='模型推理处理'
+    if(a.Kind==='reply'||(thinking && (!a.Status || a.Status==='done')))continue
+    const command=a.Kind==='command'
+    if(!compact && !command || command !== (batch?.steps[0].Kind==='command')) batch=undefined
+    if(a.Kind==='commentary'){
+      if(a.Detail) groups.push({key:a.ID,note:a.Detail,steps:[]})
+      continue
+    }
+    if(batch){
+      batch.steps.push(a)
+      batch.expandable=true
+      if(a.Kind==='search') batch.icon=workIcons.search
+      continue
+    }
+    const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
+    const group={key:a.ID,steps:[a],icon,expandable:command || !!a.Detail || !!a.Files?.length}
+    groups.push(group)
+    if(compact || command) batch=group
+  }
+  return groups
+}
+
+// 仅展开时生成差异高亮，单文件审批默认打开，收起后释放长补丁节点。
+const FileDiff = defineComponent({
+  props: { patch: String, expanded: Boolean },
+  setup(props, { slots }) {
+    const open = ref(!!props.expanded)
+    return () => h('details', {
+      open: open.value,
+      onToggle: (event: Event) => { open.value = (event.currentTarget as HTMLDetailsElement).open }
+    }, [
+      slots.default?.(),
+      open.value ? h('pre', { class:'activityDetail', innerHTML:highlightCode(props.patch || '无文本差异','diff') }) : null
+    ])
+  }
+})
+
+// 切换当前编辑操作下的全部文件差异。
+function toggleFileDiffs(event:MouseEvent){
+  const rows = (event.currentTarget as HTMLElement).parentElement!.querySelectorAll('details')
+  const open = Array.from(rows).some(row => !row.open)
+  rows.forEach(row => row.open = open)
+}
+
+// 在操作标题显示文件数或命令数。
+function workLabel(steps:Activity[]){
+  if(steps[0].Files?.length) return steps[0].Detail || '已变更 '+steps[0].Files.length+' 个文件'
+  if(steps[0].Kind==='command') {
+    if(steps.every(a=>a.Status==='done')) return '已运行 '+steps.length+' 条命令'
+    return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
+  }
+  if(steps.length===1) return steps[0].Title
+  const searches=steps.filter(a=>a.Kind==='search').length
+  const reads=steps.length-searches
+  return [searches && '搜索 '+searches+' 次', reads && '读取 '+reads+' 次'].filter(Boolean).join('，')
+}
+
+// 组合工作台状态与操作。
+function setup() {
+  const state = createState()
+  // 审批和交互提问都属于当前工作段。
+  function isInteraction(m: Message) {
+    return !m.User && (m.Label === '权限审批' || m.Label === '交互提问')
+  }
+  // 分页后仍用原始消息序号匹配引导和活动。
+  function splitTimeline(end:number, items?:Activity[], visible?:Set<number>) {
+    const session = state.active.value
+    const messages = session?.Messages || []
+    const offset=Math.max(0,(session?.HistoryCount||0)-messages.length)
+    const before = new Map<number, Activity[]>()
+    const cuts: number[] = []
+    for (let i = end - 1; i >= offset; i--) {
+      const m = messages[i-offset]
+      if (isInteraction(m)) continue
+      if (!isSteer(m)) break
+      if (visible && !visible.has(i)) continue
+      cuts.push(i)
+      before.set(i, [])
+    }
+    cuts.reverse()
+    const live:Activity[] = []
+    for (const item of items || []) {
+      const index = cuts.find(i => item.StartedAt && item.StartedAt <= (messages[i-offset].At || 0))
+      if (index === undefined) live.push(item)
+      else before.get(index)!.push(item)
+    }
+    const last = messages[cuts[cuts.length - 1]-offset]
+    return { before, live, started: last?.At || session?.Started, continued: !!last }
+  }
+  const timeline = computed(() => {
+    const session = state.active.value
+    return splitTimeline(session?.HistoryCount || session?.Messages?.length || 0, session?.Activities)
+  })
+  // 流式进展直接填入原位置，完成后由同一条活动的完整说明接替。
+  const liveNote = computed(() => timeline.value.live.find(a => a.Kind === 'commentary' && a.Status === 'running'))
+  const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
+    !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
+    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a)))
+  // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
+  const liveExpanded = ref(true)
+  // 整轮开关同时控制引导前后的执行过程，不改变单组命令的默认折叠方式。
+  const hasLiveProcess = computed(() => liveGroups.value.length > 0 ||
+    Array.from(timeline.value.before.values()).some(items => workGroups(items).length > 0))
+  watch([state.current, () => state.active.value?.Started], () => {
+    liveExpanded.value = true
+  }, {flush:'sync'})
+  // 正文出现后仍显示收尾、停止和确认提示。
+  const liveStatus = computed(() => {
+    const s = state.active.value
+    if (!s || !state.busy(s)) return ''
+    if (s.Progress === '正在停止') return s.Progress
+    if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
+    if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return s.AwaitingInput || s.Interaction?.Questions?.length ? '待回答' : '待确认'
+    if (s.Partial) return ''
+    if (s.Status === '等待中') return '排队中'
+    if (liveGroups.value.some(g => g.steps.some(a => a.Status === 'running'))) return '执行中'
+    if (timeline.value.live.some(a => a.Title === '模型推理处理' && a.Status === 'running')) return '推理中'
+    const progress = s.Progress?.replace(s.Lead + ' · ', '')
+    if (progress === '正在启动' && !chat.controls.showLiveHead.value) return '正在启动 ' + s.Lead
+    return progress === '回答' ? '正在工作中' : progress || '正在提交'
+  })
+  // 执行中展示流光推进轨道，待确认或待回答时暂停，其余状态恢复静态线。
+  const liveTrack = computed<'running' | 'waiting' | ''>(() => {
+    const s = state.active.value
+    if (!s || !state.busy(s) || s.Progress === '正在停止') return ''
+    if (s.Status === '待确认' || s.Approval || s.AwaitingInput || s.Interaction?.Questions?.length || timeline.value.live.some(a => a.Status === 'waiting')) {
+      return 'waiting'
+    }
+    if (s.Status === '等待中') return ''
+    return 'running'
+  })
+  const now = ref(Date.now())
+  // 侧栏和回复标题共用分秒格式，短回复保留十分之一秒。
+  function replyDuration(millis:number, live=false) {
+    if (!live && millis < 10000) return millis < 100 ? '<0.1s' : (millis/1000).toFixed(1)+'s'
+    const seconds = Math.max(0, Math.floor(millis / 1000))
+    const parts = [Math.floor(seconds / 60) % 60, seconds % 60]
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
+    return parts.map(n => String(n).padStart(2, '0')).join(':')
+  }
+  // 引导截断上一段计时，审批记录不改变分段。普通回复沿用后端耗时。
+  function segmentTime(m: Message, i: number) {
+    if (m.User && !isSteer(m)) return ''
+    const messages = state.active.value?.Messages || []
+    i-=Math.max(0,(state.active.value?.HistoryCount||0)-messages.length)
+    let prev = messages[--i]
+    while (prev && isInteraction(prev)) prev = messages[--i]
+    const continued = isSteer(prev)
+    let millis = m.Millis || 0
+    if ((m.User || continued) && m.At && prev?.User && prev.At && m.At >= prev.At) {
+      millis = m.At - prev.At
+    } else if (m.User || millis <= 0) return ''
+    return (continued ? '继续工作了 ' : '工作了 ') + replyDuration(millis)
+  }
+  // 引导后只展示最后一段，普通回答直接使用模型结束时的耗时。
+  const finishedTime = computed(() => {
+    const f = state.active.value?.Finish
+    if (!f) return ''
+    const {continued, started} = timeline.value
+    return replyDuration(continued && started ? Math.max(0,f.At-started) : f.Millis)
+  })
+  // 仅计时组件订阅时钟，避免每秒重绘整段对话。
+  function RunTime({started}: {started:number}) {
+    return replyDuration(now.value - started, true)
+  }
+  if (typeof document !== 'undefined') {
+    const running = computed(() => state.saved.value.some(s => s.Status === '进行中' && s.Started && !s.Finish))
+    let timer: number | undefined
+    // 多个会话共用一个时钟，隐藏窗口或任务结束时停止。
+    function syncClock() {
+      window.clearInterval(timer)
+      if (!document.hidden && running.value) {
+        now.value = Date.now()
+        timer = window.setInterval(() => { now.value = Date.now() }, 1000)
+      }
+    }
+    watch(running, syncClock, {immediate:true})
+    document.addEventListener('visibilitychange', syncClock)
+    onScopeDispose(() => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', syncClock)
+    })
+  }
+  // 回答只保存在当前请求中，切换问题或会话时清除。
+  const replies=ref<string[]>([])
+  const checkedReplies=ref<string[][]>([])
+  const questions=computed(()=>state.active.value?.Interaction?.Questions||[])
+  const fileApproval=computed(()=>state.active.value?.Interaction?.FileChange)
+  // 按题目合并多选与补充说明，不把回答留在草稿或历史记录里。
+  const replyValues=computed(()=>questions.value.map((q,i)=>q.Multi
+    ? [...(checkedReplies.value[i] || []), replies.value[i]?.trim()].filter(Boolean).join('、')
+    : replies.value[i] || ''))
+  const complete=computed(()=>replyValues.value.length>0 && replyValues.value.every(value=>value.trim()))
+  watch([state.current, () => state.active.value?.ApprovalID], () => {
+    replies.value = []
+    checkedReplies.value = questions.value.map(()=>[])
+  }, {flush:'sync', immediate:true})
+  // 按请求编号提交，重复或过期的提交由后台拦截。
+  async function answerQuestions(){
+    const s=state.active.value
+    if(!s || !complete.value || !s.ApprovalID)return
+    try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:replyValues.value})}
+    catch(err){state.notice.value=String(err)}
+  }
+  const actions: ChatActions = {
+    visible: id => chat.visible(id),
+    select: s => chat.select(s),
+    create: id => chat.create(id),
+    newSession: id => chat.newSession(id),
+    openContext: s => chat.openContext(s),
+    closeDraft: s => chat.closeDraft(s),
+    forkAt: i => chat.forkAt(i),
+    togglePalette: () => chat.togglePalette(),
+    openGit: () => void git.openChanges(git.gitEntry.value.mode),
+    findMessages: () => chat.controls.toggleFind(true),
+    resetSession: () => chat.resetSession(),
+    relink: id => { state.targetProject.value = id; chat.relink() },
+  }
+  const api = createApi(state)
+  const settings = createSettings(state, api)
+  const git = createGit(state, api, settings)
+  const usage = createUsage(state, api, settings)
+  const services = createServices(state, api, usage, actions, settings)
+  // 菜单始终绑定触发操作的文件。
+  function openGitFileMenu(e:MouseEvent,path:string,button=false){
+    const r=git.review.value
+    if(!r || r.Busy || git.waiting.value)return
+    const file=r.Files?.find(f=>f.Path===path)
+    const conflict=file?.Kind==='U'||git.gitQuickStatus.value?.Conflicts?.includes(path)
+    const local=!state.active.value?.Detached
+    const items:ContextMenuItem[]=[]
+    git.gitMenu.value=''
+    if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
+    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
+    items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
+    if(r.Mode!=='round' && r.Git && !git.gitRemoteBusy.value){
+      items.push({divider:true})
+      if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
+      else if(!conflict){
+        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件',run:()=>git.stageFromMenu(path)})
+        if(local && r.Mode==='work' && file && ['M','D'].includes(file.Kind))
+          items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
+      }
+    }
+    const rect=button?(e.currentTarget as HTMLElement).getBoundingClientRect():null
+    services.showContextMenu(rect?.left??e.clientX,rect?rect.bottom+4:e.clientY,items,path)
+  }
+  // 切换预览时关闭旧菜单。
+  watch(()=>[git.review.value?.Session,git.review.value?.Mode,git.review.value?.Path] as const,([session,mode,path],[oldSession,oldMode,oldPath])=>{
+    if(session!==oldSession||mode!==oldMode||path!==oldPath)services.ctxMenu.value.open=false
+  },{flush:'sync'})
+  const ready = settings.initSettings(services)
+  const chat = createChat(state, api, git, usage, services, settings, ready)
+  const expandedPrompts = ref(new Set<number>())
+  const collapsedProcesses = ref(new Set<number>())
+  watch(state.current, () => collapsedProcesses.value.clear(), {flush:'sync'})
+  // 按回复独立收起或恢复整轮过程，正文始终可见。
+  function toggleProcess(i:number) {
+    if (!collapsedProcesses.value.delete(i)) collapsedProcesses.value.add(i)
+  }
+  watch(state.current, () => expandedPrompts.value.clear(), {flush:'sync'})
+  // 按消息独立切换正文，保留原文供复制和重发。
+  function togglePrompt(i:number) {
+    if (!expandedPrompts.value.delete(i)) expandedPrompts.value.add(i)
+  }
+  // 最多预览 300 个字符或 8 行，按码点遍历避免截断代理对。
+  function promptPreview(body = '') {
+    let end = 0, count = 0, lines = 1
+    for (const char of body) {
+      if (count++ === 300 || (char === '\n' && ++lines > 8)) return body.slice(0,end).trimEnd() + '…'
+      end += char.length
     }
   }
-
-  // 同一项目可同时创建多个独立草稿。
-  function create(id:string) {
-    filter.value = '全部'
-    const s:Session = {ID:++serial, Project:id, Title:'新会话', Status:'已完成', Lead:agents[0],
-      SendID:0, ApprovalID:'', Helper:'', Model:'', Effort:'', Actual:'', Progress:'', Approval:'', Partial:'', Write:false, Messages:[]}
-    empty.value.unshift(s)
-    select(s)
-    nextTick(() => editor.value?.focus())
+  // 历史回复沿用实时顺序，分页或搜索隐藏引导时保留回复中的说明。
+  const replyRows = computed(() => {
+    const rows = chat.historyRows.value
+    const visible = new Set(rows.map(row => row.i))
+    const before = new Map<number, Activity[]>()
+    const replies = rows.map(row => {
+      const segment = row.m.Activities?.length ? splitTimeline(row.i, row.m.Activities, visible) : undefined
+      const groups = workGroups(segment?.live)
+      let hasProcess = groups.length > 0
+      segment?.before.forEach((items, i) => {
+        if (workGroups(items).length) hasProcess = true
+        if (!collapsedProcesses.value.has(row.i)) before.set(i, items)
+      })
+      return {
+        ...row, time:segmentTime(row.m, row.i), groups, hasProcess,
+        preview:row.m.User ? promptPreview(row.m.Body) : undefined,
+        files:row.m.User ? row.m.Label?.match(/ · 附件 (.+)$/)?.[1].replace(/ · Fast 请求$/, '') : undefined
+      }
+    })
+    return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
+  })
+  const hub = createAgentHub(state, chat, usage, settings)
+  // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
+  const { controls, taskCenter, ...chatBindings } = chat
+  // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
+  const chatToast=computed(()=>state.active.value && state.draft.value && !state.active.value.Detached &&
+    !services.servicesOpen.value && !services.expanded.value && !services.filePreviewOpen.value &&
+    !settings.globalSettingsOpen.value && !usage.agentHubOpen.value && !state.center.value &&
+    !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value && !state.contextOpen.value)
+  return {
+    ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
+    mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
+    openGitFileMenu, ...hub, standaloneChat,
+    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
+    groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
+    // 从审查页进入独立的只读工作树会话。
+    createWorktreeSession(wt: Parameters<typeof git.createWorktreeSession>[0]) {
+      git.createWorktreeSession(wt, (projectID, worktreeDir, branch) => chat.create(projectID, worktreeDir, branch))
+    },
   }
-
-  // 恢复后台任务和历史，避免其他会话的流式消息抢走焦点。
-  window.receiveWorkspace = ({State, Chats, Selected, Models, Notice, ModelError, ProcessedSend}) => {
-    const el = history.value
-    const follow = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 60
-    projects.value = State.Projects
-    models.value = Models ?? []
-    notice.value = Notice
-    modelError.value = ModelError
-    const ids = new Set(State.Projects.map(p => p.ID))
-    saved.value = Chats
-    empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
-    // 管道按序处理请求，合并快照后仍可分别确认多个会话的发送结果。
-    for (const [id, request] of pending.value) {
-      if (!ProcessedSend || ProcessedSend < request.seq) continue
-      const sent = Chats.find(c => c.ID === id && c.SendID === request.seq)
-      if (sent && sent.Status !== '失败' && drafts.value[id]?.text === request.text) drafts.value[id].text = ''
-      pending.value.delete(id)
-    }
-    if (first || ids.has(State.Select)) {
-      first = false
-      filter.value = '全部'
-      const last = Chats.find(s => s.ID === Selected && s.Status !== '已归档')
-      const id = ids.has(State.Select) ? State.Select : last?.Project ?? State.Projects[0]?.ID
-      if (!id) { current.value = 0; return }
-      const target = last?.Project === id ? last : visible(id)[0]
-      if (target) select(target)
-      else create(id)
-    } else if (active.value && filter.value !== '全部' && active.value.Status !== filter.value) {
-      reconcile()
-    } else if (!active.value || (active.value.Status === '已归档' && filter.value === '全部')) reconcile()
-    if (follow || active.value?.Approval) scroll()
-  }
-
-  // 切换主 Agent 时清空不适用的执行配置。
-  function resetAgent(s:Session) {
-    s.Helper = ''
-    draft.value.model = ''
-    draft.value.effort = ''
-    draft.value.write = false
-  }
-
-  // 仅提交当前输入，线程恢复和上下文拼接由后台处理。
-  function send(s:Session) {
-    const d = draft.value
-    if (!d.text.trim() || busy(s) || s.Status === '已归档') return
-    filter.value = '全部'
-    const seq = ++serial
-    pending.value.set(s.ID,{seq, text:d.text})
-    void command('send',s.ID,{Project:s.Project, Lead:s.Lead, Helper:s.Helper, Prompt:d.text.trim(),
-      Model:d.model, Effort:d.effort, Write:d.write && !s.Helper && s.Lead === 'Codex'}, undefined, seq)
-    scroll()
-  }
-
-  // 中文输入法选词期间不触发发送。
-  function keydown(e:KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && active.value) {
-      e.preventDefault()
-      send(active.value)
-    }
-  }
-
-  return {deleting, projects, saved, current, active, project, filter, statuses, draft, models, efforts, agents,
-    history, editor, notice, modelError, visible, busy, select, create, command, reconcile, resetAgent, send, keydown}
 }
 
 createApp({ setup, render }).mount('#app')
-window.workbenchCommand({Action:'ready',ID:0})
+void window.workbenchCommand({ Action: 'ready', ID: 0 })

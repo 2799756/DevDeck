@@ -1,0 +1,11 @@
+<details v-if="process.groups.length" class="workProcess" :open="process.live">
+  <summary>执行过程
+    <small v-if="process.count">{{ process.count }} 步</small>
+    <small v-if="process.live && (process.waiting || active.Status==='待确认')" class="processWaiting">待确认</small>
+    <small v-else-if="process.live" class="processRunning">执行中</small>
+    <small v-if="process.failed" class="processFailure">{{ process.failed }} 步失败</small>
+  </summary>
+  <template v-for="group in process.groups" :key="group.key">
+    <!-- include:work_steps.html -->
+  </template>
+</details>

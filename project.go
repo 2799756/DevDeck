@@ -1,15 +1,12 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/json"
 	"fmt"
-
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,31 +15,39 @@ import (
 )
 
 type Task struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Command string `json:"command"`
-	Service bool   `json:"service"`
+	DependsOn   []string `json:"dependsOn,omitempty"`
+	HealthURL   string   `json:"healthURL,omitempty"`
+	AutoRestart bool     `json:"autoRestart,omitempty"`
+	MaxRestarts int      `json:"maxRestarts,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Command     string   `json:"command"`
+	FollowTree  bool     `json:"followTree,omitempty"`
+	Service     bool     `json:"service"`
 }
 type Project struct {
-	Runtime   runtimePrefs    `json:"runtime,omitzero"`
-	Opener    string          `json:"opener,omitempty"`
-	Favorites map[string]bool `json:"favorites,omitempty"`
-	Scripts   map[string]Task `json:"scripts,omitempty"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Dir       string          `json:"dir"`
-	Env       string          `json:"env"`
-	Tasks     []Task          `json:"tasks"`
+	Group          string            `json:"group,omitempty"`
+	LastUsed       int64             `json:"lastUsed,omitempty"`
+	FixedContext   string            `json:"fixedContext,omitempty"`
+	DefaultModels  map[string]string `json:"defaultModels,omitempty"`
+	DefaultEfforts map[string]string `json:"defaultEfforts,omitempty"`
+	Runtime        runtimePrefs      `json:"runtime,omitzero"`
+	Opener         string            `json:"opener,omitempty"`
+	Favorites      map[string]bool   `json:"favorites,omitempty"`
+	Scripts        map[string]Task   `json:"scripts,omitempty"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Dir            string            `json:"dir"`
+	Env            string            `json:"env"`
+	Tasks          []Task            `json:"tasks"`
 }
 type App struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+
 	projects []Project
 	runs     map[string]*run
 	file     string
 }
-
-// id 生成项目或任务的唯一编号。
-func id() string { b := make([]byte, 12); rand.Read(b); return fmt.Sprintf("%x", b) }
 
 // Detect 识别项目中的构建和启动命令。
 func (a *App) Detect(dir string) Project { return detectProject(dir, "") }
@@ -50,7 +55,7 @@ func (a *App) Detect(dir string) Project { return detectProject(dir, "") }
 // detectProject 重新识别时沿用手动选择的包管理器。
 func detectProject(dir, manager string) Project {
 	p := Project{ID: id(), Name: filepath.Base(dir), Dir: dir, Tasks: []Task{}, Runtime: runtimePrefs{Manager: manager}}
-	add := func(n, c string, s bool) { p.Tasks = append(p.Tasks, Task{id(), n, c, s}) }
+	add := func(n, c string, s bool) { p.Tasks = append(p.Tasks, Task{ID: id(), Name: n, Command: c, Service: s}) }
 	has := func(n string) bool { _, e := os.Stat(filepath.Join(dir, n)); return e == nil }
 	if has("pom.xml") {
 		m := "mvn"
@@ -118,7 +123,7 @@ func (a *App) change(k string, p *Project) error {
 	for _, q := range a.projects {
 		if q.ID == k {
 			for _, t := range q.Tasks {
-				if r := a.runs[t.ID]; r != nil && r.active() && (p == nil || p.Dir != q.Dir || p.Name != q.Name || p.Env != q.Env || p.Runtime != q.Runtime || !slices.Equal(p.Tasks, q.Tasks) || !maps.Equal(p.Scripts, q.Scripts)) {
+				if r := a.runs[t.ID]; r != nil && r.active() && (p == nil || p.Dir != q.Dir || p.Name != q.Name || p.Env != q.Env || p.Runtime != q.Runtime || !reflect.DeepEqual(p.Tasks, q.Tasks) || !reflect.DeepEqual(p.Scripts, q.Scripts)) {
 					return fmt.Errorf("请先停止该项目的任务")
 				}
 			}
@@ -145,17 +150,11 @@ func (a *App) change(k string, p *Project) error {
 			list = append(list, *p)
 		}
 	}
-	b, e := json.MarshalIndent(list, "", "  ")
-	if e != nil {
-		return e
-	}
-	if e = os.WriteFile(a.file+".tmp", b, 0600); e != nil {
-		return e
-	}
-	if e = os.Rename(a.file+".tmp", a.file); e != nil {
+	if e := persistProjects(a.file, list); e != nil {
 		return e
 	}
 	a.projects = list
+
 	if a == deck {
 		updateWorkbenchLocked("", false)
 	}
@@ -172,16 +171,7 @@ func (a *App) OpenDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
 	}
-	root, err := windows.GetWindowsDirectory()
-	if err != nil {
-		return fmt.Errorf("获取 Windows 目录失败：%w", err)
-	}
-	c := exec.Command(filepath.Join(root, "explorer.exe"), filepath.Clean(dir))
-	if e := c.Start(); e != nil {
-		return e
-	}
-	go c.Wait()
-	return nil
+	return openExplorer(filepath.Clean(dir))
 }
 
 // OpenTerminal 在项目目录中打开本地终端窗口。

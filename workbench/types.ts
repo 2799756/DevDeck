@@ -1,0 +1,406 @@
+export type Status = '等待中' | '超时' | '已停止' | '进行中' | '待确认' | '已完成' | '失败' | '已归档'
+export type OpenerInfo = { key: string; label: string }
+export type ServiceInfo = {
+  readySeconds?: number; restartCount?: number; portConflict?: number; conflictPID?: number
+  pid: number
+  status: string
+  seconds: number
+  ports: number[] | null
+  cpu: number
+  memory: number
+  error: string
+}
+export type ServiceTask = {
+  DependsOn?: string[]; HealthURL?: string; AutoRestart?: boolean; MaxRestarts?: number
+  ID: string
+  Name: string
+  Service: boolean
+  Favorite: boolean
+  HasLog?: boolean
+  HasError?: boolean
+  Info: ServiceInfo
+}
+export type DesktopSnapshot = {
+  Shells?: ShellOption[]; ShellKind?: string; Projects?: Record<string, { Group?: string; LastUsed?: number }>
+  Health?: string
+  Pinned?: boolean
+  Dark?: boolean
+  WorktreeDir?: string
+  Console?: string
+  Slot?: number
+  Output?: string
+  ShellRunning?: boolean
+  ShellSeq?: number
+  ShellTruncated?: boolean
+  Tasks: Record<string, ServiceTask[]>
+  Watch: string
+  Watch2?: string
+  Log: string | null
+  Log2?: string | null
+  LogSeq?: number
+  LogSeq2?: number
+  LogTruncated?: boolean
+  LogTruncated2?: boolean
+  Error: string
+}
+export type Project = { ID: string; Name: string; Group?: string; LastUsed?: number; FixedContext?: string; DefaultModels?: Record<string, string>; DefaultEfforts?: Record<string, string> }
+export type Model = {
+  ContextWindow?: number; ContextSize?: number
+  InputModalities?: string[]
+  ServiceTiers?: { ID: string }[]
+  AdditionalSpeedTiers?: string[]
+  Model: string
+  SupportedReasoningEfforts: { ReasoningEffort: string }[]
+}
+export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number; Limited?:boolean }
+export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
+export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
+export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
+export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Steer?:boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+// 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
+export function isSteer(m?:Message) {
+  return !!m?.User && (m.Steer === true || m.Label==='你 · 引导' || m.Label?.startsWith('你 · 引导 · ') || m.Label?.startsWith('你 · 引导（图片已清理）'))
+}
+export type Stat = {
+  Agent: string
+  Model: string
+  Stage: string
+  At: number
+  Millis: number
+  USD: number | null
+  Failed: boolean
+  Project: string
+  Session: number
+  ContextSize: number
+  ContextUsed: number
+  Tokens: null | {
+    inputTokens: number
+    outputTokens: number
+    cachedInputTokens: number
+    reasoningOutputTokens: number
+    totalTokens: number
+  }
+}
+export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number }
+export type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
+export type Review = ReviewRound & {
+  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; Version?:string; CanCommit:boolean}
+  Skipped?: number
+  Before?: string | null
+  After?: string | null
+  Project: string
+  Session: number
+  Mode: string
+  Files: Change[] | null
+  Path: string
+  Token: string
+  Busy: boolean
+  Message: string
+  Patch: string
+  At: number
+}
+export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
+export type Session = {
+  Verification?: Verification
+  RelayID?:string
+  AwaitingInput?:boolean
+  Interaction?: {Agent?:string; TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Multi?:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
+  InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
+  Pinned?: boolean; LastMessageAt?: number
+  TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
+  Finish?: {At:number;Millis:number;Checking:boolean}; TreeApplying?: boolean
+  DevelopmentMode?: string; Parallel?: {Auto?:boolean;Path:string;Branch:string;Base:string;Start:string}
+  WorktreeDir?: string; Compactions?: { At: number; Before: number; After: number; Saved: number }[]
+  Activities?: Activity[]
+  Tasks?: AgentTask[]
+  Follows?: FollowItem[] | null
+  ForkOf?: number
+  PlanID?: string
+  Steps?: { Text: string; Done: boolean }[]
+  ClaudeEffort?: string
+  AgyEffort?: string
+  AgyProfile?: string
+  Native?: boolean
+  ReviewCount?: number
+  HasReview?: boolean
+  Second: string
+  ClaudeModel: string
+  AgyModel: string
+  Today?: {Start:number; Calls:number; Known:number; Tokens:number; HasUSD:boolean; USD:number}
+  Stats?: Stat[]
+  Detached?: boolean
+  ID: number
+  Project: string
+  Title: string
+  NextPrompt?: string
+  Status: Status
+  Lead: string
+  Helper: string
+  Model: string
+  Effort: string
+  Write: boolean
+  SendID: number
+  CanSteer?: boolean
+  SharedFile?: string
+  SteerID?: number
+  SteerError?: string
+  ApprovalID: string
+  Actual: string
+  Progress: string
+  Partial: string
+  Approval: string
+  Messages: Message[] | null
+  HistoryKey?: string
+  HistoryCount?: number
+}
+export type Draft = {
+  readOnly?: boolean
+  acceptEdits?:boolean
+  review?: boolean
+  fullFor?: string
+  plan?: boolean
+  ce: string
+  ae: string
+  images: string[]
+  files: (string | {Name:string; Text:string})[]
+  image?: string
+  fast?: boolean
+  loading?: boolean
+  claude: string
+  agy: string
+  text: string
+  model: string
+  effort: string
+  write: boolean
+}
+export type Profile = {
+  Claude?:boolean
+  Name:string; Home:string; Label:string; Color:string; Role:string; Model:string; Effort:string
+  Disabled:boolean; Limit:number; Timeout:number
+}
+type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Authenticating?:boolean; Checked:string }
+
+export type AgyAccount={ID:string;Label:string;Model:string;Effort:string}
+export type Packet = {
+  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgySwitcher?:boolean;AgyProfileError?:string
+ RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
+ InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
+ Configs?:Profile[]; Allowed?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
+ Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
+  DailyBuckets?: DailyBucket[] | null
+  WeekTokens?: number[]
+  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number
+  Diagnostics?: CLIDiagnostic[] | null
+  Diagnosing?: boolean
+  Dark?: boolean
+  Openers?: OpenerInfo[]
+  HasFork?: boolean
+  MissingCLI?: string[]
+  MentionFiles?: string[]
+  MentionDirs?: string[]
+  MentionProject?: string
+  MentionQuery?: string
+  Review?: Review | null
+  Stars?: string[]
+  AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
+  AgyError?: string; AgyChecking?: boolean; AgyNeedsLogin?: boolean
+  Limits?: Quota[]
+  ProfileLimits?: Record<string,Quota[]>
+  Rows?: Stat[]
+  Checking?: boolean
+  Limit?: number
+  ProcessedSend: number
+  State: { LogDraft?: string; Projects: Project[]; Select: string }
+  Selected: number
+  Chats: Session[]
+  Models: Model[] | null
+  Notice: string
+  ModelError: string
+}
+
+// 项目设置完整数据结构（仅按需从后端加载，不随常规广播传输）。
+export type RuntimeInstall = { home: string; version: string }
+export type RuntimeCatalog = {
+  java: RuntimeInstall[]
+  node: RuntimeInstall[]
+  systemJava: RuntimeInstall
+  systemNode: RuntimeInstall
+}
+export type RuntimePlan = {
+  javaProject: boolean
+  nodeProject: boolean
+  java: RuntimeInstall
+  javaSource: string
+  javaSpec: string
+  node: RuntimeInstall
+  nodeSource: string
+  nodeSpec: string
+}
+export type ProjectTaskEdit = {
+  dependsOn?: string[]; healthURL?: string; autoRestart?: boolean; maxRestarts?: number
+  id: string
+  name: string
+  command: string
+  service: boolean
+  followTree: boolean
+  favorite: boolean
+  isScript?: boolean
+}
+export type ProjectDetail = {
+  group?: string; fixedContext?: string; defaultModels?: Record<string, string>; defaultEfforts?: Record<string, string>
+  id: string
+  name: string
+  dir: string
+  env: string
+  opener: string
+  runtime: { java: string; node: string; manager: string }
+  favorites?: Record<string, boolean>
+  scripts?: Record<string, { id: string; name: string; command: string; service: boolean; followTree?: boolean }>
+  tasks: ProjectTaskEdit[]
+}
+export type ProjectSettingsPayload = {
+  rules?: ProjectRuleFile[]
+  project: ProjectDetail
+  hasRunning: boolean
+  openers: OpenerInfo[]
+  runtimes: RuntimeCatalog
+  plan: RuntimePlan
+}
+export type EnvRow = { key: string; value: string; secret: boolean; revealed: boolean }
+export type ContextMenuItem =
+  | { divider: true }
+  | {
+      divider?: false
+      label: string
+      shortcut?: string
+      danger?: boolean
+      disabled?: boolean
+      checked?: boolean
+      run: () => void
+    }
+export type ContextMenuState = {
+  open: boolean
+  x: number
+  y: number
+  title: string
+  items: ContextMenuItem[]
+}
+
+export type WorkbenchCmd = {
+  AgyAccount?:AgyAccount
+ Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
+  Answers?:string[]
+ Config?:Profile
+  FollowID?: number
+  QueuedID?: number
+  NextPermission?: string
+  Action: string
+  Desktop?: {
+    Op: string
+    Project?: string
+    Task?: string
+    Watch?: string
+    Watch2?: string
+    LogSeq?: number
+    LogSeq2?: number
+    Shell?: string
+    ShellSeq?: number
+    Line?: string
+    WorktreeDir?: string
+    Console?: string
+    Slot?: number
+    Text?: string
+    Opener?: string
+  }
+  Index?: number
+  ForkID?: number
+  PlanID?: string
+  ID: number
+  Request?: object
+  ApprovalID?: string
+  Resolution?: {Stamp:string; Results:Record<string,string[]>}
+  SendID?: number
+  IDs?: number[]
+  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
+}
+
+declare global {
+  interface Window {
+    pauseDesktop(): void
+    resumeDesktop(): void
+    receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean): void
+    receiveWindowState?: (maximized: boolean) => void
+    chrome?: { webview?: { postMessage(msg: string): void } }
+    workbenchCommand(cmd: WorkbenchCmd): Promise<void>
+    receiveWorkspace(packet: Packet): void
+    receiveDelta(id: number, text: string): void
+  }
+}
+
+
+export type FollowItem = {
+  Helper?:string; Second?:string; FastTier?:string
+  AttachedFiles?: string[]
+  UploadedFiles?: {Name:string; Text:string}[]
+  ImageIDs?: string[]
+  ID: number; Prompt: string; Plan: boolean; Paused: boolean; Full?: boolean
+  Mode?: string
+  Model: string; Effort: string; ClaudeModel: string; AgyModel: string; ClaudeEffort: string; AgyEffort: string
+}
+export type DailyBucket = {
+  Date: string; Project: string; Agent: string; Model: string
+  Calls: number; Known: number; Input: number; Output: number; Cache: number; Thinking: number
+  Total: number; USD: number; Costs: number; Millis: number; Failed: number; CompactSaved: number
+}
+export type CLIDiagnostic = {
+  Agent: string; Binary: string; Installed: boolean; Path: string; Version: string
+  Compatible: boolean; LoginStatus: 'unknown' | 'ready' | 'unauthenticated'
+  ServiceHost?: string; AccountHint: string; CheckedAt: number; Error: string; Advice: string
+}
+export interface ChatActions {
+  visible(id: string): Session[]
+  select(s: Session): void
+  create(id: string): void
+  newSession(id: string): void
+  openContext(s: Session): void
+  closeDraft(s: Session): void
+  forkAt(index: number): Promise<void>
+  togglePalette(): void
+  openGit(): void
+  findMessages(): void
+  resetSession(): void
+  relink(id: string): void
+}
+
+type ReviewRound = { RoundID?: string; Checkpoints?: { ID: string; At: number; Files: number; Undone: number }[] }
+export type CustomPrompt = { id: string; name: string; content: string }
+export type FavCommand = { id: string; label: string; command: string; project: string }
+export type ProjectRuleFile = { name: string; path: string; size: number; nativeCLI: string[] }
+export type ShellOption = { Key: string; Label: string; Available: boolean; Path: string }
+export type ProjectFileEntry = { Name: string; Path: string; IsDir: boolean; Size: number; GitStatus?: string }
+export type FilePreview = { Path: string; Content: string; Lines: number; Size: number; Truncated: boolean }
+export type GitWorktree = { Path: string; Branch: string; Head: string; Bare: boolean; Detached: boolean; Locked: boolean; IsMain: boolean }
+export type GitRemoteStatus = { Merging?:boolean; Branch: string; Upstream: string; Ahead: number; Behind: number; Dirty: number; Staged: number; Conflicts: string[] | null; IsRepo: boolean }
+export type PRCheck = { Name: string; State: string; Conclusion: string; URL: string }
+export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL: string; State: string; Draft: boolean; ChecksSummary: string; Checks: PRCheck[] | null; Error: string }
+export type GlobalSettings = {
+  general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string }
+  appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
+  workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
+  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
+  usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
+  git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }
+  terminal: { defaultShell: string; fontSize: number; historyLimit: number; persistHistory: boolean; favoriteCommands: FavCommand[] }
+  notifications: { onApproval: boolean; onComplete: boolean; onFailure: boolean; soundEnabled: boolean }
+  shortcuts: { enabled: boolean; bindings: Record<string, string> }
+  privacy: { maxSessions: number; historyRetentionDays: number }
+  advanced: { pollIntervalMs: number; diagnosticLevel: string }
+}
+
+// 上传文本和项目文件共用同一条消息的附件额度。
+export const maxTextFiles = 100
+export const maxTextMiB = 8
+
+// 内部对话归属标识，与后端保持一致，不加入项目列表。
+export const standaloneChat = ':chat'

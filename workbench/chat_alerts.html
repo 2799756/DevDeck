@@ -1,0 +1,14 @@
+<div v-if="notice" class="inlineAlert info" role="status">
+  <span>{{ notice }}</span>
+  <button class="iconBtn xs" @click="notice = ''" aria-label="关闭">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+  </button>
+</div>
+<div v-if="deleting === current" class="inlineAlert warn">
+  <span>{{ active.Status === '已归档' ? '确认永久删除这条本地归档记录？' : '当前草稿含未发送内容，确认丢弃？' }}</span>
+  <div class="rowGapSm">
+    <button class="subtleBtn xs" @click="deleting = 0">取消</button>
+    <button v-if="active.Status === '已归档'" class="dangerBtn xs" @click="command('delete'); deleting = 0">确认删除</button>
+    <button v-else class="dangerBtn xs" @click="closeDraft(active)">确认丢弃</button>
+  </div>
+</div>

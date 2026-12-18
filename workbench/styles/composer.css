@@ -1,0 +1,209 @@
+/* ============ 悬浮 Composer 与模型选择器 ============ */
+.composerFooter {
+  flex: none; padding: 12px 28px 16px;
+  background: var(--bg);
+}
+.composerWrap { width: 100%; max-width: 840px; margin: 0 auto; position: relative; }
+.composerWrap.centered { max-width: 720px; }
+.composerWrap .inlineAlert {
+  margin-bottom: 7px; padding: 6px 11px; border: none; border-radius: var(--radius-sm);
+}
+.composerWrap .inlineAlert > span { min-width: 0; overflow-wrap: anywhere; max-height: 16vh; overflow-y: auto; }
+.composerWrap .inlineAlert > :last-child { flex: none; }
+.composerNote {
+  font-size: var(--fs-sm); padding: 6px 11px; border-radius: var(--radius-sm); margin-bottom: 7px;
+  border: 1px solid transparent;
+}
+.composerNote.warn { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 24%, transparent); }
+.composerNote.info { background: var(--blue-soft); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 22%, transparent); }
+.sharedFileNote { display: flex; align-items: center; gap: 6px; }
+.sharedFileNote span { overflow-wrap: anywhere; min-width: 0; }
+.sharedFileNote button { flex: none; }
+.sharedFileNote .iconBtn { margin-left: auto; }
+
+.followBanner {
+  padding: 5px 8px; margin-bottom: 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-md);
+  background: var(--bg-subtle); font-size: var(--fs-sm); color: var(--muted); max-height: 26vh; overflow: auto;
+}
+.followHead { display: flex; align-items: center; gap: 8px; padding: 3px 5px; flex-wrap: wrap; }
+.followHead strong { color: var(--ink); }
+.followPaused { color: var(--amber); font-weight: 550; }
+.followHead button { margin-left: auto; }
+.followRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: start; gap: 4px; padding: 4px 2px 4px 4px; }
+.followRow + .followRow { border-top: 1px solid var(--line); }
+.followBadge, .followIndex { margin: 2px 5px 0 0; min-width: 20px; line-height: 20px; text-align: center; font-size: var(--fs-xs); border-radius: var(--radius-pill); }
+.followBadge { padding: 0 7px; color: var(--blue); background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent); font-weight: 600; }
+.followIndex { background: var(--surface-2); font-variant-numeric: tabular-nums; font-weight: 550; color: var(--ink-2); }
+.followText { min-width: 0; color: var(--ink-2); font-size: var(--fs-label); line-height: 24px; }
+.followText summary { display: flex; gap: 6px; cursor: pointer; list-style: none; border-radius: 4px; }
+.followText summary span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.followText summary:hover, .followText[open] { color: var(--ink); }
+.followText[open] summary span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.followRow .followRemove:hover:not(:disabled) { color: var(--red); background: var(--red-soft); }
+
+/* 上下边缘的高光让输入区浮在内容上，不给内部按钮重复加框。 */
+.composerCard {
+  background: linear-gradient(light-dark(#fff, #ffffff08), transparent 12px, transparent calc(100% - 12px), light-dark(transparent, #ffffff06)), var(--composer-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg); padding: 13px 15px 11px;
+  box-shadow: var(--shadow-composer);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.composerCard:not(.fullscreen):focus-within {
+  border-color: var(--line-bright);
+  box-shadow: var(--focus-ring), var(--shadow-composer);
+}
+.composerInput:focus-visible { outline: none; }
+.attachPreview { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-bottom: 8px; border-radius: 8px; background: var(--surface-2); font-size: var(--fs-sm); }
+.attachPreview img { width: 40px; height: 28px; object-fit: cover; border-radius: 5px; }
+.composerInput {
+  width: 100%; border: none; outline: none; resize: none; background: transparent;
+  font-size: var(--fs-msg); line-height: 1.62; min-height: 44px; max-height: 220px;
+}
+.composerInput::placeholder { color: var(--muted); font-size: .94em; }
+.composerInput.compact { min-height: 42px; }
+.composerBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding-top: 6px; }
+.composerLeft, .composerRight { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.composerLeft { min-width: 0; max-width: 100%; }
+.composerRight { margin-left: auto; }
+.composerRight .iconBtn { width: 28px; height: 28px; }
+.composerRight .iconBtn svg { width: 16px; height: 16px; }
+
+.chipBtn {
+  height: 28px; padding: 0 8px; border-radius: var(--radius-pill); font-size: var(--fs-sm); color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.chipBtn:hover:not(:disabled), .chipBtn.open { background: var(--surface-hover); color: var(--ink); }
+.chipBtn.open { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chipBtn.on { background: var(--selected); color: var(--ink); font-weight: 550; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.composerLeft .chevIcon { width: 12px; height: 12px; flex: none; opacity: .72; }
+/* 模型、推理强度和权限共用一个操作区，悬停或展开时才显示完整底色。 */
+.modelTrigger, .speedPick {
+  color: var(--ink); font-size: var(--fs-control);
+  font-weight: 500; line-height: 1.35; border-radius: var(--radius-sm);
+}
+.modelTrigger { max-width: 100%; min-width: 0; }
+/* 速度切换沿用模型栏的透明底，预留两个汉字的宽度避免切换时跳动。 */
+.speedPick[aria-pressed=false] { color: var(--on-composer); font-weight: 400; }
+.speedPick span { min-width: 2em; }
+.modelTrigger .agentIcon.sm { background: transparent; box-shadow: none; }
+.modelTrigger .agentIcon.sm svg { width: 16px; height: 16px; }
+.modelTriggerName, .modelTrigger .accountHint {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.modelTriggerName { max-width: 185px; font-variant-numeric: tabular-nums; }
+.modelTrigger .accountHint, .effortBadge, .permissionBadge {
+  color: var(--on-composer); font-size: var(--fs-sm); font-weight: 400;
+}
+.effortBadge { flex: none; margin-inline: 2px; }
+.permissionBadge { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.permissionBadge svg { width: 14px; height: 14px; }
+.permissionBadge.full { color: var(--on-composer-danger); font-weight: 500; }
+.miniNum { font-size: var(--fs-xs); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--blue-soft); color: var(--blue); font-weight: 650; }
+.vendorSub { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
+
+.sendBtn {
+  width: 31px; height: 31px; border-radius: 50%;
+  background: var(--accent-grad); color: var(--accent-fg);
+  border: 1px solid var(--line); box-shadow: var(--shadow-primary);
+  display: inline-flex; align-items: center; justify-content: center; margin-left: 2px;
+}
+.sendBtn svg { width: 15px; height: 15px; }
+.sendBtn:hover:enabled { background: var(--accent-grad-hover); box-shadow: var(--shadow-card); }
+.sendBtn:disabled {
+  opacity: 1; border-color: transparent; box-shadow: none;
+  background: light-dark(#e1e1e1, #4b4b4b); color: light-dark(#777, #b6b6b6);
+}
+
+.suggestMenu {
+  position: absolute; bottom: calc(100% + 7px); left: 0; right: 0;
+  padding: 6px; z-index: 25; max-height: 248px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.suggestMenu input {
+  width: 100%; height: 30px; padding: 0 9px; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--input-bg); color: var(--ink);
+  box-shadow: var(--shadow-inset);
+  font-size: var(--fs-sm); outline: none; margin-bottom: 4px;
+}
+.suggestMenu input:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
+.suggestRow { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: var(--radius-sm); font-size: var(--fs-control); text-align: left; cursor: pointer; }
+.suggestRow > button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestRow:hover, .suggestRow.chosen { background: var(--selected); }
+.suggestRow.chosen .suggestVal { color: var(--ink); font-weight: 600; }
+.suggestVal { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.suggestDesc { font-size: var(--fs-xs); color: var(--muted); }
+.suggestEmpty { padding: 10px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
+
+/* 选择器由外壳统一铺底，各分区只保留分隔线，避免空列表露出拼接色块。 */
+.agentPopover {
+  --popover-bg: var(--modal-bg);
+  position: fixed; width: min(560px, calc(100vw - 16px)); height: min(354px, 64vh);
+  display: flex; overflow: hidden; z-index: 60; color: var(--ink); font-size: var(--fs-label);
+  animation: modalIn .12s cubic-bezier(.16, 1, .3, 1);
+}
+.pickerRail, .pickerEffort { display: flex; flex-direction: column; overflow-y: auto; }
+.pickerRail { flex: none; width: 46px; padding: 6px 5px; gap: 4px; border-right: 1px solid var(--line); }
+.pickerRail button { display: grid; place-items: center; min-height: 36px; color: var(--muted); border-radius: var(--radius-pill); }
+.pickerRail button svg { width: 16px; height: 16px; }
+.pickerRail hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+.pickerRefresh { margin-top: auto; }
+.pickerBody { min-width: 0; overflow-y: auto; flex: 1; display: flex; flex-direction: column; }
+.pickerSearch {
+  display: flex; align-items: center; margin: 9px 9px 4px; padding: 0 10px; gap: 6px;
+  color: var(--muted); min-height: 33px; border: 1px solid var(--line-strong); border-radius: var(--radius-row);
+  background: var(--input-bg); box-shadow: var(--shadow-inset);
+  transition: border-color .13s ease, background-color .13s ease, box-shadow .13s ease;
+}
+.pickerSearch:focus-within {
+  color: var(--ink); border-color: color-mix(in srgb, var(--blue) 68%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 14%, transparent);
+}
+.modelPicker .pickerSearch input:focus { outline: none; }
+.pickerSearch input { min-width: 0; flex: 1; font-size: var(--fs-control); border: none; background: transparent; color: var(--ink); padding: 4px 0; margin: 0; }
+.pickerList { min-height: 44px; padding: 4px 8px 6px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
+.pickerPermissions {
+  display: flex; align-items: center; gap: 4px; margin-top: auto; padding: 7px 9px;
+  flex: none; overflow-x: auto; white-space: nowrap; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: var(--fs-sm);
+}
+.pickerPermissions > span { font-size: var(--fs-xs); font-weight: 500; margin-right: 2px; }
+.pickerPermissions button { flex: 1 0 auto; padding: 5px 8px; border-radius: var(--radius-pill); font-size: var(--fs-sm); color: var(--ink-2); }
+.modelPicker .pickerPermissions button[aria-pressed=true] {
+  background: var(--segment-active); color: var(--ink); font-weight: 500;
+  box-shadow: var(--shadow-segment);
+}
+.pickerList p { text-align: center; color: var(--muted); padding: 22px 8px; font-size: var(--fs-control); margin: 0; }
+.pickerRow { display: flex; align-items: center; border-radius: var(--radius-sm); padding-right: 3px; }
+.pickerRow .modelOption { min-width: 0; flex: 1; min-height: 34px; font-size: var(--fs-control); background: transparent; }
+.pickerRow .modelOptionName { flex: 1; }
+.pickerRow small { color: var(--muted); font-weight: 400; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.pickerRow:not(:hover, :focus-within) .starBtn:not(.starred) { opacity: 0; }
+.pickerEffort { width: 146px; padding: 8px 7px; gap: 3px; border-left: 1px solid var(--line); }
+.pickerEffort div { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; padding: 4px 8px 6px; }
+.pickerEffort button { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 32px; text-align: left; border-radius: var(--radius-sm); padding: 5px 12px; font-size: var(--fs-control); color: var(--ink-2); }
+.agentPopover button:hover:enabled:not([aria-pressed=true]), .pickerRow:hover { background: var(--surface-hover); }
+.modelPicker :is(.pickerRail, .pickerEffort) button[aria-pressed=true], .modelPicker .pickerRow:has(.active) {
+  background: var(--action-fill); color: white; font-weight: 500;
+}
+.modelPicker .pickerRow:has(.active) :is(small, .starBtn) { color: inherit; }
+.modelPicker :is(.pickerRail, .pickerEffort) button[aria-pressed=true]:focus-visible,
+.modelPicker .pickerRow:has(.active) button:focus-visible { outline-color: white; }
+.modelPicker .pickerRow .modelOption:is(.active, :hover:enabled) { background: transparent; color: inherit; font-weight: inherit; }
+.pickerCheck { width: 14px; height: 14px; flex: none; }
+@media (max-width: 560px) {
+  .agentPopover { flex-wrap: wrap; }
+  .pickerRail, .pickerBody { height: calc(100% - 46px); }
+  .pickerEffort { width: 100%; height: 46px; padding-block: 3px; flex-direction: row; align-items: center; overflow: auto hidden; border-left: 0; border-top: 1px solid var(--line); white-space: nowrap; }
+}
+.checkChip { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-control); color: var(--ink); cursor: pointer; }
+.checkChip input { margin: 0; }
+.starBtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--radius-pill);
+  color: var(--muted); line-height: 1;
+}
+.starBtn svg { width: 14px; height: 14px; }
+.starBtn:hover { background: var(--surface-hover); color: #f59e0b; }
+.starBtn.starred { color: #f59e0b; }
+.starBtn.starred svg { fill: currentColor; }

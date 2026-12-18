@@ -1,0 +1,19 @@
+<!-- 修改显示名称不改变原账号绑定。 -->
+<div class="accountInfo">
+  <div class="accountName">
+    <input class="accountLabel" type="text" maxlength="32" autocomplete="off" spellcheck="false"
+           :aria-label="'账号名称 · '+a.name" :title="a.name+'（点击改名）'"
+           :readonly="hubLocked || a.checking || a.authenticating || !!instances.groupError"
+           :value="rename?.id===a.id?rename.label:a.name" :placeholder="a.name"
+           @input="rename={id:a.id,label:$event.target.value}" @blur="renameAccount(a)"
+           @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+           @keydown.esc.stop="if(!$event.isComposing){rename=undefined;$event.target.blur()}">
+    <small v-if="a.current || a.preferred" :class="{current:a.current}" :title="a.preferred?'新会话默认使用此账号':''">{{a.current ? (a.preferred?'当前会话 · 默认':'当前会话') : '默认'}}</small>
+    <button v-if="!a.disabled && !a.preferred && !a.problem && !a.checking && !a.authenticating" class="defaultAccount"
+            :disabled="hubLocked" title="新会话默认使用此账号" @click="instances.changeProfile('defaultProfile',a.p)">设为默认</button>
+  </div>
+  <div v-if="a.info || a.plan" class="accountMeta">
+    <span v-if="a.info" :class="{signedIn:a.loggedIn && !a.disabled && !a.missing,needsLogin:a.problem}" :title="instances.health[a.id]?.Checked">{{a.info}}</span>
+    <span v-if="a.plan && !a.disabled && !a.missing" class="quotaPlan">{{a.plan}}</span>
+  </div>
+</div>

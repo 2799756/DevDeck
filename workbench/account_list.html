@@ -1,0 +1,75 @@
+<!-- 本地账号和 API 共用列表，搜索与状态刷新只作用于当前范围。 -->
+<section class="instancePane directory">
+  <p v-if="notice" class="warning" role="status">{{notice}}</p>
+  <p v-if="!relay.open && instances.feedback" role="status" class="checkline">{{instances.feedback}}</p>
+  <p v-if="!relay.form && (relay.error || relay.notice) && relay.open" role="status" class="checkline">{{relay.error || relay.notice}}</p>
+  <p v-if="!relay.open && instances.groupError" class="warning">{{instances.groupError}}</p>
+
+  <div v-if="relay.open && relay.form && !relay.form.ID" class="newRelay">
+    <template v-for="api in [relay.form]" :key="api.ID">
+      <!-- include:relay_accounts.html -->
+    </template>
+  </div>
+  <div v-if="!relay.open && !accountGroups.length && !instances.groupError" class="instanceBlank">
+    <template v-if="instances.canAdd">
+      <span class="agentIcon md" :data-agent="hubProvider" v-html="agentIconSvg(hubProvider)"></span>
+      <strong>{{instances.chooseAllowed?'选择要使用的账号':'登录后即可开始对话'}}</strong>
+      <select v-if="instances.chooseAllowed" aria-label="选择账号" :disabled="hubLocked || !!cliBusy" @change="addHubAccount($event.target.value)">
+        <option value="">选择账号</option><option v-for="p in instances.addable" :key="p.Name" :value="p.Name">{{p.Label || p.Name}}</option>
+      </select>
+      <button v-else class="primary" :disabled="hubLocked || !!cliBusy" @click="connectProvider()">{{instances.saving?'正在连接…':hubProvider==='Codex' && instances.allowed?'连接账号':'登录 '+hubProvider}}</button>
+    </template>
+    <span v-else>此设备没有可用的账号</span>
+  </div>
+  <template v-if="accountGroups.length">
+    <div v-if="hubSearch || accountGroups.reduce((n,g)=>n+g.items.length,0)>5" class="accountTools">
+      <label class="accountSearch">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.8"/><path d="m10.5 10.5 3.5 3.5"/></svg>
+        <input type="search" placeholder="搜索账号、模型或提供商" aria-label="搜索账号" title="搜索账号 (Ctrl+F)" :disabled="hubLocked" v-model="hubSearch">
+      </label>
+    </div>
+    <div v-if="!directory.length" class="instanceBlank" role="status">
+      <strong>没有匹配账号</strong><button @click="hubSearch=''">清除搜索</button>
+    </div>
+    <section v-for="g in directory" :key="g.provider+g.label" class="accountGroup" :aria-label="g.label">
+      <h3 v-if="relay.open">{{g.label}} <small>{{g.items.length}}</small></h3>
+      <div class="accountTable">
+        <article v-for="a in g.items" :key="a.key" class="accountEntry" :class="{disabled:a.disabled}">
+          <div class="accountHeader">
+            <div v-if="a.api" class="accountInfo">
+              <div class="accountName">
+                <input type="text" class="accountLabel" :value="relay.draftFor(a.api).Name" maxlength="64" :aria-label="'账号名称 · '+a.name" :title="a.name+'（点击改名）'"
+                       :readonly="relay.locked(a.api)" @input="relay.change(a.api,{Name:$event.target.value})">
+                <small v-if="a.current" class="current">当前会话</small>
+              </div>
+            </div>
+            <template v-else>
+              <!-- include:instances.html -->
+            </template>
+            <div v-if="a.windows.length" class="accountWindows" aria-label="剩余额度">
+              <div v-for="w in a.windows" :key="w.label" class="quotaWindow" :class="{low:w.low,expired:w.expired}" :title="w.time?w.time+' 重置':''">
+                <span>{{w.label}}</span>
+                <button v-if="w.expired" class="groupLink" :disabled="a.checking || a.missing || hubLocked" @click="instances.probe(a.id)">已到重置时间，刷新</button>
+                <template v-else>
+                  <div class="quotaBar" role="meter" :aria-label="a.name+' '+w.label+' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{width:w.remaining+'%'}"></i></div>
+                  <strong>剩余 {{Math.round(w.remaining*10)/10}}%</strong>
+                  <small v-if="w.time">{{w.time}} 重置</small>
+                </template>
+              </div>
+            </div>
+            <small v-else-if="a.quota" class="accountQuota">{{a.quota}}</small>
+            <!-- include:account_actions.html -->
+          </div>
+          <template v-if="a.api">
+            <template v-for="api in [relay.draftFor(a.api)]" :key="api.ID">
+              <!-- include:relay_accounts.html -->
+            </template>
+          </template>
+        </article>
+      </div>
+    </section>
+    <label v-if="hubProvider==='Codex' && instances.profiles.length>1 && (instances.autoSwitch || accountGroups.some(g=>g.items.some(a=>a.windows.length)))" class="accountOption">
+      <input type="checkbox" v-model="instances.autoSwitch">额度用完时，新会话自动换号
+    </label>
+  </template>
+</section>

@@ -1,0 +1,6 @@
+<div v-if="check?.Status === 'failed'" class="testResult" role="status">
+  <strong>测试失败</strong>
+  <code v-if="check.Command">{{check.Command}}</code>
+  <span v-if="check.ExitCode!=null">退出码 {{check.ExitCode}}</span>
+  <span v-if="check.Hint" class="testHint">{{check.Hint}}</span>
+</div>

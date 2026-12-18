@@ -1,0 +1,23 @@
+<template v-if="list.tasks?.length">
+  <details v-for="done in [list.tasks.filter(t=>t.Status==='completed').length]" :key="'progress'"
+           class="taskProgress" :open="list.live && done<list.tasks.length">
+    <summary>
+      任务进度 <span class="mono">{{ done }} / {{ list.tasks.length }}</span>
+      <progress class="planBar" aria-label="任务完成数" :value="done" :max="list.tasks.length"></progress>
+      <small v-if="done===list.tasks.length">全部完成</small>
+      <small v-else-if="!list.live">未全部完成</small>
+    </summary>
+    <ol>
+      <li v-for="(task,index) in list.tasks" :key="index"
+          :class="{done:task.Status==='completed',current:list.live && task.Status==='inProgress'}">
+        {{ task.Step }}
+        <small v-if="task.Status==='completed'">✓ 已完成</small>
+        <small v-else-if="task.Status==='skipped'">已跳过</small>
+        <small v-else-if="task.Status==='failed'">失败</small>
+        <small v-else-if="!list.live">未完成</small>
+        <small v-else-if="task.Status==='inProgress'">{{ active.Status==='待确认' ? '待确认' : '进行中' }}</small>
+        <small v-else>待处理</small>
+      </li>
+    </ol>
+  </details>
+</template>

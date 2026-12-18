@@ -1,57 +1,15 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>DevDeck · Agent 工作台</title>
-<style>
-:root{color-scheme:light dark;--bg:#fff;--side:#f6f7f9;--line:#e4e6eb;--ink:#202532;--muted:#697183;--blue:#365bce;--selected:#e6edff;--green:#11795d;--orange:#a45c04}
-@media(prefers-color-scheme:dark){:root{--bg:#191b20;--side:#14161a;--line:#31353e;--ink:#e8ecf4;--muted:#a0a9bc;--blue:#95afff;--selected:#253354;--green:#69d9b4;--orange:#ffc075}}
-*{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}
-#app{display:grid;height:100vh;grid-template-columns:clamp(225px,24vw,306px) minmax(0,1fr)}
-aside,main{display:flex;flex-direction:column;min-height:0;min-width:0}
-aside{background:var(--side);border-right:1px solid var(--line)}
-.brand,header,label,.folder,.row,.composer div, .agents{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.brand,header{padding:0 22px;height:66px;flex:none;font-weight:600}
-.brand{justify-content:start;font-size:18px}
-.brand b{font-size:26px;color:var(--blue)}
-header{border-bottom:1px solid var(--line)}
-small,footer,label,.empty{font-size:12px;color:var(--muted);white-space:nowrap}
-label,footer{padding:12px 20px}
-button,select,textarea{font:inherit;color:inherit;background:none;border:none;border-radius:7px;padding:6px 11px}
-button,select{cursor:pointer;white-space:nowrap}
-button:hover,select,header button,.approval button{background:var(--line)}
-select{background:var(--bg);border:1px solid var(--line)}
-nav,.history{overflow:auto;flex:1;scrollbar-width:thin}
-nav{padding:0 10px}
-section{margin-bottom:16px}
-.folder{padding-left:10px}
-.folder button{font-size:18px}
-span,strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row{width:100%;padding:9px 10px 9px 20px;font-size:13px}
-.chosen,.chosen:hover{color:var(--blue);background:var(--selected)}
-[data-status="进行中"]{color:var(--green)}
-[data-status="失败"]{color:var(--orange)}
-.history{padding:32px 6%}
-article,.composer{max-width:800px;width:100%;margin:0 auto 26px}
-article b{font-size:13px;color:var(--blue)}
-.user b{color:var(--muted)}
-p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;line-height:1.85;font-size:15px}
-.approval,.composer{padding:16px;border:1px solid var(--line);border-radius:14px}
-.approval b{margin-right:auto;color:var(--orange)}
-.composer{width:88%;box-shadow:0 4px 18px #00000008}
-.composer:focus-within{border-color:var(--blue)}
-.row span{text-align:left}
-.row span small{display:block}
-.warning,[data-status="待确认"]{color:var(--orange)}
-.warning{font-size:12px;padding:6px 14px;overflow-wrap:anywhere}
-.agents select{max-width:190px}
-.composer .agents{flex-wrap:wrap;gap:6px;justify-content:flex-start;margin-bottom:12px;font-size:13px}
-.agents label{padding:0;gap:4px;cursor:pointer}
-.agents select:disabled{opacity:1;cursor:default}
-textarea{width:100%;resize:none;outline:none;padding:0}
-button.primary{background:#365bce;color:white;padding:7px 17px}
-button:disabled{opacity:.45;cursor:default}
-.empty{text-align:center;justify-content:center;font-size:14px}
-.history .empty{margin-top:18%;white-space:normal}
-h2{color:var(--ink);margin:0 0 8px}
-</style></head><body><div id="app"></div><script>/*BUNDLE*/</script></body></html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>DevDeck</title>
+<link rel="icon" href="/mascot.png">
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="/ui.js"></script>
+</body>
+</html>

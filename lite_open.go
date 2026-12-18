@@ -3,21 +3,22 @@ package main
 import (
 	"context"
 	"fmt"
+
 	w "github.com/lxn/win"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 type opener struct{ key, label, path string }
 
-var openers []opener
-var opening bool
-var openResults = make(chan error, 1)
+var openers = sync.OnceValue(detectOpeners)
 
 // firstProgram 从系统安装路径及 PATH 中挑选存在的程序，不搜索项目目录。
 func firstProgram(paths ...string) string {
@@ -83,6 +84,7 @@ func detectOpeners() []opener {
 	}
 	home, _ := os.UserHomeDir()
 	options := []opener{{"folder", "打开目录", ""},
+		{"fork", "Fork", firstProgram(filepath.Join(local, "Fork", "Fork.exe"), filepath.Join(local, "Fork", "current", "Fork.exe"), lookupProgram("Fork.exe"))},
 		{"t3", "T3 Code", firstProgram(filepath.Join(home, ".t3", "bin", "t3.cmd"), lookupProgram("t3.cmd"), lookupProgram("t3.exe"))},
 		{"code", "VS Code", firstProgram(code, lookupProgram("Code.exe"), filepath.Join(local, "Programs", "Microsoft VS Code", "Code.exe"), filepath.Join(pf, "Microsoft VS Code", "Code.exe"))},
 		{"idea", "IntelliJ IDEA", firstProgram(idea64, idea)},
@@ -110,50 +112,6 @@ func defaultOpener(p Project) string {
 		return "code"
 	}
 	return "folder"
-}
-
-// openerLabel 返回设置页默认工具名称。
-func openerLabel(key string) string {
-	if key == "" {
-		return "自动"
-	}
-	for _, o := range openers {
-		if o.key == key {
-			return o.label
-		}
-	}
-	return "未安装"
-}
-
-// openMenu 在首页临时选择工具，或在设置中修改项目默认值。
-func openMenu(p Project, setting bool) {
-	var items []struct {
-		label string
-		fn    func()
-	}
-	choices := openers
-	if setting {
-		choices = append([]opener{{"", "自动", ""}}, openers...)
-	}
-	for _, o := range choices {
-		label := o.label
-		if setting && p.Opener == o.key {
-			label += "  ✓"
-		}
-		items = append(items, struct {
-			label string
-			fn    func()
-		}{label, func() {
-			if setting {
-				draft.Opener = o.key
-				draw()
-				return
-			}
-			p.Opener = o.key
-			launchProject(p)
-		}})
-	}
-	showPopupMenu(items)
 }
 
 // startExternal 启动独立桌面程序，退出 DevDeck 时保留编辑器。
@@ -218,7 +176,7 @@ func openWithTool(p Project) error {
 		return fmt.Errorf("项目目录不可用：%s", p.Dir)
 	}
 	key := defaultOpener(p)
-	for _, o := range openers {
+	for _, o := range openers() {
 		if o.key != key {
 			continue
 		}
@@ -242,12 +200,150 @@ func openWithTool(p Project) error {
 	return fmt.Errorf("未找到默认工具 %s，已打开项目目录", key)
 }
 
-// launchProject 独立处理打开请求，避免编辑器启动期间阻塞服务启停。
-func launchProject(p Project) {
-	if opening {
-		return
+type openerInfo struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// availableOpeners 仅向浏览器发送工具标识和显示名称。
+func availableOpeners() ([]openerInfo, bool) {
+	list := []openerInfo{}
+	fork := false
+	for _, o := range openers() {
+		list = append(list, openerInfo{o.key, o.label})
+		fork = fork || o.key == "fork"
 	}
-	opening = true
-	h := wnd
-	go func() { openResults <- openWithTool(p); w.PostMessage(h, 0x8008, 0, 0) }()
+	return list, fork
+}
+
+// chatLocalPath 只接受本机磁盘上的普通文件，逐级检查链接和特殊路径。
+func chatLocalPath(name string) (string, error) {
+	path := filepath.ToSlash(name)
+	if len(path) < 4 || path[1:3] != ":/" || !strings.Contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", path[:1]) || !reviewable(path[3:]) {
+		return "", fmt.Errorf("无效的本地文件路径")
+	}
+	dir := filepath.FromSlash(path[:3])
+	drive, err := windows.UTF16PtrFromString(dir)
+	if err != nil || windows.GetDriveType(drive) != windows.DRIVE_FIXED {
+		return "", fmt.Errorf("仅支持本机固定磁盘")
+	}
+	root, err := openProjectRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, path[3:])
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("请选择普通文件")
+	}
+	return filepath.FromSlash(path), nil
+}
+
+// openChatLocalFile 直接打开图片和文档，运行程序前由系统对话框展示真实路径。
+func openChatLocalFile(name string) error {
+	path, err := chatLocalPath(name)
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe":
+		if w.MessageBox(0, u("确定运行此程序吗？请确认文件来源可信。\n\n"+path), u("DevDeck · 打开程序"), w.MB_YESNO|w.MB_ICONWARNING|w.MB_DEFBUTTON2) != w.IDYES {
+			return nil
+		}
+		fallthrough
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".md", ".log":
+		file, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return err
+		}
+		return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), file, nil, nil, windows.SW_SHOWNORMAL)
+	}
+	return revealLocalFile(path)
+}
+
+// projectFilePath 校验项目内普通文件，供复制路径和定位共用。
+func projectFilePath(p Project, rel string) (string, error) {
+	root, err := openProjectRoot(p.Dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, rel)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("请选择普通文件")
+	}
+	return filepath.Join(p.Dir, rel), nil
+}
+
+// revealProjectFile 只定位已校验的项目文件。
+func revealProjectFile(p Project, rel string) error {
+	path, err := projectFilePath(p, rel)
+	if err != nil {
+		return err
+	}
+	return revealLocalFile(path)
+}
+
+// revealLocalFile 在资源管理器中选中已校验的文件。
+func revealLocalFile(path string) error {
+	return openExplorer("/select,", path)
+}
+
+var (
+	procGetShellWindow           = user32.NewProc("GetShellWindow")
+	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
+)
+
+// openExplorer 允许接收打开请求的桌面 Shell 激活窗口，授权失败时仍正常打开。
+func openExplorer(args ...string) error {
+	dir, err := windows.GetWindowsDirectory()
+	if err != nil {
+		return fmt.Errorf("获取 Windows 目录失败：%w", err)
+	}
+	if shell, _, _ := procGetShellWindow.Call(); shell != 0 {
+		var pid uint32
+		if _, err := windows.GetWindowThreadProcessId(windows.HWND(shell), &pid); err == nil && pid != 0 {
+			procAllowSetForegroundWindow.Call(uintptr(pid))
+		}
+	}
+	return startExternal(filepath.Join(dir, "explorer.exe"), args...)
+}
+
+// openFileAtLine 校验项目内普通文件，使用配置的编辑器定位行号。
+func openFileAtLine(p Project, rel string, line int) error {
+	root, err := openProjectRoot(p.Dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := projectEntryInfo(root, rel)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("请选择普通文件")
+	}
+	path := filepath.Join(p.Dir, rel)
+	line = max(1, line)
+	preferred := defaultOpener(p)
+	for _, key := range []string{preferred, "code", "idea"} {
+		for _, o := range openers() {
+			if o.key != key || o.path == "" {
+				continue
+			}
+			switch o.key {
+			case "code":
+				return startExternal(o.path, "-g", fmt.Sprintf("%s:%d", path, line))
+			case "idea":
+				return startExternal(o.path, "--line", fmt.Sprint(line), path)
+			}
+		}
+	}
+	return openWithTool(p)
 }

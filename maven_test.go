@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestMavenReactor(t *testing.T) {
 	p.toggleFavorite(old)
 	p.upgradeMavenStart()
 	p.upgradeMavenStart()
-	if len(p.Tasks) != 2 || p.Tasks[0].Command != want || p.Tasks[0].ID != "old" || p.favorite(p.Tasks[0]) || p.Tasks[1] != manual {
+	if len(p.Tasks) != 2 || p.Tasks[0].Command != want || p.Tasks[0].ID != "old" || p.favorite(p.Tasks[0]) || !reflect.DeepEqual(p.Tasks[1], manual) {
 		t.Fatal(p.Tasks)
 	}
 }

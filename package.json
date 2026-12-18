@@ -1,0 +1,7 @@
+{
+  "name": "devdeck",
+  "private": true,
+  "scripts": {
+    "编译DevDeck": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\local-update.ps1"
+  }
+}

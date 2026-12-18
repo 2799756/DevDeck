@@ -1,0 +1,83 @@
+/* 保留自定义壁纸，仅让少量底色透过，避免图案干扰文字。 */
+@media not (prefers-reduced-transparency: reduce) {
+  @media (forced-colors: none) {
+    .appShell {
+      background:
+        linear-gradient(color-mix(in srgb, var(--bg) 98%, transparent), color-mix(in srgb, var(--bg) 97%, transparent)),
+        url("/wallpaper.jpg") center / cover no-repeat, var(--bg);
+    }
+    .workspace, .composerFooter { background: transparent; }
+    .sidebar { background: color-mix(in srgb, var(--side) 98%, transparent); }
+    .mainTop { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+  }
+}
+
+/* 对话框使用实色底，正文和表单不受后方内容影响。 */
+.modalCard, .paletteCard {
+  color: var(--ink);
+  background: var(--modal-bg);
+  background-image: var(--sheen);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+}
+.modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
+
+/* 选择器与短菜单共用描边和投影。深色菜单底色更亮，危险操作需要更亮的文字。 */
+.menuPopover, .contextMenu, .gitMenuList { --red: light-dark(#b92736, #ff9191); }
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+  background: var(--popover-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  box-shadow: var(--shadow-pop);
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .menuPopover, .contextMenu, .gitMenuList {
+      background: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
+      backdrop-filter: blur(20px) saturate(145%);
+    }
+  }
+}
+
+/* 确认框的标题、正文和按钮共用一个背景。 */
+.confirmDialog {
+  width: min(430px, 92vw);
+  padding: 0;
+  color: var(--ink);
+  margin: auto;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+dialog.modalCard:not([open]) { display: none; }
+dialog.modalCard::backdrop { background: var(--scrim); }
+.confirmDialogHead {
+  padding: 18px 20px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.confirmDialog h3 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--ink);
+}
+.confirmDialog p {
+  margin: 0;
+  padding: 10px 20px 20px;
+  font-size: var(--fs-label);
+  line-height: 1.68;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+}
+.confirmDialog .modalFoot {
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  padding: 0 20px 16px;
+}
+.confirmDialog .modalFoot button { min-width: 78px; height: 32px; }

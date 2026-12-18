@@ -1,0 +1,86 @@
+/* ============ 导航交互、全局设置布局与 Agent 管理中心外壳 ============ */
+.topCrumb .crumbTitle { max-width: none; }
+.gitToggle { position: relative; }
+.gitToggle .badgeDot { position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
+.mainTop .menuItem, .mainTop .menuDivider { flex: none; }
+@media (max-width: 1100px) { .mainTop .actionLabel { display: none; } }
+
+.msgHoverBar time, .msgHoverBar span { margin-right: 6px; }
+.msgHoverBar .iconBtn.xs svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.msgHoverBar .iconBtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
+
+/* 全局设置头部搜索与分组导航 */
+.settingsSearch {
+  display: flex; align-items: center; gap: 7px; flex: 1 1 116px; min-width: 116px; max-width: 216px;
+  container: settingsSearch / inline-size;
+  height: 31px; padding: 0 10px;
+  background: var(--input-bg); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-inset);
+  border-radius: var(--radius-pill); color: var(--muted);
+  transition: border-color .13s ease, background-color .13s ease, box-shadow .13s ease;
+}
+.settingsSearch:focus-within { border-color: var(--line-bright); box-shadow: var(--focus-ring); color: var(--ink); }
+.settingsSearch input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; font-size: var(--fs-control); color: var(--ink); }
+.settingsSearch span { flex: none; font-size: var(--fs-sm); }
+.settingsSearch input:not(:placeholder-shown) + span { display: none; }
+@container settingsSearch (max-width: 138px) {
+  .settingsSearch span { display: none; }
+}
+
+.globalSettingsLayout .settingsNav { gap: 2px; }
+.settingsSection { padding: 10px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
+.settingsSection:first-child { padding-top: 2px; }
+.globalSettingsLayout .settingsTabBtn { min-height: 33px; padding: 5px 10px; flex: none; }
+.settingsChanged { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.settingsPending { font-size: var(--fs-sm); font-weight: 500; color: var(--blue); margin-right: 6px; }
+.settingsEmpty { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; color: var(--muted); font-size: var(--fs-label); }
+.globalSettingsLayout .generalGroup .selectCtrl { width: 176px; max-width: 100%; flex: none; }
+.globalSettingsLayout .selectCtrl { min-width: 152px; }
+.globalSettingsLayout .ghostBtn { flex: none; }
+
+@container settingsDialog (max-width: 590px) {
+  .settingsSection { display: none; }
+}
+@container settingsDialog (max-width: 760px) {
+  .settingsSearch { max-width: none; }
+  .globalSettingsLayout .settingRow:has(> .selectCtrl, > .ghostBtn, > .segTabs) { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .globalSettingsLayout .selectCtrl { width: 100%; }
+  .settingsPending { display: none; }
+}
+@media (max-height: 700px) {
+  .settingsBody .settingGroupCard { padding: 12px 15px; gap: 9px; }
+  .settingsBody .settingRow + .settingRow { padding-top: 9px; }
+}
+
+/* 少量账号按内容收紧弹窗，长列表只滚动右侧。 */
+.agentPage {
+  width: min(848px, 100%); min-height: min(280px, 90dvh, 100%);
+  max-height: min(660px, 90dvh, 100%); outline: none;
+}
+.agentPage .hubLayout { flex-basis: auto; }
+
+.instanceBlank {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 44px 20px; border-radius: 14px; background: var(--surface);
+  border: 1px dashed var(--line-strong); color: var(--muted); text-align: center;
+}
+.instanceBlank .agentIcon { width: 38px; height: 38px; border-radius: var(--radius-pill); }
+.instanceBlank .agentIcon svg { width: 20px; height: 20px; }
+.instanceBlank strong { font-size: var(--fs-title); color: var(--ink); }
+.instanceBlank span { font-size: var(--fs-control); }
+
+@media (max-width: 1000px) {
+  .settingsBody { padding: 16px; }
+}
+@media (max-height: 640px) {
+  .startSymbol { display: none; }
+  .heroBlock { margin-bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

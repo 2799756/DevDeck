@@ -1,0 +1,33 @@
+<!-- 使用设备已有的登录，只有确认未登录时才提供授权入口。 -->
+<div v-if="!agyCurrent" class="instanceBlank">
+  <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
+  <strong v-if="agyChecking" role="status">正在检查账号…</strong>
+  <template v-else-if="agyError && !agyNeedsLogin">
+    <strong>暂时无法连接 Antigravity</strong>
+    <button type="button" class="ghostBtn sm" :disabled="!!cliBusy" @click="command('refreshAgyModels')">重试</button>
+  </template>
+  <template v-else-if="!cliBusy">
+    <strong>登录后即可开始对话</strong>
+    <button type="button" class="primaryBtn sm" @click="connectProvider()">登录 Antigravity</button>
+  </template>
+</div>
+<section v-else class="instancePane">
+  <div class="accountTable">
+    <div class="accountEntry agyHead">
+      <div class="accountInfo">
+        <div class="accountName">
+          <input type="text" class="accountLabel" aria-label="账号名称" title="点击改名" maxlength="32" autocomplete="off"
+                 :readonly="!!agySaving || !!agyProfileError || !!cliBusy || agyChecking"
+                 :placeholder="agyCurrent==='gemini'?'Gemini API':agyCurrent==='custom'?'自定义来源':'Google'"
+                 v-model.trim="agyName" @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+                 @keydown.esc.stop="if(!$event.isComposing){agyName=agyAccount?.Label||'';$event.target.blur()}"
+                 @blur="saveAgyAccount()">
+          <small class="current">当前账号</small>
+        </div>
+        <div class="accountMeta"><span class="signedIn">{{agyChecking?'正在检查…':'已登录'}}</span></div>
+      </div>
+      <button v-if="!['gemini','custom'].includes(agyCurrent)" :disabled="!!cliBusy || agyChecking || !!agySaving" title="会改变此设备共享的登录账号" @click="manageCLI(hubProvider,agySwitcher?'switchAgy':'openCLI')">切换账号</button>
+    </div>
+  </div>
+  <small v-if="agyProfileError || agyFeedback" role="status">{{agyProfileError || agyFeedback}}</small>
+</section>
