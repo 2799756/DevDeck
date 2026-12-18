@@ -7,10 +7,6 @@
   min-width: 214px;
   max-width: 280px;
   padding: 5px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -24,7 +20,7 @@
 }
 .ctxTitle {
   padding: 5px 10px 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--muted);
   overflow: hidden;
@@ -43,24 +39,39 @@
   width: 100%;
   height: 30px;
   padding: 0 9px 0 7px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
-  color: var(--ink);
+  font-size: var(--fs-control);
+  color: var(--ink-2);
   text-align: left;
 }
-.ctxItem:hover:not(:disabled) { background: var(--selected); color: var(--brand); }
+/* 仅动作项使用蓝色悬停，表单行和危险操作保留各自的配色。 */
+.ctxItem:is(:hover, :focus-visible):enabled,
+button.menuItem:is(:hover, :focus-visible):enabled,
+.gitMenuList button:is(:hover, :focus-visible):enabled,
+.instancePane .accountMenu button:is(:hover, :focus-visible):enabled {
+  background: var(--action-fill);
+  color: white;
+  box-shadow: none;
+}
+.ctxItem:is(:hover, :focus-visible):enabled :is(.ctxKbd, .ctxCheck),
+button.menuItem:is(:hover, :focus-visible):enabled small { color: inherit; }
 .ctxItem.danger { color: var(--red); }
-.ctxItem.danger:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.ctxItem.danger:is(:hover, :focus-visible):enabled,
+button.menuItem.danger:is(:hover, :focus-visible):enabled,
+.gitMenuList button.discardChange:is(:hover, :focus-visible):enabled,
+.instancePane .accountMenu button.danger:is(:hover, :focus-visible):enabled {
+  background: var(--danger-solid); color: white;
+}
 .ctxCheck {
   width: 14px;
   height: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand);
+  color: var(--blue);
   flex: none;
 }
 .ctxCheck svg { width: 13px; height: 13px; }
@@ -73,7 +84,7 @@
 }
 .ctxKbd {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   flex: none;
   margin-left: 8px;
@@ -82,16 +93,16 @@
 .toastBubble {
   position: fixed; left: 50%; translate: -50% 0; bottom: 48px; z-index: 140;
   pointer-events: none; max-width: min(90vw, 600px); overflow-wrap: anywhere;
-  padding: 8px 15px; border-radius: 10px;
-  background: var(--ink); color: var(--surface);
-  font-size: 12.5px; font-weight: 500; box-shadow: var(--shadow-pop);
+  padding: 8px 15px; border-radius: var(--radius-md);
+  background: var(--popover-bg); color: var(--ink);
+  border: 1px solid var(--line-strong);
+  font-size: var(--fs-control); font-weight: 500; box-shadow: var(--shadow-pop);
   animation: toastIn .15s cubic-bezier(.16, 1, .3, 1);
 }
 .toastBubble.chatToast {
   position: absolute; bottom: calc(100% + 10px);
   pointer-events: none; width: max-content; max-width: 95%;
   border-radius: 99px; padding: 6px 14px;
-  background: var(--ink); color: var(--surface);
 }
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(8px); }
@@ -101,8 +112,6 @@
 @media (max-width: 920px) {
   .sidebar { max-width: min(36vw, 280px); }
   .twoCol { grid-template-columns: 1fr; }
-  .settingsLayout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .settingsNav { flex-direction: row; border-right: none; border-bottom: 1px solid var(--line); overflow-x: auto; }
 }
 .draftList { padding: 14px 20px 18px; overflow-y: auto; max-height: 68vh; display: flex; flex-direction: column; gap: 10px; }
 .draftList section {

@@ -211,6 +211,65 @@ func TestParallelAutoFinish(t *testing.T) {
 	}
 }
 
+// TestParallelContinuation 验证连续改同一文件可自动收尾，轮次间的外部修改仍会拦截。
+func TestParallelContinuation(t *testing.T) {
+	for _, mode := range []string{"continued", "between", "unchanged"} {
+		t.Run(mode, func(t *testing.T) {
+			root := worktreeFixture(t)
+			tree, err := newParallelTree(root, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree.Auto = true
+			s := &chatSession{ID: 1, Project: "p", Dir: tree.Path, WorktreeDir: tree.Path, ProjectRoot: root, Parallel: tree, Write: true}
+			store := &chatStore{items: []*chatSession{s}}
+			for turn := 1; turn <= 2; turn++ {
+				s.SendID++
+				s.Status = "进行中"
+				if turn == 2 && mode == "between" {
+					writePreviewFixture(t, tree.Path, "first.txt", "external\n")
+				}
+				base := roundBase(t.Context(), tree.Path, tree.Start, s.verifiedTree)
+				before := boundedTree(t.Context(), tree.Path)
+				if turn == 1 {
+					writePreviewFixture(t, tree.Path, "first.txt", "first\n")
+					writePreviewFixture(t, tree.Path, "src/base.go", "first\n")
+				} else if mode != "unchanged" {
+					writePreviewFixture(t, tree.Path, "src/base.go", "second\n")
+				}
+				r := compareRound(tree.Path, agentRequest{ID: 1, Project: "p"}, before, boundedTree(t.Context(), tree.Path))
+				r.verifyRound(t.Context(), base)
+				store.update(agentEvent{ID: 1, Done: true, Stage: "回答", Body: "ok", changes: r})
+				if turn == 1 && s.verifiedTree == "" {
+					t.Fatal("首轮未保留核验结果")
+				}
+			}
+			store.completeTrees(map[string]string{"p": root}, 0, func(int) {})
+			if mode == "between" {
+				if s.Parallel == nil || s.TreeIssue == "" {
+					t.Fatal("未拦截轮次间的修改")
+				}
+				if _, err := os.Stat(filepath.Join(root, "first.txt")); !os.IsNotExist(err) {
+					t.Fatal("主目录被修改")
+				}
+				return
+			}
+			want := "second\n"
+			if mode == "unchanged" {
+				want = "first\n"
+			}
+			if !s.TreeApplied || s.Parallel != nil {
+				t.Fatal("未自动应用", s.TreeIssue)
+			}
+			for path, content := range map[string]string{"first.txt": "first\n", "src/base.go": want} {
+				if data, err := os.ReadFile(filepath.Join(root, path)); err != nil || strings.ReplaceAll(string(data), "\r\n", "\n") != content {
+					t.Fatalf("%s 内容为 %q，读取错误：%v", path, data, err)
+				}
+			}
+		})
+	}
+}
+
 // TestParallelTestCommand 只接受直接测试命令。
 func TestParallelTestCommand(t *testing.T) {
 	for cmd, want := range map[string]bool{"go test -run TestX .": true, "node --test a.cjs": true, "powershell.exe -Command \"npm test\"": true, "echo go test": false, "go test; echo ok": false, "git status": false} {
@@ -420,7 +479,7 @@ func TestParallelDirtyApplication(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if !cleanStart(t.Context(), tr.Path, tr.Start) {
+		if roundBase(t.Context(), tr.Path, tr.Start, "") == "" {
 			t.Fatal("带入修改不应判为外部编辑")
 		}
 		data, e := os.ReadFile(filepath.Join(tr.Path, "new.txt"))

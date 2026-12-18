@@ -40,6 +40,23 @@ const settingsCategories = [
   ['privacy','隐私','系统',{maxSessions:'活跃会话保留上限 数量',protection:'本地加密与凭据保护',cleanup:'清理本地临时数据 清空终端历史 归档会话 保留'}],
   ['advanced','高级','系统',{pollIntervalMs:'前台状态采样间隔 性能 轮询',diagnosticLevel:'诊断报告详细程度 级别',report:'复制导出脱敏诊断报告'}],
 ] as const
+
+// 右栏沿用导航中的短标题，说明文字不参与设置搜索。
+const settingsDescriptions: Record<typeof settingsCategories[number][0], string> = {
+  general: '配置系统启动行为与默认打开的工作台视图',
+  appearance: '调节深浅主题、字号、界面密度与正文字体/等宽字体',
+  workbench: '自定义侧栏、底部面板及文件树默认展开状态与尺寸',
+  notifications: '设置审批请求和任务完成、失败时的提示音',
+  shortcuts: '点击按钮录制新按键组合，自动检测冲突',
+  agent: '设置新会话的默认 Agent、权限和常用提示词',
+  context: '配置 70% / 85% / 95% 三级预警与 AGENTS.md / CLAUDE.md 自动识别',
+  usage: '设置默认统计范围、自定义消耗阈值与官方低额度提醒',
+  git: '配置新建分支前缀、AI 提交信息参考规范及 Worktree 目录',
+  terminal: '选择默认 Shell（CMD / PowerShell / Git Bash）、字号及收藏命令',
+  privacy: '达到上限后需先归档会话。调低上限不会删除已有记录。',
+  advanced: '控制前台采样周期（隐藏时自动暂停）并导出脱敏诊断报告',
+}
+
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
   key, label:['搜索历史对话','任务中心','底部面板','设置中心','新建独立对话','项目文件'][i], desc:'默认 '+value,
 }))
@@ -87,7 +104,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
       return width === ctx.measureText('WiM0123').width
     }
     return [
-      {key:'fontSans' as const, label:'正文字体', options:['微软雅黑','Microsoft YaHei UI','等线','宋体','楷体','思源黑体 CN','Segoe UI Variable Text','Segoe UI','Inter','Arial','Calibri','Verdana'].filter(available)},
+      {key:'fontSans' as const, label:'正文字体', options:['微软雅黑','Microsoft YaHei UI','Noto Sans SC','等线','宋体','楷体','思源黑体 CN','Segoe UI Variable Text','Segoe UI Variable','Segoe UI','Inter','Arial','Calibri','Verdana'].filter(available)},
       {key:'fontMono' as const, label:'等宽代码字体', options:['Cascadia Code','Cascadia Mono','Consolas','JetBrains Mono','Fira Code','Source Code Pro','Maple Mono','Sarasa Mono SC','Lucida Console','Courier New'].filter(available)}
     ]
   })
@@ -113,11 +130,12 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
         const text = [key,label,group,field,keywords].join(' ').toLowerCase()
         return terms.every(term => text.includes(term))
       })
-      return {key,label,group,fields:new Set(matches.map(([field])=>field))}
+      return {key,label,group,description:settingsDescriptions[key],fields:new Set(matches.map(([field])=>field))}
     }).filter(tab => tab.fields.size)
   })
-  // 当前分类仅显示命中的设置项。
-  const visibleSettings = computed(()=>matchingTabs.value.find(t=>t.key===globalTab.value)?.fields ?? new Set<string>())
+  // 页头和可见字段使用同一条筛选结果，无匹配项时保留搜索框。
+  const settingsPage = computed(()=>matchingTabs.value.find(t=>t.key===globalTab.value))
+  const visibleSettings = computed(()=>settingsPage.value?.fields ?? new Set<string>())
   // 保留当前分类，清除所有筛选条件。
   function clearSettingsSearch(){
     settingsQuery.value=''
@@ -146,7 +164,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const shells = ref<ShellOption[]>([]), fileDrawerOpen = ref(false)
   let services: ReturnType<typeof createServices>
   const media = window.matchMedia?.('(prefers-color-scheme: dark)')
-  // 同步页面样式与原生标题栏。
+  // 同步页面和标题栏，用户字体只覆盖首选项，保留中英文回退。
   function applyAppearance(s: GlobalSettings) {
     if(typeof document==='undefined') return
     const root=document.documentElement, a=s.appearance
@@ -157,8 +175,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     services?.frameAction('theme',{dark})
     root.dataset.fontSize=a.fontSize
     root.dataset.density=a.density
-    for(const [key,font] of [['--font-sans',a.fontSans],['--font-mono',a.fontMono]]) {
-      if(font.trim()) root.style.setProperty(key,font)
+    for(const [key,font] of [['--custom-sans',a.fontSans],['--custom-mono',a.fontMono]]) {
+      if(font.trim()) root.style.setProperty(key,JSON.stringify(font.trim()))
       else root.style.removeProperty(key)
     }
     root.style.setProperty('--side-w',s.workbench.sidebarWidth+'px')
@@ -384,7 +402,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { setDefaultPermission, settingsIssue, locateSettingsIssue, visibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsQuery, changedTabs,
+  return { setDefaultPermission, settingsIssue, locateSettingsIssue, visibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

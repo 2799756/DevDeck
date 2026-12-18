@@ -556,14 +556,21 @@ func (s *uiShell) px(v int32) int32 {
 	return (v*dpi + 48) / 96
 }
 
+// backgroundGray 让启动画面和 WebView2 底色与工作台的 --bg 保持一致。
+func (s *uiShell) backgroundGray() byte {
+	if s.dark {
+		return 0x16
+	}
+	return 0xFE
+}
+
+// applyWebViewBg 在页面首帧和切换主题时同步浏览器底色。
 func (s *uiShell) applyWebViewBg() {
 	if s.controller2 == nil {
 		return
 	}
-	col := packWebViewColor(0xFF, 0xFF, 0xFF, 0xFF) // 浅色 #ffffff
-	if s.dark {
-		col = packWebViewColor(0xFF, 0x14, 0x16, 0x1B) // 深色 #14161b
-	}
+	gray := s.backgroundGray()
+	col := packWebViewColor(0xFF, gray, gray, gray)
 	syscall.SyscallN(s.controller2.vtbl[27], uintptr(unsafe.Pointer(s.controller2)), uintptr(col))
 }
 
@@ -575,10 +582,10 @@ func (s *uiShell) applyDwm() {
 	round := uint32(2) // DWMWCP_ROUND
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 33, uintptr(unsafe.Pointer(&round)), 4)
 	darkVal := uint32(0)
-	border := uint32(0x00DBD5D1) // COLORREF BGR for #D1D5DB
+	border := uint32(0x00D8D8D8) // 浅色窗口外框
 	if s.dark {
 		darkVal = 1
-		border = 0x003E312C // COLORREF BGR for #2C313E
+		border = 0x003A3A3A // 深色窗口外框
 	}
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
@@ -757,10 +764,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if hdc != 0 && s != nil {
 			var rc w.RECT
 			w.GetClientRect(h, &rc)
-			mainCol := uintptr(0x00FFFFFF) // #FFFFFF BGR
-			if s.dark {
-				mainCol = 0x001B1614 // #14161B BGR
-			}
+			mainCol := uintptr(s.backgroundGray()) * 0x010101 // 灰度填充 COLORREF 的 B、G、R 三个通道
 			mainBrush, _, _ := procCreateSolidBrushSh.Call(mainCol)
 			if mainBrush != 0 {
 				procFillRectShell.Call(uintptr(hdc), uintptr(unsafe.Pointer(&rc)), mainBrush)

@@ -21,7 +21,7 @@
       </div>
     </header>
 
-    <div class="filePreviewCanvas" ref="filePreviewBox">
+    <div class="filePreviewCanvas" ref="filePreviewBox" :style="{'--preview-line-height':previewLineHeight+'px'}">
       <div class="mutedText" v-if="filePreviewLoading" style="padding:16px">正在读取文件内容…</div>
       <div class="emptyBox" v-else-if="filePreviewError" style="margin:16px;color:var(--red)">{{ filePreviewError }}</div>
       <div class="patchInner" v-else-if="filePreviewLines.length">

@@ -196,15 +196,23 @@
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
                       <span v-if="!draft.plan" class="permissionBadge" :class="{full:selectedPermission.id==='full'}"
                             :title="composerAction.kind === 'append' && !defaultSteer ? composerAction.title : selectedPermission.hint">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M8 1.5 14 4c0 5-2.3 8.5-6 10.5C4.3 12.5 2 9 2 4Z"/>
+                          <path v-if="selectedPermission.id==='full'" d="M8 5v3m0 2.4v.1"/>
+                        </svg>
                         {{ selectedPermission.label }}
                       </span>
                       <span v-if="team.length>1" class="miniNum">+{{ team.length-1 }}</span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
-                    <button v-if="fastTier" type="button" class="chipBtn speedPick" :class="{on:draft.fast}"
+                    <button v-if="fastTier" type="button" class="chipBtn speedPick"
                             :disabled="busy(active)" :aria-pressed="!!draft.fast" aria-label="Fast 快速模式"
                             :title="draft.fast ? '切换到标准模式' : '切换到 Fast 模式'" @click="draft.fast=!draft.fast">
-                      {{ draft.fast ? '⚡ Fast' : '标准' }}
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path v-if="draft.fast" d="M9.4 1.5 2.8 9h4.7l-.9 5.5L13.2 7H8.5Z"/>
+                        <path v-else d="M2.5 12.5a6.3 6.3 0 1 1 11 0h-11ZM8 10l3-4"/>
+                      </svg>
+                      <span>{{ draft.fast ? 'Fast' : '标准' }}</span>
                     </button>
                     <button v-if="draft.plan" class="chipBtn on" :disabled="busy(active)" title="退出本轮只读计划" @click="draft.plan=false">
                       <span>只读计划</span>

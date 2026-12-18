@@ -1754,7 +1754,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     dirEntries, expandedDirs, fileTreeFilter, fileTreeLoading, fileTreeError, visibleFileRows,
     loadFileDir, refreshFileTree, toggleFileDrawer, toggleFileDir, openFilePreview, openEditorFile, onLogClick,
     filePreviewOpen, filePreviewLoading, filePreviewError, filePreviewData, filePreviewTargetLine,
-    filePreviewBox, filePreviewLines, previewBlocks, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
+    filePreviewBox, filePreviewLines, previewBlocks, previewLineHeight: lineHeight, previewProject, openPreviewInEditor, attachPreviewFileToDraft, quotePreviewLine,
     refreshDesktop, projectSort, groupProjects, projectGitStatuses, pollInterval, serviceBadges,
     logLevel, logSinceMinutes, logFoldDup, openDraftInSettings,
     collectedLogs, collectLogSnippet, clearSnippets, explainSnippets, logFixLinks, linkedSession, jumpToFix,

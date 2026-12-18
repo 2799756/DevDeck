@@ -20,6 +20,7 @@
         :key="tab.key"
         class="dockTab"
         :class="{ active: taskCenterTab === tab.key }"
+        :aria-pressed="taskCenterTab === tab.key"
         type="button"
         @click="taskCenterTab = tab.key"
       >
@@ -59,7 +60,7 @@
               <span v-if="card.tokens" class="monoText">Token {{ card.tokens }}</span>
               <span v-if="card.queued > 0" style="color:var(--blue)">排队 {{ card.queued }} 项</span>
             </div>
-            <div class="mutedText" v-if="card.stage" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            <div class="mutedText" v-if="card.stage" style="font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
               {{ card.stage }}
             </div>
           </div>

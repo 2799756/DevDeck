@@ -15,6 +15,21 @@ import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
 declare function render(): unknown
 
+// 由浏览器同步选中项内容，单独裁剪长名称，避免覆盖下拉箭头。
+function mountSelectLabel(select: HTMLSelectElement) {
+  if (!('HTMLSelectedContentElement' in window) || select.multiple || select.size > 1) return
+  const label = document.createElement('button')
+  label.type = 'button'
+  label.append(document.createElement('selectedcontent'))
+  select.prepend(label)
+}
+
+// 打开或切换分类时只滚动导航，保留搜索框和表单的焦点。
+function revealModalTab(page: HTMLElement) {
+  const tab = page.parentElement?.querySelector<HTMLElement>('.modalSide :is([aria-current=page], [aria-pressed=true])')
+  tab?.scrollIntoView({block:'nearest', inline:'nearest'})
+}
+
 // 集中维护多个面板共用的响应式状态和命令通道。
 function createState() {
   const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function'
@@ -132,8 +147,8 @@ function workGroups(items?:Activity[]){
     if(a.Kind==='reply'||(thinking && (!a.Status || a.Status==='done')))continue
     const command=a.Kind==='command'
     if(!compact && !command || command !== (batch?.steps[0].Kind==='command')) batch=undefined
-    if(a.Kind==='commentary'&&a.Detail){
-      groups.push({key:a.ID,note:a.Detail,steps:[]})
+    if(a.Kind==='commentary'){
+      if(a.Detail) groups.push({key:a.ID,note:a.Detail,steps:[]})
       continue
     }
     if(batch){
@@ -221,9 +236,11 @@ function setup() {
     const session = state.active.value
     return splitTimeline(session?.HistoryCount || session?.Messages?.length || 0, session?.Activities)
   })
-  // 推理阶段只在标题显示，避免重复列入步骤。
+  // 流式进展直接填入原位置，完成后由同一条活动的完整说明接替。
+  const liveNote = computed(() => timeline.value.live.find(a => a.Kind === 'commentary' && a.Status === 'running'))
   const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
-    !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))))
+    !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
+    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a)))
   // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
   const liveExpanded = ref(true)
   // 整轮开关同时控制引导前后的执行过程，不改变单组命令的默认折叠方式。
@@ -430,9 +447,9 @@ function setup() {
     !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value && !state.contextOpen.value)
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
-    toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
+    mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openGitFileMenu, ...hub, standaloneChat,
-    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

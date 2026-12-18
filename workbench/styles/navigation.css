@@ -1,5 +1,5 @@
 /* ============ 导航交互、全局设置布局与 Agent 管理中心外壳 ============ */
-.topCrumb .crumbTitle { font-size: 14px; font-weight: 650; max-width: none; }
+.topCrumb .crumbTitle { max-width: none; }
 .gitToggle { position: relative; }
 .gitToggle .badgeDot { position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
 .mainTop .menuItem, .mainTop .menuDivider { flex: none; }
@@ -7,46 +7,45 @@
 
 .msgHoverBar time, .msgHoverBar span { margin-right: 6px; }
 .msgHoverBar .iconBtn.xs svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.msgHoverBar .iconBtn:hover:not(:disabled) { color: var(--brand); background: var(--brand-soft); }
+.msgHoverBar .iconBtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
 
 /* 全局设置头部搜索与分组导航 */
-.globalSettingsModal .modalHead { align-items: center; padding: 13px 20px; }
-.globalSettingsModal .modalHead h3 { font-size: 16px; }
 .settingsSearch {
-  display: flex; align-items: center; gap: 7px; width: min(248px, 42vw);
+  display: flex; align-items: center; gap: 7px; flex: 1 1 116px; min-width: 116px; max-width: 216px;
+  container: settingsSearch / inline-size;
   height: 31px; padding: 0 10px;
-  background: var(--bg-subtle); border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm); color: var(--muted);
+  background: var(--input-bg); border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-inset);
+  border-radius: var(--radius-pill); color: var(--muted);
   transition: border-color .13s ease, background-color .13s ease, box-shadow .13s ease;
 }
-.settingsSearch:focus-within { border-color: var(--brand); background: var(--surface); box-shadow: 0 0 0 2px var(--brand-soft); color: var(--brand); }
-.settingsSearch input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; font-size: 12.5px; color: var(--ink); }
+.settingsSearch:focus-within { border-color: var(--line-bright); box-shadow: var(--focus-ring); color: var(--ink); }
+.settingsSearch input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; font-size: var(--fs-control); color: var(--ink); }
+.settingsSearch span { flex: none; font-size: var(--fs-sm); }
+.settingsSearch input:not(:placeholder-shown) + span { display: none; }
+@container settingsSearch (max-width: 138px) {
+  .settingsSearch span { display: none; }
+}
 
-.globalSettingsLayout .settingsNav { gap: 2px; padding: 10px; }
-.settingsSection { padding: 10px 10px 4px; font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 650; }
+.globalSettingsLayout .settingsNav { gap: 2px; }
+.settingsSection { padding: 10px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
 .settingsSection:first-child { padding-top: 2px; }
 .globalSettingsLayout .settingsTabBtn { min-height: 33px; padding: 5px 10px; flex: none; }
-.settingsChanged { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); }
-.settingsPending { font-size: 12px; font-weight: 500; color: var(--brand); margin-right: 6px; }
-.settingsEmpty { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
-.globalSettingsLayout .settingsBody { min-width: 0; background: var(--bg-subtle); }
-.globalSettingsLayout .settingGroupCard { border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.settingsChanged { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.settingsPending { font-size: var(--fs-sm); font-weight: 500; color: var(--blue); margin-right: 6px; }
+.settingsEmpty { display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; color: var(--muted); font-size: var(--fs-label); }
 .globalSettingsLayout .generalGroup .selectCtrl { width: 176px; max-width: 100%; flex: none; }
 .globalSettingsLayout .selectCtrl { min-width: 152px; }
 .globalSettingsLayout .ghostBtn { flex: none; }
 
-@media (max-width: 920px) {
+@container settingsDialog (max-width: 590px) {
   .settingsSection { display: none; }
-  .globalSettingsLayout .settingsNav { padding: 8px 10px; }
-  .settingsTabBtn svg { display: none; }
-  .settingsTabBtn { flex-shrink: 0; }
-  .globalSettingsLayout { grid-template-rows: auto minmax(0, 1fr); }
 }
-@media (max-width: 600px) {
+@container settingsDialog (max-width: 760px) {
+  .settingsSearch { max-width: none; }
   .globalSettingsLayout .settingRow:has(> .selectCtrl, > .ghostBtn, > .segTabs) { flex-direction: column; align-items: flex-start; gap: 8px; }
   .globalSettingsLayout .selectCtrl { width: 100%; }
   .settingsPending { display: none; }
-  .globalSettingsModal .modalFoot { padding: 10px 14px; flex-wrap: wrap; }
 }
 @media (max-height: 700px) {
   .settingsBody .settingGroupCard { padding: 12px 15px; gap: 9px; }
@@ -54,21 +53,17 @@
 }
 
 /* Agent 管理中心弹窗 */
-.agentPage { width: min(960px, 100%); height: min(660px, 90vh); max-height: 100%; background: var(--bg); outline: none; }
-.agentPage .modalHead { background: var(--surface); gap: 8px; flex-wrap: wrap; padding: 13px 20px; }
-.agentPage .modalHead .topRight { margin-left: auto; }
-.agentPage .providerTitle { flex-wrap: wrap; gap: 8px 12px; margin-bottom: 16px; }
-.agentPage .providerTitle h2 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.agentPage { width: min(960px, 100%); height: min(660px, 90vh); max-height: 100%; outline: none; }
 
 .instanceBlank {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
   padding: 44px 20px; border-radius: 14px; background: var(--surface);
   border: 1px dashed var(--line-strong); color: var(--muted); text-align: center;
 }
-.instanceBlank .agentIcon { width: 38px; height: 38px; border-radius: 11px; }
+.instanceBlank .agentIcon { width: 38px; height: 38px; border-radius: var(--radius-pill); }
 .instanceBlank .agentIcon svg { width: 20px; height: 20px; }
-.instanceBlank strong { font-size: 15px; color: var(--ink); }
-.instanceBlank span { font-size: 12.5px; }
+.instanceBlank strong { font-size: var(--fs-title); color: var(--ink); }
+.instanceBlank span { font-size: var(--fs-control); }
 
 @media (max-width: 1000px) {
   .agentPage .subtlePill { display: none; }

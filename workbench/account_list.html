@@ -12,12 +12,12 @@
       <span class="apiIcon" aria-hidden="true"><!-- include:api_icon.html --></span>
       <strong>连接你的 API 服务</strong>
       <span>选择预设供应商或自定义接口，填入密钥后即可获取模型。</span>
-      <button class="primary" :disabled="relay.busy || !!relay.error" @click="relay.edit()">添加账号</button>
+      <button :disabled="relay.busy || !!relay.error" @click="relay.edit()">添加账号</button>
     </div>
     <div v-else-if="!instances.groupError && instances.canAdd" class="cliSetup">
       <strong>添加 {{hubProvider}} 账号</strong>
       <div class="cliBar">
-        <button class="primary" :disabled="hubLocked" @click="instances.editProfile(undefined,true)">登录新账号</button>
+        <button :disabled="hubLocked" @click="instances.editProfile(undefined,true)">登录新账号</button>
         <button :disabled="hubLocked" @click="instances.editProfile()">使用已有目录</button>
       </div>
       <button class="groupLink" :disabled="hubLocked" @click="instances.dialog('import')">从模板导入设置</button>

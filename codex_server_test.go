@@ -477,6 +477,7 @@ func TestCommentarySequence(t *testing.T) {
 {"id":4,"result":{"config":{}}}
 {"id":2,"result":{"thread":{"id":"a"},"sandbox":{"type":"readOnly"}}}
 {"id":3,"result":{"turn":{"id":"t"}}}
+{"method":"item/started","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","id":"x","phase":"commentary"}}}
 {"method":"item/agentMessage/delta","params":{"threadId":"a","turnId":"t","delta":"先检查"}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","id":"x","phase":"commentary","text":"先检查"}}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"commandExecution","id":"y","command":"go test"}}}
@@ -486,8 +487,14 @@ func TestCommentarySequence(t *testing.T) {
 	s := &chatSession{ID: 1}
 	store := chatStore{items: []*chatSession{s}}
 	var out strings.Builder
-	body, err := codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1}, t.TempDir(), "test", nil, store.update)
-	if err != nil || body != "完成" || s.Partial != "" || len(s.Activities) < 2 || s.Activities[0].Detail != "先检查" || s.Activities[1].Kind != "command" {
+	var started bool
+	body, err := codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1}, t.TempDir(), "test", nil, func(e agentEvent) {
+		store.update(e)
+		if a := e.ActivityItem; a != nil && a.ID == "x" && a.Status == "running" {
+			started = a.Kind == "commentary"
+		}
+	})
+	if !started || err != nil || body != "完成" || s.Partial != "" || len(s.Activities) < 2 || s.Activities[0].Detail != "先检查" || s.Activities[1].Kind != "command" {
 		t.Fatal(err, body, s.Activities)
 	}
 }

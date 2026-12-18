@@ -1105,13 +1105,18 @@ test('运行中修改权限按新排队消息生效',async()=>{
     assert.equal(vm.selectedPermission.id,mode)
     if(mode==='full'){
       vm.agentPopover=true
-      const picker=(await renderPanel(vm)).match(/class="pickerPermissions"[^]*?<\/div>/)?.[0] || ''
+      const html=await renderPanel(vm)
+      const badge=html.match(/class="permissionBadge full"[^]*?<\/span>/)?.[0] || ''
+      assert.match(badge,/<svg[^>]+aria-hidden="true"[^]*?<\/svg>\s*完全访问/)
+      const picker=html.match(/class="pickerPermissions"[^]*?<\/div>/)?.[0] || ''
       assert.match(picker,/<span>权限<\/span>.*完全访问/s)
       assert.doesNotMatch(picker,/disabled/)
     }
     vm.draft.text='下一轮'
     await vm.enqueueFollow(vm.active)
-    const cmd=actions.at(-1)
+    // 用量刷新可能紧随入队命令，只校验本次排队消息的权限。
+    const cmd=actions.findLast(a=>a.Action==='enqueueFollow')
+    assert.ok(cmd)
     assert.equal(cmd.NextPermission,mode)
     assert.equal(cmd.Request.Write,['auto','full'].includes(mode))
     assert.equal(cmd.Request.Review,mode==='review')
@@ -1256,7 +1261,7 @@ test('Markdown 渲染支持代码块与表格，并严格拦截 HTML 和脚本�
   assert.match(html, /href="https:\/\/example\.com"/)
   assert.match(html, /codeCopyBtn/)
   assert.match(html, /<table class="mdTable">/)
-  assert.ok(html.includes('</table></div><button type="button" class="tableCopyBtn">复制表格</button>'))
+  assert.match(html, /class="tableCopyBtn [^"]+" title="复制表格" aria-label="复制表格"><svg .*?<\/svg><\/button>/)
 })
 
 // 验证点击表格按钮时只复制所在表格的显示内容。
@@ -1797,6 +1802,7 @@ test('字体下拉支持正文和代码预设、自定义及恢复默认',async(
   const html=await renderPanel(vm)
   assert.match(html,/id="fontSans"[^>]*>[\s\S]*?微软雅黑/)
   assert.match(html,/id="fontMono"[^>]*>[\s\S]*?Consolas/)
+  assert.match(html,/class="fontPreview"[\s\S]*?<code>const id/)
   vm.selectFont('fontSans','微软雅黑')
   vm.selectFont('fontMono','Consolas')
   vm.selectFont('fontMono','custom')
@@ -1814,15 +1820,17 @@ test('全局设置独立预览外观，取消恢复系统主题并清除字体�
   assert.equal(vm.settingsCategories.length,12)
   assert.equal(Object.keys(vm.globalSettings).length,12)
   vm.openGlobalSettings('appearance')
-  Object.assign(vm.globalDraft.appearance,{theme:'dark',fontSize:'lg',density:'compact',fontSans:'Example'})
+  Object.assign(vm.globalDraft.appearance,{theme:'dark',fontSize:'lg',density:'compact',fontSans:' Example Sans ',fontMono:'Cascadia Mono'})
   await vue.nextTick()
   assert.deepEqual(dataset,{theme:'dark',fontSize:'lg',density:'compact'})
-  assert.equal(css.get('--font-sans'),'Example')
+  assert.equal(css.get('--custom-sans'),'"Example Sans"')
+  assert.equal(css.get('--custom-mono'),'"Cascadia Mono"')
   assert.equal(css.get('--side-w'),'256px')
   assert.equal(css.get('--fs-term'),'12px')
   vm.closeGlobalSettings()
   assert.equal(dataset.theme,undefined)
-  assert.equal(css.has('--font-sans'),false)
+  assert.equal(css.has('--custom-sans'),false)
+  assert.equal(css.has('--custom-mono'),false)
 })
 
 test('快捷键阻止冲突，保存后精确匹配修饰键',async()=>{
@@ -1950,6 +1958,22 @@ test('回形针不查询项目，上传文件夹与项目引用分开发送',asy
   assert.equal(request.UploadedFiles[0].Text,'本地文本')
 })
 
+// 验证靠右打开菜单时保留边距，并将选中的推理强度滚入视野。
+test('模型菜单根据实际宽度定位并显示当前强度',async()=>{
+  const {vm,window}=panel()
+  window.innerWidth=800
+  window.innerHeight=600
+  vm.pickerTrigger={getBoundingClientRect:()=>({left:720,top:500,bottom:528})}
+  let visible=false
+  vm.pickerRoot={offsetWidth:480,querySelector:selector=>selector==='.pickerEffort [aria-pressed=true]'?{
+    scrollIntoView:()=>{visible=true}
+  }:null}
+  vm.toggleAgentPopover()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(vm.pickerStyle.left,'312px')
+  assert.equal(visible,true)
+})
+
 test('模型菜单跨提供商搜索，浏览不修改主 Agent，确认后切换',async()=>{
   const {vm}=panel()
   vm.toggleAgentPopover()
@@ -1977,12 +2001,12 @@ test('模型选中后可继续选强度，Fast 在模型按钮旁显示当前模
   vm.pickModel('Codex','m')
   vm.pickModel('Codex','m')
   assert.equal(vm.agentPopover,true)
-  assert.match(await renderPanel(vm),/modelTrigger[^>]*>[\s\S]*?<\/button>\s*<button[^>]*切换到 Fast 模式[^>]*>\s*标准/)
+  assert.match(await renderPanel(vm),/modelTrigger[^>]*>[\s\S]*?<\/button>\s*<button[^>]*aria-pressed="false"[^>]*切换到 Fast 模式[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[^]*?<\/svg>\s*<span>标准<\/span>/)
   vm.pickEffort('low')
   assert.equal(vm.draft.effort,'low')
   assert.equal(vm.agentPopover,false)
   vm.draft.fast=true
-  assert.match(await renderPanel(vm),/切换到标准模式[^>]*>\s*⚡ Fast/)
+  assert.match(await renderPanel(vm),/class="chipBtn speedPick"[^>]*aria-pressed="true"[^>]*切换到标准模式[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[^]*?<\/svg>\s*<span>Fast<\/span>/)
 })
 
 test('选完模型后点击输入框收起菜单并保留选择',()=>{
@@ -2939,8 +2963,8 @@ test('并行开发随首次发送选择模式，工作树绑定后续聊不再�
   assert.match(bound,/class="sessionWorktree"[^>]*独立工作树 · 待应用\s+feat\/test\s+D:\/trees\/one/)
   vm.active.TreeWaiting=true
   const waiting = await renderPanel(vm)
-  assert.match(waiting,/等待应用到主目录/)
-  assert.doesNotMatch(waiting,/>应用到主目录</)
+  assert.match(waiting,/class="topCrumb"[^]*?class="treeProgress"[^>]*等待应用到主目录[^]*?>等待应用</)
+  assert.doesNotMatch(waiting,/class="treeResult"|>应用到主目录</)
   vm.active.TreeWaiting=false
   vm.active.TreeIssue='工作树与主目录存在冲突'
   assert.match(await renderPanel(vm),/工作树与主目录存在冲突/)
@@ -3290,6 +3314,19 @@ test('历史对话只匹配已保存的标题，支持多词和回车打开归�
   assert.equal(vm.palette, false)
 })
 
+// 验证键盘高亮与读屏指向同一条历史记录。
+test('历史搜索方向键同步当前选项和搜索框指向', async () => {
+  const {vm,push}=panel()
+  push([1,2].map(ID=>({...vm.active,ID,Title:'历史记录'+ID})))
+  vm.togglePalette()
+  vm.paletteKey({key:'ArrowDown',preventDefault(){}})
+  assert.equal(vm.pick,1)
+  const html=await renderPanel(vm)
+  const id='historyHit-'+vm.hits[1].id
+  assert.ok(html.includes('aria-activedescendant="'+id+'"'))
+  assert.ok(html.includes('id="'+id+'" role="option" aria-selected="true"'))
+})
+
 test('历史对话高亮重复和重叠关键词，保留大小写并转义标题', async () => {
   const {vm, push} = panel()
   push([{...vm.active, ID:42, Title:'<b> Portal portal 登录'}])
@@ -3551,6 +3588,17 @@ test('实时任务清单按进度展开，全部完成后折叠，中断历史�
  assert.doesNotMatch(html,/class="current">验证/)
 })
 
+test('流式进展从首字起使用进展样式，最终回答仍用正文样式',async()=>{
+ const {vm,push}=panel()
+ const note={ID:'n',Kind:'commentary',Status:'running',Detail:''}
+ push([{...vm.active,Status:'进行中',Activities:[note],Partial:'先'}])
+ const html=await renderPanel(vm)
+ assert.match(html,/class="workNote mdBody"><p class="mdP">先<\/p>/)
+ assert.equal(html.split('>先<').length,2)
+ push([{...vm.active,Activities:[{...note,Status:'done',Detail:'先检查'}],Partial:'完成'}])
+ assert.match(await renderPanel(vm),/class="workNote mdBody">.*先检查.*class="mdBody"><p class="mdP">完成<\/p>/s)
+})
+
 test('连续命令默认折叠，展开列表后再展开输出',async()=>{
  const {vm,push}=panel()
  const Activities=['done','failed','running'].map((Status,i)=>({ID:String(i),Kind:'command',Status,Title:'命令'+i,Detail:'输出'+i}))
@@ -3719,6 +3767,7 @@ test('长文件按行分块，保留行号、转义和末块高度',()=>{
  vm.filePreviewData={Path:'a.ts',Content:Array.from({length:4000},(_,i)=>'const v'+i+' = "<x>"').join('\r\n')+'\r\n'}
  assert.equal(vm.previewBlocks.length,84)
  assert.equal(vm.previewBlocks[1].rows[0].no,49)
+ assert.equal(vm.previewBlocks[0].height,48*vm.previewLineHeight)
  assert.equal(vm.previewBlocks.at(-1).rows.at(-1).no,4000)
  assert.equal(vm.previewBlocks.reduce((n,b)=>n+b.height,0),84000)
  assert.match(vm.previewBlocks[40].rows[10].html,/&lt;/)
@@ -4644,8 +4693,8 @@ test('模型返回后本地收尾停表，保留正文并区分自动应用与�
     Parallel:{Base:'main',Branch:'feat/test'},TreeWaiting:true,TreeApplying:true}
   push([done])
   html=await renderPanel(vm)
-  assert.match(html,/本地收尾 5.0s.*工作了 00:25.*完整正文.*正在应用到主目录…/s)
-  assert.doesNotMatch(html,/replyTime live|>查看改动</)
+  assert.match(html,/class="treeProgress applying"[^>]*正在应用到主目录….*>正在应用<.*本地收尾 5.0s.*工作了 00:25.*完整正文/s)
+  assert.doesNotMatch(html,/replyTime live|class="treeResult"|>查看改动</)
   assert.ok(vm.composerAction.disabled)
   push([{...done,TreeApplying:false}])
   assert.match(await renderPanel(vm),/等待应用到主目录…/)

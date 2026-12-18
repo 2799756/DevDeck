@@ -66,6 +66,7 @@ type agentRequest struct {
 	timeout                       int
 	idle                          *agentIdle
 	autoStart                     string
+	autoPrevious                  string
 	DevelopmentMode               string `json:",omitempty"`
 	WorktreeDir                   string `json:",omitempty"`
 	ImageURLs, AttachedFiles      []string

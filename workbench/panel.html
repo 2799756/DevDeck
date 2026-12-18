@@ -225,6 +225,15 @@
             <span class="crumbProj">{{ active.Detached ? '未关联项目' : project?.Name || '独立对话' }}</span>
             <span class="crumbSlash">/</span>
             <span class="crumbTitle" :title="active.Title">{{ active.Title }}</span>
+            <span v-if="active.Parallel && (active.TreeApplying || active.TreeWaiting) && !active.Detached && active.Status !== '已归档'"
+                  class="treeProgress" :class="{ applying: active.TreeApplying }" role="status"
+                  :title="active.TreeApplying ? '正在应用到主目录…' : '等待应用到主目录…'">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path v-if="active.TreeApplying" d="M13.5 6a5.8 5.8 0 0 0-10-2L2 6m0-3.5V6h3.5M2.5 10a5.8 5.8 0 0 0 10 2l1.5-2m0 3.5V10h-3.5"/>
+                <path v-else d="M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M8 4.5V8l2.5 1.5"/>
+              </svg>
+              <span>{{ active.TreeApplying ? '正在应用' : '等待应用' }}</span>
+            </span>
             <span v-if="active.ForkOf" class="softTag">分支</span>
           </div>
           <div class="topRightActs">
@@ -445,11 +454,9 @@
 
               </template>
 
-              <div v-if="!newerCount && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && (!busy(active) || active.TreeApplying) && !active.Follows?.length" class="treeResult">
-                <span v-if="active.TreeApplying" role="status">正在应用到主目录…</span>
-                <span v-else-if="active.TreeWaiting">等待应用到主目录…</span>
-                <span v-else-if="active.TreeIssue" role="status">{{ active.TreeIssue }}</span>
-                <template v-if="active.Parallel && !active.TreeWaiting">
+              <div v-if="!newerCount && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && !busy(active) && !active.TreeWaiting && !active.TreeApplying && !active.Follows?.length" class="treeResult">
+                <span v-if="active.TreeIssue" role="status">{{ active.TreeIssue }}</span>
+                <template v-if="active.Parallel">
                   <button class="ghostBtn sm" :disabled="treeFinishing" @click="finishTree(active,true)">{{ active.TreeIssue?.includes('冲突') ? '查看冲突' : '查看改动' }}</button>
                   <button class="primaryBtn sm" :disabled="treeFinishing" @click="finishTree(active)" :title="'应用到 '+active.Parallel.Base+'，不暂存或提交'">{{ treeFinishing ? '检查中…' : '应用到主目录' }}</button>
                 </template>
@@ -496,7 +503,7 @@
                 <template v-for="list in [{tasks:active.Tasks,live:busy(active)}]" :key="'tasks-'+active.ID">
                   <!-- include:task_list.html -->
                 </template>
-                <div v-if="active.Partial" class="mdBody" v-html="partialHTML"></div>
+                <div v-if="active.Partial && !liveNote" class="mdBody" v-html="partialHTML"></div>
               </article>
               <!-- 权限审批卡 -->
               <article v-if="questions.length" :key="'questions-'+active.ApprovalID" class="approvalCard">
@@ -642,34 +649,36 @@
 
   <div v-if="settingsOpen && settingsDraft" class="modalVeil" @click.self="closeProjectSettings">
     <section class="modalCard settingsModal" role="dialog" aria-modal="true" aria-label="项目设置">
-      <header class="modalHead">
-        <div>
-          <h3 :title="settingsDraft.name">{{ settingsIsNew ? '完成新项目配置' : '项目设置 · ' + (settingsDraft.name || '未命名') }}</h3>
-          <p class="modalSub">命令、运行环境与变量使用 Windows DPAPI 加密保存在本机</p>
-        </div>
-        <button class="iconBtn sm" @click="closeProjectSettings" aria-label="关闭项目设置" title="关闭 (Esc)">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-        </button>
-      </header>
-
-      <div v-if="settingsError" class="inlineAlert warn">{{ settingsError }}</div>
-      <div v-if="settingsHasRunning" class="inlineAlert info">该项目存在运行中任务，修改路径、命令或环境前请先停止。</div>
-
       <div class="settingsLayout">
-        <nav class="settingsNav">
-          <button class="settingsTabBtn" :class="{ active: settingsTab === 'basic' }" @click="settingsTab = 'basic'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
-            <span>基础与打开</span>
-          </button>
-          <button class="settingsTabBtn" :class="{ active: settingsTab === 'tasks' }" @click="settingsTab = 'tasks'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 4 3-4 3m6 0h4"/></svg>
-            <span>命令与脚本 ({{ settingsDraft.tasks.length }})</span>
-          </button>
-          <button class="settingsTabBtn" :class="{ active: settingsTab === 'env' }" @click="settingsTab = 'env'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>
-            <span>运行环境与变量</span>
-          </button>
-        </nav>
+        <aside class="modalSide">
+          <h3>{{ settingsIsNew ? '完成新项目配置' : '项目设置' }}</h3>
+          <nav class="settingsNav" aria-label="项目设置分类">
+            <button class="settingsTabBtn" :aria-current="settingsTab === 'basic' ? 'page' : undefined" @click="settingsTab = 'basic'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+              <span>基础与打开</span>
+            </button>
+            <button class="settingsTabBtn" :aria-current="settingsTab === 'tasks' ? 'page' : undefined" @click="settingsTab = 'tasks'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 4 3-4 3m6 0h4"/></svg>
+              <span>命令与脚本 ({{ settingsDraft.tasks.length }})</span>
+            </button>
+            <button class="settingsTabBtn" :aria-current="settingsTab === 'env' ? 'page' : undefined" @click="settingsTab = 'env'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>
+              <span>运行环境与变量</span>
+            </button>
+          </nav>
+        </aside>
+
+        <div class="projectHeading">
+          <header class="modalPageHead">
+            <h4 :title="settingsDraft.name">{{ settingsDraft.name || '未命名' }}</h4>
+            <button class="iconBtn sm" @click="closeProjectSettings" aria-label="关闭项目设置" title="关闭 (Esc)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+            </button>
+          </header>
+          <p class="modalSub">命令、运行环境与变量使用 Windows DPAPI 加密保存在本机</p>
+          <div v-if="settingsError" class="inlineAlert warn">{{ settingsError }}</div>
+          <div v-if="settingsHasRunning" class="inlineAlert info">该项目存在运行中任务，修改路径、命令或环境前请先停止。</div>
+        </div>
 
         <div class="settingsBody">
           <div v-if="settingsTab === 'basic'" class="formStack">
@@ -775,7 +784,7 @@
                 <label class="fieldGroup"><span>HTTP 健康检查地址</span><input class="textField mono" v-model="t.healthURL" placeholder="http://127.0.0.1:8080/health"></label>
                 <div class="rowGap">
                   <label class="checkChip"><input type="checkbox" v-model="t.autoRestart"><span>异常自动重启</span></label>
-                  <label v-if="t.autoRestart" class="rowGapSm" style="font-size:12px;color:var(--ink-2)"><span>最大重启次数</span><input class="textField xs" style="width:74px" type="number" min="1" max="10" v-model.number="t.maxRestarts"></label>
+                  <label v-if="t.autoRestart" class="rowGapSm" style="font-size:var(--fs-sm);color:var(--ink-2)"><span>最大重启次数</span><input class="textField xs" style="width:74px" type="number" min="1" max="10" v-model.number="t.maxRestarts"></label>
                 </div>
                 <label class="checkChip"><input type="checkbox" v-model="t.followTree"><span>等待子进程树退出（适合派生后台服务的启动器）</span></label>
               </div>
@@ -821,8 +830,8 @@
               <div class="rowBetween">
                 <strong>环境变量</strong>
                 <div class="segTabs">
-                  <button :class="{ active: envMode === 'table' }" @click="switchEnvMode('table')">表格</button>
-                  <button :class="{ active: envMode === 'raw' }" @click="switchEnvMode('raw')">文本</button>
+                  <button :aria-pressed="envMode === 'table'" @click="switchEnvMode('table')">表格</button>
+                  <button :aria-pressed="envMode === 'raw'" @click="switchEnvMode('raw')">文本</button>
                 </div>
               </div>
               <div v-if="envMode === 'table'" class="envTable">
@@ -843,12 +852,12 @@
             </div>
           </div>
         </div>
-      </div>
 
-      <footer class="modalFoot" style="justify-content:flex-end">
-        <button class="ghostBtn sm" @click="closeProjectSettings">取消</button>
-        <button class="primaryBtn sm" :disabled="settingsSaving" @click="saveProjectSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button>
-      </footer>
+        <footer class="modalFoot">
+          <button class="ghostBtn sm" @click="closeProjectSettings">取消</button>
+          <button class="primaryBtn sm" :disabled="settingsSaving" @click="saveProjectSettings">{{ settingsSaving ? '保存中…' : '保存设置' }}</button>
+        </footer>
+      </div>
     </section>
   </div>
 
@@ -1041,27 +1050,32 @@
   <!-- include:review_overlay.html -->
 
   <!-- ============ Modal 5：搜索历史对话 (Ctrl+K) ============ -->
-  <div v-if="palette" class="modalVeil topAlign" @click.self="togglePalette">
-    <section class="paletteCard" role="dialog" aria-label="搜索历史对话" aria-modal="true">
+  <dialog v-if="palette" class="modalVeil topAlign" aria-label="搜索历史对话" @click.self="togglePalette"
+          @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @cancel.prevent="palette = false">
+    <section class="paletteCard">
       <div class="paletteInputRow">
         <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
-        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题">
-        <kbd class="kbd">Esc</kbd>
+        <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题"
+               role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="historyResults"
+               :aria-activedescendant="hits[pick] ? 'historyHit-'+hits[pick].id : undefined">
+        <button class="kbd" type="button" aria-label="关闭历史搜索" @click="togglePalette" @keydown.enter.stop>Esc</button>
       </div>
-      <div class="paletteList">
-        <button v-for="(hit, i) in hits" :key="hit.id" class="paletteRow" :class="{ chosen: i === pick }" @click="palette = false; hit.run()">
+      <div class="paletteList" id="historyResults" role="listbox" aria-label="历史对话">
+        <button v-for="(hit, i) in hits" :key="hit.id" class="paletteRow" :class="{ chosen: i === pick }"
+                :id="'historyHit-'+hit.id" role="option" :aria-selected="i === pick" tabindex="-1"
+                @mousedown.prevent @click="palette = false; hit.run()">
           <span v-if="hit.group" class="paletteGroup">{{ hit.group }}</span>
           <span class="paletteLabel" :title="hit.label"><template v-for="(part, j) in hit.parts" :key="j"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         </button>
-        <p v-if="!hits.length" class="sideEmpty">未找到匹配的历史对话</p>
       </div>
+      <p v-if="!hits.length" class="sideEmpty" role="status">未找到匹配的历史对话</p>
       <footer class="paletteFoot">
         <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span>
         <span><kbd class="kbd">Enter</kbd> 打开</span>
         <span><kbd class="kbd">Esc</kbd> 关闭</span>
       </footer>
     </section>
-  </div>
+  </dialog>
 
   <!-- 全局桌面风格自定义右键菜单 -->
   <div

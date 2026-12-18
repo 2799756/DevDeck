@@ -246,6 +246,7 @@ func releaseParallel(ctx context.Context, s *chatSession, root string, automatic
 		s.Status, s.Previous = "已归档", s.Status
 	}
 	s.saved, s.TreeIssue = false, ""
+	s.verifiedTree = ""
 	s.Dir, s.ProjectRoot, s.WorktreeDir, s.Thread, s.Parallel = root, "", "", "", nil
 	s.Baseline = nil
 	if _, err := runGit(ctx, root, "branch", "-d", "--", t.Branch); err != nil {

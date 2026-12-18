@@ -1,36 +1,46 @@
-/* 克制的轻透桌面材质与统一确认弹框：保留自定义壁纸能力，避免高耗能大面积模糊与色彩干扰。 */
+/* 保留自定义壁纸，仅让少量底色透过，避免图案干扰文字。 */
 @media not (prefers-reduced-transparency: reduce) {
   @media (forced-colors: none) {
     .appShell {
       background:
-        linear-gradient(
-          135deg,
-          light-dark(rgba(255, 255, 255, .95), rgba(20, 22, 27, .94)),
-          light-dark(rgba(247, 248, 250, .91), rgba(20, 22, 27, .90))
-        ),
-        url("/wallpaper.jpg") center / cover no-repeat,
-        var(--bg);
+        linear-gradient(color-mix(in srgb, var(--bg) 98%, transparent), color-mix(in srgb, var(--bg) 97%, transparent)),
+        url("/wallpaper.jpg") center / cover no-repeat, var(--bg);
     }
     .workspace, .composerFooter { background: transparent; }
-    .sidebar { background: color-mix(in srgb, var(--side) 92%, transparent); }
-    .mainTop { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+    .sidebar { background: color-mix(in srgb, var(--side) 98%, transparent); }
+    .mainTop { background: color-mix(in srgb, var(--bg) 92%, transparent); }
   }
 }
 
+/* 对话框使用实色底，正文和表单不受后方内容影响。 */
 .modalCard, .paletteCard {
-  background: var(--surface);
+  color: var(--ink);
+  background: var(--modal-bg);
+  background-image: var(--sheen);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
-  box-shadow: inset 0 1px 0 var(--rim-light), var(--shadow-modal);
+  box-shadow: var(--shadow-modal);
 }
-.accountMenu, .menuPopover, .contextMenu, .suggestMenu, .agentPopover {
-  background: var(--surface);
+.modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
+
+/* 选择器与短菜单共用描边和投影。深色菜单底色更亮，危险操作需要更亮的文字。 */
+.accountMenu, .menuPopover, .contextMenu, .gitMenuList { --red: light-dark(#b92736, #ff9191); }
+.accountMenu, .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+  background: var(--popover-bg);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  box-shadow: inset 0 1px 0 var(--rim-light), var(--shadow-pop);
+  border-radius: 13px;
+  box-shadow: var(--shadow-pop);
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .accountMenu, .menuPopover, .contextMenu, .gitMenuList {
+      background: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
+      backdrop-filter: blur(20px) saturate(145%);
+    }
+  }
 }
 
-/* 原生模态确认框：与其他弹窗保持统一的头/体/尾结构与操作层级 */
+/* 确认框的标题、正文和按钮共用一个背景。 */
 .confirmDialog {
   width: min(430px, 92vw);
   padding: 0;
@@ -40,9 +50,7 @@
   border-radius: var(--radius-lg);
 }
 dialog.modalCard:not([open]) { display: none; }
-dialog.modalCard::backdrop {
-  background: light-dark(rgba(15, 23, 42, .40), rgba(0, 0, 0, .62));
-}
+dialog.modalCard::backdrop { background: var(--scrim); }
 .confirmDialogHead {
   padding: 18px 20px 0;
   display: flex;
@@ -51,15 +59,14 @@ dialog.modalCard::backdrop {
 }
 .confirmDialog h3 {
   margin: 0;
-  font-size: 15.5px;
-  font-weight: 650;
-  letter-spacing: -.015em;
+  font-size: var(--fs-title);
+  font-weight: 600;
   color: var(--ink);
 }
 .confirmDialog p {
   margin: 0;
   padding: 10px 20px 20px;
-  font-size: 13px;
+  font-size: var(--fs-label);
   line-height: 1.68;
   color: var(--ink-2);
   white-space: pre-wrap;
@@ -71,6 +78,6 @@ dialog.modalCard::backdrop {
   justify-content: flex-end;
   gap: 8px;
   flex: none;
-  padding: 12px 20px;
+  padding: 0 20px 16px;
 }
 .confirmDialog .modalFoot button { min-width: 78px; height: 32px; }

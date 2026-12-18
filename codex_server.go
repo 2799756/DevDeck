@@ -432,6 +432,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				kind, title = "search", "搜索资料"
 			case "agentMessage":
 				kind, title = "reply", "生成回复"
+				// 首段增量到达前标明进展，避免先按最终正文显示。
+				if it.Phase == "commentary" {
+					kind, title = "commentary", "进展"
+				}
 			case "reasoning":
 				kind, title = "stage", "模型推理处理"
 			}
@@ -450,11 +454,10 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 					a = beginActivity(activityID, kind, title)
 				}
 				switch kind {
-				case "reply":
-					// 将过程说明固定在原位置，最终正文仍由轮次结束事件交付。
-					if f.Method == "item/completed" && it.Phase == "commentary" && strings.TrimSpace(it.Text) != "" {
+				case "commentary":
+					if f.Method == "item/completed" {
 						partial.Reset()
-						a.Kind, a.Title, a.Detail = "commentary", "进展", activityText(it.Text, 2048)
+						a.Detail = activityText(it.Text, 2048)
 					}
 				case "command":
 					if it.Command != "" {

@@ -1,55 +1,60 @@
 <!-- 管理页保留会话上下文，子弹窗和原生选择器开启时锁定底层导航。 -->
 <div v-if="agentHubOpen" class="modalVeil" @click.self="!hubLocked && (agentHubOpen=false)">
 <section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 管理" ref="hubRoot" tabindex="-1" @keydown="hubKey">
-  <header class="modalHead">
-    <h3>Agent 管理</h3>
-    <div class="topRight">
-      <template v-if="showAccounts && accountGroups.length && hubCard?.installed!==false">
-        <button v-if="!relay.open" class="ghostBtn sm refreshAccounts"
-                type="button" :disabled="hubLocked || checkingAccounts || !checkable.length" @click="refreshAccounts()"
-                :title="'检测当前列表的 '+checkable.length+' 个本地账号，更新登录状态和额度'">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
-          {{checkingAccounts?'刷新中…':'刷新状态'}}
-        </button>
-        <button v-if="relay.open || instances.canAdd" class="primaryBtn sm" type="button"
-                :disabled="hubLocked || (relay.open ? relay.busy || !!relay.error : !!instances.groupError)"
-                @click="relay.open ? relay.edit() : instances.editProfile(undefined,true)">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-          {{relay.open?'添加账号':'登录新账号'}}
-        </button>
-      </template>
-      <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" :disabled="hubLocked" @click="agentHubOpen=false">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-      </button>
-    </div>
-  </header>
-
   <div class="hubLayout">
-    <nav class="providerRail" aria-label="提供商">
-      <small>本地 CLI</small>
-      <button v-for="c in agentHubCards" :key="c.name" :disabled="hubLocked" :aria-pressed="!relay.open && hubProvider===c.name" @click="chooseProvider(c.name)">
-        <span class="agentIcon md" :data-agent="c.name" v-html="agentIconSvg(c.name)"></span>{{c.name}}
-        <small v-if="c.installed===false" class="installHint">未安装</small>
-        <small v-else-if="instances.agents.includes(c.name)">{{instances.configs.filter(p=>!!p.Claude===(c.name==='Claude Code')).length}}</small>
-      </button>
-      <small>在线服务</small>
-      <button :aria-pressed="relay.open" :disabled="hubLocked" @click="chooseProvider('API')">
-        <!-- include:api_icon.html -->API 账号<small>{{relay.accounts.length}}</small>
-      </button>
-    </nav>
+    <aside class="modalSide">
+      <h3>Agent 管理</h3>
+      <nav class="providerRail" aria-label="提供商">
+        <small>本地 CLI</small>
+        <button v-for="c in agentHubCards" :key="c.name" :disabled="hubLocked" :aria-pressed="!relay.open && hubProvider===c.name" @click="chooseProvider(c.name)">
+          <span class="agentIcon md" :data-agent="c.name" v-html="agentIconSvg(c.name)"></span>{{c.name}}
+          <small v-if="c.installed===false" class="installHint">未安装</small>
+          <small v-else-if="instances.agents.includes(c.name)">{{instances.configs.filter(p=>!!p.Claude===(c.name==='Claude Code')).length}}</small>
+        </button>
+        <small>在线服务</small>
+        <button :aria-pressed="relay.open" :disabled="hubLocked" @click="chooseProvider('API')">
+          <!-- include:api_icon.html -->API 账号<small>{{relay.accounts.length}}</small>
+        </button>
+      </nav>
+    </aside>
 
-    <main class="providerBody" :key="relay.open?'API':hubProvider">
-      <template v-if="hubCard">
-        <div class="providerTitle">
+    <header class="modalPageHead">
+      <div class="providerTitle">
+        <template v-if="hubCard">
           <span class="agentIcon md" :data-agent="hubProvider" v-html="agentIconSvg(hubProvider)"></span>
           <h2>{{hubProvider}}</h2>
           <span class="cliState" :class="{missing:hubCard.installed===false}" :title="hubCard.path">{{hubCard.version?'v'+hubCard.version:hubCard.installed===false?'未安装':diagnosing?'检测中…':hubCard.installedLabel}}</span>
-          <template v-if="hubCard.installed!==false">
-            <span v-if="hubProvider==='Antigravity'">{{hubCard.loginLabel}}</span>
-            <button class="ghostBtn sm checkUpdate" :disabled="!!cliBusy || cliPicking" @click="manageCLI(hubProvider,'checkCLI')">检查更新</button>
-            <button v-if="hubProvider==='Antigravity'" class="primaryBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'openCLI')">官方终端登录</button>
-          </template>
-        </div>
+          <span v-if="hubProvider==='Antigravity' && hubCard.installed!==false">{{hubCard.loginLabel}}</span>
+        </template>
+        <h2 v-else>{{relay.open ? 'API 账号' : hubProvider}}</h2>
+      </div>
+      <div class="modalPageActions">
+        <template v-if="hubCard && hubCard.installed!==false">
+          <button class="ghostBtn sm" :disabled="!!cliBusy || cliPicking" @click="manageCLI(hubProvider,'checkCLI')">检查更新</button>
+          <button v-if="hubProvider==='Antigravity'" class="ghostBtn sm" :disabled="!!cliBusy" @click="manageCLI(hubProvider,'openCLI')">官方终端登录</button>
+        </template>
+        <template v-if="showAccounts && accountGroups.length && hubCard?.installed!==false">
+          <button v-if="!relay.open" class="ghostBtn sm refreshAccounts"
+                  type="button" :disabled="hubLocked || checkingAccounts || !checkable.length" @click="refreshAccounts()"
+                  :title="'检测当前列表的 '+checkable.length+' 个本地账号，更新登录状态和额度'">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
+            {{checkingAccounts?'刷新中…':'刷新状态'}}
+          </button>
+          <button v-if="relay.open || instances.canAdd" class="ghostBtn sm" type="button"
+                  :disabled="hubLocked || (relay.open ? relay.busy || !!relay.error : !!instances.groupError)"
+                  @click="relay.open ? relay.edit() : instances.editProfile(undefined,true)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+            {{relay.open?'添加账号':'登录新账号'}}
+          </button>
+        </template>
+      </div>
+      <button class="iconBtn sm" type="button" aria-label="关闭 Agent 管理" title="关闭 (Esc)" :disabled="hubLocked" @click="agentHubOpen=false">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+    </header>
+
+    <main class="providerBody" :key="relay.open?'API':hubProvider" @vue:mounted="revealModalTab($event.el)">
+      <template v-if="hubCard">
         <div v-if="hubCard.installed===false" class="cliSetup">
           <strong>{{globalSettings.agent.cliPaths?.[hubCard.name]?'找不到指定的 CLI':'安装 '+hubCard.name+' CLI'}}</strong>
           <div class="cliBar">

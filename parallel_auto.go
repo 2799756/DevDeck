@@ -62,24 +62,56 @@ func (store *chatStore) targetRunning(root string) bool {
 	return false
 }
 
-// cleanStart 避免将任务开始前已有的提交或同文件修改带回主目录。
-func cleanStart(ctx context.Context, dir, start string) bool {
+// roundBase 仅认可初始快照或同一会话上一轮已核实的完整工作树。
+func roundBase(ctx context.Context, dir, start, previous string) string {
 	base, err := parallelBase(ctx, dir)
 	if err != nil {
-		return false
+		return ""
 	}
 	current, err := parallelSnapshot(ctx, dir)
 	head, e := runGit(ctx, dir, "rev-parse", "HEAD")
-	return err == nil && e == nil && strings.TrimSpace(string(head)) == start && current == base
+	if err != nil || e != nil || strings.TrimSpace(string(head)) != start || (current != base && current != previous) {
+		return ""
+	}
+	return current
+}
+
+// verifyRound 在后台核实本轮差异，供排队期间的下一轮续用，不改变三方合并起点。
+func (r *roundChanges) verifyRound(ctx context.Context, base string) {
+	r.autoBase, r.beforeDirty = base, base == ""
+	if r.beforeDirty || r.notice != "" {
+		return
+	}
+	source, err := parallelSnapshot(ctx, r.dir)
+	if err == nil && r.verifyDiff(ctx, base, source) == nil {
+		r.verifiedTree = source
+	}
 }
 
 // verifyFiles 以独立工作树的本轮快照核对 Git 差异和当前文件，允许脚本修改。
 func (c treeCompletion) verifyFiles(ctx context.Context, base, source string) error {
 	r, s := c.round, c.session
-	if r == nil || r.beforeDirty || r.session != s.ID || r.project != s.Project || r.dir != s.Dir || r.notice != "" || len(r.files) == 0 {
+	if r == nil || r.session != s.ID || r.project != s.Project || r.dir != s.Dir {
 		return fmt.Errorf("无法核实本轮改动，请手动检查")
 	}
-	raw, err := runGit(ctx, s.Dir, "diff", "--no-renames", "--name-only", "-z", base, source, "--")
+	if r.beforeDirty {
+		return fmt.Errorf("本轮开始前工作树与已核实的快照不一致，请检查改动")
+	}
+	if r.notice != "" {
+		return fmt.Errorf("无法核实本轮改动：%s", r.notice)
+	}
+	if r.autoBase != "" {
+		base = r.autoBase
+	}
+	return r.verifyDiff(ctx, base, source)
+}
+
+// verifyDiff 检查本轮全部路径和文件内容，允许续问未产生新改动。
+func (r *roundChanges) verifyDiff(ctx context.Context, base, source string) error {
+	if base == source && len(r.files) == 0 {
+		return nil
+	}
+	raw, err := runGit(ctx, r.dir, "diff", "--no-renames", "--name-only", "-z", base, source, "--")
 	if err != nil {
 		return err
 	}

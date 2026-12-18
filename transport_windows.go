@@ -325,7 +325,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if turn.Write {
 				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
 				before := boundedTree(ctx, dir)
-				eligible := q.autoStart == "" || cleanStart(ctx, dir, q.autoStart)
+				var base string
+				if q.autoStart != "" {
+					base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
+				}
 				reports, record := changeReports(dir)
 				turn.report = record
 				if ctx.Err() != nil {
@@ -334,7 +337,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				started = time.Now()
 				defer func() {
 					changes = compareRound(dir, q, before, boundedTree(context.Background(), dir))
-					changes.beforeDirty = !eligible
+					if q.autoStart != "" && callErr == nil {
+						check, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						changes.verifyRound(check, base)
+					}
 					for path, pair := range changes.files {
 						pair.verified = reports(path, pair)
 					}

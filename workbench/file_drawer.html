@@ -2,8 +2,8 @@
 <aside class="fileDrawer" v-if="fileDrawerOpen && project">
   <div class="fileDrawerHead">
     <div class="rowGap" style="min-width:0">
-      <strong style="font-size:13px;font-weight:650;flex:none">项目文件</strong>
-      <span class="mutedText monoText" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ project.Name }}</span>
+      <strong style="font-size:var(--fs-label);font-weight:650;flex:none">项目文件</strong>
+      <span class="mutedText monoText" style="font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ project.Name }}</span>
     </div>
     <div class="rowGapSm">
       <button class="iconBtn xs" type="button" title="刷新目录" aria-label="刷新目录" @click="refreshFileTree()">
@@ -20,9 +20,9 @@
   </div>
 
   <div class="fileTreeScroll">
-    <div class="mutedText" v-if="fileTreeLoading && !visibleFileRows.length" style="padding:12px 8px;font-size:12px">正在读取目录…</div>
-    <div class="mutedText" v-else-if="fileTreeError" style="padding:10px 8px;font-size:12px;color:var(--red)">{{ fileTreeError }}</div>
-    <div class="mutedText" v-else-if="!visibleFileRows.length" style="padding:12px 8px;font-size:12px">当前目录暂无可展示文件</div>
+    <div class="mutedText" v-if="fileTreeLoading && !visibleFileRows.length" style="padding:12px 8px;font-size:var(--fs-sm)">正在读取目录…</div>
+    <div class="mutedText" v-else-if="fileTreeError" style="padding:10px 8px;font-size:var(--fs-sm);color:var(--red)">{{ fileTreeError }}</div>
+    <div class="mutedText" v-else-if="!visibleFileRows.length" style="padding:12px 8px;font-size:var(--fs-sm)">当前目录暂无可展示文件</div>
     <button
       v-for="row in visibleFileRows"
       :key="row.Path"
@@ -41,7 +41,7 @@
       <svg v-if="row.IsDir" class="fileIcon dir" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
       <svg v-else class="fileIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13.5h-8.5v-11z"/><path d="M9 2.5V6h3.5"/></svg>
       <span class="fileTreeName">{{ row.Name }}</span>
-      <span class="mutedText monoText" v-if="!row.IsDir && row.Size" style="font-size:10px;flex:none">
+      <span class="mutedText monoText" v-if="!row.IsDir && row.Size" style="font-size:var(--fs-xs);flex:none">
         {{ row.Size > 1024 ? Math.round(row.Size / 1024) + 'K' : row.Size + 'B' }}
       </span>
     </button>

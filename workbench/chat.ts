@@ -269,22 +269,24 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   })
   // 按窗口可用空间定位，避免空白会话的居中输入框遮挡模型列表。
   const pickerStyle = ref<Record<string,string>>({})
-  // 根据触发按钮位置设置弹层方向和搜索焦点。
+  // 按实际宽度为弹层留出边距，布局更新后显示当前模型和推理强度。
   function focusPicker() {
-    nextTick(() => {
+    nextTick(async () => {
       const rect = pickerTrigger.value?.getBoundingClientRect()
-      if (rect) {
+      if (rect && pickerRoot.value) {
         const above = rect.top > window.innerHeight - rect.bottom
         const space = above ? rect.top : window.innerHeight - rect.bottom
         pickerStyle.value = {
           top: above ? 'auto' : rect.bottom + 6 + 'px',
           bottom: above ? window.innerHeight - rect.top + 6 + 'px' : 'auto',
-          left: Math.max(8, Math.min(rect.left, window.innerWidth - 560)) + 'px',
+          left: Math.max(8, Math.min(rect.left, window.innerWidth - pickerRoot.value.offsetWidth - 8)) + 'px',
           maxHeight: Math.max(0, space - 14) + 'px',
         }
+        await nextTick()
       }
       pickerInput.value?.focus()
       pickerRoot.value?.querySelector<HTMLElement>('.modelOption.active')?.scrollIntoView({block:'nearest'})
+      pickerRoot.value?.querySelector<HTMLElement>('.pickerEffort [aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
     })
   }
   // 切换左栏时保留会话配置，按需读取模型。

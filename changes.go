@@ -45,16 +45,17 @@ type filePair struct {
 	undone, verified bool
 }
 type roundChanges struct {
-	beforeDirty   bool
-	id            string
-	cache         string
-	dir, project  string
-	session       int
-	at            int64
-	files         map[string]*filePair
-	root          fs.FileInfo
-	size, skipped int
-	notice        string
+	beforeDirty            bool
+	autoBase, verifiedTree string
+	id                     string
+	cache                  string
+	dir, project           string
+	session                int
+	at                     int64
+	files                  map[string]*filePair
+	root                   fs.FileInfo
+	size, skipped          int
+	notice                 string
 }
 
 // reviewable 只接受项目相对路径，排除元数据、密钥和常见本地凭证。

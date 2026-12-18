@@ -99,6 +99,7 @@ type chatSession struct {
 	TreeIssue                                     string          `json:",omitempty"`
 	TreeApplied                                   bool            `json:",omitempty"`
 	TreeWaiting                                   bool            `json:",omitempty"`
+	verifiedTree                                  string          // 仅本进程内连续成功轮次可沿用。
 	Parallel                                      *parallelTree   `json:",omitempty"`
 	WorktreeDir                                   string          `json:",omitempty"`
 	ProjectRoot                                   string          `json:",omitempty"`
@@ -644,8 +645,14 @@ func (store *chatStore) update(e agentEvent) {
 			s.Progress, s.NextPrompt = "测试失败", ""
 		}
 		canContinue := s.Status == "已完成" && !s.testsFailed()
-		if canFinish && canContinue && s.Parallel != nil && s.Parallel.Auto && len(s.Follows) == 0 {
-			store.treeQueue = append(store.treeQueue, treeCompletion{s, e.changes, s.SendID})
+		s.verifiedTree = ""
+		if canFinish && canContinue && s.Parallel != nil && s.Parallel.Auto {
+			if r := e.changes; r != nil && r.session == s.ID && r.project == s.Project && r.dir == s.Dir {
+				s.verifiedTree = r.verifiedTree
+			}
+			if len(s.Follows) == 0 {
+				store.treeQueue = append(store.treeQueue, treeCompletion{s, e.changes, s.SendID})
+			}
 		}
 		if len(s.Follows) > 0 && !s.Follows[0].Paused {
 			if !canContinue || store.sendFollow(s) != nil {
@@ -1182,6 +1189,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	if s.Parallel != nil && s.Parallel.Auto {
 		q.autoStart = s.Parallel.Start
+		q.autoPrevious = s.verifiedTree
 	}
 	store.queue = append(store.queue, q)
 	// 本轮协作者由消息指定，协作后使用本地历史，避免续接缺失本轮内容的原生线程。

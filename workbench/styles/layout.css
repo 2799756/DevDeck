@@ -7,15 +7,15 @@
 }
 
 .inputQuestion { border: 0; margin: 12px 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
-.inputQuestion legend { font-weight: 600; font-size: 13.5px; color: var(--ink); white-space: pre-wrap; margin-bottom: 6px; }
+.inputQuestion legend { font-weight: 600; font-size: var(--fs-label); color: var(--ink); white-space: pre-wrap; margin-bottom: 6px; }
 .inputQuestion label {
   display: flex; align-items: baseline; gap: 9px; padding: 8px 10px;
   border-radius: var(--radius-sm); border: 1px solid transparent; cursor: pointer;
   transition: background-color .12s ease, border-color .12s ease;
 }
 .inputQuestion label:hover { background: var(--surface-hover); }
-.inputQuestion label:has(:checked) { background: var(--selected); border-color: color-mix(in srgb, var(--brand) 28%, transparent); }
-.inputQuestion small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.inputQuestion label:has(:checked) { background: var(--selected); border-color: var(--line-strong); box-shadow: inset 0 1px 0 var(--rim-light); }
+.inputQuestion small { display: block; color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
 .inputQuestion textarea { width: 100%; margin-top: 8px; }
 
 .runPlay, .runStop { display: flex; align-items: center; }
@@ -29,10 +29,9 @@
   .sessionRow .sessionDone, .sessionRow .sessionSubTag:not([data-status]) { display: none; }
 }
 
-.fileDrawer .fileTreeRow { min-height: 28px; border-radius: 7px; font-size: 12.5px; }
+.fileDrawer .fileTreeRow { min-height: 28px; border-radius: 7px; font-size: var(--fs-control); }
 .fileTreeRow .monoText { visibility: hidden; }
 .fileTreeRow:is(:hover, :focus-visible) .monoText { visibility: visible; }
-.fileDrawer .modelSearchInput { height: 30px; border-radius: var(--radius-sm); }
 
 .chatSearchBar { align-self: center; margin: 8px 0 4px; width: min(640px, 94%); flex: none; flex-wrap: wrap; }
 .replyTools { padding-left: 32px; margin-top: 3px; }
@@ -40,7 +39,7 @@
 /* Agent 执行过程可视化时间线 */
 .workNote, .workSteps { margin: 0 0 9px 32px; min-width: 0; overflow-wrap: anywhere; }
 .workNote { font-size: var(--fs-msg); line-height: 1.72; white-space: pre-wrap; color: var(--ink-2); }
-.workSteps { font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+.workSteps { font-size: var(--fs-control); color: var(--muted); margin-bottom: 5px; }
 .workHeading { display: flex; align-items: center; gap: 7px; min-height: 25px; line-height: 1.5; }
 .workHeading svg, .workHeading small { flex: none; }
 .workIcon { width: 15px; height: 15px; }
@@ -49,7 +48,7 @@ summary.workHeading { list-style: none; width: fit-content; max-width: 100%; pad
 summary.workHeading:hover { color: var(--ink); background: var(--surface-hover); }
 .workChevron { width: 13px; height: 13px; transition: transform .15s ease; }
 .workSteps[open] .workChevron { transform: rotate(90deg); }
-.workSteps[data-status=running] .workHeading { color: var(--brand); font-weight: 500; }
+.workSteps[data-status=running] .workHeading { color: var(--blue); font-weight: 500; }
 .workSteps[data-status=waiting] .workHeading { color: var(--amber); font-weight: 500; }
 .workSteps[data-status=failed] .workHeading { color: var(--red); font-weight: 500; }
 @media (prefers-reduced-motion: no-preference) {
@@ -58,16 +57,16 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
 .workTree { border-left: 1.5px solid var(--line-strong); margin: 4px 0 6px 8px; padding-left: 14px; }
 .workStep { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: baseline; position: relative; padding: 3px 0; line-height: 20px; }
 .workStep::before { content: ""; position: absolute; left: -17.5px; top: 10.5px; width: 5.5px; height: 5.5px; background: currentColor; border-radius: 50%; }
-.workStep small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.workSteps .activityDetail { max-height: 210px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 9px 11px; background: var(--bg-subtle); border-radius: 8px; }
+.workStep small { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.workSteps .activityDetail { max-height: 210px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 9px 11px; background: var(--input-bg); border: 1px solid var(--line); box-shadow: var(--shadow-inset); border-radius: var(--radius-sm); }
 
 /* 侧栏实时运行服务微列表 */
 .liveList { flex: none; max-height: 20vh; overflow: auto; padding: 0 8px 6px; border-top: 1px solid var(--line); }
 .liveList .sideSectionHead { padding-inline: 8px; }
-.liveTask { display: flex; width: 100%; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; color: var(--ink-2); font-size: 12px; }
+.liveTask { display: flex; width: 100%; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; color: var(--ink-2); font-size: var(--fs-sm); }
 .liveTask:hover { background: var(--surface-hover); color: var(--ink); }
 .liveTask span { text-align: left; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.liveTask small { color: var(--muted); font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+.liveTask small { color: var(--muted); font: var(--fs-xs) var(--font-mono); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1080px) {
   .mainTop .crumbProj, .mainTop .crumbSlash, .runSplitPill .portTag { display: none; }
