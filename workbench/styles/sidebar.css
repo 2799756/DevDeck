@@ -24,21 +24,23 @@
 .brandLogo { width: 24px; height: 24px; flex: none; color: var(--ink); }
 .brandText { font-weight: 700; font-size: var(--fs-title); letter-spacing: -.02em; }
 
+/* 顶部快捷工具胶囊内留 1px 气口，避免悬停圆角贴边 */
 .sideTools {
-  display: flex; align-items: center; gap: 2px; margin-left: auto;
+  display: flex; align-items: center; gap: 2px; padding: 1px; margin-left: auto;
   background: var(--ctrl-grad); border-radius: var(--radius-pill); box-shadow: var(--shadow-tool);
 }
 @container sidebar (max-width: 320px) {
   .sideTools { gap: 1px; }
-  .sideTools .iconBtn.sm { width: 26px; }
+  .sideTools .iconBtn.sm { width: 26px; height: 26px; }
   .sideTop { padding-inline: 10px 6px; }
 }
 @container sidebar (max-width: 195px) {
   .brandText { display: none; }
 }
 
-.sideResize { position: absolute; inset: 0 -3px 0 auto; width: 6px; cursor: col-resize; touch-action: none; z-index: 5; }
-.sideResize:hover, .sideResize:active { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
+.sideResize { position: absolute; inset: 0 -3px 0 auto; width: 6px; cursor: col-resize; touch-action: none; z-index: 5; transition: background-color .15s ease; }
+.sideResize:hover { background: linear-gradient(90deg, transparent 2px, color-mix(in srgb, var(--blue) 75%, transparent) 2px 4px, transparent 4px); }
+.sideResize:active { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
 
 .sideQuickNav { padding: 4px 10px 8px; display: flex; flex-direction: column; gap: 3px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .navItem {
@@ -52,17 +54,36 @@
 .navItem, .sessionItem, .projRow { border-radius: var(--radius-row); }
 .navItem.newChat { border: 1px solid transparent; color: var(--ink); font-weight: 550; }
 .navItem.newChat svg { color: var(--ink); }
-.navItem.active { background: var(--side-active); color: var(--ink); font-weight: 600; }
+/* 选中导航项补充 1px 细描边与顶部边缘高光，确保浅深主题均清晰可辨 */
+.navItem.active {
+  background: var(--side-active); color: var(--ink); font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
+}
 .navItem.active svg { color: var(--ink); }
 .navItem small { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
-.navItem:not(.newChat) small { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 1px 6px; font-size: var(--fs-xs); }
+.navItem:not(.newChat) small {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-rim); padding: 1px 6px; font-size: var(--fs-xs); line-height: 1.25;
+}
 .navItem.active small { background: var(--surface); border-color: var(--line-strong); color: var(--ink-2); }
-.navBadge { font-size: var(--fs-xs); color: var(--muted); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--surface-2); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.navIssueBadge {
+  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--red-soft); color: var(--red); font-size: 11px; font-weight: 650;
+  font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 28%, transparent);
+}
+.navBadge {
+  font-size: var(--fs-xs); color: var(--muted); padding: 1px 6px; border-radius: var(--radius-pill);
+  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  font-variant-numeric: tabular-nums; line-height: 1.25;
+}
 
 .sideSectionHead {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 8px 5px 10px; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; color: var(--muted);
 }
+button.sideSectionHead { border-radius: var(--radius-sm); }
+button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hover); }
 .sideSectionHead svg { width: 13px; height: 13px; }
 .sectionChevron { transition: transform .13s ease; }
 .sectionChevron.open { transform: rotate(90deg); }
@@ -73,13 +94,13 @@
 }
 .filterTrigger svg { width: 13px; height: 13px; }
 .filterTrigger:hover, .filterTrigger.active { background: var(--surface-hover); color: var(--ink); }
-.filterTrigger.active { color: var(--ink); background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.filterTrigger.active { color: var(--ink); background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim); }
 
 .projectTree .sideSectionHead { width: 100%; padding-inline: 8px 2px; }
 .standaloneGroup .sessionList { margin-left: 0; padding-left: 0; border: 0; }
 .sideQuickNav .newChat small {
   font-weight: 500; color: var(--ink-2); font-family: var(--font-mono); font-size: var(--fs-xs);
-  padding: 2px 5px; border-radius: 5px; background: var(--kbd-bg); border: 1px solid var(--line-strong);
+  padding: 2px 5px; border-radius: var(--radius-kbd); background: var(--kbd-bg); border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-kbd); line-height: 1.1;
 }
 .projectTree { flex: 1; overflow-y: auto; padding: 2px 8px 6px; min-height: 0; }
@@ -97,22 +118,28 @@
 }
 .projRow:has(.caretBtn) { cursor: pointer; }
 .projRow:hover { background: var(--surface-hover); }
-.projRow.current .projectFolder { color: light-dark(#007fba, #55c2ff); }
-.caretBtn { width: 16px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.projRow.current {
+  background: var(--side-active);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
+}
+/* 当前激活项目文件夹统一复用语义蓝令牌 */
+.projRow.current .projectFolder { color: var(--blue); }
+.caretBtn { width: 16px; height: 20px; border-radius: var(--radius-2xs); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .caretBtn svg { width: 11px; height: 11px; transition: transform .13s ease; }
 .caretBtn svg.rotated { transform: rotate(90deg); }
+.projLamps { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .projLamp { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--line-strong); flex: none; }
-.projLamp.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
-.projLamp.err:not(.on) { background: var(--red); }
+.projLamp.on { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
+.projLamp.err { background: var(--red); box-shadow: 0 0 0 2.5px var(--red-soft); }
 .projName {
   flex: 1; min-width: 0; text-align: left; font-size: var(--fs-label); font-weight: 600; color: var(--ink);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px; border-radius: var(--radius-xs);
 }
-.projHoverTools { display: flex; max-width: 0; overflow: hidden; align-items: center; gap: 2px; opacity: 0; transition: opacity .12s; }
+.projHoverTools { display: flex; max-width: 0; overflow: hidden; align-items: center; gap: 2px; opacity: 0; transition: opacity .12s ease; }
 .projRow:focus-within .projHoverTools, .projRow:hover .projHoverTools { opacity: 1; max-width: none; overflow: visible; }
 .projectAdd { height: 24px; font-size: var(--fs-xs); gap: 4px; color: var(--ink-2); }
 .projectAdd svg { width: 13.5px; height: 13.5px; }
-.projectNewChat, .projectMore { width: 24px; height: 24px; opacity: 0; pointer-events: none; }
+.projectNewChat, .projectMore { width: 24px; height: 24px; opacity: 0; pointer-events: none; transition: opacity .12s ease, background-color .13s ease, color .13s ease; }
 .projectNewChat svg, .projectMore svg { width: 14px; height: 14px; }
 .projRow.current .projectNewChat, .projRow:is(:hover, :focus-within) :is(.projectNewChat, .projectMore) { opacity: 1; pointer-events: auto; }
 .projRow .projectNewChat:hover:not(:disabled), .sideSectionHead .projectAdd:hover:not(:disabled) { color: var(--side-accent); background: var(--side-active); }
@@ -125,9 +152,19 @@
 }
 .sessionItem { position: relative; min-height: calc(var(--row-h) + 1px); display: flex; align-items: center; padding-right: 4px; }
 .sessionItem:hover { background: var(--surface-hover); }
-.sessionItem.active { background: var(--side-active); }
+.sessionItem.active {
+  background: var(--side-active);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
+}
 .sessionWorktree { width: 14px; height: 14px; flex: none; color: var(--muted); }
-.sessionRename { flex: 1; min-width: 0; background: var(--input-bg); color: var(--ink); border: 1px solid var(--line-bright); box-shadow: var(--focus-ring); padding: 3px 7px; border-radius: 6px; font-size: var(--fs-control); }
+.sessionRename {
+  flex: 1; min-width: 0; background: var(--input-bg); color: var(--ink);
+  border: 1px solid var(--line-bright); box-shadow: var(--focus-ring);
+  padding: 3px 7px; border-radius: var(--radius-xs); font-size: var(--fs-control);
+}
+@media (forced-colors: none) {
+  .sessionRename:focus-visible { outline: none; }
+}
 .sessionActions { display: none; flex: none; align-items: center; gap: 2px; }
 .sessionActions .tinyBtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .sessionItem:is(:hover, :focus-within) .sessionActions { display: flex; }
@@ -137,7 +174,7 @@
 }
 .sessionRow {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px;
-  padding: 5px 6px 5px 10px; text-align: left;
+  padding: 5px 6px 5px 10px; border-radius: var(--radius-row); text-align: left;
   min-height: calc(var(--row-h) + 1px);
 }
 .sessionDone { display: inline-flex; flex: none; color: var(--muted); }
@@ -145,14 +182,14 @@
 .sessionRow:has(.sessionPin) .sessionDone[data-unread="false"] { display: none; }
 .sessionRow .sessionDone[data-unread="true"] { display: inline-flex; color: var(--action-fill); }
 .sessionDone[data-unread="true"] circle { fill: currentColor; }
-.sessionDone[data-unread="true"] path { stroke: white; stroke-width: 2; }
+.sessionDone[data-unread="true"] path { stroke: var(--action-fg); stroke-width: 2; }
 .sessionDone[data-unread="true"] ~ .sessionTitle { font-weight: 600; }
 .sessionDot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .sessionDot[data-status="进行中"] { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }
 .sessionDot[data-status="失败"], .sessionDot[data-status="超时"] { background: var(--red); }
 .sessionTitle { flex: 1; min-width: 0; font-size: var(--fs-label); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sessionItem.active .sessionTitle { color: var(--ink); font-weight: 500; }
+.sessionItem.active .sessionTitle { color: var(--ink); font-weight: 550; }
 .sessionSubTag { font-size: var(--fs-xs); color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
 .sessionSubTag[data-status="草稿"] { color: var(--amber); }
 .sessionSubTag[data-status="进行中"] { color: var(--green); white-space: nowrap; }
@@ -173,7 +210,7 @@
   border-radius: var(--radius-pill); white-space: nowrap; font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums; color: var(--ink-2);
 }
-.sideUsage button:hover, .sideRunning:hover { background: var(--surface-hover); }
+.sideUsage button:hover, .sideRunning:hover { background: var(--surface-hover); color: var(--ink); }
 .sideQuota svg { width: 16px; height: 16px; color: var(--green); }
 .sideUsage .sideQuota.low, .sideQuota.low svg { color: var(--amber); }
 .sideRunning { margin-right: auto; color: var(--muted); font-size: var(--fs-xs); }
@@ -191,9 +228,13 @@
 }
 .settingsRow svg { width: 16px; height: 16px; }
 .settingsRow .agentEntry svg {
-  box-sizing: content-box; padding: 4px; border-radius: 6px;
+  box-sizing: content-box; padding: 4px; border-radius: var(--radius-xs);
   background: var(--ctrl-grad); color: var(--ink-2);
   border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  transition: background .13s ease, border-color .13s ease, color .13s ease;
+}
+.settingsRow .agentEntry:hover:not(:disabled) svg {
+  background: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
 }
 .connDot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--green); flex: none; }
 .sideMetrics { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }

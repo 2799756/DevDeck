@@ -3,21 +3,25 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// TestCodexProbeStatus 验证仅发出握手和查询请求，显示脱敏后的双窗口额度。
+// TestCodexProbeStatus 验证仅发出握手和查询请求，显示脱敏后的双窗口额度与端点摘要。
 func TestCodexProbeStatus(t *testing.T) {
 	const replies = `{"id":1,"result":{}}
 {"id":2,"result":{"account":{"type":"chatgpt","planType":"plus","email":"private@example.invalid"}}}
-{"id":3,"result":{"rateLimits":{"limitId":"private","primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":100,"windowDurationMins":10080}}}}`
+{"id":3,"result":{"rateLimits":{"limitId":"private","primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1800000000},"secondary":{"usedPercent":100,"windowDurationMins":10080}}}}
+{"id":21,"result":{"config":{"model_provider":"openai"}}}`
 	var out strings.Builder
 	got, err := readCodexHealth(strings.NewReader(replies), &out)
 	want := "5 小时剩余 76%（" + time.Unix(1800000000, 0).Format("01-02 15:04") + " 重置） · 7 天剩余 0%"
-	if err != nil || got.Login != "已登录（ChatGPT）" || got.Quota != want || got.Plan != "plus" || len(got.Windows) != 2 || got.Windows[1].Remaining != 0 || got.CheckedAt == 0 {
+	if err != nil || got.AuthMode != "chatgpt" || got.Login != "已登录（ChatGPT）" || got.Quota != want || got.Plan != "plus" || got.Provider != "openai" || got.ServiceHost != "Codex 默认服务" || got.BaseURL != "" || len(got.Windows) != 2 || got.Windows[1].Remaining != 0 || got.CheckedAt == 0 {
 		t.Fatalf("状态异常：%+v %v", got, err)
 	}
 	var methods []string
@@ -28,7 +32,7 @@ func TestCodexProbeStatus(t *testing.T) {
 		}
 		methods = append(methods, frame.Method)
 	}
-	if strings.Join(methods, ",") != "initialize,initialized,account/read,account/rateLimits/read" {
+	if strings.Join(methods, ",") != "initialize,initialized,account/read,account/rateLimits/read,config/read" {
 		t.Fatalf("请求异常：%v", methods)
 	}
 }
@@ -37,7 +41,8 @@ func TestCodexProbeStatus(t *testing.T) {
 func TestCodexProbeFraction(t *testing.T) {
 	const replies = `{"id":1,"result":{}}
 {"id":2,"result":{"account":{"type":"chatgpt"}}}
-{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":24.5,"windowDurationMins":300},"secondary":{"usedPercent":111}}}}`
+{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":24.5,"windowDurationMins":300},"secondary":{"usedPercent":111}}}}
+{"id":21,"result":{"config":{"model_provider":"openai"}}}`
 	var out strings.Builder
 	got, err := readCodexHealth(strings.NewReader(replies), &out)
 	if err != nil || len(got.Windows) != 1 || got.Windows[0].Remaining != 75.5 || got.Quota != "5 小时剩余 75.5%" {
@@ -45,26 +50,29 @@ func TestCodexProbeFraction(t *testing.T) {
 	}
 }
 
-// TestCodexProbeFallback 验证未登录、额度缺失和服务报错时的安全文案。
+// TestCodexProbeFallback 验证未登录、自定义提供方、API 密钥、额度缺失和服务报错时的安全文案。
 func TestCodexProbeFallback(t *testing.T) {
 	const initReply = `{"id":1,"result":{}}` + "\n"
-	const loggedIn = `{"id":2,"result":{"account":{"type":"apiKey"}}}` + "\n"
+	const cfgReply = `{"id":21,"result":{"config":{"model_provider":"openai"}}}` + "\n"
+	const chatgpt = `{"id":2,"result":{"account":{"type":"chatgpt"}}}` + "\n"
 	for _, tc := range []struct {
-		reply, login string
-		fail         bool
+		reply, login, authMode, quota string
+		wantLimits, fail              bool
 	}{
-		{`{"id":2,"result":{"account":null}}`, "未登录", false},
-		{loggedIn + `{"id":3,"error":{"message":"private"}}`, "已登录（API 密钥）", false},
-		{loggedIn + `{"id":3,"result":{"rateLimits":{"primary":{},"secondary":{"usedPercent":-1}}}}`, "已登录（API 密钥）", false},
-		{`{"id":2,"error":{"message":"private"}}`, "", true},
+		{`{"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}` + "\n" + cfgReply, "未登录", "", "", false, false},
+		{`{"id":2,"result":{"account":null,"requiresOpenaiAuth":false}}` + "\n" + cfgReply, "已配置（自定义提供方）", "custom", "", false, false},
+		{`{"id":2,"result":{"account":{"type":"apiKey"}}}` + "\n" + cfgReply, "已登录（API 密钥）", "apikey", "", false, false},
+		{chatgpt + `{"id":3,"error":{"message":"private"}}` + "\n" + cfgReply, "已登录（ChatGPT）", "chatgpt", "额度暂不可用", true, false},
+		{chatgpt + `{"id":3,"result":{"rateLimits":{"primary":{},"secondary":{"usedPercent":-1}}}}` + "\n" + cfgReply, "已登录（ChatGPT）", "chatgpt", "额度暂不可用", true, false},
+		{`{"id":2,"error":{"message":"private"}}`, "", "", "", false, true},
 	} {
 		var out strings.Builder
 		got, err := readCodexHealth(strings.NewReader(initReply+tc.reply), &out)
-		if (err != nil) != tc.fail || err != nil && strings.Contains(err.Error(), "private") || got.Login != tc.login || !tc.fail && got.Quota != "额度暂不可用" {
+		if (err != nil) != tc.fail || err != nil && strings.Contains(err.Error(), "private") || got.Login != tc.login || got.AuthMode != tc.authMode || !tc.fail && got.Quota != tc.quota {
 			t.Fatalf("回退异常：%+v %v", got, err)
 		}
-		if strings.Contains(out.String(), "account/rateLimits/read") != strings.HasPrefix(tc.reply, loggedIn) {
-			t.Fatal("额度查询时机异常")
+		if strings.Contains(out.String(), "account/rateLimits/read") != tc.wantLimits {
+			t.Fatalf("额度查询时机异常：reply=%s out=%s", tc.reply, out.String())
 		}
 	}
 }
@@ -81,4 +89,66 @@ func TestConfiguredProbe(t *testing.T) {
 		t.Fatal("状态查询未完成", err)
 	}
 	t.Logf("返回额度窗口：%t", strings.Contains(h.Quota, "%"))
+}
+
+// TestProbeCodexTimeoutPreservesSummary 验证 probeCodex 在超时或取消早退时仍保留托管标记与端点摘要。
+func TestProbeCodexTimeoutPreservesSummary(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "agent-homes", "codex-timeout")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tomlData := renderCodexConfigTOML("https://relay.example.com/v1", false, "TimeoutRelay", "gpt-5.3-codex", "")
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), tomlData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h, err := probeCodex(ctx, dir, home)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("预期返回 context.Canceled，实际：%v", err)
+	}
+	if !h.Managed || h.Provider != "TimeoutRelay" || h.ServiceHost != "relay.example.com" || h.BaseURL != "https://relay.example.com/v1" {
+		t.Fatalf("取消早退清空了端点摘要：%+v", h)
+	}
+}
+
+// TestCodexProbeDeadlineExceededLoginFallback 验证 probeCodex 超时保留摘要并映射为明确超时文案。
+func TestCodexProbeDeadlineExceededLoginFallback(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "agent-homes", "codex-deadline")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tomlData := renderCodexConfigTOML("https://relay.example.com/v1", false, "DeadlineRelay", "gpt-5.3-codex", "")
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), tomlData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	h, err := probeCodex(ctx, dir, home)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("预期返回 context.DeadlineExceeded，实际：%v", err)
+	}
+	if h.Login != "" {
+		t.Fatalf("超时早退不应预设模糊登录状态：%q", h.Login)
+	}
+	if err != nil && h.Login == "" {
+		h.Login = probeFallbackLogin(err)
+	}
+	if h.Login != "连接超时，请检查网络/代理或重新登录" {
+		t.Fatalf("超时登录文案不匹配：%q", h.Login)
+	}
+	if !h.Managed || h.Provider != "DeadlineRelay" || h.ServiceHost != "relay.example.com" || h.BaseURL != "https://relay.example.com/v1" {
+		t.Fatalf("超时文案映射丢失了托管或端点摘要：%+v", h)
+	}
+	if got := probeFallbackLogin(fmt.Errorf("probe: %w", context.DeadlineExceeded)); got != "连接超时，请检查网络/代理或重新登录" {
+		t.Fatalf("包装超时错误映射异常：%q", got)
+	}
+	if got := probeFallbackLogin(context.Canceled); got != "暂时无法连接，请重试" {
+		t.Fatalf("取消错误兜底文案异常：%q", got)
+	}
+	if got := probeFallbackLogin(errors.New("无法查询 Codex 登录状态")); got != "暂时无法连接，请重试" {
+		t.Fatalf("普通连接错误兜底文案异常：%q", got)
+	}
 }

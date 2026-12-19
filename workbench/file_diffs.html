@@ -2,7 +2,7 @@
   <button v-if="diff.files.length>1" type="button" class="tinyBtn" @click="toggleFileDiffs">展开 / 收起全部差异</button>
   <component :is="FileDiff" v-for="(file,index) in diff.files" :key="index" :patch="file.Patch" :expanded="diff.approval && diff.files.length===1">
     <summary>
-      <span>{{ ({add:'新增',delete:'删除',move:'移动',update:'修改'})[file.Kind] }}</span>
+      <span class="editKind" :data-kind="file.Kind">{{ ({add:'新增',delete:'删除',move:'移动',update:'修改'})[file.Kind] }}</span>
       <span class="editPath">{{ file.Path }}</span>
       <span v-if="diff.approval && file.Limited" class="diffWarning">预览不完整</span>
       <span class="tok-add">+{{file.Added}}</span><span class="tok-del">−{{file.Deleted}}</span>

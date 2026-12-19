@@ -1,8 +1,8 @@
 /* 工作台图标和会话交互细节。 */
 .brandLogo {
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
-  box-shadow: 0 1px 3px #0002, inset 0 0 0 1px var(--line-strong);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line-strong);
 }
 .brandLogo img, .startSymbol img {
   display: block;
@@ -11,43 +11,35 @@
   object-fit: cover;
 }
 .brandText { letter-spacing: -.025em; color: var(--ink); }
-.navItem, .projRow, .sessionItem { transition: background-color .13s ease, color .13s ease; }
+.navItem, .projRow, .sessionItem { transition: background-color .13s ease, color .13s ease, box-shadow .13s ease; }
 
-/* 欢迎空舞台 */
+/* 欢迎空舞台：主标题与副文案样式由 workspace.css 统一维护 */
 .startSymbol {
   width: 56px;
   height: 56px;
   margin: 0 auto 18px;
   border-radius: 14px;
   overflow: hidden;
+  background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
-}
-.heroTitle {
-  font-weight: 700;
-  letter-spacing: -.03em;
-  color: var(--ink);
-}
-.heroSub {
-  color: var(--muted);
-  line-height: 1.65;
 }
 
 /* 输入区工具保持轻量，鼠标悬停或展开时才显示底色。 */
 .composerLeft .chipBtn { gap: 5px; padding-inline: 7px; white-space: nowrap; border: 1px solid transparent; }
-.composerLeft .chipBtn:is(.on, .open) { background: var(--selected); color: var(--ink); box-shadow: none; }
+.composerLeft .chipBtn:is(.on, .open) { background: var(--selected); color: var(--ink); border-color: var(--line); box-shadow: none; }
 .directoryPick { position: relative; max-width: 164px; }
 .directoryPick > span { overflow: hidden; text-overflow: ellipsis; }
 .directoryPick > svg { flex: none; }
 .directoryPick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.directoryPick:focus-within { outline: 2px solid color-mix(in srgb, var(--blue) 75%, transparent); }
+.directoryPick:focus-within { outline: 2px solid var(--focus-outline); outline-offset: 1px; }
 
 /* 对话排版和代码标题。 */
 .mdBody .mdH1, .mdBody .mdH2, .mdBody .mdH3, .mdBody .mdH4 { letter-spacing: -.018em; color: var(--ink); }
 .mdBody .mdH2 { padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .mdBody .inlineCode {
   padding: 1.5px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-kbd);
   border: 1px solid var(--line);
   background: var(--bg-subtle);
   font-size: .88em;
@@ -57,11 +49,11 @@
   border-left: 2.5px solid var(--blue);
   background: var(--bg-subtle);
   padding: 8px 14px;
-  border-radius: 0 7px 7px 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   color: var(--ink-2);
 }
 
-/* 审批卡、回到底部和任务卡悬停。 */
+/* 审批卡、回到底部、诊断条和任务卡悬停。 */
 .approvalCard {
   border-radius: var(--radius-md);
   border: 1px solid color-mix(in srgb, var(--amber) 42%, var(--line-strong));
@@ -71,6 +63,7 @@
 }
 .scrollBottomBtn {
   background: var(--ctrl-grad);
+  color: var(--ink-2);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
 }
@@ -91,7 +84,9 @@
   padding: 8px 13px;
   border-radius: var(--radius-md);
   background: var(--red-soft);
+  background-image: var(--sheen);
   border: 1px solid color-mix(in srgb, var(--red) 28%, var(--line));
+  box-shadow: var(--shadow-sm);
   color: var(--red);
   font-size: var(--fs-control);
   display: flex;
@@ -116,20 +111,20 @@
 .treeMerge pre { user-select: text; tab-size: 4; font: var(--fs-code)/1.65 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .treeMerge .treePatch { padding: 12px; background: var(--input-bg); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-inset); }
 
-/* 三栏共用滚动容器，按冲突块对齐两侧原文和可编辑结果。 */
+/* 三栏共用滚动容器，按冲突块对齐两侧原文和可编辑结果，统一 Raycast 圆角与控件层级。 */
 .treeLoadingCard { width:min(420px,95vw); padding:20px; gap:12px; }
 .treeLoadingCard small { color:var(--muted); overflow-wrap:anywhere; }
 .treeLoadingCard button { align-self:flex-end; }
-.treeLoadingCard progress,.treeResolve progress { accent-color:var(--blue); height:6px; width:100%; }
+.treeLoadingCard progress,.treeResolve progress { accent-color:var(--action-fill); height:6px; width:100%; }
 dialog.treeMerge.treeResolve { width:97vw; max-width:97vw; height:92vh; max-height:92vh; padding:0; margin:auto; color:var(--ink); }
 .treeResolve .modalHead { padding:11px 16px; }
 .treeResolve .modalHead h3 { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .treeResolve .rowGap { font-variant-numeric:tabular-nums; }
 .treeResolveBody { display:flex; flex:1; min-height:0; }
 .treeResolveBody nav { flex:0 0 clamp(154px,15vw,260px); background:var(--side); padding:8px; border-right:1px solid var(--line); overflow:auto; }
-.treeResolveBody nav button { display:grid; gap:3px; width:100%; text-align:left; padding:10px; border-radius:6px; color:var(--ink); background:transparent; overflow-wrap:anywhere; }
+.treeResolveBody nav button { display:grid; gap:3px; width:100%; text-align:left; padding:10px; border-radius:var(--radius-sm); color:var(--ink); background:transparent; overflow-wrap:anywhere; }
 .treeResolveBody nav button:hover { background:var(--surface-hover); }
-.treeResolveBody nav button[aria-current=true] { background:var(--selected); }
+.treeResolveBody nav button[aria-current=true] { background:var(--selected); font-weight:550; box-shadow:inset 0 0 0 1px var(--line-strong), var(--shadow-rim); }
 .treeResolveBody nav span,.treeResolveBody small { color:var(--muted); font-size:var(--fs-sm); }
 .treeResolveBody nav small { color:var(--red); }
 .treeResolveBody small.resolved,.treeResolveCode .done .treeBlockTitle b { color:var(--green); }
@@ -137,7 +132,7 @@ dialog.treeMerge.treeResolve { width:97vw; max-width:97vw; height:92vh; max-heig
 .treeResolveCode section { min-width:720px; }
 .treeColumns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.12fr) minmax(0,1fr); min-width:720px; }
 .treeColumns > :nth-child(2) { border-inline:1px solid var(--line-strong); }
-.treeColumnHead { position:sticky; top:0; z-index:2; background:var(--surface); border-bottom:1px solid var(--line-strong); }
+.treeColumnHead { position:sticky; top:0; z-index:2; background:var(--surface); background-image:var(--sheen); border-bottom:1px solid var(--line-strong); }
 .treeColumnHead > div { display:flex; flex-direction:column; gap:3px; padding:10px 14px; box-shadow:inset 0 2.5px var(--blue); }
 .treeColumnHead > :nth-child(2) { box-shadow:inset 0 2.5px var(--blue); background:var(--selected); }
 .treeColumnHead > :last-child { box-shadow:inset 0 2.5px var(--green); }
@@ -151,20 +146,22 @@ dialog.treeMerge.treeResolve { width:97vw; max-width:97vw; height:92vh; max-heig
 .treeChoices > div { padding:4px 8px; display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
 .treeChoices > :first-child { justify-content:flex-end; }
 .treeChoices > :nth-child(2) { justify-content:center; }
-.treeChoices button { background:var(--ctrl-grad); color:var(--ink-2); border:1px solid var(--line-strong); border-radius:5px; padding:4px 9px; font-size:var(--fs-sm); }
-.treeChoices button:is(:hover:not(:disabled),[aria-pressed=true]) { background:var(--accent-grad); color:var(--accent-fg); }
+.treeChoices button { background:var(--ctrl-grad); color:var(--ink-2); border:1px solid var(--line-strong); border-radius:var(--radius-xs); box-shadow:var(--shadow-sm); padding:4px 9px; font-size:var(--fs-sm); }
+.treeChoices button:hover:not(:disabled) { background:var(--ctrl-grad-hover); color:var(--ink); border-color:var(--line-bright); }
+.treeChoices button[aria-pressed=true] { background:var(--accent-grad); color:var(--accent-fg); border-color:var(--accent-border); box-shadow:var(--shadow-primary); }
+.treeChoices button[aria-pressed=true]:hover:not(:disabled) { background:var(--accent-grad-hover); box-shadow:var(--shadow-primary-hover); }
 .treeChoices button:disabled { opacity:.45; }
 .treeChoices > :first-child,.treeChanges > :first-child { background:var(--blue-soft); }
 .treeChoices > :last-child,.treeChanges > :last-child { background:var(--green-soft); }
 .treeChanges textarea { min-width:0; width:100%; min-height:6em; resize:vertical; background:var(--amber-soft); color:var(--ink); border:1px solid var(--amber); border-radius:0; field-sizing:content; }
 .done .treeChanges textarea { background:var(--surface); border-color:var(--green); }
-.treeChanges textarea:focus { outline:2px solid color-mix(in srgb, var(--blue) 75%, transparent); outline-offset:-2px; }
+.treeChanges textarea:focus { outline:2px solid var(--focus-outline); outline-offset:-2px; }
 .treeResolve .modalFoot span { margin-right:auto; overflow-wrap:anywhere; color:var(--ink-2); }
 .treeResolve .modalFoot progress { width:100px; }
 @media(max-width:850px) {
   .treeResolve .modalHead { flex-wrap:wrap; }
   .treeResolve .modalFoot progress { display:none; }
   .treeResolveBody { flex-direction:column; }
-  .treeResolveBody nav { flex:0 0 auto; display:flex; max-height:96px; border-bottom:1px solid var(--line); }
+  .treeResolveBody nav { flex:0 0 auto; display:flex; gap:4px; max-height:96px; border-right:none; border-bottom:1px solid var(--line); }
   .treeResolveBody nav button { flex:none; width:auto; min-width:130px; }
 }

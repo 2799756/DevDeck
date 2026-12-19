@@ -15,12 +15,23 @@ func terminalKey(id, tree string) string {
 	return id + "\x00" + strings.ToLower(filepath.Clean(tree))
 }
 
+// shellSlotMeta 描述单个项目终端槽位的活跃状态，供前端在刷新后同步槽位列表。
+type shellSlotMeta struct {
+	Slot        uint8  `json:"Slot"`
+	Shell       string `json:"Shell"`
+	Running     bool   `json:"Running"`
+	LastCmd     string `json:"LastCmd,omitempty"`
+	WorktreeDir string `json:"WorktreeDir,omitempty"`
+}
+
 type projectShell struct {
-	root      string
-	shellKind string
-	app       *App
-	dir       string
-	input     chan string
+	root        string
+	shellKind   string
+	app         *App
+	dir         string
+	worktreeDir string
+	lastCmd     string
+	input       chan string
 }
 type terminalSet map[string]*projectShell
 
@@ -29,6 +40,7 @@ func (shells terminalSet) closeAll() {
 	for key, s := range shells {
 		id, _, _ := strings.Cut(key, "\x00")
 		_ = s.app.Stop(id)
+		releaseAppExtras(s.app)
 	}
 }
 
@@ -53,6 +65,7 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 			}
 			// 结束进程后仍可查阅输出，关闭标签时再回收缓冲。
 			if q.Op == "endShell" {
+				releaseAppExtras(s.app)
 				delete(shells, key)
 			}
 		}
@@ -61,6 +74,7 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 	if q.Op != "input" || q.Console != id || len(q.Line) > 8191 || strings.ContainsAny(q.Line, "\x00\r\n") {
 		return fmt.Errorf("请输入单行命令")
 	}
+	rawLine := strings.TrimSpace(q.Line)
 	a.mu.Lock()
 	items := a.projects
 	a.mu.Unlock()
@@ -96,13 +110,20 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 			q.Line = line
 		}
 		if s == nil || !s.running(id) {
+			old := s
 			var err error
-			s, err = newProjectShell(p, q.Shell)
+			s, err = newProjectShell(p, q.Shell, q.WorktreeDir)
 			if err != nil {
 				return err
 			}
 			s.root = root
 			shells[key] = s
+			if old != nil {
+				releaseAppExtras(old.app)
+			}
+		}
+		if rawLine != "" {
+			s.lastCmd = compactTerminalCmd(redactExcerpt(rawLine))
 		}
 		select {
 		case s.input <- q.Line:
@@ -114,12 +135,22 @@ func (shells terminalSet) command(a *App, q desktopRequest) error {
 	return fmt.Errorf("项目已移除")
 }
 
+// compactTerminalCmd 截断脱敏后的终端命令摘要，避免标签元数据过长。
+func compactTerminalCmd(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) <= 64 {
+		return s
+	}
+	return string(runes[:64]) + "…"
+}
+
 // newProjectShell 为项目建立独立的标准输入管道，避免等待命令时阻塞工作台。
-func newProjectShell(p Project, kind string) (*projectShell, error) {
+func newProjectShell(p Project, kind, worktreeDir string) (*projectShell, error) {
 	if kind == "" {
 		kind = "cmd"
 	}
-	env, err := childEnvironment(os.Environ(), p, projectRuntime(p, installedRuntimes()))
+	env, _, err := childEnvironment(p)
 	if err != nil {
 		return nil, err
 	}
@@ -130,14 +161,22 @@ func newProjectShell(p Project, kind string) (*projectShell, error) {
 	defer reader.Close()
 	app := &App{runs: map[string]*run{}}
 	app.mu.Lock()
-	err = app.startWithInput(p, Task{ID: p.ID, Name: "项目终端"}, env, reader, kind)
+	err = app.startWithInput(p, Task{ID: p.ID, Name: "项目终端"}, p.Dir, env, reader, kind)
 	r := app.runs[p.ID]
 	app.mu.Unlock()
 	if err != nil {
+		releaseAppExtras(app)
 		writer.Close()
 		return nil, err
 	}
-	s := &projectShell{p.Dir, kind, app, p.Dir, make(chan string, 4)}
+	s := &projectShell{
+		root:        p.Dir,
+		shellKind:   kind,
+		app:         app,
+		dir:         p.Dir,
+		worktreeDir: worktreeDir,
+		input:       make(chan string, 4),
+	}
 	go func() {
 		defer writer.Close()
 		ending := "\r\n"
@@ -165,7 +204,26 @@ func (s *projectShell) running(id string) bool {
 	}
 	s.app.mu.Lock()
 	defer s.app.mu.Unlock()
-	return s.app.runs[id].active()
+	r := s.app.runs[id]
+	return r != nil && r.active()
+}
+
+// slotMeta 返回指定项目与工作树在当前槽位集合中的摘要信息。
+func (shells terminalSet) slotMeta(projectID, worktreeDir string, slot uint8) (shellSlotMeta, bool) {
+	if projectID == "" || len(shells) == 0 {
+		return shellSlotMeta{}, false
+	}
+	term := shells[terminalKey(projectID, worktreeDir)]
+	if term == nil {
+		return shellSlotMeta{}, false
+	}
+	return shellSlotMeta{
+		Slot:        slot,
+		Shell:       term.shellKind,
+		Running:     term.running(projectID),
+		LastCmd:     term.lastCmd,
+		WorktreeDir: term.worktreeDir,
+	}, true
 }
 
 // snapshot 回收已移除项目的终端，复用客户端传入的版本以跳过未变化的输出。
@@ -192,6 +250,7 @@ func (shells terminalSet) snapshot(a *App, id string, s *desktopSnapshot) {
 		}
 		if dirs[project] != root || (linked && !validDir(term.dir)) {
 			_ = term.app.Stop(project)
+			releaseAppExtras(term.app)
 			delete(shells, key)
 			continue
 		}

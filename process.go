@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-
+	"context"
 	"fmt"
 	"golang.org/x/sys/windows"
 	"io"
@@ -14,15 +14,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-
 	"time"
 	"unicode/utf16"
-
 	"unsafe"
 )
 
 const (
-
 	// PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10+) 在创建进程时直接关联 Job Object，避免挂起后再恢复。
 	procThreadAttributeJobList = 0x0002000D
 	tcpTableOwnerPidListener   = 3
@@ -48,32 +45,54 @@ type processMemoryCounters struct {
 }
 
 type Info struct {
-	ReadySeconds int     `json:"readySeconds"`
-	RestartCount int     `json:"restartCount"`
-	PortConflict int     `json:"portConflict"`
-	ConflictPID  uint32  `json:"conflictPID"`
-	Status       string  `json:"status"`
-	PID          int     `json:"pid"`
-	CPU          float64 `json:"cpu"`
-	Memory       float64 `json:"memory"`
-	Seconds      int     `json:"seconds"`
-	Ports        []int   `json:"ports"`
-	Error        string  `json:"error"`
+	ReadySeconds   int     `json:"readySeconds"`
+	RestartCount   int     `json:"restartCount"`
+	PortConflict   int     `json:"portConflict"`
+	ConflictPID    uint32  `json:"conflictPID"`
+	ConflictName   string  `json:"conflictName,omitempty"`
+	ConflictTaskID string  `json:"conflictTaskID,omitempty"`
+	Status         string  `json:"status"`
+	Phase          string  `json:"phase,omitempty"`
+	HealthStatus   string  `json:"healthStatus,omitempty"`
+	HealthDetail   string  `json:"healthDetail,omitempty"`
+	HealthAt       int64   `json:"healthAt,omitempty"`
+	RestartAt      int64   `json:"restartAt,omitempty"`
+	LastErrorLine  string  `json:"lastErrorLine,omitempty"`
+	PID            int     `json:"pid"`
+	CPU            float64 `json:"cpu"`
+	Memory         float64 `json:"memory"`
+	Seconds        int     `json:"seconds"`
+	Ports          []int   `json:"ports"`
+	Error          string  `json:"error"`
 }
+
 type run struct {
 	Info
-	job         windows.Handle
-	start, last time.Time
-	cpu         float64
-	stop        bool
-	done        chan struct{}
-	mu          sync.Mutex
-	log         []byte
-	logDropped  bool
-	logCodePage uint32
-	seq         uint64
-	hasErr      bool
-	lastHint    int
+	job            windows.Handle
+	start, last    time.Time
+	cpu            float64
+	stop           bool
+	done           chan struct{}
+	restartTimer   *time.Timer
+	healthProbed   bool
+	mu             sync.Mutex
+	log            []byte
+	logDropped     bool
+	logCodePage    uint32
+	seq            uint64
+	hasErr         bool
+	lastHint       int
+	entries        []LogEntry
+	entryHead      int
+	entryBytes     int
+	entriesDropped bool
+	errCount       int
+	lastErrLine    string
+	partials       map[string]*streamPartial
+	taskID         string
+	projectID      string
+	taskName       string
+	onLog          func(taskID string)
 }
 
 // taskLocked 在持锁期间查找归属正确的任务。
@@ -96,7 +115,7 @@ func (a *App) taskLocked(pid, k string) (Project, Task, error) {
 // Run 在锁外读取运行环境，启动前重新检查配置与任务状态。
 func (a *App) Run(pid, k string) error { return a.runTask(pid, k, nil) }
 
-// runTask 在启动前再次确认自动重启仍指向同一次失败。
+// runTask 在启动前再次确认自动重启仍指向同一次失败，并合并任务级目录与变量。
 func (a *App) runTask(pid, k string, previous *run) error {
 	a.mu.Lock()
 	p, t, err := a.taskLocked(pid, k)
@@ -104,48 +123,73 @@ func (a *App) runTask(pid, k string, previous *run) error {
 	if err != nil {
 		return err
 	}
-	plan := projectRuntime(p, installedRuntimes())
-	env, err := childEnvironment(os.Environ(), p, plan)
+	workDir, err := resolveTaskDir(p.Dir, t.Dir)
+	if err != nil {
+		return err
+	}
+	env, _, err := childEnvironment(p, t.Env)
 	if err != nil {
 		return err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	current, task, err := a.taskLocked(pid, k)
 	if err != nil {
+		a.mu.Unlock()
 		return err
 	}
 	if current.Dir != p.Dir || current.Runtime != p.Runtime || current.Env != p.Env || !reflect.DeepEqual(task, t) {
+		a.mu.Unlock()
 		return fmt.Errorf("项目配置已更改，请重新启动")
 	}
 	if previous != nil && (a.runs[k] != previous || previous.stop || !t.Service || !t.AutoRestart || previous.RestartCount >= restartLimit(t)) {
+		a.mu.Unlock()
 		return nil
 	}
-	if err := a.start(p, t, env); err != nil {
+	if err := a.start(p, t, workDir, env); err != nil {
+		a.mu.Unlock()
 		return err
 	}
 	if previous != nil {
 		a.runs[k].RestartCount = previous.RestartCount + 1
 	}
+	a.mu.Unlock()
+	a.notifyDirty()
 	return nil
 }
 
-// encodeEnvBlock 将环境变量列表编码为 Windows Unicode 环境块。
+// encodeEnvBlock 对环境变量按大写键名去重（后写胜出）后编码为 Windows Unicode 环境块。
 func encodeEnvBlock(env []string) ([]uint16, error) {
 	if len(env) == 0 {
 		return []uint16{0, 0}, nil
 	}
-	sorted := slices.Clone(env)
-	slices.SortFunc(sorted, func(a, b string) int {
+	dedup := make([]string, 0, len(env))
+	indexByKey := make(map[string]int, len(env))
+	for _, entry := range env {
+		if strings.IndexByte(entry, 0) >= 0 {
+			return nil, fmt.Errorf("环境变量包含非法空字符")
+		}
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || k == "" {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if idx, exists := indexByKey[upper]; exists {
+			dedup[idx] = entry
+		} else {
+			indexByKey[upper] = len(dedup)
+			dedup = append(dedup, entry)
+		}
+	}
+	if len(dedup) == 0 {
+		return []uint16{0, 0}, nil
+	}
+	slices.SortFunc(dedup, func(a, b string) int {
 		ka, _, _ := strings.Cut(a, "=")
 		kb, _, _ := strings.Cut(b, "=")
 		return strings.Compare(strings.ToUpper(ka), strings.ToUpper(kb))
 	})
-	block := make([]uint16, 0, len(sorted)*32)
-	for _, entry := range sorted {
-		if strings.IndexByte(entry, 0) >= 0 {
-			return nil, fmt.Errorf("环境变量包含非法空字符")
-		}
+	block := make([]uint16, 0, len(dedup)*32)
+	for _, entry := range dedup {
 		block = append(block, utf16.Encode([]rune(entry))...)
 		block = append(block, 0)
 	}
@@ -163,29 +207,92 @@ func resolveComSpec() (string, error) {
 }
 
 // start 通过扩展启动属性直接将子进程归入 Job Object 后运行。
-func (a *App) start(p Project, t Task, env []string) (err error) {
+func (a *App) start(p Project, t Task, workDir string, env []string) (err error) {
 	stdinFile, e := os.Open(os.DevNull)
 	if e != nil {
 		return e
 	}
 	defer stdinFile.Close()
-	return a.startWithInput(p, t, env, stdinFile, "")
+	return a.startWithInput(p, t, workDir, env, stdinFile, "")
 }
 
-// startWithInput 让服务和交互命令行复用同一套进程树托管与输出回收逻辑。
-func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File, shellKind string) (err error) {
+// findManagedTaskByPID 检查指定 PID 是否归属于本应用托管的其他活跃任务进程树。
+func (a *App) findManagedTaskByPID(pid uint32) string {
+	if pid == 0 {
+		return ""
+	}
+	type jobRef struct {
+		id  string
+		job windows.Handle
+	}
+	var refs []jobRef
+	defer func() {
+		for _, ref := range refs {
+			_ = windows.CloseHandle(ref.job)
+		}
+	}()
+
+	a.mu.Lock()
+	// 第一轮仅比对主进程 PID，命中立即返回且不复制任何 Job 句柄。
+	for id, r := range a.runs {
+		if r != nil && r.active() && uint32(r.PID) == pid {
+			a.mu.Unlock()
+			return id
+		}
+	}
+	// 第二轮仅在主 PID 未命中时复制活跃任务 Job 句柄，供锁外查询进程树成员。
+	self := windows.CurrentProcess()
+	for id, r := range a.runs {
+		if r == nil || !r.active() {
+			continue
+		}
+		var dup windows.Handle
+		if windows.DuplicateHandle(self, r.job, self, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS) == nil {
+			refs = append(refs, jobRef{id: id, job: dup})
+		}
+	}
+	a.mu.Unlock()
+
+	for _, ref := range refs {
+		var ids struct {
+			Assigned, Count uint32
+			IDs             [2048]uintptr
+		}
+		if windows.QueryInformationJobObject(ref.job, 3, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids)), nil) == nil {
+			for _, n := range ids.IDs[:min(int(ids.Count), len(ids.IDs))] {
+				if uint32(n) == pid {
+					return ref.id
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// startWithInput 拆分 stdout 与 stderr 管道，让服务与终端共用进程树托管与结构化日志回收。
+func (a *App) startWithInput(p Project, t Task, workDir string, env []string, stdinFile *os.File, shellKind string) (err error) {
+	if workDir == "" {
+		workDir = p.Dir
+	}
 	comspec, e := resolveComSpec()
 	if e != nil {
 		return fmt.Errorf("定位命令解释器失败: %w", e)
 	}
-	rPipe, wPipe, e := os.Pipe()
+	outR, outW, e := os.Pipe()
 	if e != nil {
 		return e
 	}
-	defer wPipe.Close()
+	defer outW.Close()
+	errR, errW, e := os.Pipe()
+	if e != nil {
+		_ = outR.Close()
+		return e
+	}
+	defer errW.Close()
 	defer func() {
 		if err != nil {
-			_ = rPipe.Close()
+			_ = outR.Close()
+			_ = errR.Close()
 		}
 	}()
 
@@ -196,21 +303,62 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			return e
 		}
 	}
-	job, pi, e := launchManaged(comspec, command, p.Dir, nil, env, stdinFile, wPipe, wPipe)
+	job, pi, e := launchManaged(comspec, command, workDir, nil, env, stdinFile, outW, errW)
 	if e != nil {
 		return e
 	}
-	r := &run{Info: Info{Status: "running", PID: int(pi.ProcessId), Ports: []int{}}, job: job, start: time.Now(), done: make(chan struct{})}
+
+	// 启动新实例前取消旧实例待触发的自动重启并归档上次日志快照。
+	if old := a.runs[t.ID]; old != nil {
+		if old.restartTimer != nil {
+			old.restartTimer.Stop()
+			old.restartTimer = nil
+		}
+		a.archiveRun(t.ID, old)
+	}
+
+	phase := "running"
+	if t.Service && shellKind == "" {
+		phase = "starting"
+	}
+	r := &run{
+		Info: Info{
+			Status:       "running",
+			Phase:        phase,
+			HealthStatus: "unknown",
+			PID:          int(pi.ProcessId),
+			Ports:        []int{},
+		},
+		job:       job,
+		start:     time.Now(),
+		done:      make(chan struct{}),
+		taskID:    t.ID,
+		projectID: p.ID,
+		taskName:  t.Name,
+		onLog:     a.notifyLogAppend,
+	}
 	if shellKind == "cmd" {
 		r.logCodePage = cmdCodePage
 	}
-	fmt.Fprintf(r, "[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, "命令参数已隐藏")
 	a.runs[t.ID] = r
+	resetSeq := logEntryCounter.Add(1)
+	a.notifyLogResetSeq(t.ID, resetSeq)
+	r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, "命令参数已隐藏"))
 
 	ioDone := make(chan struct{})
+	var ioWG sync.WaitGroup
+	ioWG.Add(2)
 	go func() {
-		defer close(ioDone)
-		_, _ = io.Copy(r, rPipe)
+		defer ioWG.Done()
+		_, _ = io.Copy(runStreamWriter{r: r, stream: "stdout"}, outR)
+	}()
+	go func() {
+		defer ioWG.Done()
+		_, _ = io.Copy(runStreamWriter{r: r, stream: "stderr"}, errR)
+	}()
+	go func() {
+		ioWG.Wait()
+		close(ioDone)
 	}()
 
 	go func() {
@@ -250,72 +398,151 @@ func (a *App) startWithInput(p Project, t Task, env []string, stdinFile *os.File
 			case <-time.After(time.Second):
 			}
 		}
-		_ = rPipe.Close()
+		_ = outR.Close()
+		_ = errR.Close()
+		r.flushStreams()
+
 		var port int
 		var owner uint32
+		var conflictName, conflictTaskID string
 		if runErr != nil && t.Service {
 			port = extractPortConflictHint(a.Logs(t.ID))
 			if port > 0 {
 				_, owner = findListeningPortOwner(port)
+				if owner != 0 {
+					conflictName = processImageName(owner)
+					conflictTaskID = a.findManagedTaskByPID(owner)
+				}
 			}
 		}
+
 		a.mu.Lock()
-		defer a.mu.Unlock()
 		windows.CloseHandle(job)
 		r.job = 0
 		r.Seconds = int(time.Since(r.start).Seconds())
 		r.Status = "stopped"
+		r.Phase = "stopped"
 		r.PID = 0
 		r.Ports = []int{}
 		r.Memory = 0
 		r.CPU = 0
+		r.HealthStatus = "unknown"
+		r.HealthDetail = ""
+		r.RestartAt = 0
+		r.mu.Lock()
+		r.LastErrorLine = r.lastErrLine
+		r.mu.Unlock()
+
 		if runErr != nil && !r.stop {
 			r.Status = "failed"
+			r.Phase = "failed"
 			r.Error = runErr.Error()
 			if t.Service {
-				r.PortConflict, r.ConflictPID = port, owner
+				r.PortConflict = port
+				r.ConflictPID = owner
+				r.ConflictName = conflictName
+				r.ConflictTaskID = conflictTaskID
 
 				if t.AutoRestart && r.RestartCount < restartLimit(t) {
-					time.AfterFunc(time.Second<<(1+min(2, r.RestartCount)), func() {
+					delay := time.Second << (1 + min(2, r.RestartCount))
+					r.Phase = "restarting"
+					r.RestartAt = time.Now().Add(delay).UnixMilli()
+					r.restartTimer = time.AfterFunc(delay, func() {
 						if err := a.runTask(p.ID, t.ID, r); err != nil {
-							fmt.Fprintf(r, "[DevDeck] 自动重启失败：%s\n", err)
+							r.writeSystem(fmt.Sprintf("[DevDeck] 自动重启失败：%s\n", err))
+							a.mu.Lock()
+							if a.runs[t.ID] == r && !r.active() {
+								r.Phase = "failed"
+								r.RestartAt = 0
+								r.restartTimer = nil
+							}
+							a.mu.Unlock()
+							a.notifyDirty()
 						}
 					})
 				}
 			}
-			fmt.Fprintf(r, "\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds)
+			r.writeSystem(fmt.Sprintf("\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds))
 		} else {
-			fmt.Fprintf(r, "\n[DevDeck] 已结束 · 耗时 %ds\n", r.Seconds)
+			r.writeSystem(fmt.Sprintf("\n[DevDeck] 已结束 · 耗时 %ds\n", r.Seconds))
 		}
 		r.mu.Lock()
 		if cap(r.log)-len(r.log) > 16384 {
 			r.log = bytes.Clone(r.log)
 		}
+		r.LastErrorLine = r.lastErrLine
 		r.mu.Unlock()
 
 		close(r.done)
+		a.mu.Unlock()
+		a.notifyDirty()
 	}()
 	return nil
 }
 
-// restartLimit 限制连续异常退出后的重试次数。
+// triggerInitialHealthProbe 在服务首次监听端口后异步探活一次并回写健康状态。
+func (a *App) triggerInitialHealthProbe(t Task, r *run, ports []int) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		status, detail := probeTaskHealth(ctx, t, ports)
+		now := time.Now().UnixMilli()
+		changed := false
+		a.mu.Lock()
+		if a.runs[t.ID] == r && r.active() {
+			r.HealthStatus = status
+			r.HealthDetail = detail
+			r.HealthAt = now
+			if status == "healthy" {
+				r.Phase = "running"
+			}
+			changed = true
+		}
+		a.mu.Unlock()
+		if changed {
+			a.notifyDirty()
+		}
+	}()
+}
+
+// restartLimit 限制连续异常退出后的重试次数，与前端 1–10 校验保持一致。
 func restartLimit(t Task) int {
 	if t.MaxRestarts == 0 {
 		return 3
 	}
-	return min(5, max(1, t.MaxRestarts))
+	return min(10, max(1, t.MaxRestarts))
 }
 
-// Stop 终止受管进程树并等待退出。
+// Stop 终止受管进程树、打断关联的就绪等待并取消退避倒计时中的自动重启任务。
 func (a *App) Stop(k string) error {
+	a.cancelTaskWaits(k)
 	a.mu.Lock()
 	r := a.runs[k]
 	if r == nil || !r.active() {
+		changed := false
 		if r != nil {
 			r.stop = true
+			if r.restartTimer != nil {
+				r.restartTimer.Stop()
+				r.restartTimer = nil
+				changed = true
+			}
+			if r.Phase == "restarting" {
+				r.Phase = "stopped"
+				r.Status = "stopped"
+				r.RestartAt = 0
+				changed = true
+			}
 		}
 		a.mu.Unlock()
+		if changed {
+			a.notifyDirty()
+		}
 		return nil
+	}
+	if r.restartTimer != nil {
+		r.restartTimer.Stop()
+		r.restartTimer = nil
 	}
 	e := windows.TerminateJobObject(r.job, 1)
 	r.stop = e == nil

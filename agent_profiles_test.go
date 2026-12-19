@@ -59,7 +59,7 @@ func TestProfileOwnership(t *testing.T) {
 	}
 }
 
-// TestFirstRunProfiles 验证首次使用识别默认目录，显式配置、移除记录和本机限制始终优先。
+// TestFirstRunProfiles 验证首次使用识别默认目录，显式配置和移除记录始终优先。
 func TestFirstRunProfiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("USERPROFILE", home)
@@ -75,7 +75,6 @@ func TestFirstRunProfiles(t *testing.T) {
 	}{
 		{"首次使用", nil, []string{"Codex", "Claude"}},
 		{"显式移除", map[string]agentProfiles{"codex-profiles.json": {}, "claude-profiles.json": {}}, nil},
-		{"受限目录", map[string]agentProfiles{"codex-allowed.json": {{Name: "Work", Home: t.TempDir()}}}, []string{"Claude"}},
 		{"已有配置", map[string]agentProfiles{"codex-profiles.json": {{Name: "Work", Home: t.TempDir()}}}, []string{"Work", "Claude"}},
 		{"跨平台重名", map[string]agentProfiles{"claude-profiles.json": {{Name: "Codex", Home: t.TempDir()}}}, []string{"Codex"}},
 	} {
@@ -109,7 +108,7 @@ func TestFirstRunProfiles(t *testing.T) {
 	}
 }
 
-// TestProfileManagedHome 验证首次登录自动分配独立目录，并遵守已有账号限制。
+// TestProfileManagedHome 验证首次登录自动分配独立目录，重名失败不残留空目录。
 func TestProfileManagedHome(t *testing.T) {
 	dir := t.TempDir()
 	s := chatStore{file: filepath.Join(dir, "history.json")}
@@ -128,28 +127,24 @@ func TestProfileManagedHome(t *testing.T) {
 	if err := s.profileChange("addLoginProfile", agentProfile{Name: "A"}); err == nil {
 		t.Fatal("允许重名")
 	}
-	s.allowed = agentProfiles{}
-	if err := s.profileChange("addLoginProfile", agentProfile{Name: "C"}); err == nil {
-		t.Fatal("绕过了账号限制")
-	}
 	files, err := os.ReadDir(filepath.Join(dir, "agent-homes"))
 	if err != nil || len(files) != 2 {
 		t.Fatal("失败后残留空目录", err)
 	}
 }
 
-// TestProfileManagement 验证受限实例的增删改、运行保护和磁盘持久化。
+// TestProfileManagement 验证实例的增删改、运行保护和磁盘持久化。
 func TestProfileManagement(t *testing.T) {
 	dir := t.TempDir()
 	a, b := agentProfile{Name: "A", Home: t.TempDir()}, agentProfile{Name: "B", Home: t.TempDir()}
-	s := chatStore{file: filepath.Join(dir, "history.json"), allowed: agentProfiles{a, b}, jobs: agentSessions{}}
-	if s.profileChange("addProfile", agentProfile{Name: "A", Home: b.Home}) == nil {
-		t.Fatal("未拦截错误目录")
-	}
-	for _, p := range s.allowed {
+	s := chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
+	for _, p := range []agentProfile{a, b} {
 		if err := s.profileChange("addProfile", p); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if s.profileChange("addProfile", agentProfile{Name: "C", Home: b.Home}) == nil {
+		t.Fatal("未拦截重复目录")
 	}
 	b.Label = "Review"
 	b.Role = "review"
@@ -183,7 +178,7 @@ func TestProfileManagement(t *testing.T) {
 	if _, err := s.profiles.resolve("B"); err == nil {
 		t.Fatal("禁用后仍可调用")
 	}
-	for _, p := range s.allowed {
+	for _, p := range []agentProfile{a, b} {
 		if err := s.profileChange("removeProfile", p); err != nil {
 			t.Fatal(err)
 		}

@@ -9,7 +9,7 @@
     </summary>
     <ol>
       <li v-for="(task,index) in list.tasks" :key="index"
-          :class="{done:task.Status==='completed',current:list.live && task.Status==='inProgress'}">
+          :class="{done:task.Status==='completed',current:list.live && task.Status==='inProgress',failed:task.Status==='failed'}">
         {{ task.Step }}
         <small v-if="task.Status==='completed'">✓ 已完成</small>
         <small v-else-if="task.Status==='skipped'">已跳过</small>

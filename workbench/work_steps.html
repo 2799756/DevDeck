@@ -19,8 +19,8 @@
     <div v-for="a in group.steps" :key="a.ID" class="workStep">
       <details v-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
       <span v-else>{{a.Title}}</span>
-      <small v-if="a.Status==='failed'">失败</small>
-      <small v-else-if="a.Status==='running'">执行中</small>
+      <small v-if="a.Status==='failed'" class="workStepStatus" data-status="failed">失败</small>
+      <small v-else-if="a.Status==='running'" class="workStepStatus" data-status="running">执行中</small>
       <small v-if="a.Millis">{{ (a.Millis/1000).toFixed(1) }}s</small>
     </div>
   </div>

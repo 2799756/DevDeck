@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -25,15 +26,19 @@ func readScripts(dir, manager string) (map[string]Task, bool) {
 		return nil, false
 	}
 	pm, _, _ := strings.Cut(pkg.PackageManager, "@")
-	if manager == "npm" || manager == "pnpm" || manager == "yarn" {
+	if manager == "npm" || manager == "pnpm" || manager == "yarn" || manager == "bun" {
 		pm = manager
 	}
-	if pm != "npm" && pm != "pnpm" && pm != "yarn" {
+	if pm != "npm" && pm != "pnpm" && pm != "yarn" && pm != "bun" {
 		pm = "npm"
 		if _, err := os.Stat(filepath.Join(dir, "pnpm-lock.yaml")); err == nil {
 			pm = "pnpm"
 		} else if _, err := os.Stat(filepath.Join(dir, "yarn.lock")); err == nil {
 			pm = "yarn"
+		} else if _, err := os.Stat(filepath.Join(dir, "bun.lock")); err == nil {
+			pm = "bun"
+		} else if _, err := os.Stat(filepath.Join(dir, "bun.lockb")); err == nil {
+			pm = "bun"
 		}
 	}
 	prefix := pm + " run "
@@ -142,8 +147,55 @@ func mergeScripts(p *Project, next map[string]Task, runs map[string]*run) {
 	p.Scripts = next
 }
 
+type projectScriptChange struct {
+	ProjectID   string   `json:"projectId"`
+	ProjectName string   `json:"projectName"`
+	Added       []string `json:"added,omitempty"`
+	Updated     []string `json:"updated,omitempty"`
+	Removed     []string `json:"removed,omitempty"`
+}
+
+type scriptSyncSummary struct {
+	Changed  bool                  `json:"changed"`
+	Added    int                   `json:"added"`
+	Updated  int                   `json:"updated"`
+	Removed  int                   `json:"removed"`
+	Projects []projectScriptChange `json:"projects,omitempty"`
+	Message  string                `json:"message"`
+}
+
+// diffProjectTasks 对比同步前后的任务变化，生成可读的增删改明细。
+func diffProjectTasks(before, after []Task) (added, updated, removed []string) {
+	oldByID := make(map[string]Task, len(before))
+	for _, t := range before {
+		oldByID[t.ID] = t
+	}
+	newByID := make(map[string]Task, len(after))
+	for _, t := range after {
+		newByID[t.ID] = t
+		old, existed := oldByID[t.ID]
+		if !existed {
+			added = append(added, t.Name)
+		} else if old.Command != t.Command || old.Name != t.Name || old.Service != t.Service {
+			updated = append(updated, t.Name)
+		}
+	}
+	for _, t := range before {
+		if _, exists := newByID[t.ID]; !exists {
+			removed = append(removed, t.Name)
+		}
+	}
+	return added, updated, removed
+}
+
 // syncAndSaveScripts 锁外读取各项目，批量落盘成功后再替换任务列表和日志索引。
 func (a *App) syncAndSaveScripts() (bool, error) {
+	summary, err := a.syncAndSaveScriptsWithSummary()
+	return summary.Changed, err
+}
+
+// syncAndSaveScriptsWithSummary 批量同步脚本并返回各项目的增删改汇总。
+func (a *App) syncAndSaveScriptsWithSummary() (scriptSyncSummary, error) {
 	a.mu.Lock()
 	items := append([]Project(nil), a.projects...)
 	a.mu.Unlock()
@@ -155,6 +207,7 @@ func (a *App) syncAndSaveScripts() (bool, error) {
 	defer a.mu.Unlock()
 	var list []Project
 	var runs map[string]*run
+	var summary scriptSyncSummary
 	for idx, item := range items {
 		next := updates[idx]
 		if next == nil {
@@ -171,17 +224,57 @@ func (a *App) syncAndSaveScripts() (bool, error) {
 				list = append([]Project(nil), a.projects...)
 				runs = maps.Clone(a.runs)
 			}
+			beforeTasks := append([]Task(nil), p.Tasks...)
 			mergeScripts(&p, next, runs)
 			list[i] = p
+			added, updated, removed := diffProjectTasks(beforeTasks, p.Tasks)
+			if len(added) > 0 || len(updated) > 0 || len(removed) > 0 {
+				summary.Added += len(added)
+				summary.Updated += len(updated)
+				summary.Removed += len(removed)
+				summary.Projects = append(summary.Projects, projectScriptChange{
+					ProjectID:   p.ID,
+					ProjectName: p.Name,
+					Added:       added,
+					Updated:     updated,
+					Removed:     removed,
+				})
+			}
 			break
 		}
 	}
 	if list == nil {
-		return false, nil
+		summary.Message = "项目脚本已是最新"
+		return summary, nil
 	}
 	if err := persistProjects(a.file, list); err != nil {
-		return false, err
+		return scriptSyncSummary{}, err
 	}
 	a.projects, a.runs = list, runs
-	return true, nil
+	a.cancelPersistProjects()
+	seen := map[string]bool{}
+	for _, p := range list {
+		for _, t := range p.Tasks {
+			seen[t.ID] = true
+		}
+	}
+	a.pruneTaskExtrasLocked(seen)
+	invalidateProjectRuntimeSummaryCache()
+	summary.Changed = true
+	var parts []string
+	if summary.Added > 0 {
+		parts = append(parts, fmt.Sprintf("新增 %d", summary.Added))
+	}
+	if summary.Updated > 0 {
+		parts = append(parts, fmt.Sprintf("更新 %d", summary.Updated))
+	}
+	if summary.Removed > 0 {
+		parts = append(parts, fmt.Sprintf("移除 %d", summary.Removed))
+	}
+	if len(parts) > 0 {
+		summary.Message = "已同步脚本：" + strings.Join(parts, "、")
+	} else {
+		summary.Message = "已同步最新项目脚本"
+	}
+	return summary, nil
 }

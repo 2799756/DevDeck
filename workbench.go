@@ -121,8 +121,12 @@ type workspacePacket struct {
 	RelaySeq                    int64
 	RelayModels                 []string
 	RelayBusy                   bool
+	CodexProviderBusy           bool
+	CodexProviderSeq            int64
+	CodexProviderNotice         string
+	CodexProviderModels         []string
 	ClaudeError                 string
-	Configs, Allowed            agentProfiles
+	Configs                     agentProfiles
 	Health                      map[string]profileStatus
 	Running                     map[string]int
 	Changed                     int64
@@ -152,7 +156,7 @@ type workspacePacket struct {
 	AgyCatalog                  *agyCatalog
 	AgyAccounts                 []agyAccount
 	AgyCurrent, AgyProfileError string
-	AgySwitcher                 bool
+	AgyVaultError               string
 	AgyChecking, AgyNeedsLogin  bool
 	AgyError                    string
 	Limits                      []allowance
@@ -167,6 +171,14 @@ type workspacePacket struct {
 	Selected                    int
 	Models                      []codexModel
 	Notice, ModelError          string
+}
+
+// newAgyVaultForLoop 供单测注入隔离的 Mock 凭据库，生产环境固定使用原生 DPAPI + WinCred 实现。
+var newAgyVaultForLoop = newAgyVault
+
+// isAgyAccountAction 判断当前是否有 Antigravity 登录、添加或切号操作在进行。
+func isAgyAccountAction(action string) bool {
+	return action == "openCLI" || action == "addAgyAccount" || action == "switchAgyAccount"
 }
 
 // 工作台生命周期和待发送快照均由 deck.mu 保护。
@@ -238,6 +250,7 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 	default:
 	}
 	packet.Stars = append([]string(nil), packet.Stars...)
+	packet.AgyAccounts = slices.Clone(packet.AgyAccounts)
 	for i := range packet.Chats {
 		if len(packet.Chats[i].Messages) > 0 {
 			packet.Chats[i].Messages = append([]chatMessage(nil), packet.Chats[i].Messages...)
@@ -266,7 +279,6 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	packet.InstanceReady = store.managed
 	packet.ClaudeError = store.claudeError
-	packet.Allowed = store.allowed
 	health := map[string]profileStatus{}
 	syncProfiles := func() {
 		packet.Configs = store.profiles
@@ -281,12 +293,19 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 
 	dir := filepath.Dir(store.file)
 	agyProfiles := filepath.Join(dir, "agy-accounts.json")
+	vault := newAgyVaultForLoop(filepath.Join(dir, "agy-vault.dpapi"))
+	defer vault.releaseIfHeld()
+	if store.file != "" {
+		if e := vault.load(); e != nil {
+			packet.AgyVaultError = vault.errText()
+		}
+	}
 	if accounts, e := loadAgyAccounts(agyProfiles); e == nil {
 		packet.AgyAccounts = accounts
+		packet.syncAgyAccounts(vault)
 	} else {
 		packet.AgyProfileError = e.Error()
 	}
-	packet.AgySwitcher = agySwitchPath() != ""
 	favorites := filepath.Join(dir, "model-stars.json")
 	if raw, e := os.ReadFile(favorites); e == nil {
 		_ = json.Unmarshal(raw, &packet.Stars)
@@ -339,12 +358,23 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		case <-shutdown:
 		}
 	}
+	dispatchAgy := func(release func(), f func()) {
+		select {
+		case callbacks <- func() {
+			release()
+			f()
+		}:
+		case <-shutdown:
+			release()
+		}
+	}
 	probeCtx, stopProbes := context.WithCancel(context.Background())
 	defer stopProbes()
 	var pendingLimits []allowance
 	var probedDefault bool
 	// 批量刷新最多并发检测三个账号，未登录的结果也记录时间，便于之后自动复查。
 	probeSlots := make(chan struct{}, 3)
+	probeSeq := map[string]int{}
 	check := func(name string) {
 		if health[name].Checking {
 			return
@@ -354,7 +384,22 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			health[name] = profileStatus{agentHealth: agentHealth{Login: err.Error()}}
 			return
 		}
-		health[name] = profileStatus{Checking: true}
+		probeSeq[name]++
+		seq := probeSeq[name]
+		prev := health[name].agentHealth
+		if !p.Claude {
+			prev.Managed = isManagedCodexHome(dir, p.Home)
+		}
+		health[name] = profileStatus{
+			agentHealth: agentHealth{
+				AuthMode:    prev.AuthMode,
+				Provider:    prev.Provider,
+				ServiceHost: prev.ServiceHost,
+				BaseURL:     prev.BaseURL,
+				Managed:     prev.Managed,
+			},
+			Checking: true,
+		}
 		go func() {
 			select {
 			case probeSlots <- struct{}{}:
@@ -370,13 +415,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			result, err := probe(ctx, filepath.Dir(store.file), p.Home)
 			if err != nil && result.Login == "" {
-				result.Login = "暂时无法连接，请重试"
+				result.Login = probeFallbackLogin(err)
 			}
 			result.CheckedAt = time.Now().Unix()
 			dispatch(func() {
-				if health[name].Checking {
+				if probeSeq[name] == seq && health[name].Checking {
 					health[name] = profileStatus{agentHealth: result, Checked: time.Now().Format("15:04:05")}
-					if !p.Claude && (len(result.Windows) > 0 || result.Login == "未登录") {
+					if !p.Claude && (len(result.Windows) > 0 || result.Login == "未登录" || result.AuthMode == "apikey" || result.AuthMode == "custom") {
 						limits := packet.setProfileLimits(name, result.Windows)
 						if packet.Checking && store.profiles.matchesCodex(name, base.codex) {
 							probedDefault, pendingLimits = true, limits
@@ -439,7 +484,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var stopMentions context.CancelFunc
 	// 先确认共享登录再加载模型，区分未登录、检测中与网络错误。
 	queryModels := func() {
-		if packet.AgyChecking || agyAccountBusy.Load() || time.Since(lastAgy) < 15*time.Second || slices.Contains(packet.MissingCLI, "Antigravity") {
+		if packet.AgyChecking || agyAccountBusy.Load() || isAgyAccountAction(packet.CLIBusy) || time.Since(lastAgy) < 15*time.Second || slices.Contains(packet.MissingCLI, "Antigravity") {
 			return
 		}
 		lastAgy = time.Now()
@@ -448,7 +493,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		go func() {
 			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
 			defer cancel()
-			account, e := currentAgyAccount(ctx, dir)
+			account, e := vault.currentAccount(ctx, dir)
 			var catalog *agyCatalog
 			if e == nil {
 				catalog, e = agyModels(ctx)
@@ -520,6 +565,46 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 	}
+	var usageRetry bool
+	var refreshUsage func(bool)
+	// 对话自动刷新、手动刷新与 Antigravity 切号共用额度查询，必要时在旧查询结束后补刷一次。
+	refreshUsage = func(retryIfBusy bool) {
+		if packet.Checking {
+			if retryIfBusy {
+				usageRetry = true
+			}
+			return
+		}
+		usageRetry = false
+		packet.Checking = true
+		current, h := profileCtx, helper
+		identity := packet.AgyCurrent
+		go func() {
+			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
+			defer cancel()
+			limits := readLimits(ctx, dir, h)
+			dispatch(func() {
+				if current != profileCtx {
+					return
+				}
+				// 逐账号检测已替换整个窗口集合时，丢弃慢查询中该账号的旧额度。
+				if (identity != "" && identity != packet.AgyCurrent) || packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
+					limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Antigravity" })
+				}
+				if probedDefault {
+					limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Codex" })
+					probedDefault = false
+				}
+				packet.Limits = mergeCodexLimits(limits, pendingLimits)
+				pendingLimits = nil
+				packet.Checking = false
+				if usageRetry {
+					usageRetry = false
+					refreshUsage(false)
+				}
+			})
+		}()
+	}
 	// 切换默认目录或登录身份后，旧连接的模型、诊断和额度不再适用。
 	resetDefault := func() {
 		cancelProfiles()
@@ -529,7 +614,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		modelsForWindow = helper.models
 		lastModels = time.Time{}
 		packet.Diagnostics, packet.Models, packet.Limits, pendingLimits = nil, nil, nil, nil
-		probedDefault = false
+		probedDefault, usageRetry = false, false
 		packet.ModelError = ""
 		packet.ProfileLimits = nil
 		packet.Diagnosing, packet.Checking, loading = false, false, false
@@ -721,7 +806,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.Notice = "请等待安装或更新完成"
 					break
 				}
-				if e != nil || health[name].Checking || store.running(name) > 0 || store.allowed.permit(agentProfiles{p}) != nil || slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.codex.Name == name || q.claude.Name == name }) {
+				if e != nil || health[name].Checking || store.running(name) > 0 || slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.codex.Name == name || q.claude.Name == name }) {
 					packet.Notice = "请确认账号可用，并等待该账号的任务结束"
 					break
 				}
@@ -731,6 +816,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					label = "正在退出…"
 				}
 				previous := health[name]
+				probeSeq[name]++
 				health[name] = profileStatus{Checking: true, Authenticating: true, agentHealth: agentHealth{Login: label}}
 				clearCatalog(name)
 				go func() {
@@ -762,6 +848,71 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						check(name)
 					})
 				}()
+			case "probeCodexProvider":
+				if packet.CodexProviderBusy {
+					break
+				}
+				packet.CodexProviderSeq = cmd.SendID
+				packet.CodexProviderModels = nil
+				baseURL, apiKey, err := store.prepareCodexProviderProbe(cmd.CodexProvider)
+				if err != nil {
+					packet.CodexProviderNotice = err.Error()
+					break
+				}
+				packet.CodexProviderBusy = true
+				packet.CodexProviderNotice = "正在连接…"
+				go func(targetBase, targetKey string) {
+					models, msg := probeCodexProviderModels(loopCtx, targetBase, targetKey)
+					dispatch(func() {
+						packet.CodexProviderBusy = false
+						packet.CodexProviderNotice = msg
+						packet.CodexProviderModels = models
+					})
+				}(baseURL, apiKey)
+			case "addCodexProvider", "saveCodexProvider":
+				if packet.CodexProviderBusy {
+					break
+				}
+				packet.CodexProviderSeq = cmd.SendID
+				packet.CodexProviderModels = nil
+				packet.CodexProviderNotice = packet.ProfileError
+				if packet.CodexProviderNotice != "" {
+					break
+				}
+				if cmd.Action == "saveCodexProvider" && health[strings.TrimSpace(cmd.CodexProvider.Profile)].Authenticating {
+					packet.CodexProviderNotice = "请等待账号登录或退出完成"
+					break
+				}
+				var saved agentProfile
+				var err error
+				if cmd.Action == "addCodexProvider" {
+					saved, err = store.addCodexProvider(cmd.CodexProvider)
+				} else {
+					saved, err = store.saveCodexProvider(cmd.CodexProvider)
+				}
+				if err != nil {
+					packet.CodexProviderNotice = err.Error()
+					break
+				}
+				packet.CodexProviderNotice = ""
+				clearCatalog(saved.Name)
+				probeSeq[saved.Name]++
+				delete(health, saved.Name)
+				packet.setProfileLimits(saved.Name, nil)
+				syncProfiles()
+				if homes() != base || base.codex == saved.Home {
+					resetDefault()
+					if base.codex != "" && !slices.Contains(packet.MissingCLI, "Codex") {
+						refresh()
+					}
+				}
+				if !saved.Disabled {
+					// 立即预填托管标记与公开连接摘要并触发探测，避免刷新期间界面闪烁。
+					seed := agentHealth{AuthMode: "apikey", Managed: true}
+					applyCodexConfigSummary(&seed, readCodexConfigPublic(saved.Home))
+					health[saved.Name] = profileStatus{agentHealth: seed}
+					check(saved.Name)
+				}
 			case "probeProfile":
 				check(cmd.Request.Profile)
 			case "saveProfile", "addProfile", "addLoginProfile", "removeProfile", "defaultProfile":
@@ -802,24 +953,223 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			case "review", "undoFile", "closeReview", "gitAction":
 				reviewer.handle(&packet, store, cmd, dispatch)
-			case "saveAgyAccount", "removeAgyAccount":
+			case "saveAgyAccount":
 				packet.Changed = cmd.SendID
 				packet.ChangeError = ""
-				if e := packet.changeAgyAccount(agyProfiles, cmd.AgyAccount, cmd.Action == "removeAgyAccount"); e != nil {
+				if e := packet.changeAgyAccount(agyProfiles, cmd.AgyAccount, false); e != nil {
+					packet.ChangeError = e.Error()
+				} else {
+					packet.syncAgyAccounts(vault)
+				}
+			case "removeAgyAccount":
+				packet.Changed = cmd.SendID
+				packet.ChangeError = ""
+				if packet.AgyProfileError != "" {
+					packet.ChangeError = packet.AgyProfileError
+					break
+				}
+				if agyAccountBusy.Load() || isAgyAccountAction(packet.CLIBusy) {
+					packet.ChangeError = "请先等待 Antigravity 账号操作完成"
+					break
+				}
+				if isAgyGoogleID(cmd.AgyAccount.ID) && packet.AgyVaultError != "" {
+					packet.ChangeError = packet.AgyVaultError
+					break
+				}
+				prevAccounts := slices.Clone(packet.AgyAccounts)
+				if e := packet.changeAgyAccount(agyProfiles, cmd.AgyAccount, true); e != nil {
+					packet.ChangeError = e.Error()
+					break
+				}
+				if e := vault.remove(cmd.AgyAccount.ID); e != nil {
+					_ = writeAgyAccounts(agyProfiles, prevAccounts)
+					packet.AgyAccounts = prevAccounts
 					packet.ChangeError = e.Error()
 				}
-			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI", "switchAgy":
+				packet.syncAgyAccounts(vault)
+			case "saveAgySnapshot":
+				seq := cmd.SendID
+				label := cmd.AgyAccount.Label
+				if packet.AgyProfileError != "" {
+					packet.Changed, packet.ChangeError = seq, packet.AgyProfileError
+					break
+				}
+				if packet.AgyVaultError != "" {
+					packet.Changed, packet.ChangeError = seq, packet.AgyVaultError
+					break
+				}
+				if packet.CLIBusy != "" {
+					packet.Changed, packet.ChangeError = seq, "请先等待当前 CLI 或账号操作完成"
+					break
+				}
+				if slices.Contains(packet.MissingCLI, "Antigravity") {
+					packet.Changed, packet.ChangeError = seq, "请先安装 Antigravity CLI"
+					break
+				}
+				if packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
+					packet.Changed, packet.ChangeError = seq, "仅支持保存 Google OAuth 登录账号快照，Gemini API 与自定义提供方无需保存"
+					break
+				}
+				release, err := vault.acquireOp(store.agyBusy)
+				if err != nil {
+					packet.Changed, packet.ChangeError = seq, err.Error()
+					break
+				}
+				go func() {
+					ctx, cancel := context.WithTimeout(loopCtx, 15*time.Second)
+					defer cancel()
+					id, _, saveErr := vault.saveSnapshotOp(ctx, dir)
+					dispatchAgy(release, func() {
+						packet.Changed = seq
+						if saveErr != nil {
+							packet.ChangeError = saveErr.Error()
+							return
+						}
+						prevCurrent := packet.AgyCurrent
+						if e := packet.ensureAgyAccount(agyProfiles, id, label); e != nil {
+							packet.ChangeError = e.Error()
+							packet.syncAgyAccounts(vault)
+							return
+						}
+						packet.AgyCurrent = id
+						packet.AgyNeedsLogin = false
+						packet.syncAgyAccounts(vault)
+						packet.ChangeError = ""
+						if prevCurrent != "" && prevCurrent != id {
+							packet.AgyCatalog, packet.AgyError = nil, ""
+							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+							lastAgy, packet.AgyChecking = time.Time{}, false
+							queryModels()
+							refreshUsage(true)
+						}
+					})
+				}()
+			case "addAgyAccount":
+				if packet.CLIBusy != "" {
+					break
+				}
+				seq := cmd.SendID
+				label := cmd.AgyAccount.Label
+				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = "Antigravity", "", false, seq
+				if packet.AgyProfileError != "" {
+					packet.CLIMessage = packet.AgyProfileError
+					break
+				}
+				if packet.AgyVaultError != "" {
+					packet.CLIMessage = packet.AgyVaultError
+					break
+				}
+				if slices.Contains(packet.MissingCLI, "Antigravity") {
+					packet.CLIMessage = "请先安装 Antigravity CLI"
+					break
+				}
+				if len(packet.AgyAccounts) >= 64 {
+					packet.CLIMessage = "最多保存 64 组账号设置"
+					break
+				}
+				release, err := vault.acquireOp(store.agyBusy)
+				if err != nil {
+					packet.CLIMessage = err.Error()
+					break
+				}
+				lastAgy, packet.AgyChecking = time.Time{}, false
+				packet.CLIBusy = "addAgyAccount"
+				go func() {
+					res, addErr := vault.addAccountOp(loopCtx, dir)
+					dispatchAgy(release, func() {
+						packet.CLIBusy = ""
+						if res.PrevID != "" {
+							_ = packet.ensureAgyAccount(agyProfiles, res.PrevID, "")
+						}
+						if addErr != nil {
+							packet.CLIMessage = addErr.Error()
+							packet.syncAgyAccounts(vault)
+							return
+						}
+						if e := packet.ensureAgyAccount(agyProfiles, res.NewID, label); e != nil {
+							packet.CLIMessage = e.Error()
+							packet.syncAgyAccounts(vault)
+							return
+						}
+						packet.AgyCurrent = res.NewID
+						packet.AgyNeedsLogin = false
+						packet.AgyCatalog, packet.AgyError = nil, ""
+						packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+						packet.syncAgyAccounts(vault)
+						packet.CLIMessage = ""
+						lastAgy, packet.AgyChecking = time.Time{}, false
+						queryModels()
+						refreshUsage(true)
+					})
+				}()
+			case "switchAgyAccount":
+				if packet.CLIBusy != "" {
+					break
+				}
+				seq := cmd.SendID
+				targetID := strings.TrimSpace(cmd.AgyAccount.ID)
+				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = "Antigravity", "", false, seq
+				if packet.AgyProfileError != "" {
+					packet.CLIMessage = packet.AgyProfileError
+					break
+				}
+				if packet.AgyVaultError != "" {
+					packet.CLIMessage = packet.AgyVaultError
+					break
+				}
+				if slices.Contains(packet.MissingCLI, "Antigravity") {
+					packet.CLIMessage = "请先安装 Antigravity CLI"
+					break
+				}
+				if !isAgyGoogleID(targetID) || !vault.hasSnapshot(targetID) {
+					packet.CLIMessage = "未找到该账号的有效凭据快照，请重新登录并保存"
+					break
+				}
+				release, err := vault.acquireOp(store.agyBusy)
+				if err != nil {
+					packet.CLIMessage = err.Error()
+					break
+				}
+				lastAgy, packet.AgyChecking = time.Time{}, false
+				packet.CLIBusy = "switchAgyAccount"
+				go func() {
+					ctx, cancel := context.WithTimeout(loopCtx, 25*time.Second)
+					defer cancel()
+					res, switchErr := vault.switchAccountOp(ctx, dir, targetID)
+					dispatchAgy(release, func() {
+						packet.CLIBusy = ""
+						if res.PrevID != "" {
+							_ = packet.ensureAgyAccount(agyProfiles, res.PrevID, "")
+						}
+						if switchErr != nil {
+							packet.CLIMessage = switchErr.Error()
+							packet.syncAgyAccounts(vault)
+							return
+						}
+						packet.AgyCurrent = res.TargetID
+						packet.AgyNeedsLogin = false
+						packet.AgyCatalog, packet.AgyError = nil, ""
+						packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+						packet.syncAgyAccounts(vault)
+						packet.CLIMessage = ""
+						lastAgy, packet.AgyChecking = time.Time{}, false
+						queryModels()
+						refreshUsage(true)
+					})
+				}()
+			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI":
 				if packet.CLIBusy != "" {
 					break
 				}
 				agent, action := cmd.Request.Lead, cmd.Action
 				// 回传发起操作的编号，只有对应的安装完成后才能继续登录。
 				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = agent, "", false, cmd.SendID
-				if action == "openCLI" || action == "switchAgy" {
+				if action == "openCLI" {
 					if agent != "Antigravity" || store.agyBusy() || agyAccountBusy.Load() {
 						packet.CLIMessage = "请先结束 Antigravity 正在进行的任务和账号操作"
 						break
 					}
+					lastAgy, packet.AgyChecking = time.Time{}, false
 				}
 				if action == "installCLI" || action == "updateCLI" {
 					if len(store.jobs) > 0 || len(store.queue) > 0 {
@@ -850,7 +1200,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 								refresh()
 							}
 						}
-						if action == "switchAgy" || action == "openCLI" || action == "installCLI" && agent == "Antigravity" {
+						if action == "openCLI" || action == "installCLI" && agent == "Antigravity" {
 							packet.AgyCatalog, packet.AgyCurrent, packet.AgyError = nil, "", ""
 							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
 							lastAgy, packet.AgyChecking, packet.AgyNeedsLogin = time.Time{}, false, false
@@ -931,33 +1281,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				// 进入账号页时也能识别从官网安装的组件，不要求重启工作台。
 				checkCLI()
 			case "refreshUsage":
-				// 对话自动刷新和手动刷新共用查询，无需开启用量报表。
-				if !packet.Checking {
-					packet.Checking = true
-					current, h := profileCtx, helper
-					identity := packet.AgyCurrent
-					go func() {
-						ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
-						defer cancel()
-						limits := readLimits(ctx, dir, h)
-						dispatch(func() {
-							if current != profileCtx {
-								return
-							}
-							// 逐账号检测已替换整个窗口集合时，丢弃慢查询中该账号的旧额度。
-							if (identity != "" && identity != packet.AgyCurrent) || packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
-								limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Antigravity" })
-							}
-							if probedDefault {
-								limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Codex" })
-								probedDefault = false
-							}
-							packet.Limits = mergeCodexLimits(limits, pendingLimits)
-							pendingLimits = nil
-							packet.Checking = false
-						})
-					}()
-				}
+				refreshUsage(false)
 			case "select":
 				if stopMentions != nil {
 					stopMentions()
@@ -985,8 +1309,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						request.Lead = session.Lead
 					}
 					if request.usesAgy() {
-						if agyAccountBusy.Load() || packet.CLIBusy == "openCLI" || packet.CLIBusy == "switchAgy" {
-							packet.Notice = "请先关闭账号管理终端并刷新 Antigravity 登录"
+						if agyAccountBusy.Load() || isAgyAccountAction(packet.CLIBusy) {
+							packet.Notice = "请先等待 Antigravity 账号操作完成"
 							break
 						}
 						cmd.Request.agyProfile = packet.AgyCurrent

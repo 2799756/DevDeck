@@ -1,33 +1,147 @@
-<!-- 使用设备已有的登录，只有确认未登录时才提供授权入口。 -->
-<div v-if="!agyCurrent" class="instanceBlank">
-  <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
-  <strong v-if="agyChecking" role="status">正在检查账号…</strong>
-  <template v-else-if="agyError && !agyNeedsLogin">
-    <strong>暂时无法连接 Antigravity</strong>
-    <button type="button" class="ghostBtn sm" :disabled="!!cliBusy" @click="command('refreshAgyModels')">重试</button>
-  </template>
-  <template v-else-if="!cliBusy">
-    <strong>登录后即可开始对话</strong>
-    <button type="button" class="primaryBtn sm" @click="connectProvider()">登录 Antigravity</button>
-  </template>
-</div>
-<section v-else class="instancePane">
-  <div class="accountTable">
-    <div class="accountEntry agyHead">
-      <div class="accountInfo">
-        <div class="accountName">
-          <input type="text" class="accountLabel" aria-label="账号名称" title="点击改名" maxlength="32" autocomplete="off"
-                 :readonly="!!agySaving || !!agyProfileError || !!cliBusy || agyChecking"
-                 :placeholder="agyCurrent==='gemini'?'Gemini API':agyCurrent==='custom'?'自定义来源':'Google'"
-                 v-model.trim="agyName" @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
-                 @keydown.esc.stop="if(!$event.isComposing){agyName=agyAccount?.Label||'';$event.target.blur()}"
-                 @blur="saveAgyAccount()">
-          <small class="current">当前账号</small>
-        </div>
-        <div class="accountMeta"><span class="signedIn">{{agyChecking?'正在检查…':'已登录'}}</span></div>
-      </div>
-      <button v-if="!['gemini','custom'].includes(agyCurrent)" :disabled="!!cliBusy || agyChecking || !!agySaving" title="会改变此设备共享的登录账号" @click="manageCLI(hubProvider,agySwitcher?'switchAgy':'openCLI')">切换账号</button>
+<!-- Antigravity 整页详情：支持活跃登录、非活跃已保存快照、未登录一键恢复与凭据库异常告警。 -->
+<section class="instancePane">
+  <div v-if="agyVaultError" class="detailAlertBanner err agyVaultAlert" role="alert">
+    <div class="detailAlertText">
+      <strong>Antigravity 凭据库异常</strong>
+      <span>{{ agyVaultError }}</span>
     </div>
   </div>
-  <small v-if="agyProfileError || agyFeedback" role="status">{{agyProfileError || agyFeedback}}</small>
+
+  <!-- 1. 当前活跃登录账号详情 -->
+  <template v-if="agySelectedIsCurrent && agyCurrent">
+    <section class="detailHeroCard agyCard" aria-label="Antigravity 账号概览">
+      <div class="detailHeroTop">
+        <div class="detailIdentity accountName">
+          <input type="text" class="accountLabel detailTitleInput" aria-label="账号名称" title="点击改名" maxlength="32" autocomplete="off"
+                 :readonly="!!agySaving || !!agyProfileError || !!cliBusy || agyChecking"
+                 :placeholder="agyDefaultLabel(agyCurrent)"
+                 v-model.trim="agyName"
+                 @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+                 @keydown.esc.stop="if(!$event.isComposing){ agyName = selectedAgyAccount?.Label || ''; $event.target.blur() }"
+                 @blur="saveAgyAccount()">
+          <small v-if="active?.Lead === 'Antigravity'" class="accountBadge current">当前会话</small>
+          <small v-else class="accountBadge activeLogin">当前登录</small>
+          <span class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
+          <span v-if="agySelectedCanSnapshot && selectedAgyAccount?.HasSnapshot" class="agySnapshotBadge saved">已保存快照</span>
+          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved">未保存快照</span>
+        </div>
+      </div>
+
+      <div class="detailStatusRow accountMeta">
+        <span class="signedIn">{{ agyChecking ? '正在检查…' : '已登录' }}</span>
+        <span v-if="agySelectedSnapshotTime" class="agySnapshotMeta">快照更新于 {{ agySelectedSnapshotTime }}</span>
+        <span v-else-if="agySelectedCanSnapshot" class="agySnapshotMeta unsaved">尚未保存凭据快照，点击右上角「保存此账号」即可一键切号</span>
+      </div>
+
+      <p class="agySharedHint">{{ agySelectedSourceInfo.hint }}</p>
+
+      <div v-if="agyLimits.length" class="agyQuotaSection accountQuotaRow" aria-label="Antigravity 剩余额度">
+        <div class="accountWindows">
+          <div v-for="w in agyLimits" :key="w.label" class="quotaWindow" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : ''">
+            <span>{{ w.label }}</span>
+            <button v-if="w.expired" type="button" class="groupLink" :disabled="agyChecking || hubLocked" @click="refreshAgy()">已到重置时间，刷新</button>
+            <template v-else>
+              <div class="quotaBar" role="meter" :aria-label="'Antigravity ' + w.label + ' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: w.remaining + '%' }"></i></div>
+              <strong>剩余 {{ w.remaining }}%</strong>
+              <small v-if="w.time">{{ w.time }} 重置</small>
+            </template>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
+  </template>
+
+  <!-- 2. 非活跃已保存账号详情（不展示当前活跃号额度与模型，避免误导） -->
+  <template v-else-if="selectedAgyAccount">
+    <section class="detailHeroCard agyCard agyInactiveCard" aria-label="已保存 Antigravity 账号详情">
+      <div class="detailHeroTop">
+        <div class="detailIdentity accountName">
+          <input type="text" class="accountLabel detailTitleInput" aria-label="账号名称" title="点击改名" maxlength="32" autocomplete="off"
+                 :readonly="!!agySaving || !!agyProfileError || !!cliBusy"
+                 :placeholder="agyDefaultLabel(selectedAgyAccount.ID)"
+                 v-model.trim="agyInactiveName"
+                 @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+                 @keydown.esc.stop="if(!$event.isComposing){ agyInactiveName = selectedAgyAccount.Label || ''; $event.target.blur() }"
+                 @blur="renameInactiveAgyAccount()">
+          <small class="accountBadge saved">已保存</small>
+          <span class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
+          <span v-if="selectedAgyAccount.HasSnapshot" class="agySnapshotBadge saved">可一键切换</span>
+          <span v-else class="agySnapshotBadge missing">无可用快照</span>
+        </div>
+      </div>
+
+      <div class="detailStatusRow accountMeta">
+        <span v-if="selectedAgyAccount.HasSnapshot" class="agySnapshotMeta">
+          {{ agySelectedSnapshotTime ? '已保存快照 · ' + agySelectedSnapshotTime : '已保存快照' }}
+        </span>
+        <span v-else class="agySnapshotMeta missing">无可用快照，需重新登录</span>
+      </div>
+
+      <div v-if="!selectedAgyAccount.HasSnapshot" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
+        <div class="detailAlertText">
+          <strong>无可用快照，需重新登录</strong>
+          <span>此账号尚未保存本机凭据快照，无法静默切换。请重新登录该账号以保存快照。</span>
+        </div>
+        <div class="detailAlertActions">
+          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount()">重新登录添加</button>
+        </div>
+      </div>
+      <div v-else-if="agyBusy" class="detailAlertBanner warn agyBusyBanner" role="status">
+        <div class="detailAlertText">
+          <strong>Antigravity 任务进行中</strong>
+          <span>请先等待当前 Antigravity 任务结束后，再切换为此账号。</span>
+        </div>
+      </div>
+
+      <p class="agySharedHint">切号只作用于本机 agy CLI，不影响桌面 App；同一时间运行 1 个 Google 账号。切号前会自动保鲜当前活跃账号的凭据快照。</p>
+    </section>
+
+    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
+  </template>
+
+  <!-- 3. 未登录空态（若已有保存的快照，紧随其后列出支持一键切换恢复登录） -->
+  <template v-else>
+    <div class="instanceBlank agyBlankCard">
+      <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
+      <strong v-if="agyChecking" role="status">正在检查账号…</strong>
+      <template v-else-if="agyError && !agyNeedsLogin">
+        <strong>暂时无法连接 Antigravity</strong>
+        <span v-if="agyError">{{ agyError }}</span>
+        <div class="rowGap cliSetupActions">
+          <button type="button" class="ghostBtn sm" :disabled="!!cliBusy || hubLocked" @click="refreshAgy()">重试</button>
+          <button type="button" class="primaryBtn sm" :disabled="!!cliBusy || hubLocked" @click="manageCLI('Antigravity', 'openCLI')">重新登录</button>
+        </div>
+      </template>
+      <template v-else-if="!cliBusy">
+        <strong>登录后即可开始对话</strong>
+        <span>登录本机 Antigravity 账号后，即可查看额度与可用模型列表。</span>
+        <button type="button" class="primaryBtn sm" :disabled="hubLocked" @click="connectProvider()">登录 Antigravity</button>
+      </template>
+    </div>
+
+    <section v-if="agyRecoverableAccounts.length" class="detailSectionCard agyRestoreSection" aria-label="从已保存快照恢复登录">
+      <div class="detailSectionHead">
+        <strong>从已保存快照恢复登录</strong>
+        <small>{{ agyRecoverableAccounts.length }} 个已保存快照 · 点击即可静默恢复</small>
+      </div>
+      <div class="agyRestoreList">
+        <div v-for="item in agyRecoverableAccounts" :key="item.ID" class="agyRestoreRow">
+          <div class="agyRestoreInfo">
+            <strong class="agyRestoreName">{{ item.Label || agyDefaultLabel(item.ID) }}</strong>
+            <small class="agyRestoreMeta">{{ item.SnapshotAt ? '已保存快照 · ' + formatAgySnapshotTime(item.SnapshotAt) : '已保存快照' }}</small>
+          </div>
+          <button type="button" class="primaryBtn sm agyRestoreBtn"
+                  :disabled="agySwitchDisabled(item)"
+                  :title="agySwitchTitle(item)"
+                  @click="switchToAgyAccount(item.ID)">
+            {{ cliBusy === 'switchAgyAccount' && agySwitchingId === item.ID ? '恢复中…' : '切换恢复登录' }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
+  </template>
 </section>

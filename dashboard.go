@@ -2,24 +2,24 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"os"
-
 	"crypto/rand"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	w "github.com/lxn/win"
@@ -30,7 +30,8 @@ type dashboard struct {
 	port, sessionToken string
 	app                *App
 	window             *workbenchWindow
-	ops                sync.Mutex
+	cfgMu              sync.Mutex
+	shellMu            sync.Mutex
 	shells             terminalSet
 	extraShells        [4]terminalSet
 	mu                 sync.Mutex
@@ -38,6 +39,7 @@ type dashboard struct {
 	ready              <-chan struct{}
 	history            *sql.DB
 	clients            map[chan []byte]bool
+	dirtyPending       atomic.Bool
 }
 
 // startDashboard 将本地监听器与唯一的会话循环绑定到主进程生命周期。
@@ -50,6 +52,7 @@ func startDashboard() (func(), error) {
 	rand.Read(secret[:])
 	win := &workbenchWindow{make(chan chatCommand, 32), make(chan workspacePacket, 1), make(chan struct{})}
 	d := &dashboard{port: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), sessionToken: hex.EncodeToString(secret[:]), app: deck, window: win, shells: terminalSet{}, clients: map[chan []byte]bool{}}
+	d.app.SetDirtyCallback(d.notifyDirty)
 	dashboardURL = "http://" + ln.Addr().String() + "/?token=" + d.sessionToken
 	updates := make(chan workspaceState, 1)
 	deck.mu.Lock()
@@ -85,14 +88,17 @@ func startDashboard() (func(), error) {
 	return func() {
 		srv.Close()
 		closeShellWindow()
-		d.ops.Lock()
-		defer d.ops.Unlock()
+		d.app.SetDirtyCallback(nil)
+		d.cfgMu.Lock()
+		defer d.cfgMu.Unlock()
 		closeWorkbench()
 		stopAllManagedJobs()
+		d.shellMu.Lock()
 		d.shells.closeAll()
 		for _, group := range d.extraShells {
 			group.closeAll()
 		}
+		d.shellMu.Unlock()
 		<-win.done
 		<-loopDone
 	}, nil
@@ -118,6 +124,19 @@ func (d *dashboard) broadcastLocked(name string, v any) {
 			close(ch)
 		}
 	}
+}
+
+// notifyDirty 合并短时间内的进程状态变动，通过 /events 推送轻量 desktop-dirty 信号。
+func (d *dashboard) notifyDirty() {
+	if !d.dirtyPending.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(80*time.Millisecond, func() {
+		d.dirtyPending.Store(false)
+		d.mu.Lock()
+		d.broadcastLocked("desktop-dirty", object{"at": time.Now().UnixMilli()})
+		d.mu.Unlock()
+	})
 }
 
 // publish 合并增量供重连读取，在线客户端仅接收本次变化。
@@ -181,6 +200,169 @@ func (d *dashboard) events(out http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// parseLogStreamTasks 解析 tasks 参数，支持单个/多个任务编号或 all 聚合流。
+func parseLogStreamTasks(raw string) ([]string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "all") {
+		return nil, true
+	}
+	var ids []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if id := strings.TrimSpace(part); id != "" {
+			if strings.EqualFold(id, "all") {
+				return nil, true
+			}
+			ids = append(ids, id)
+		}
+	}
+	return ids, len(ids) == 0
+}
+
+// serveLogStream 以 120ms 合帧 SSE 增量推送结构化日志，不争抢任何业务写锁。
+func (d *dashboard) serveLogStream(out http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	taskIDs, all := parseLogStreamTasks(q.Get("tasks"))
+	since, _ := strconv.ParseUint(strings.TrimSpace(q.Get("since")), 10, 64)
+	prev := q.Get("prev") == "1" || strings.EqualFold(q.Get("prev"), "true")
+
+	h := out.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+
+	ctrl := http.NewResponseController(out)
+	send := func(b []byte) bool {
+		_ = ctrl.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, err := out.Write(b)
+		return err == nil && ctrl.Flush() == nil
+	}
+
+	var sub *logSubscriber
+	if !prev {
+		var unsub func()
+		sub, unsub = d.app.SubscribeLogs(taskIDs, all)
+		defer unsub()
+	}
+
+	entries, hasPrev, truncated, lastID, highWater, hasMore := d.app.logEntriesSnapshotBounded(taskIDs, all, since, prev)
+	if !prev {
+		if since > 0 {
+			for _, id := range sub.takeResetsUpTo(highWater) {
+				if !send(eventBytes("log-reset", object{"taskId": id})) {
+					return
+				}
+			}
+		} else {
+			sub.discardResetsUpTo(highWater)
+		}
+	}
+	if entries == nil {
+		entries = []LogEntry{}
+	}
+	if !send(eventBytes("log-snapshot", object{
+		"entries":   entries,
+		"hasPrev":   hasPrev,
+		"truncated": truncated,
+		"lastId":    lastID,
+	})) {
+		return
+	}
+
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+
+	// 历史运行快照保持连接空闲心跳，避免浏览器 EventSource 断线后高频重连。
+	if prev {
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ping.C:
+				if !send([]byte(": ping\n\n")) {
+					return
+				}
+			}
+		}
+	}
+
+	subCh := sub.ch
+	var flushTimer *time.Timer
+	var flushCh <-chan time.Time
+	armFlush := func() {
+		if flushTimer == nil {
+			flushTimer = time.NewTimer(120 * time.Millisecond)
+			flushCh = flushTimer.C
+		}
+		// 合帧窗口激活期间暂挂订阅监听，避免高频日志写入空转唤醒 SSE 协程。
+		subCh = nil
+	}
+	defer func() {
+		if flushTimer != nil {
+			flushTimer.Stop()
+		}
+	}()
+	if hasMore {
+		armFlush()
+	}
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-subCh:
+			armFlush()
+		case <-flushCh:
+			flushTimer = nil
+			flushCh = nil
+			select {
+			case <-sub.ch:
+			default:
+			}
+			subCh = sub.ch
+			for _, id := range sub.takeResets() {
+				if !send(eventBytes("log-reset", object{"taskId": id})) {
+					return
+				}
+			}
+			batch, _, _, nextID, _, more := d.app.logEntriesSnapshotBounded(taskIDs, all, lastID, false)
+			if len(batch) > 0 {
+				lastID = nextID
+				if !send(eventBytes("log-append", object{
+					"entries": batch,
+					"lastId":  lastID,
+				})) {
+					return
+				}
+			}
+			if more {
+				armFlush()
+			}
+		case <-ping.C:
+			if !send([]byte(": ping\n\n")) {
+				return
+			}
+		}
+	}
+}
+
+// serveLogExport 导出指定任务当前或上次运行的纯文本日志文件。
+func (d *dashboard) serveLogExport(out http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	taskID := strings.TrimSpace(q.Get("task"))
+	prev := q.Get("prev") == "1" || strings.EqualFold(q.Get("prev"), "true")
+	name, content, ok := d.app.ExportLogs(taskID, prev)
+	if !ok {
+		out.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(out).Encode(object{"error": "暂无可导出的日志"})
+		return
+	}
+	h := out.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	_, _ = io.WriteString(out, content)
+}
+
 // matches 使用固定时间比较验证会话。
 func (d *dashboard) matches(token string) bool {
 	return token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(d.sessionToken)) == 1
@@ -233,7 +415,7 @@ func (d *dashboard) chatImage(ctx context.Context, id string) string {
 	return ""
 }
 
-// ServeHTTP 统一验证主机、来源和会话，再分发静态资源与本地接口。
+// ServeHTTP 统一验证主机、来源和会话，再分发静态资源、日志流与本地接口。
 func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	h := out.Header()
 	h.Set("Cache-Control", "no-store")
@@ -268,6 +450,33 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		} else {
 			fail(401, "会话已失效")
 		}
+		return
+	}
+	if path == "/api/logs/stream" {
+		if r.Method != "GET" {
+			fail(405, "请求方法无效")
+			return
+		}
+		d.serveLogStream(out, r)
+		return
+	}
+	if path == "/api/logs/export" {
+		if r.Method != "GET" {
+			fail(405, "请求方法无效")
+			return
+		}
+		d.serveLogExport(out, r)
+		return
+	}
+	if path == "/api/projects/env-file" {
+		d.handleProjectEnvFile(out, r)
+		return
+	}
+	if path == "/api/projects/reorder" {
+		r.Body = http.MaxBytesReader(out, r.Body, 1<<20)
+		d.cfgMu.Lock()
+		defer d.cfgMu.Unlock()
+		d.handleProjectReorder(out, r)
 		return
 	}
 	if path == "/api/chat-preview" && r.Method == "GET" {
@@ -323,7 +532,105 @@ func decodeBody(r *http.Request, v any) error {
 	return nil
 }
 
-// api 将会话命令与串行桌面操作分离，避免阻塞审批和流式输出。
+// collectShellSlotsLocked 汇总当前项目在 5 个槽位上的活跃终端元数据，供前端恢复标签页状态。
+func (d *dashboard) collectShellSlotsLocked(projectID, worktreeDir string) []shellSlotMeta {
+	if projectID == "" {
+		return nil
+	}
+	var slots []shellSlotMeta
+	if m, ok := d.shells.slotMeta(projectID, worktreeDir, 0); ok {
+		slots = append(slots, m)
+	}
+	for i, group := range d.extraShells {
+		if m, ok := group.slotMeta(projectID, worktreeDir, uint8(i+1)); ok {
+			slots = append(slots, m)
+		}
+	}
+	return slots
+}
+
+// handleDesktop 按操作粒度分锁处理桌面任务与终端请求，避免慢操作阻塞只读同步与日志查看。
+func (d *dashboard) handleDesktop(r *http.Request) (any, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	var q desktopRequest
+	if err := decodeBody(r, &q); err != nil {
+		return nil, err
+	}
+	if q.Slot > 4 {
+		return nil, fmt.Errorf("未知终端编号")
+	}
+	if q.Op == "redact" {
+		return object{"text": redactExcerpt(q.Text)}, nil
+	}
+
+	var err error
+	switch q.Op {
+	case "input", "stopShell", "endShell", "clearShell":
+		d.shellMu.Lock()
+		group := d.shells
+		if q.Slot > 0 {
+			idx := q.Slot - 1
+			if d.extraShells[idx] == nil {
+				d.extraShells[idx] = terminalSet{}
+			}
+			group = d.extraShells[idx]
+		}
+		err = group.command(d.app, q)
+		d.shellMu.Unlock()
+	case "start":
+		// 启动带依赖服务时在锁外等待上游就绪，仅在单个进程启停瞬时持任务锁，避免阻塞停止/清空。
+		err = d.app.desktopActionContext(r.Context(), q)
+	case "stop", "restart", "clear", "appendLog":
+		if q.Task != "" {
+			mu := d.app.taskLock(q.Task)
+			mu.Lock()
+			err = d.app.desktopActionContext(r.Context(), q)
+			mu.Unlock()
+		} else {
+			err = d.app.desktopActionContext(r.Context(), q)
+		}
+	case "favoriteService", "unfavoriteService", "theme":
+		d.cfgMu.Lock()
+		err = d.app.desktopActionContext(r.Context(), q)
+		d.cfgMu.Unlock()
+	default:
+		err = d.app.desktopActionContext(r.Context(), q)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	s := d.app.snapshot(q)
+	s.Slot = q.Slot
+	s.WorktreeDir = q.WorktreeDir
+	s.ShellSeq = q.ShellSeq
+
+	d.shellMu.Lock()
+	group := d.shells
+	if q.Slot > 0 {
+		idx := q.Slot - 1
+		if d.extraShells[idx] == nil {
+			d.extraShells[idx] = terminalSet{}
+		}
+		group = d.extraShells[idx]
+	}
+	group.snapshot(d.app, q.Console, s)
+	slotProject := q.Console
+	if slotProject == "" {
+		slotProject = q.Project
+	}
+	s.ShellSlots = d.collectShellSlotsLocked(slotProject, q.WorktreeDir)
+	d.shellMu.Unlock()
+
+	if q.Op == "theme" {
+		d.refresh(true)
+	}
+	return s, nil
+}
+
+// api 将会话命令、细粒度桌面操作与配置写操作分离，避免全局锁互相阻塞。
 func (d *dashboard) api(r *http.Request) (any, error) {
 	ok := object{"ok": true}
 	if r.Method == "GET" {
@@ -363,6 +670,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("请求方法无效")
 	}
 	switch r.URL.Path {
+	case "/api/desktop":
+		return d.handleDesktop(r)
 	case "/api/git/commit-suggest", "/api/git/worktrees", "/api/git/op", "/api/git/conflict", "/api/git/pr", "/api/projects/open-file", "/api/projects/reveal-file":
 		return d.projectResource(r)
 	case "/api/chat/open-local", "/api/chat/reveal-local":
@@ -476,53 +785,15 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			return nil, r.Context().Err()
 		}
 	}
-	d.ops.Lock()
-	defer d.ops.Unlock()
+	d.cfgMu.Lock()
+	defer d.cfgMu.Unlock()
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
 	if r.URL.Path == "/api/settings" {
 		return d.saveSettings(r)
 	}
-	if r.URL.Path != "/api/desktop" {
-		return d.projectPOST(r)
-	}
-	var q desktopRequest
-	if err := decodeBody(r, &q); err != nil {
-		return nil, err
-	}
-	if q.Slot > 4 {
-		return nil, fmt.Errorf("未知终端编号")
-	}
-	group := d.shells
-	if q.Slot > 0 {
-		index := q.Slot - 1
-		if d.extraShells[index] == nil {
-			d.extraShells[index] = terminalSet{}
-		}
-		group = d.extraShells[index]
-	}
-	var err error
-	switch q.Op {
-	case "redact":
-		return object{"text": redactExcerpt(q.Text)}, nil
-	case "input", "stopShell", "endShell", "clearShell":
-		err = group.command(d.app, q)
-	default:
-		err = d.app.desktopAction(q)
-	}
-	if err != nil {
-		return nil, err
-	}
-	s := d.app.snapshot(q)
-	s.Slot = q.Slot
-	s.WorktreeDir = q.WorktreeDir
-	s.ShellSeq = q.ShellSeq
-	group.snapshot(d.app, q.Console, s)
-	if q.Op == "theme" {
-		d.refresh(true)
-	}
-	return s, nil
+	return d.projectPOST(r)
 }
 
 // refresh 广播不含日志和终端内容的任务状态并回收失效终端。
@@ -533,10 +804,12 @@ func (d *dashboard) refresh(workspace bool) {
 		deck.mu.Unlock()
 	}
 	s := d.app.snapshot(desktopRequest{})
+	d.shellMu.Lock()
 	d.shells.snapshot(d.app, "", s)
 	for _, group := range d.extraShells {
 		group.snapshot(d.app, "", s)
 	}
+	d.shellMu.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.broadcastLocked("desktop", s)

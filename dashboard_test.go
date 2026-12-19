@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -412,5 +413,193 @@ func TestDashboardShellSlots(t *testing.T) {
 	var s desktopSnapshot
 	if json.Unmarshal(callDashboard(t, d, "/api/desktop", q, 200), &s) != nil || s.Output != "" || s.ShellKind != "powershell" || s.Slot != 4 || d.shells["p"].app.Logs("p") != "sample" {
 		t.Fatal(s)
+	}
+	if len(s.ShellSlots) != 5 {
+		t.Fatalf("应返回全部 5 个槽位元数据，实际 %d", len(s.ShellSlots))
+	}
+}
+
+// TestDashboardLogStreamAndExport 验证结构化日志 SSE 推流、增量合帧、清空重置与纯文本导出。
+func TestDashboardLogStreamAndExport(t *testing.T) {
+	d := testDashboard(t)
+	dir := t.TempDir()
+	d.app.projects = []Project{{ID: "p1", Name: "demo", Dir: dir, Tasks: []Task{{ID: "t1", Name: "api"}}}}
+	r := &run{taskID: "t1", projectID: "p1", taskName: "api", onLog: d.app.notifyLogAppend}
+	d.app.runs["t1"] = r
+	_, _ = r.writeStream("stdout", []byte("INFO boot ready\n"))
+	_, _ = r.writeStream("stderr", []byte("ERROR boom\n"))
+
+	// 验证导出接口返回纯文本日志文件。
+	reqExport := httptest.NewRequest("GET", "http://127.0.0.1:"+d.port+"/api/logs/export?task=t1", nil)
+	reqExport.Header.Set("X-DevDeck-Token", d.sessionToken)
+	wExport := httptest.NewRecorder()
+	d.ServeHTTP(wExport, reqExport)
+	if wExport.Code != 200 || !strings.HasPrefix(wExport.Header().Get("Content-Type"), "text/plain") || !strings.Contains(wExport.Body.String(), "[stderr] ERROR boom") {
+		t.Fatalf("日志导出异常: code=%d body=%q", wExport.Code, wExport.Body.String())
+	}
+
+	// 启动真实回环服务器验证 SSE log-snapshot、log-append 与 log-reset。
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	d.port = strings.Split(ln.Addr().String(), ":")[1]
+	srv := &http.Server{Handler: d}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+ln.Addr().String()+"/api/logs/stream?tasks=t1", nil)
+	req.Header.Set("X-DevDeck-Token", d.sessionToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("订阅日志流失败: %v %v", err, resp)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	readEvent := func() (string, string) {
+		var ev, data string
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("读取 SSE 失败: %v", err)
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if line == "" {
+				if ev != "" {
+					return ev, data
+				}
+				continue
+			}
+			if v, ok := strings.CutPrefix(line, "event: "); ok {
+				ev = v
+			} else if v, ok := strings.CutPrefix(line, "data: "); ok {
+				data = v
+			}
+		}
+	}
+
+	ev, data := readEvent()
+	if ev != "log-snapshot" || !strings.Contains(data, "boot ready") || !strings.Contains(data, `"stream":"stderr"`) {
+		t.Fatalf("首帧快照异常: %s %s", ev, data)
+	}
+
+	_, _ = r.writeStream("stdout", []byte("INFO live incremental\n"))
+	ev, data = readEvent()
+	if ev != "log-append" || !strings.Contains(data, "live incremental") {
+		t.Fatalf("增量帧异常: %s %s", ev, data)
+	}
+
+	d.app.Clear("t1")
+	ev, data = readEvent()
+	if ev != "log-reset" || !strings.Contains(data, `"taskId":"t1"`) {
+		t.Fatalf("重置帧异常: %s %s", ev, data)
+	}
+}
+
+// TestDashboardProjectRoutes 验证项目排序与 .env 文件读取路由已正确挂载并鉴权。
+func TestDashboardProjectRoutes(t *testing.T) {
+	d := testDashboard(t)
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("PORT=3000\nAPI_KEY=secret\n"), 0600)
+	d.app.projects = []Project{
+		{ID: "p1", Name: "first", Dir: dir},
+		{ID: "p2", Name: "second", Dir: dir},
+	}
+	envBody := callDashboard(t, d, "/api/projects/env-file?project=p1", nil, 200)
+	if !strings.Contains(string(envBody), "PORT=3000") {
+		t.Fatalf("读取 .env 路由异常: %s", string(envBody))
+	}
+	reordered := callDashboard(t, d, "/api/projects/reorder", object{"ids": []string{"p2", "p1"}}, 200)
+	if !strings.Contains(string(reordered), `"p2","p1"`) {
+		t.Fatalf("项目排序路由异常: %s", string(reordered))
+	}
+}
+
+// TestLogStreamHighWaterNoDroppedLinesAndResetRace 验证多任务聚合流不丢行及首帧 log-reset 竞态不误清。
+func TestLogStreamHighWaterNoDroppedLinesAndResetRace(t *testing.T) {
+	d := testDashboard(t)
+	defer releaseAppExtras(d.app)
+	r1 := &run{taskID: "t1", projectID: "p1", taskName: "svc-a", onLog: d.app.notifyLogAppend}
+	r2 := &run{taskID: "t2", projectID: "p1", taskName: "svc-b", onLog: d.app.notifyLogAppend}
+	d.app.runs["t1"] = r1
+	d.app.runs["t2"] = r2
+
+	// 1. 两个任务并发高频写入，同时按单一标量 lastID 连续拉取快照，验证零丢行且无重复。
+	const perTask = 300
+	var writers sync.WaitGroup
+	writers.Add(2)
+	writeTask := func(r *run, prefix string) {
+		defer writers.Done()
+		for i := range perTask {
+			_, _ = r.writeStream("stdout", []byte(prefix+" line\n"))
+			if i%25 == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
+	seen := map[uint64]bool{}
+	var lastID uint64
+	doneWriting := make(chan struct{})
+	go func() {
+		writers.Wait()
+		close(doneWriting)
+	}()
+	go writeTask(r1, "A")
+	go writeTask(r2, "B")
+
+	drainOnce := func() bool {
+		batch, _, _, nextID, _, hasMore := d.app.logEntriesSnapshotBounded([]string{"t1", "t2"}, false, lastID, false)
+		for _, e := range batch {
+			if e.ID <= lastID {
+				t.Errorf("收到小于等于游标的条目：id=%d lastID=%d", e.ID, lastID)
+			}
+			if seen[e.ID] {
+				t.Errorf("收到重复条目：id=%d", e.ID)
+			}
+			seen[e.ID] = true
+		}
+		if nextID > lastID {
+			lastID = nextID
+		}
+		return hasMore || len(batch) > 0
+	}
+	for {
+		drainOnce()
+		select {
+		case <-doneWriting:
+			for drainOnce() {
+			}
+			goto verifyCount
+		default:
+		}
+	}
+verifyCount:
+	if len(seen) != perTask*2 {
+		t.Fatalf("多任务聚合流存在丢行：收到 %d 条，期望 %d 条", len(seen), perTask*2)
+	}
+
+	// 2. 订阅后、首帧快照前发生清空并写入新日志，discardResetsUpTo(highWater) 必须忽略已涵盖的旧重置。
+	sub, unsub := d.app.SubscribeLogs([]string{"t1"}, false)
+	defer unsub()
+	d.app.Clear("t1")
+	_, _ = r1.writeStream("stdout", []byte("INFO fresh after reset\n"))
+
+	entries, _, _, _, highWater, _ := d.app.logEntriesSnapshotBounded([]string{"t1"}, false, 0, false)
+	sub.discardResetsUpTo(highWater)
+	if len(entries) != 1 || entries[0].Raw != "INFO fresh after reset" {
+		t.Fatalf("首帧应包含重置后的新日志：%+v", entries)
+	}
+	if stale := sub.takeResets(); len(stale) != 0 {
+		t.Fatalf("首帧已涵盖的重置被错误保留，将误清前端画布：%v", stale)
+	}
+
+	// 首帧之后的真实清空必须正常下发 log-reset。
+	d.app.Clear("t1")
+	if live := sub.takeResets(); len(live) != 1 || live[0] != "t1" {
+		t.Fatalf("首帧之后的真实清空未下发 log-reset：%v", live)
 	}
 }

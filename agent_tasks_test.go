@@ -55,7 +55,7 @@ func TestLiveTasksClaude(t *testing.T) {
 	var stat callStat
 	var updates [][]agentTask
 	body, err := claudeTaskStream(strings.NewReader(frames), agentRequest{}, &stat, func(e agentEvent) { updates = append(updates, e.tasks) })
-	if err != nil || body != "完成" || stat.nativeID != "s" || stat.Tokens == nil || len(updates) != 3 || updates[0][0].Status != "pending" || updates[1][0].Status != "inProgress" || updates[2][0].Step != "[已隐藏]" {
+	if err != nil || body != "完成" || stat.nativeID != "s" || stat.Tokens == nil || len(updates) != 3 || updates[0][0].Status != "pending" || updates[1][0].Status != "inProgress" || updates[2][0].Step != "token=[已脱敏]" {
 		t.Fatal(err, body, updates)
 	}
 }

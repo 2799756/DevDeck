@@ -2,11 +2,23 @@ package main
 
 import (
 	"context"
-	"net/url"
+	"errors"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+)
+
+const cliDiagTimeoutAdvice = "程序已就绪，登录状态检测超时（可在对应账号页重试）"
+
+// cliDiagnoseTimeout 为单个 CLI 诊断分配独立超时，避免慢接口影响其余客户端检测。
+var cliDiagnoseTimeout = 15 * time.Second
+
+// 以下探测入口默认指向真实实现，便于单元测试隔离外部进程验证超时降级逻辑。
+var (
+	cliRun           = runAgentCLI
+	cliProbeClaude   = probeClaude
+	cliDiagnoseAgent = diagnoseAgent
 )
 
 type cliDiagnostic struct {
@@ -40,36 +52,90 @@ func diagnosticFailure(d *cliDiagnostic, err error) {
 	}
 }
 
-// codexServiceHost 只返回当前提供商主机，不向界面传输原始配置或认证字段。
-func codexServiceHost(c *codexRPC) string {
+// readCodexConfigSummary 从 config/read 提取脱敏的提供方名称、主机与无凭据根地址，不暴露认证或查询字段。
+func readCodexConfigSummary(c *codexRPC) codexConfigSummary {
 	var result struct {
 		Config struct {
 			Provider  string `json:"model_provider"`
 			OpenAI    string `json:"openai_base_url"`
 			Providers map[string]struct {
+				Name    string `json:"name"`
 				BaseURL string `json:"base_url"`
 			} `json:"model_providers"`
 		}
 	}
 	if c.request(21, "config/read", rpcFields{"includeLayers": false}, &result) != nil {
-		return ""
+		return codexConfigSummary{}
 	}
 	cfg := result.Config
-	endpoint := cfg.Providers[cfg.Provider].BaseURL
-	if endpoint == "" && (cfg.Provider == "openai" || cfg.Provider == "") {
-		endpoint = cfg.OpenAI
+	provider := strings.TrimSpace(cfg.Provider)
+	var providerLabel, endpoint string
+	if provider == "" || provider == "openai" {
+		providerLabel = "openai"
+		endpoint = cfg.Providers[provider].BaseURL
 		if endpoint == "" {
-			return "Codex 默认服务"
+			endpoint = cfg.OpenAI
+		}
+		if endpoint == "" {
+			return codexConfigSummary{Provider: providerLabel, ServiceHost: "Codex 默认服务"}
+		}
+	} else {
+		providerLabel = sanitizeProviderLabel(provider)
+		if sec, ok := cfg.Providers[provider]; ok {
+			endpoint = sec.BaseURL
+			if n := sanitizeProviderLabel(sec.Name); n != "" {
+				providerLabel = n
+			}
 		}
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-		return ""
+	host, cleanURL := sanitizeCodexPublicURL(endpoint)
+	return codexConfigSummary{
+		Provider:    providerLabel,
+		ServiceHost: host,
+		BaseURL:     cleanURL,
 	}
-	return u.Hostname()
 }
 
-// diagnoseAgent 在后台检测程序和登录状态，未登录时引导用户从账号页授权。
+// codexServiceHost 只返回当前提供商主机，不向界面传输原始配置或认证字段。
+func codexServiceHost(c *codexRPC) string {
+	return readCodexConfigSummary(c).ServiceHost
+}
+
+// applyCodexAccountDiag 根据账户存在性与 requiresOpenaiAuth 标志更新诊断登录状态。
+func applyCodexAccountDiag(d *cliDiagnostic, hasAccount bool, requiresOpenaiAuth *bool) {
+	switch {
+	case hasAccount:
+		d.LoginStatus = "ready"
+		d.Advice = "已识别账户并读取模型列表，未发送对话。"
+	case requiresOpenaiAuth != nil && !*requiresOpenaiAuth:
+		d.LoginStatus = "ready"
+		d.Advice = "已配置自定义模型提供方并读取模型列表，未发送对话。"
+	case requiresOpenaiAuth != nil && *requiresOpenaiAuth:
+		d.LoginStatus = "unauthenticated"
+		d.Advice = "请运行 codex login 后重试。"
+	}
+}
+
+// finalizeAgentDiagnostic 收口 CLI 探测错误与超时状态，已识别版本时将后续超时降级为柔和提示。
+func finalizeAgentDiagnostic(d *cliDiagnostic, err, ctxErr error) {
+	if ctxErr != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		if d.Installed && d.Version != "" {
+			d.Error = ""
+			d.Compatible = true
+			d.Advice = cliDiagTimeoutAdvice
+			return
+		}
+		d.Error = "诊断超时或已取消"
+		d.Advice = "请检查网络和客户端响应后重试。"
+		return
+	}
+	if err != nil {
+		diagnosticFailure(d, err)
+		d.Compatible = d.LoginStatus == "unauthenticated"
+	}
+}
+
+// diagnoseAgent 在后台检测程序和登录状态，已识别版本时后续超时降级为提示而非整体报错。
 func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDiagnostic {
 	d := cliDiagnostic{Agent: agent, Binary: agentArgs(agent)[0], LoginStatus: "unknown", CheckedAt: time.Now().UnixMilli()}
 	path, err := resolveAgentCLI(d.Binary)
@@ -80,7 +146,7 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 	}
 	d.Installed, d.Path = true, path
 	// 首次安装尚无账号，版本检测不依赖登录目录。
-	raw, err := runAgentCLI(context.WithValue(ctx, instanceContext{}, struct{}{}), []string{path, "--version"}, dir, "")
+	raw, err := cliRun(context.WithValue(ctx, instanceContext{}, struct{}{}), []string{path, "--version"}, dir, "")
 	if err != nil {
 		diagnosticFailure(&d, err)
 		return d
@@ -100,29 +166,26 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 	}
 	switch agent {
 	case "Codex":
-		_, err = h.models(ctx)
-		if err == nil {
-			// 仅请求账户是否存在，不刷新令牌或读取账户详情。
-			var status struct {
-				Account            *struct{}
-				RequiresOpenaiAuth *bool
-			}
-			probeErr := h.query(ctx, func(c *codexRPC) error {
-				d.ServiceHost = codexServiceHost(c)
-				return c.request(20, "account/read", rpcFields{"refreshToken": false}, &status)
-			})
-			if probeErr == nil && status.Account != nil {
-				d.LoginStatus = "ready"
-				d.Advice = "已识别账户并读取模型列表，未发送对话。"
-			}
-			if probeErr == nil && status.Account == nil && status.RequiresOpenaiAuth != nil && *status.RequiresOpenaiAuth {
-				d.LoginStatus = "unauthenticated"
-				d.Advice = "请运行 codex login 后重试。"
+		if h != nil {
+			_, err = h.models(ctx)
+			if err == nil {
+				// 仅请求账户是否存在，不刷新令牌或读取账户详情。
+				var status struct {
+					Account            *struct{}
+					RequiresOpenaiAuth *bool
+				}
+				probeErr := h.query(ctx, func(c *codexRPC) error {
+					d.ServiceHost = codexServiceHost(c)
+					return c.request(20, "account/read", rpcFields{"refreshToken": false}, &status)
+				})
+				if probeErr == nil {
+					applyCodexAccountDiag(&d, status.Account != nil, status.RequiresOpenaiAuth)
+				}
 			}
 		}
 	case "Claude Code":
 		if pair, ok := ctx.Value(instanceContext{}).(instanceHomes); ok && pair.claude != "" {
-			if status, e := probeClaude(ctx, dir, pair.claude); e == nil {
+			if status, e := cliProbeClaude(ctx, dir, pair.claude); e == nil {
 				d.Advice = status.Login
 				d.LoginStatus = "unauthenticated"
 				if strings.HasPrefix(status.Login, "已登录") {
@@ -143,6 +206,8 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			switch {
 			case loginErr == errAgyLogin:
 				d.LoginStatus, d.Advice = "unauthenticated", "请先登录 Antigravity"
+			case errors.Is(loginErr, context.DeadlineExceeded) || errors.Is(loginErr, context.Canceled):
+				d.Advice = cliDiagTimeoutAdvice
 			case loginErr != nil:
 				d.Advice = "ACP v1 握手成功。" + loginErr.Error()
 			case id == "gemini" || id == "custom":
@@ -150,33 +215,29 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 			default:
 				d.LoginStatus, d.Advice = "ready", "ACP v1 握手成功，已确认 Google 登录，未发送推理请求。"
 			}
-		} else {
+		} else if ctx.Err() == nil {
 			d.Compatible = false
 			d.Error = "Antigravity ACP 握手失败"
 			d.Advice = "请更新 Antigravity CLI，确认 agy acp --help 可用后重新检测。"
 			return d
 		}
 	}
-	if err != nil {
-		diagnosticFailure(&d, err)
-		d.Compatible = d.LoginStatus == "unauthenticated"
-	}
-	if ctx.Err() != nil {
-		d.Error = "诊断超时或已取消"
-		d.Advice = "请检查网络和客户端响应后重试。"
-	}
+	finalizeAgentDiagnostic(&d, err, ctx.Err())
 	return d
 }
 
-// diagnoseCLI 三个客户端并行探测，共享七秒截止时间并固定展示顺序。
+// diagnoseCLI 三个客户端并行探测，各自使用独立的 15 秒超时并固定展示顺序。
 func diagnoseCLI(parent context.Context, dir string, h *codexHelper) []cliDiagnostic {
-	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
-	defer cancel()
 	agents := []string{"Codex", "Claude Code", "Antigravity"}
 	results := make([]cliDiagnostic, len(agents))
 	done := make(chan int, len(agents))
 	for i, name := range agents {
-		go func() { results[i] = diagnoseAgent(ctx, dir, name, h); done <- i }()
+		go func() {
+			ctx, cancel := context.WithTimeout(parent, cliDiagnoseTimeout)
+			defer cancel()
+			results[i] = cliDiagnoseAgent(ctx, dir, name, h)
+			done <- i
+		}()
 	}
 	for range agents {
 		<-done

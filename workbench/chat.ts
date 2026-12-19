@@ -6,7 +6,7 @@ import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, ref, shallowReactive, watch } from 'vue'
-import type { AgyAccount, Draft, FollowItem, Session, GitWorktree } from './types'
+import type { AgyAccount, DialogResult, Draft, FollowItem, Health, Profile, Session, GitWorktree } from './types'
 import { agentIconSvg, agentMeta, renderMarkdown, highlightCode } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -18,23 +18,10 @@ import type { createServices } from './services'
 // 管理会话交互、草稿与工作台事件流。
 export function createChat(state: PanelState, api: ReturnType<typeof createApi>, git: ReturnType<typeof createGit>, usage: ReturnType<typeof createUsage>, services: ReturnType<typeof createServices>, settings: ReturnType<typeof createSettings>, ready: Promise<void>) {
   const instances=createInstances(state, usage)
-  const agyAccounts=ref<AgyAccount[]>([]),agyCurrent=ref(''),agySwitcher=ref(false),agyProfileError=ref('')
-  const agyChecking=ref(false),agyNeedsLogin=ref(false)
-  const agyAccount=computed(()=>agyAccounts.value.find(a=>a.ID===agyCurrent.value))
-  const agyName=ref(''),agySaving=ref(0),agyFeedback=ref('')
-  // 切换登录或保存完成后再重设别名，普通快照不打断输入。
-  function resetAgyForm(){
-    agyName.value=agyAccount.value?.Label||''
-  }
-  // 只更新当前账号的名称，已有的模型和推理强度原样保存。
-  async function saveAgyAccount(){
-    if(agySaving.value || agyProfileError.value)return
-    const account={ID:agyCurrent.value,Label:agyName.value.trim(),Model:agyAccount.value?.Model||'',Effort:agyAccount.value?.Effort||''}
-    if(!account.ID || !account.Label || account.Label===agyAccount.value?.Label){resetAgyForm();return}
-    agySaving.value=++serial
-    agyFeedback.value=''
-    try{await window.workbenchCommand({Action:'saveAgyAccount',AgyAccount:account,ID:0,SendID:agySaving.value})}
-    catch{agyFeedback.value='保存失败，请检查工作台连接';agySaving.value=0}
+  let onCloseAgentHub: (() => void) | undefined
+  // 注册 Agent 管理弹窗的统一关闭回调，确保 Esc 快捷键始终走脏表单校验与锁检查。
+  function setAgentHubCloser(fn: () => void) {
+    onCloseAgentHub = fn
   }
   const {globalSettings,matchesShortcut}=settings
   const {diagnostics,missing}=usage
@@ -60,10 +47,289 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const {
     dock, expanded, servicesOpen,
     filterMenuOpen, svcPickerOpen, ctxMenu, output, collapsed,
-    logText, shellText, shellRunning, desktop, closePopovers,
+    logText, shellText, shellRunning, desktop, closePopovers: closeServicePopovers,
     inspectProject, toggleDock, explainLog, settingsOpen,
-    closeProjectSettings, pausePolling, refreshDesktop,
+    closeProjectSettings, pausePolling,
   } = services
+
+  let serial = Date.now()
+  const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false),cliSeq=ref(0)
+
+  type PendingAgyAction = {
+    action: 'addAgyAccount' | 'switchAgyAccount'
+    seq: number
+    targetId?: string
+    selectAfter?: boolean
+  }
+  type AccountIssue = {
+    provider: string
+    message: string
+    login?: string
+    waiting?: boolean
+    switchAgyId?: string
+    switchAgyLabel?: string
+  }
+
+  const agyAccounts=ref<AgyAccount[]>([]),agyCurrent=ref(''),agyProfileError=ref(''),agyVaultError=ref('')
+  const agyChecking=ref(false),agyNeedsLogin=ref(false)
+  const agyAccount=computed(()=>agyAccounts.value.find(a=>a.ID===agyCurrent.value))
+  const agyName=ref(''),agySaving=ref(0),agyFeedback=ref('')
+  const agySavingAction=ref<''|'saveAgyAccount'|'saveAgySnapshot'|'removeAgyAccount'>('')
+  const agySwitchingId=ref('')
+  const pendingAgyAction=ref<PendingAgyAction|null>(null)
+
+  // 判断 Antigravity 标识是否属于可保存凭据快照的 Google OAuth 账号。
+  function isAgyGoogleAccount(id = '') {
+    return !!id && id !== 'gemini' && id !== 'custom'
+  }
+  // 判断指定会话当前是否占用 Antigravity 执行或排队槽位。
+  function sessionUsesAgy(s: Session) {
+    return s.Lead === 'Antigravity' || s.Helper === 'Antigravity' || s.Second === 'Antigravity' ||
+      !!s.Follows?.some(f => f.Helper === 'Antigravity' || f.Second === 'Antigravity')
+  }
+  // 判断当前是否存在正在运行、待确认或排队的 Antigravity 会话。
+  const agyBusy = computed(() => sessions.value.some(s => busy(s) && sessionUsesAgy(s)))
+  // 判断当前是否有 Antigravity 登录、添加或切号 CLI 操作进行中。
+  const agyOperating = computed(() =>
+    cliBusy.value === 'addAgyAccount' ||
+    cliBusy.value === 'switchAgyAccount' ||
+    (cliBusy.value === 'openCLI' && (!cliAgent.value || cliAgent.value === 'Antigravity'))
+  )
+  // 判断当前是否满足 Antigravity 静默切号前置条件（CLI 已安装、无任务运行、无操作中、凭据库正常）。
+  const agyCanSwitch = computed(() =>
+    !missing.value.includes('Antigravity') &&
+    !agyBusy.value &&
+    !cliBusy.value &&
+    !agySaving.value &&
+    !agyVaultError.value
+  )
+  // 切换登录或保存完成后再重设别名，普通快照不打断输入。
+  function resetAgyForm(){
+    agyName.value=agyAccount.value?.Label||''
+  }
+  // 根据 Antigravity 登录来源返回默认名称，确保未填别名时也能保存默认模型偏好。
+  function agyDefaultLabel(id: string) {
+    return id === 'gemini' ? 'Gemini API' : id === 'custom' ? '自定义提供方' : 'Google'
+  }
+  // 保存当前或任意已保存 Antigravity 账号的别名（活跃账号兼容偏好字段，非活跃账号仅改名并保留原偏好）。
+  async function saveAgyAccount(
+    targetOrPatch?: string | { Label?: string; Model?: string; Effort?: string },
+    labelArg?: string,
+  ) {
+    if (agySaving.value || agyProfileError.value) return
+    const patch = typeof targetOrPatch === 'object' && targetOrPatch !== null ? targetOrPatch : undefined
+    const targetId = typeof targetOrPatch === 'string' && targetOrPatch ? targetOrPatch : agyCurrent.value
+    if (!targetId) return
+    const isActive = targetId === agyCurrent.value
+    const prev = agyAccounts.value.find(a => a.ID === targetId)
+    if (!isActive && !prev) return
+    const rawLabel = (patch?.Label !== undefined
+      ? patch.Label
+      : labelArg !== undefined
+        ? labelArg
+        : isActive ? agyName.value : '').trim()
+    if (!patch && !rawLabel) {
+      if (isActive) resetAgyForm()
+      return
+    }
+    const model = isActive
+      ? (patch?.Model !== undefined ? patch.Model : prev?.Model || '').trim()
+      : (prev?.Model || '')
+    const effort = isActive
+      ? (model ? (patch?.Effort !== undefined ? patch.Effort : prev?.Effort || '').trim() : '')
+      : (prev?.Effort || '')
+    const label = rawLabel || prev?.Label || agyDefaultLabel(targetId)
+    const account: AgyAccount = { ID: targetId, Label: label, Model: model, Effort: effort }
+    if (prev && account.Label === prev.Label && account.Model === (prev.Model || '') && account.Effort === (prev.Effort || '')) {
+      if (isActive) resetAgyForm()
+      return
+    }
+    agySaving.value = ++serial
+    agySavingAction.value = 'saveAgyAccount'
+    agyFeedback.value = ''
+    try { await window.workbenchCommand({ Action: 'saveAgyAccount', AgyAccount: account, ID: 0, SendID: agySaving.value }) }
+    catch { agyFeedback.value = '保存失败，请检查工作台连接'; agySaving.value = 0; agySavingAction.value = '' }
+  }
+  // 将当前活跃 Google 登录凭据与白名单缓存加密保存至本地 Vault，支持后续一键静默切号。
+  async function saveAgySnapshot(label?: string) {
+    if (!agyCurrent.value || !isAgyGoogleAccount(agyCurrent.value)) {
+      agyFeedback.value = '仅 Google 登录账号支持保存本地凭据快照'
+      showToast(agyFeedback.value)
+      return false
+    }
+    if (agyVaultError.value) {
+      agyFeedback.value = agyVaultError.value
+      showToast(agyVaultError.value)
+      return false
+    }
+    if (agyProfileError.value) {
+      agyFeedback.value = agyProfileError.value
+      showToast(agyProfileError.value)
+      return false
+    }
+    if (agyBusy.value) {
+      showToast('请先等待当前 Antigravity 任务结束后再保存快照')
+      return false
+    }
+    if (agySaving.value || cliBusy.value || agyChecking.value) return false
+    const rawLabel = (label !== undefined ? label : agyName.value).trim()
+    agySaving.value = ++serial
+    agySavingAction.value = 'saveAgySnapshot'
+    agyFeedback.value = ''
+    try {
+      await window.workbenchCommand({
+        Action: 'saveAgySnapshot',
+        AgyAccount: rawLabel ? { Label: rawLabel } : {},
+        ID: 0,
+        SendID: agySaving.value,
+      })
+      return true
+    } catch {
+      agyFeedback.value = '保存快照失败，请检查工作台连接'
+      agySaving.value = 0
+      agySavingAction.value = ''
+      showToast(agyFeedback.value)
+      return false
+    }
+  }
+  // 备份当前账号并启动浏览器登录新的 Antigravity Google 账号，取消或失败时由后端自动回滚。
+  async function addAgyAccount(label?: string) {
+    if (missing.value.includes('Antigravity')) return false
+    if (agyVaultError.value) {
+      agyFeedback.value = agyVaultError.value
+      showToast(agyVaultError.value)
+      return false
+    }
+    if (agyBusy.value) {
+      showToast('请先等待当前 Antigravity 任务结束后再添加账号')
+      return false
+    }
+    if (agyAccounts.value.length >= 64) {
+      showToast('最多保存 64 个 Antigravity 账号')
+      return false
+    }
+    if (cliBusy.value || cliPicking.value || agySaving.value) return false
+    const seq = ++serial
+    const rawLabel = (label || '').trim()
+    agyFeedback.value = ''
+    pendingAgyAction.value = { action: 'addAgyAccount', seq }
+    try {
+      await window.workbenchCommand({
+        Action: 'addAgyAccount',
+        AgyAccount: rawLabel ? { Label: rawLabel } : {},
+        ID: 0,
+        SendID: seq,
+      })
+      return true
+    } catch {
+      if (pendingAgyAction.value?.seq === seq) pendingAgyAction.value = null
+      agyFeedback.value = '添加账号失败，请检查工作台连接'
+      showToast(agyFeedback.value)
+      return false
+    }
+  }
+  // 静默切换本机 agy CLI 登录至指定已保存快照账号，可选在切号成功后自动切换主对话栏至 Antigravity。
+  async function switchAgyAccount(id: string, opts?: { selectAfter?: boolean }) {
+    if (!id || missing.value.includes('Antigravity')) return false
+    if (agyVaultError.value) {
+      agyFeedback.value = agyVaultError.value
+      showToast(agyVaultError.value)
+      return false
+    }
+    if (agyBusy.value) {
+      showToast('请先等待当前 Antigravity 任务结束后再切号')
+      return false
+    }
+    if (cliBusy.value || cliPicking.value || agySaving.value) return false
+    const target = agyAccounts.value.find(a => a.ID === id)
+    if (!target || !target.HasSnapshot) {
+      showToast('该账号无可用快照，请重新登录后保存')
+      return false
+    }
+    if (id === agyCurrent.value) {
+      if (opts?.selectAfter) applyComposerAntigravitySwitch()
+      return true
+    }
+    const seq = ++serial
+    agyFeedback.value = ''
+    agySwitchingId.value = id
+    pendingAgyAction.value = { action: 'switchAgyAccount', seq, targetId: id, selectAfter: !!opts?.selectAfter }
+    try {
+      await window.workbenchCommand({ Action: 'switchAgyAccount', AgyAccount: { ID: id }, ID: 0, SendID: seq })
+      return true
+    } catch {
+      if (pendingAgyAction.value?.seq === seq) {
+        pendingAgyAction.value = null
+        agySwitchingId.value = ''
+      }
+      agyFeedback.value = '切换账号失败，请检查工作台连接'
+      showToast(agyFeedback.value)
+      return false
+    }
+  }
+  // 移除已保存的 Antigravity 账号记录与本地凭据快照，不影响系统当前登录与历史会话。
+  async function removeAgyAccount(target: string | AgyAccount = agyCurrent.value, skipConfirm = false) {
+    const id = typeof target === 'string' ? target : target?.ID || ''
+    if (agySaving.value || agyProfileError.value || cliBusy.value || !id) return false
+    const found = agyAccounts.value.find(a => a.ID === id)
+    if (!found) return false
+    const label = found.Label || agyDefaultLabel(found.ID)
+    const prompt = found.HasSnapshot
+      ? '移除「' + label + '」及其本地凭据快照？不会退出当前系统登录，历史会话记录会保留。'
+      : '移除「' + label + '」的账号记录？不会退出当前系统登录，历史会话记录会保留。'
+    if (!skipConfirm && !await confirmAction('移除账号', prompt, true)) return false
+    const fresh = agyAccounts.value.find(a => a.ID === id)
+    if (agySaving.value || agyProfileError.value || cliBusy.value || !fresh) return false
+    agySaving.value = ++serial
+    agySavingAction.value = 'removeAgyAccount'
+    agyFeedback.value = ''
+    try {
+      await window.workbenchCommand({
+        Action: 'removeAgyAccount',
+        AgyAccount: { ID: fresh.ID, Label: fresh.Label, Model: fresh.Model, Effort: fresh.Effort },
+        ID: 0,
+        SendID: agySaving.value,
+      })
+      return true
+    } catch {
+      agyFeedback.value = '移除失败，请检查工作台连接'
+      agySaving.value = 0
+      agySavingAction.value = ''
+      return false
+    }
+  }
+
+  type AccountSwitchItem = {
+    key: string
+    provider: 'Codex' | 'Claude Code' | 'Antigravity' | 'API'
+    id: string
+    name: string
+    summary: string
+    title: string
+    color: string
+    current: boolean
+    disabled: boolean
+    action: 'switch' | 'hub'
+    statusLabel: string
+    statusTone: '' | 'warn' | 'err' | 'busy' | 'current' | 'saved'
+    isSnapshot?: boolean
+    switching?: boolean
+  }
+  type AccountSwitchGroup = {
+    provider: 'Codex' | 'Claude Code' | 'Antigravity' | 'API'
+    label: string
+    items: AccountSwitchItem[]
+  }
+  const accountSwitchOpen = ref(false)
+  const accountSwitchRoot = ref<HTMLElement>()
+  const accountSwitchTrigger = ref<HTMLButtonElement>()
+  const accountSwitchStyle = ref<Record<string, string>>({})
+
+  // 统一收起工作台浮层与输入栏外置账户切换选单。
+  function closePopovers() {
+    closeServicePopovers()
+    accountSwitchOpen.value = false
+  }
 
   const detached = computed(() => visible(''))
   const running = computed(() => saved.value.filter(s => busy(s)).length)
@@ -237,6 +503,465 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const accounts=name==='Codex'?instances.profiles:instances.claudes.map(p=>p.Name)
     return accounts.length>1 || accounts.length===1 && !accounts.includes(instances.accountFor(name))
   }))
+  // 多 Agent 协作时仅列出需单独选号的协作者，主 Agent 交由输入栏外置账户胶囊切换。
+  const collaboratorSwitchableAgents = computed(() =>
+    team.value.length > 1
+      ? switchableAgents.value.filter(name => name !== active.value?.Lead)
+      : []
+  )
+  // 提取接口根地址主机名，供账户切换弹层展示精简端点摘要。
+  function hostFromBase(raw = '') {
+    const text = raw.trim()
+    if (!text) return ''
+    try {
+      return new URL(text).host || text
+    } catch {
+      return text
+    }
+  }
+  // 生成本地 CLI 账号在切换选单中的次要摘要（认证模式、服务主机或默认标记）。
+  function accountSummaryFor(provider: 'Codex' | 'Claude Code', p: Profile, h?: Health) {
+    if (provider === 'Codex') {
+      if (h?.AuthMode === 'chatgpt') {
+        const plan = h.Plan ? h.Plan.charAt(0).toUpperCase() + h.Plan.slice(1) : ''
+        return plan ? 'ChatGPT · ' + plan : 'ChatGPT'
+      }
+      if (h?.AuthMode === 'apikey') {
+        const host = (h.ServiceHost && h.ServiceHost !== 'Codex 默认服务' ? h.ServiceHost : '') || hostFromBase(h.BaseURL)
+        const official = !h.BaseURL || host === 'api.openai.com'
+        return official ? 'API · api.openai.com' : (host || h.Provider || 'API 密钥')
+      }
+      if (h?.AuthMode === 'custom') {
+        return (h.ServiceHost && h.ServiceHost !== 'Codex 默认服务' ? h.ServiceHost : '') || hostFromBase(h.BaseURL) || h.Provider || '自定义提供方'
+      }
+      if (h?.ServiceHost && h.ServiceHost !== 'Codex 默认服务') return h.ServiceHost
+      if (p.Model) return p.Model
+      if (p.Label?.trim() && p.Label.trim() !== p.Name) return p.Name
+      return instances.profiles[0] === p.Name ? '默认' : ''
+    }
+    if (h?.Plan) return h.Plan
+    if (h?.ServiceHost) return h.ServiceHost
+    if (h?.Login?.startsWith('已登录 · ')) return h.Login.slice('已登录 · '.length)
+    if (p.Model) return p.Model
+    if (p.Label?.trim() && p.Label.trim() !== p.Name) return p.Name
+    return instances.claudes[0]?.Name === p.Name ? '默认' : ''
+  }
+  // 汇总输入栏外置账户切换胶囊的当前提供商、具体账户名、标识色与状态提示。
+  const currentAccount = computed(() => {
+    const s = active.value
+    const lead = s?.Lead || 'Codex'
+    const switchingAgy = cliBusy.value === 'switchAgyAccount'
+    if (lead === 'API') {
+      const r = relay.selected
+      const probeErr = !!(r && relay.probeStatus[r.ID]?.status === 'err')
+      const warn = !r || !!relay.error || probeErr
+      return {
+        provider: 'API' as const,
+        id: r?.ID || '',
+        name: r?.Name || '选择 API 账号',
+        modelHint: r?.Model || '',
+        color: '',
+        warn,
+        busy: switchingAgy,
+        title: r
+          ? ['API 账号', r.Name, r.Model, hostFromBase(r.Base), switchingAgy ? '正在切换 Antigravity 账号…' : '点击切换账户'].filter(Boolean).join(' · ')
+          : '当前 API 账号不可用 · 点击切换账户',
+      }
+    }
+    if (lead === 'Antigravity') {
+      const isMissing = missing.value.includes('Antigravity')
+      const bound = s?.AgyProfile || ''
+      const cur = agyCurrent.value
+      const mismatched = !!(bound && cur && bound !== cur)
+      const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
+      const name = cur
+        ? (agyAccount.value?.Label?.trim() || agyDefaultLabel(cur))
+        : (bound ? (agyAccounts.value.find(a => a.ID === bound)?.Label?.trim() || agyDefaultLabel(bound)) : 'Antigravity')
+      const warn = isMissing || mismatched || !!agyVaultError.value ||
+        (!cur && (agyNeedsLogin.value || (!agyChecking.value && diag?.LoginStatus === 'unauthenticated'))) ||
+        !!(agyError.value && !agyChecking.value)
+      return {
+        provider: 'Antigravity' as const,
+        id: cur || bound,
+        name,
+        modelHint: '',
+        color: '',
+        warn,
+        busy: agyOperating.value,
+        title: ['Antigravity', name, agyOperating.value ? '账号操作进行中…' : (warn ? '需检查登录或连接' : ''), '点击切换账户'].filter(Boolean).join(' · '),
+      }
+    }
+    const provider = (lead === 'Claude Code' ? 'Claude Code' : 'Codex') as 'Codex' | 'Claude Code'
+    const isClaude = provider === 'Claude Code'
+    const id = instances.accountFor(provider)
+    const p = id ? instances.config(id) : undefined
+    const h = id ? instances.health[id] : undefined
+    const isMissing = missing.value.includes(provider)
+    const groupErr = isClaude ? instances.claudeError : instances.profileError
+    const name = p ? (p.Label?.trim() || p.Name) : (id || (isClaude ? 'Claude' : 'Codex'))
+    const color = p?.Color && /^#[a-fA-F0-9]{6}$/.test(p.Color) ? p.Color : ''
+    const missingProfile = instances.ready && (!p || p.Disabled || !!p.Claude !== isClaude)
+    const badHealth = !!(h && !h.Checking && (h.Authenticating || h.Login === '未登录' || (h.Login && !instances.isReadyHealth(h))))
+    const warn = isMissing || !!groupErr || missingProfile || badHealth
+    const summary = p ? accountSummaryFor(provider, p, h) : ''
+    const issueHint = isMissing ? '未安装' : h?.Authenticating ? '登录中' : h?.Login === '未登录' ? '未登录' : badHealth ? h?.Login : (missingProfile ? '不可用' : '')
+    return {
+      provider,
+      id,
+      name,
+      modelHint: '',
+      color,
+      warn,
+      busy: switchingAgy,
+      title: [provider, name, summary, issueHint, switchingAgy ? '正在切换 Antigravity 账号…' : '点击切换账户'].filter(Boolean).join(' · '),
+    }
+  })
+  // 按 Codex、Claude Code、Antigravity、API 账号分组汇总全部已启用账户供快速切换。
+  const accountSwitchGroups = computed<AccountSwitchGroup[]>(() => {
+    const groups: AccountSwitchGroup[] = []
+    const s = active.value
+    const lead = s?.Lead || 'Codex'
+
+    for (const provider of ['Codex', 'Claude Code'] as const) {
+      const isClaude = provider === 'Claude Code'
+      const isMissing = missing.value.includes(provider)
+      const bound = instances.accountFor(provider)
+      const enabled = instances.configs.filter(p => !!p.Claude === isClaude && !p.Disabled)
+      const items: AccountSwitchItem[] = enabled.map(p => {
+        const h = instances.health[p.Name]
+        const name = p.Label?.trim() || p.Name
+        const summary = accountSummaryFor(provider, p, h)
+        const color = p.Color && /^#[a-fA-F0-9]{6}$/.test(p.Color) ? p.Color : ''
+        const authenticating = !!h?.Authenticating
+        const checking = !!(h?.Checking && !h.Authenticating)
+        const needsLogin = !isMissing && !authenticating && !checking && h?.Login === '未登录'
+        const hasError = !isMissing && !authenticating && !checking && !needsLogin && !!(h?.Login && !instances.isReadyHealth(h))
+        let statusLabel = ''
+        let statusTone: '' | 'warn' | 'err' | 'busy' = ''
+        let action: 'switch' | 'hub' = 'switch'
+        if (isMissing) {
+          statusLabel = '未安装'
+          statusTone = 'err'
+          action = 'hub'
+        } else if (authenticating) {
+          statusLabel = '登录中…'
+          statusTone = 'busy'
+        } else if (needsLogin) {
+          statusLabel = '未登录'
+          statusTone = 'warn'
+          action = 'hub'
+        } else if (hasError) {
+          statusLabel = '连接异常'
+          statusTone = 'warn'
+        }
+        const titleParts = [provider, name, summary]
+        if (isMissing) titleParts.push('未安装 CLI · 点击前往安装')
+        else if (needsLogin) titleParts.push('未登录 · 点击前往 Agent 管理登录')
+        else if (authenticating) titleParts.push(h?.Login || '正在登录')
+        else if (hasError) titleParts.push(h?.Login || '连接异常')
+        else if (providers.value.has(current.value) || (s && busy(s))) titleParts.push('切换将新建草稿会话')
+        return {
+          key: provider + '|' + p.Name,
+          provider,
+          id: p.Name,
+          name,
+          summary,
+          title: titleParts.filter(Boolean).join(' · '),
+          color,
+          current: lead === provider && bound === p.Name,
+          disabled: authenticating,
+          action,
+          statusLabel,
+          statusTone,
+        }
+      })
+      if (items.length) groups.push({ provider, label: provider, items })
+    }
+
+    {
+      const isMissing = missing.value.includes('Antigravity')
+      if (!isMissing || lead === 'Antigravity') {
+        const operating = agyOperating.value
+        const cur = agyCurrent.value
+        const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
+        const switchingTarget = cliBusy.value === 'switchAgyAccount' ? agySwitchingId.value : ''
+        const savedSnapshots = !isMissing ? agyAccounts.value.filter(a => a.HasSnapshot && a.ID !== cur) : []
+        const items: AccountSwitchItem[] = []
+
+        if (isMissing || cur || !savedSnapshots.length) {
+          const needsLogin = !isMissing && !cur && !operating &&
+            (agyNeedsLogin.value || diag?.LoginStatus === 'unauthenticated')
+          const hasError = !isMissing && !operating && !needsLogin && !!(agyError.value && !agyChecking.value)
+          const name = cur ? (agyAccount.value?.Label?.trim() || agyDefaultLabel(cur)) : 'Antigravity'
+          let summary = ''
+          if (cur) {
+            const source = cur === 'gemini' ? 'Gemini API' : cur === 'custom' ? '自定义提供方' : 'Google 共享'
+            summary = name === source ? (cur === 'gemini' ? 'API Key' : cur === 'custom' ? '自定义' : '共享登录') : source
+          } else if (!isMissing && !needsLogin) {
+            summary = diag?.AccountHint || '本机 CLI 账号'
+          }
+          let statusLabel = ''
+          let statusTone: AccountSwitchItem['statusTone'] = ''
+          let action: 'switch' | 'hub' = 'switch'
+          if (isMissing) {
+            statusLabel = '未安装'
+            statusTone = 'err'
+            action = 'hub'
+          } else if (operating) {
+            statusLabel = cliBusy.value === 'switchAgyAccount' ? '切换中…' : cliBusy.value === 'addAgyAccount' ? '添加中…' : '登录中…'
+            statusTone = 'busy'
+          } else if (needsLogin) {
+            statusLabel = '未登录'
+            statusTone = 'warn'
+            action = 'hub'
+          } else if (hasError) {
+            statusLabel = '连接异常'
+            statusTone = 'warn'
+          } else if (cur) {
+            statusLabel = '当前登录'
+            statusTone = 'current'
+          }
+          const titleParts = ['Antigravity', name, summary]
+          if (isMissing) titleParts.push('未安装 CLI · 点击前往安装')
+          else if (needsLogin) titleParts.push('未登录 · 点击前往 Agent 管理登录')
+          else if (operating) titleParts.push('Antigravity 账号操作进行中')
+          else if (hasError) titleParts.push(agyError.value)
+          else if (providers.value.has(current.value) || (s && busy(s))) titleParts.push('切换将新建草稿会话')
+          items.push({
+            key: 'Antigravity|' + (cur || 'default'),
+            provider: 'Antigravity',
+            id: cur,
+            name,
+            summary,
+            title: titleParts.filter(Boolean).join(' · '),
+            color: '',
+            current: lead === 'Antigravity' && !!cur && (!s?.AgyProfile || s.AgyProfile === cur),
+            disabled: operating,
+            action,
+            statusLabel,
+            statusTone,
+          })
+        }
+
+        for (const acc of savedSnapshots) {
+          const isSwitchingThis = cliBusy.value === 'switchAgyAccount' && switchingTarget === acc.ID
+          const name = acc.Label?.trim() || agyDefaultLabel(acc.ID)
+          const summary = isSwitchingThis ? '正在切换本机 agy CLI…' : '已保存 · 点击切换'
+          let statusLabel = ''
+          let statusTone: AccountSwitchItem['statusTone'] = ''
+          if (isSwitchingThis) {
+            statusLabel = '切换中…'
+            statusTone = 'busy'
+          } else if (agyVaultError.value) {
+            statusLabel = '凭据库异常'
+            statusTone = 'err'
+          } else if (agyBusy.value) {
+            statusLabel = '任务进行中'
+            statusTone = 'warn'
+          }
+          const titleParts = ['Antigravity', name]
+          if (agyVaultError.value) titleParts.push(agyVaultError.value)
+          else if (agyBusy.value) titleParts.push('请先等待当前 Antigravity 任务结束后再切号')
+          else if (isSwitchingThis) titleParts.push('正在静默切换本机 agy CLI 登录')
+          else titleParts.push('已保存快照 · 点击静默切号（仅作用于 agy CLI，不影响桌面 App）')
+          items.push({
+            key: 'Antigravity|' + acc.ID,
+            provider: 'Antigravity',
+            id: acc.ID,
+            name,
+            summary,
+            title: titleParts.filter(Boolean).join(' · '),
+            color: '',
+            current: false,
+            disabled: operating || !!agyVaultError.value,
+            action: 'switch',
+            statusLabel,
+            statusTone,
+            isSnapshot: true,
+            switching: isSwitchingThis,
+          })
+        }
+
+        if (items.length) groups.push({ provider: 'Antigravity', label: 'Antigravity', items })
+      }
+    }
+
+    if (relay.accounts.length) {
+      const items: AccountSwitchItem[] = relay.accounts.map(a => {
+        const probeErr = relay.probeStatus[a.ID]?.status === 'err'
+        const host = hostFromBase(a.Base)
+        const summary = a.Model || host
+        const titleParts = ['API 账号', a.Name, a.Model, host, relay.protocolShort(a.Protocol)]
+        if (probeErr) titleParts.push(relay.probeStatus[a.ID]?.detail || '连接异常')
+        else if (providers.value.has(current.value) || (s && busy(s)) || draft.value?.files.length || draft.value?.images.length || draft.value?.loading) {
+          titleParts.push('切换将新建草稿会话')
+        }
+        return {
+          key: 'API|' + a.ID,
+          provider: 'API',
+          id: a.ID,
+          name: a.Name,
+          summary,
+          title: titleParts.filter(Boolean).join(' · '),
+          color: '',
+          current: lead === 'API' && s?.RelayID === a.ID,
+          disabled: !!relay.error,
+          action: 'switch',
+          statusLabel: probeErr ? '连接异常' : '',
+          statusTone: probeErr ? 'warn' : '',
+        }
+      })
+      groups.push({ provider: 'API', label: 'API 账号', items })
+    }
+
+    return groups
+  })
+  // 按可用视口空间定位账户切换弹层，防止在居中欢迎页或底部窄屏被裁剪溢出。
+  function focusAccountSwitch() {
+    nextTick(async () => {
+      if (!accountSwitchOpen.value) return
+      const rect = accountSwitchTrigger.value?.getBoundingClientRect?.()
+      if (rect && accountSwitchRoot.value) {
+        const above = rect.top > window.innerHeight - rect.bottom
+        const space = above ? rect.top : window.innerHeight - rect.bottom
+        accountSwitchStyle.value = {
+          top: above ? 'auto' : rect.bottom + 6 + 'px',
+          bottom: above ? window.innerHeight - rect.top + 6 + 'px' : 'auto',
+          left: Math.max(8, Math.min(rect.left, window.innerWidth - accountSwitchRoot.value.offsetWidth - 8)) + 'px',
+          maxHeight: Math.max(160, space - 14) + 'px',
+        }
+        await nextTick()
+        if (!accountSwitchOpen.value) return
+      }
+      const activeRow = accountSwitchRoot.value?.querySelector?.<HTMLButtonElement>('.accountSwitchRow.active:enabled')
+      const firstRow = accountSwitchRoot.value?.querySelector?.<HTMLButtonElement>('.accountSwitchRow:enabled, .accountSwitchManageBtn:enabled')
+      ;(activeRow || firstRow)?.focus?.()
+      activeRow?.scrollIntoView?.({ block: 'nearest' })
+    })
+  }
+  // 切换外置账户选单的展开态，打开时与模型选择器及其他浮层互斥。
+  function toggleAccountSwitch() {
+    const opening = !accountSwitchOpen.value
+    if (opening) {
+      agentPopover.value = false
+      filePicker.value = false
+      if (ctxMenu.value.open) ctxMenu.value.open = false
+      filterMenuOpen.value = false
+      svcPickerOpen.value = false
+    }
+    accountSwitchOpen.value = opening
+    if (opening) focusAccountSwitch()
+  }
+  // 支持账户切换选单的上下方向键循环浏览与 Esc 收起还原焦点。
+  function accountSwitchKeysDown(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      accountSwitchOpen.value = false
+      accountSwitchTrigger.value?.focus()
+      return
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const box = event.currentTarget as HTMLElement
+    const items = Array.from(box.querySelectorAll<HTMLButtonElement>('.accountSwitchRow:enabled, .accountSwitchManageBtn:enabled'))
+    if (!items.length) return
+    event.preventDefault()
+    const i = items.indexOf(event.target as HTMLButtonElement)
+    const next = event.key === 'ArrowDown'
+      ? items[(i + 1) % items.length]
+      : items[(i <= 0 ? items.length : i) - 1]
+    next?.focus()
+  }
+  // 将主对话栏安全切换至当前活跃的 Antigravity 账号；已发送、忙碌或绑定不兼容时自动新建草稿保留原会话。
+  function applyComposerAntigravitySwitch() {
+    const s = active.value
+    const projectId = !s || s.Detached ? standaloneChat : s.Project
+    if (!s || s.Detached || busy(s) || providers.value.has(s.ID) || s.Status === '已归档' || (s.AgyProfile && s.AgyProfile !== agyCurrent.value)) {
+      create(projectId, '', '', false, 'Antigravity')
+      if (!active.value || providers.value.has(active.value.ID)) return
+    } else {
+      if (s.Lead !== 'Antigravity') selectLead(s, 'Antigravity')
+      s.AgyProfile = undefined
+      const anti = agentDefaults(s.Project, 'Antigravity')
+      if (draft.value) {
+        draft.value.agy = anti.model
+        draft.value.ae = anti.effort
+      }
+    }
+    accountSwitchOpen.value = false
+    agentPopover.value = false
+    nextTick(() => editor.value?.focus())
+  }
+  // 从外置账户胶囊安全切换至任意可用账户（含跨提供商与 Antigravity 原生静默切号）；已发送/忙碌时新建草稿保留原会话绑定。
+  function selectComposerAccount(provider: string, id = '') {
+    const s = active.value
+    const isCurrent =
+      (provider === 'API' && s?.Lead === 'API' && s.RelayID === id) ||
+      (provider === 'Antigravity' && s?.Lead === 'Antigravity' && (!id || id === agyCurrent.value) && (!s.AgyProfile || s.AgyProfile === agyCurrent.value)) ||
+      ((provider === 'Codex' || provider === 'Claude Code') && s?.Lead === provider && instances.accountFor(provider) === id)
+    if (isCurrent) {
+      accountSwitchOpen.value = false
+      nextTick(() => editor.value?.focus())
+      return
+    }
+    if (provider === 'API') {
+      if (relay.error || !relay.accounts.some(a => a.ID === id)) return
+      if (!s || s.Detached) create(standaloneChat, '', '', false)
+      relay.choose(id)
+      accountSwitchOpen.value = false
+      agentPopover.value = false
+      nextTick(() => editor.value?.focus())
+      return
+    }
+    if (provider === 'Antigravity') {
+      if (missing.value.includes('Antigravity') || agyOperating.value) return
+      const targetId = id || agyCurrent.value
+      if (targetId && targetId !== agyCurrent.value) {
+        if (agyBusy.value) {
+          showToast('请先等待当前 Antigravity 任务结束后再切号')
+          accountSwitchOpen.value = false
+          return
+        }
+        if (agyVaultError.value) {
+          showToast(agyVaultError.value)
+          accountSwitchOpen.value = false
+          return
+        }
+        accountSwitchOpen.value = false
+        agentPopover.value = false
+        void switchAgyAccount(targetId, { selectAfter: true })
+        return
+      }
+      applyComposerAntigravitySwitch()
+      return
+    }
+    if (provider === 'Codex' || provider === 'Claude Code') {
+      const isClaude = provider === 'Claude Code'
+      const p = instances.config(id)
+      if (!p || p.Disabled || !!p.Claude !== isClaude || instances.health[id]?.Authenticating || missing.value.includes(provider)) return
+      const projectId = !s || s.Detached ? standaloneChat : s.Project
+      if (!s || s.Detached || busy(s) || providers.value.has(s.ID)) {
+        create(projectId, '', '', false, provider)
+        if (!active.value || providers.value.has(active.value.ID)) return
+      } else if (s.Lead !== provider) {
+        selectLead(s, provider)
+      }
+      instances.choose(id, isClaude, agentDefaults(active.value!.Project, provider, id))
+      accountSwitchOpen.value = false
+      agentPopover.value = false
+      nextTick(() => editor.value?.focus())
+    }
+  }
+  // 切换会话、打开弹窗或其他菜单时自动收起外置账户切换弹层。
+  watch(
+    [current, agentPopover, () => usage.agentHubOpen.value, () => ctxMenu.value.open, filterMenuOpen, svcPickerOpen, () => services.historyOpen.value, servicesOpen],
+    ([nextCur, pop, hubOpen, ctxOpen, fOpen, sOpen, hOpen, srvOpen], [prevCur]) => {
+      if (nextCur !== prevCur || pop || hubOpen || ctxOpen || fOpen || sOpen || hOpen || srvOpen) {
+        accountSwitchOpen.value = false
+      }
+    },
+    { flush: 'sync' },
+  )
   // 按需获取当前参与者的模型目录。
   function prepare() {
     if (team.value.includes('Antigravity') && !agy.value.length) void command('agyModels')
@@ -245,7 +970,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (collaborating && draft.value) draft.value.fast = false
   }, {flush:'sync'})
 
-  let serial = Date.now()
   let first = true
   let modelsRequested = false
 
@@ -298,10 +1022,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (tab === 'Antigravity' && !agy.value.length) void command('agyModels')
     focusPicker()
   }
-  // 打开时优先展示可用收藏。
+  // 打开时优先展示可用收藏，并与账户切换选单互斥。
   function toggleAgentPopover() {
     agentPopover.value = !agentPopover.value
     if (!agentPopover.value) return
+    accountSwitchOpen.value = false
     const lead = active.value?.Lead || 'Codex'
     const starred = agents.some(a => (!pickerLocked.value || a === lead) && usage.choices(a).some(id => usage.favorite(a,id)))
     browseModels(starred ? 'favorites' : lead)
@@ -510,7 +1235,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       shellRunning.value = false
     }
     current.value = s.ID
-    if (s.Project === standaloneChat) dock.value = false
+    if (s.Project === standaloneChat && !services.isAllLogs.value) dock.value = false
     if (dock.value) desktop()
     const anti = usage.modelSelection('Antigravity',s.AgyModel,s.AgyEffort)
     drafts.value[s.ID] ??= {
@@ -845,17 +1570,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     waiting.value = !!Review?.Busy
     state.agyCatalog.value = AgyCatalog
     agyAccounts.value=packet.AgyAccounts||[]
-    agySwitcher.value=!!packet.AgySwitcher
     agyProfileError.value=packet.AgyProfileError||''
+    agyVaultError.value=packet.AgyVaultError||''
     if(agyCurrent.value!==(packet.AgyCurrent||'')){
       agyCurrent.value=packet.AgyCurrent||''
       resetAgyForm()
       agyFeedback.value=''
     }
     if(agySaving.value && packet.Changed===agySaving.value){
-      agySaving.value=0
+      const doneAction=agySavingAction.value
       agyFeedback.value=packet.ChangeError||''
-      if(!packet.ChangeError)resetAgyForm()
+      agySaving.value=0
+      agySavingAction.value=''
+      if(!packet.ChangeError){
+        resetAgyForm()
+        if(doneAction==='saveAgySnapshot')showToast('已保存 Antigravity 账号快照')
+        else if(doneAction==='removeAgyAccount')showToast('已移除 Antigravity 账号记录')
+      } else {
+        showToast(packet.ChangeError)
+      }
     }
     stars.value = [...new Set((Stars??[]).map(key=>key.startsWith('Antigravity|')
       ? 'Antigravity|'+usage.modelSelection('Antigravity', key.slice('Antigravity|'.length)).model : key))]
@@ -1049,6 +1782,37 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       reconcile()
     } else if (!active.value || (active.value.Status === '已归档' && filter.value === '全部')) {
       reconcile()
+    }
+    // 处理 Antigravity 切号或添加账号的 CLI 通道回执，成功后再执行前端会话切换。
+    const pendingAgy = pendingAgyAction.value
+    if (pendingAgy) {
+      if (!cliBusy.value && cliSeq.value === pendingAgy.seq) {
+        pendingAgyAction.value = null
+        agySwitchingId.value = ''
+        if (pendingAgy.action === 'switchAgyAccount') {
+          if (!cliMessage.value && agyCurrent.value === pendingAgy.targetId) {
+            const switched = agyAccounts.value.find(a => a.ID === pendingAgy.targetId)
+            showToast('已切换至 ' + (switched?.Label?.trim() || agyDefaultLabel(pendingAgy.targetId || '')))
+            if (pendingAgy.selectAfter) applyComposerAntigravitySwitch()
+          } else {
+            const errMsg = cliMessage.value || '切换 Antigravity 账号失败，已保留原会话'
+            agyFeedback.value = errMsg
+            showToast(errMsg)
+          }
+        } else if (pendingAgy.action === 'addAgyAccount') {
+          if (!cliMessage.value) {
+            showToast('已添加并登录 Antigravity 账号')
+          } else {
+            agyFeedback.value = cliMessage.value
+            showToast(cliMessage.value)
+          }
+        }
+      } else if (!cliBusy.value && cliSeq.value > pendingAgy.seq) {
+        pendingAgyAction.value = null
+        agySwitchingId.value = ''
+      }
+    } else if (cliBusy.value !== 'switchAgyAccount' && agySwitchingId.value) {
+      agySwitchingId.value = ''
     }
     if (followScroll || active.value?.Approval) scroll()
   }
@@ -1263,6 +2027,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(findOpen.value && !target?.closest('.chatSearchBar')) toggleFind(false)
     if(filePicker.value && !target?.closest('.attachmentMenu')) filePicker.value=false
     if(agentPopover.value && !target?.closest('.modelPicker, .modelTrigger')) agentPopover.value=false
+    if(accountSwitchOpen.value && !target?.closest('.accountSwitchPopover, .accountSwitchBtn')) accountSwitchOpen.value=false
   }
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
@@ -1682,6 +2447,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(accountIssue.value){notice.value=accountIssue.value.message;return}
     if (s.Detached || !d.text.trim() || busy(s)) return
     agentPopover.value = false
+    accountSwitchOpen.value = false
     if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
     promptHistory.value=[...promptHistory.value,d.text].slice(-50)
@@ -1777,16 +2543,49 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 搜索历史对话（Ctrl+K） ============
 
   const unavailable = computed(() => team.value.filter(a => missing.value.includes(a)))
-  // 登录中保留草稿，明确未登录时直接提供授权，原会话仍要求匹配原账号。
-  const accountIssue = computed(() => {
+  // 登录中保留草稿，明确未登录时直接提供授权，历史会话账号失配且有快照时提供一键切回。
+  const accountIssue = computed<AccountIssue | undefined>(() => {
     const bound=active.value?.AgyProfile
     if(team.value.includes('Antigravity') && !agyCurrent.value){
-      if(cliBusy.value==='openCLI' || cliBusy.value==='switchAgy')return {provider:'Antigravity',message:'请完成 Antigravity 登录',waiting:true}
+      if(agyOperating.value){
+        const msg=cliBusy.value==='switchAgyAccount'
+          ? '正在切换 Antigravity 账号…'
+          : cliBusy.value==='addAgyAccount'
+            ? '请在浏览器中完成新 Antigravity 账号登录'
+            : '请完成 Antigravity 登录'
+        return {provider:'Antigravity',message:msg,waiting:true}
+      }
+      if(bound){
+        const savedBound=agyAccounts.value.find(a=>a.ID===bound)
+        if(savedBound?.HasSnapshot && !agyVaultError.value){
+          const label=savedBound.Label?.trim()||agyDefaultLabel(bound)
+          return {
+            provider:'Antigravity',
+            message:'当前未登录 Antigravity，请切回'+label+'或新建会话',
+            switchAgyId:bound,
+            switchAgyLabel:label,
+          }
+        }
+      }
       if(agyNeedsLogin.value && !agyChecking.value)return {provider:'Antigravity',message:'登录 Antigravity 后即可开始对话',login:''}
     }
+    if(team.value.includes('Antigravity') && agyOperating.value){
+      const msg=cliBusy.value==='switchAgyAccount'
+        ? '正在切换 Antigravity 账号…'
+        : cliBusy.value==='addAgyAccount'
+          ? '正在添加 Antigravity 账号…'
+          : '请完成 Antigravity 登录'
+      return {provider:'Antigravity',message:msg,waiting:true}
+    }
     if(team.value.includes('Antigravity') && bound && agyCurrent.value && bound!==agyCurrent.value){
-      const name=agyAccounts.value.find(a=>a.ID===bound)?.Label||'原账号'
-      return {provider:'Antigravity',message:'请切回 Antigravity 的'+name+'，或新建会话'}
+      const savedBound=agyAccounts.value.find(a=>a.ID===bound)
+      const name=savedBound?.Label?.trim()||'原账号'
+      const canQuickSwitch=!!savedBound?.HasSnapshot && !agyVaultError.value
+      return {
+        provider:'Antigravity',
+        message:'请切回 Antigravity 的'+name+'，或新建会话',
+        ...(canQuickSwitch ? {switchAgyId:bound,switchAgyLabel:name} : {}),
+      }
     }
     return instances.issue(team.value)
   })
@@ -1849,7 +2648,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 打开搜索历史对话并重置搜索。
   function togglePalette() {
-    if (review.value || dashboard.value || settingsOpen.value) return
+    if (review.value || dashboard.value || settingsOpen.value || contextOpen.value || center.value || services.filePreviewOpen.value) return
     palette.value = !palette.value
     search.value = ''
     pick.value = 0
@@ -1861,8 +2660,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (e.isComposing) return
     if(treeOpening.value){if(e.key==='Escape')treeOpening.value=false;return}
     if(treePicker.value || treePreview.value){if(e.key==='Escape' && !treeDraft.value){treePicker.value=false;treePreview.value=undefined}return}
-    if (e.key === 'Escape' && services.filePreviewOpen.value) {
-      services.filePreviewOpen.value = false
+    if (services.filePreviewOpen.value) {
+      if (e.key === 'Escape') services.filePreviewOpen.value = false
       return
     }
     if(settings.globalSettingsOpen.value){
@@ -1873,7 +2672,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       } else settings.settingsKey(e)
       return
     }
-    if(usage.agentHubOpen.value){ if(e.key==='Escape') usage.agentHubOpen.value=false; return }
+    if(usage.agentHubOpen.value){
+      if(e.key==='Escape'){
+        if(onCloseAgentHub) onCloseAgentHub()
+        else usage.agentHubOpen.value=false
+      }
+      return
+    }
     // Git 弹窗打开后即接管快捷键，先取消撤销确认再关闭弹窗。
     if (review.value) {
       if (e.key === 'Escape' && !e.repeat) {
@@ -1892,7 +2697,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return
     }
     if(e.key==='Escape'&&findOpen.value&&!servicesOpen.value){toggleFind(false);return}
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!review.value&&!contextOpen.value&&!center.value&&!dashboard.value&&!palette.value){
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!settingsOpen.value&&!review.value&&!contextOpen.value&&!center.value&&!dashboard.value&&!palette.value){
       e.preventDefault()
       toggleFind(true)
       return
@@ -1931,12 +2736,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if (!palette.value) {
       if (e.key === 'Escape') {
-        if (ctxMenu.value.open || agentPopover.value || filterMenuOpen.value || svcPickerOpen.value) closePopovers()
+        if (ctxMenu.value.open || agentPopover.value || accountSwitchOpen.value || filterMenuOpen.value || svcPickerOpen.value) closePopovers()
         else if (settingsOpen.value) closeProjectSettings()
         else if (contextOpen.value) contextOpen.value = false
+        else if (services.dockVisible.value && services.historyOpen.value) services.historyOpen.value = false
+        else if (services.dockVisible.value && services.outputPanes.value.some(p => p.searchOpen)) {
+          for (const p of services.outputPanes.value) if (p.searchOpen) p.find(false)
+        }
         else if (servicesOpen.value && services.dockVisible.value) toggleDock()
         else if (servicesOpen.value && services.serviceQuery.value) services.serviceQuery.value = ''
-        else if (servicesOpen.value && services.serviceFilter.value !== 'all') services.resetServiceFilters()
+        else if (servicesOpen.value && (services.serviceFilter.value !== 'all' || services.serviceGroup.value)) services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
         else if (servicesOpen.value) servicesOpen.value = false
       }
@@ -1964,11 +2773,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const diagnosing = ref(false)
 
-  const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false),cliSeq=ref(0)
   // 安装和更新须确认来源，独立回执编号用于首次连接后继续登录。
   async function manageCLI(agent:string,action:string,request?:number){
     if(cliBusy.value || cliPicking.value)return false
-    if(action==='switchAgy' && (!agySwitcher.value || !await confirmAction('切换 Antigravity 账号','将打开本机已安装的第三方 agy-swap。切换会改变系统共享登录，可能影响其他客户端。请在终端中选择账号。')))return false
     if(['installCLI','updateCLI'].includes(action)){
       const verb=action==='installCLI'?'安装':'更新'
       if(!await confirmAction(verb+' '+agent,'DevDeck 将通过 Windows 程序包管理器'+verb+' '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
@@ -1980,6 +2787,29 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     } catch {
       notice.value='连接中断，请重试'
       return false
+    }
+  }
+  // 调用原生文件对话框为指定 CLI 绑定本地可执行文件路径并刷新诊断。
+  async function pickAgentCLI(agent: string) {
+    if (cliBusy.value || cliPicking.value) return
+    cliPicking.value = true
+    try {
+      const res = await apiRequest<DialogResult>('/api/dialog/instance', 'POST', { Kind: 'cli' })
+      if (res.Canceled) return
+      if (res.Error) { showToast(res.Error); return }
+      if (!res.Folder) return
+      const old = globalSettings.value.agent.cliPaths
+      globalSettings.value.agent.cliPaths = { ...old, [agent]: res.Folder }
+      if (!await settings.persistSettings()) {
+        globalSettings.value.agent.cliPaths = old
+        return
+      }
+      await command('refreshCLI', 0, { Profile: instances.selected })
+      showToast('已更新 ' + agent + ' CLI 路径')
+    } catch (e) {
+      showToast(String(e))
+    } finally {
+      cliPicking.value = false
     }
   }
   // 用户以前指定的程序失效时恢复自动查找，不要求重新选择文件。
@@ -2560,6 +3390,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         // 忽略格式异常帧
       }
     })
+    es.addEventListener('desktop-dirty', () => {
+      services.onDesktopDirty()
+    })
     es.onerror = () => {
       if(sse!==es)return
       if (connectionState.value !== 'unauthorized') {
@@ -2576,26 +3409,37 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   if (typeof document !== 'undefined') {
-    // 窗口恢复焦点时同步服务与分支状态。
-    window.addEventListener('focus', () => {
+    let lastResumeAt = 0
+    // 合并短时间内连续触发的 focus 与 visibilitychange，避免切回窗口时重复刷新。
+    const resumeForeground = () => {
       if (document.hidden) return
+      const now = Date.now()
+      if (now - lastResumeAt < 250) return
+      lastResumeAt = now
       git.syncGitVisibility()
-      refreshDesktop()
+      services.onWindowFocus()
+      if (servicesOpen.value) void services.refreshBranches()
       if (!sse && isBrowser && !mockHost && connectionState.value !== 'unauthorized') connectSSE()
-    })
+    }
+    window.addEventListener('focus', resumeForeground)
     document.addEventListener('visibilitychange', () => {
       pageHidden.value = document.hidden
-      git.syncGitVisibility()
       if (!document.hidden) {
         if (!scrollLocked.value) scroll()
-        refreshDesktop()
-        if (!sse && isBrowser && !mockHost && connectionState.value !== 'unauthorized') connectSSE()
+        resumeForeground()
       } else {
+        lastResumeAt = 0
+        git.syncGitVisibility()
         window.clearTimeout(reconnectTimer)
         pausePolling()
       }
     })
-    window.addEventListener('blur', () => { filePicker.value=false; closePopovers() })
+    window.addEventListener('blur', () => {
+      lastResumeAt = 0
+      filePicker.value = false
+      closePopovers()
+      services.onWindowBlur()
+    })
     window.addEventListener('resize', () => closePopovers())
     window.addEventListener('keydown', paletteKey)
     void ready.then(()=>{connectSSE();nextTick(() => desktop())})
@@ -2606,8 +3450,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   return {
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerTab, pickerInput, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickerLocked, browseModels, pickModel, pickEffort, modelKeysDown},
     pendingView, maxTextFiles, detached, running, gotoTask, queued, worktreeLabel, worktreeHint, taskCenter, sharedFileNotice, dismissSharedFile,
-    instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, cliSeq,
-    agyAccount,agyCurrent,agyAccounts,agySwitcher,agyChecking,agyNeedsLogin,agyProfileError,agySaving,agyFeedback,agyName,saveAgyAccount,
+    instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq,
+    closePopovers, accountSwitchOpen, accountSwitchRoot, accountSwitchTrigger, accountSwitchStyle, currentAccount, accountSwitchGroups, toggleAccountSwitch, accountSwitchKeysDown, selectComposerAccount,
+    agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyVaultError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,saveAgySnapshot,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, visible, testsFailed, hasDraftContent,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
@@ -2620,6 +3465,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
     treeDraft, treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, previewTreeResolution,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, restoreAgent, logoutProfile,
+    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
   }
 }

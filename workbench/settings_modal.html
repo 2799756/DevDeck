@@ -41,7 +41,7 @@
           <label class="settingsSearch">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" v-model="settingsQuery" placeholder="搜索设置" aria-label="搜索设置" aria-keyshortcuts="Control+F">
-            <span aria-hidden="true">Ctrl+F</span>
+            <span class="kbd" aria-hidden="true">Ctrl+F</span>
           </label>
           <button class="ghostBtn sm settingsFilter" :aria-pressed="modifiedOnly" @click="modifiedOnly = !modifiedOnly" title="只显示与默认值不同的设置">仅看非默认</button>
         </div>
@@ -196,7 +196,7 @@
                 <strong>默认主 Agent</strong>
                 <small>新建会话时默认选中的主执行 Agent</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.defaultLead">
+              <select class="selectCtrl" v-model="globalDraft.agent.defaultLead">
                 <option value="Codex">Codex</option>
                 <option value="Claude Code">Claude Code</option>
                 <option value="Antigravity">Antigravity</option>
@@ -207,7 +207,7 @@
                 <strong>Codex 默认权限</strong>
                 <small>审核模式在修改前先询问；自动模式可直接修改项目内文件；完全访问无需审批即可运行命令、修改项目外文件</small>
               </div>
-              <select class="selectCtrl" style="width:160px" :value="globalDraft.agent.defaultWrite ? (globalDraft.agent.defaultFull ? 'full' : 'auto') : 'review'" @change="setDefaultPermission($event.target.value)" aria-label="Codex 默认权限">
+              <select class="selectCtrl" :value="globalDraft.agent.defaultWrite ? (globalDraft.agent.defaultFull ? 'full' : 'auto') : 'review'" @change="setDefaultPermission($event.target.value)" aria-label="Codex 默认权限">
                 <option value="review">审核</option>
                 <option value="auto">自动</option>
                 <option value="full">完全访问</option>
@@ -218,7 +218,7 @@
                 <strong>任务运行时点击发送</strong>
                 <small>Enter 排队 · Ctrl + Enter 立即补充 · Alt + 点击临时切换（不支持补充时自动排队）</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.agent.steerByDefault" aria-label="运行中点击发送的默认方式">
+              <select class="selectCtrl" v-model="globalDraft.agent.steerByDefault" aria-label="运行中点击发送的默认方式">
                 <option :value="false">排队发送</option>
                 <option :value="true">立即补充</option>
               </select>
@@ -229,6 +229,16 @@
                 <small>限制同时运行的任务数，调低后已启动的任务会继续运行</small>
               </div>
               <input class="textField xs" style="width:90px" type="number" min="1" max="8" v-model.number="globalDraft.agent.parallelLimit">
+            </div>
+          </div>
+
+          <div v-if="!modifiedOnly" class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>Agent 账号、CLI 与 API 管理</strong>
+                <small>管理本地 CLI 账号、路径诊断、API 中转站、便携模板与默认模型收藏</small>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="openAgentHubFromSettings()">打开 Agent 管理</button>
             </div>
           </div>
 
@@ -300,7 +310,7 @@
                 <strong>默认统计周期</strong>
                 <small>打开用量中心时默认选中的时间范围</small>
               </div>
-              <select class="selectCtrl" style="width:140px" v-model="globalDraft.usage.defaultRange">
+              <select class="selectCtrl" v-model="globalDraft.usage.defaultRange">
                 <option value="今日">今日</option>
                 <option value="本周">本周</option>
                 <option value="本月">本月</option>
@@ -321,6 +331,13 @@
               <span>官方额度低余量提醒（0–100%）</span>
               <input class="textField xs" type="number" min="0" max="100" v-model.number="globalDraft.usage.quotaLowPercent">
             </label>
+            <div v-if="!modifiedOnly && !settingsQuery.trim()" class="settingRow">
+              <div class="settingLabel">
+                <strong>用量中心</strong>
+                <small>查看今日及历史 Token 消耗、费用估算与各平台官方额度余量</small>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="globalSettingsOpen=false; scope=''; showUsage(true)">打开用量中心</button>
+            </div>
           </div>
         </div>
 
@@ -361,7 +378,7 @@
                 <strong>默认终端 Shell</strong>
                 <small>新建终端标签页时默认使用的命令行环境</small>
               </div>
-              <select class="selectCtrl" style="width:160px" v-model="globalDraft.terminal.defaultShell">
+              <select class="selectCtrl" v-model="globalDraft.terminal.defaultShell">
                 <option v-for="shell in shells" :key="shell.Key" :value="shell.Key" :disabled="!shell.Available">{{ shell.Label }}{{ shell.Available ? '' : '（未安装）' }}</option>
                 <template v-if="!shells.length"><option value="cmd">CMD</option><option value="powershell">PowerShell</option><option value="gitbash">Git Bash</option></template>
               </select>

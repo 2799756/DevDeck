@@ -10,9 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // 安装包和官网固定在原生侧，不接受前端传入命令或下载地址。
@@ -64,47 +61,26 @@ func compareCLI(local, latest string) cliResult {
 
 var agyAccountBusy atomic.Bool
 
-// agySwitchPath 只识别用户已安装的控制台程序，不自动下载或读取其凭据。
-func agySwitchPath() string {
-	path, err := exec.LookPath("agy-swap.exe")
-	if err != nil || !filepath.IsAbs(path) {
-		return ""
-	}
-	return path
-}
-
-// authorizeAgy 通过官方浏览器授权登录，仅明确选择第三方切号时才打开终端。
-func authorizeAgy(parent context.Context, switching bool) error {
-	if !agyAccountBusy.CompareAndSwap(false, true) {
-		return fmt.Errorf("请先完成 Antigravity 账号操作")
-	}
-	defer agyAccountBusy.Store(false)
+// runAgyLogin 在独立临时目录启动官方浏览器授权登录，不暴露项目路径。
+func runAgyLogin(parent context.Context) error {
 	cwd, err := os.MkdirTemp("", "devdeck-agy-")
 	if err != nil {
 		return fmt.Errorf("创建登录目录失败：%w", err)
 	}
 	defer os.Remove(cwd)
-	if !switching {
-		if err := runAccountAuth(parent, cwd, []string{"agy.exe", "login"}); err != nil {
-			return fmt.Errorf("Antigravity 登录未完成，请重试")
-		}
-		return nil
+	return runAccountAuth(parent, cwd, []string{"agy.exe", "login"})
+}
+
+// authorizeAgy 通过官方浏览器授权登录 Antigravity。
+func authorizeAgy(parent context.Context) error {
+	if !agyAccountBusy.CompareAndSwap(false, true) {
+		return fmt.Errorf("请先完成 Antigravity 账号操作")
 	}
-	path := agySwitchPath()
-	if path == "" {
-		return fmt.Errorf("账号切换工具不可用，请重新登录")
+	defer agyAccountBusy.Store(false)
+	if err := runAgyLogin(parent); err != nil {
+		return fmt.Errorf("Antigravity 登录未完成，请重试")
 	}
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi windows.ProcessInformation
-	if err = windows.CreateProcess(u(path), u(windows.ComposeCommandLine([]string{path})), nil, nil, false, windows.CREATE_NEW_CONSOLE, nil, u(cwd), &si, &pi); err != nil {
-		return fmt.Errorf("打开 Antigravity 切换窗口失败：%w", err)
-	}
-	_ = windows.CloseHandle(pi.Thread)
-	// 调用方已在后台执行，关闭后再刷新账号目录，不在交互时提前解除切号保护。
-	defer windows.CloseHandle(pi.Process)
-	_, err = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-	return err
+	return nil
 }
 
 // manageCLI 重试前先识别已安装的程序，后台安装完成后再次确认是否可用。
@@ -116,8 +92,8 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 	if action == "downloadCLI" {
 		return cliResult{}, openURL(source.url)
 	}
-	if (action == "openCLI" || action == "switchAgy") && agent == "Antigravity" {
-		return cliResult{}, authorizeAgy(parent, action == "switchAgy")
+	if action == "openCLI" && agent == "Antigravity" {
+		return cliResult{}, authorizeAgy(parent)
 	}
 	if action == "installCLI" {
 		if _, err := resolveAgentCLI(agentArgs(agent)[0]); err == nil {

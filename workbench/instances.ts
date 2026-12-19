@@ -1,5 +1,5 @@
 import {computed, ref, reactive, watch} from 'vue'
-import type {Packet, Profile} from './types'
+import type {CodexProviderInput, Health, Packet, Profile} from './types'
 import type {PanelState} from './panel'
 import type {createUsage} from './usage'
 
@@ -18,12 +18,20 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   const group = computed(() => configs.value.filter(p=>!!p.Claude===claudeTab.value))
   const claudes = computed(() => configs.value.filter(p=>p.Claude && !p.Disabled))
   const groupError = computed(() => claudeTab.value ? claudeError.value : profileError.value)
-  const allowed = ref<Profile[] | null>(null)
-  const addable = computed(() => allowed.value?.filter(a => !configs.value.some(c => c.Name.toLowerCase()===a.Name.toLowerCase() || c.Home?.toLowerCase()===a.Home?.toLowerCase())))
   const health = ref<NonNullable<Packet["Health"]>>({})
   const running = ref<Record<string,number>>({})
   const saving = ref(0)
   const feedback = ref('')
+  // Codex API Key / 第三方 Responses 中转站配置与测通回执状态（绝不保存明文密钥）。
+  const codexProviderBusy = ref(false)
+  const codexProviderPending = ref(0)
+  const codexProviderNotice = ref('')
+  const codexProviderModels = ref<string[]>([])
+  const codexProbeTarget = ref('')
+  const codexProbeStatus = ref<Record<string, { status: 'ok' | 'err'; label: string; detail: string; at: number }>>({})
+  let codexPendingAction: '' | 'addCodexProvider' | 'saveCodexProvider' | 'probeCodexProvider' = ''
+  let codexPendingProfile = ''
+  let codexPendingFromForm = false
   const autoSwitch = ref(false)
   const switchKey = 'devdeck.codex.newSessionFallback'
   try { autoSwitch.value = window.localStorage?.getItem(switchKey)==='1' } catch {}
@@ -31,10 +39,16 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     try { window.localStorage?.setItem(switchKey,on?'1':'0') } catch { feedback.value='仅本次启动生效' }
   })
 
-  // 管理页和新会话换号共用账号窗口；没有实时额度时才回退到该账号的检测结果。
+  // 判断账号健康态是否可直接使用（兼容 ChatGPT、API 密钥和无需 OpenAI 登录的自定义提供方）。
+  function isReadyHealth(status?: Health) {
+    if (!status) return false
+    return !!(status.Login?.startsWith('已登录') || status.Login?.startsWith('已配置') || status.AuthMode === 'custom')
+  }
+
+  // 管理页和新会话换号共用账号窗口；API 密钥和自定义提供方不展示订阅额度窗口。
   function quotaWindows(p:Profile) {
     const status=health.value[p.Name]
-    if(p.Claude || p.Disabled || status?.Authenticating || status?.Login==='未登录')return []
+    if(p.Claude || p.Disabled || status?.Authenticating || status?.Login==='未登录' || status?.AuthMode==='apikey' || status?.AuthMode==='custom')return []
     const source=p.Name===profiles.value[0] ? usageState.knownLimits.value : usageState.profileLimits.value[p.Name] ?? []
     const live=source.filter(q=>q.Agent==='Codex' && Number.isFinite(q.Remaining) && q.Remaining>=0 && q.Remaining<=100)
     if(live.length)return live.map(q=>({label:q.Name,remaining:q.Remaining,reset:q.Reset}))
@@ -89,27 +103,30 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
       p, count:running.value[p.Name] || 0, login,
       queued:saved.value.some(s=>s.Status==='等待中' && (p.Claude?s.ClaudeProfile:s.Profile)===p.Name),
       needsLogin: !p.Disabled && !status?.Checking && login==='未登录',
-      loggedIn: login?.startsWith('已登录'),
+      loggedIn: !status?.Checking && isReadyHealth(status),
     }
   }))
-  const canAdd = computed(() => configs.value.length<64 && (claudeTab.value || !allowed.value || !!addable.value?.length))
+  const canAdd = computed(() => configs.value.length < 64)
+  const canMountExisting = computed(() => configs.value.length < 64)
   const addingBlocked = computed(() => !ready.value || !canAdd.value || !!groupError.value || !!saving.value ||
     group.value.some(p=>health.value[p.Name]?.Authenticating))
-  const chooseAllowed = computed(() => !claudeTab.value && (addable.value?.length || 0)>1)
   let afterSave: { name:string; claude:boolean; login:boolean } | undefined
 
-  // 有多个授权账号时只需选名字，其他情况自动命名并分配独立账号。
-  async function addAccount(name='') {
+  // 为新增或挂载的本地账号生成不重复的稳定标识。
+  function nextAccountId(claude: boolean) {
+    const base = claude ? 'Claude' : 'Codex'
+    let id = base
+    for (let n = 2; configs.value.some(c => c.Name.toLowerCase() === id.toLowerCase()); n++) id = base + n
+    return id
+  }
+
+  // 自动分配不重名标识并创建独立登录账号。
+  async function addAccount() {
     if (addingBlocked.value) return
-    const managed=claudeTab.value || !allowed.value
-    const seed=managed ? undefined : addable.value?.find(p=>p.Name===name || !name && !chooseAllowed.value)
-    if(!managed && !seed)return
-    const base=claudeTab.value?'Claude':'Codex'
-    let id=base
-    for(let n=2;configs.value.some(c=>c.Name.toLowerCase()===id.toLowerCase());n++)id=base+n
+    const id=nextAccountId(claudeTab.value)
     const p:Profile={Name:id,Home:'',Label:'',Role:'',Model:'',Effort:'',Disabled:false,Limit:3,Timeout:3,
-      Color:claudeTab.value?'#bf6342':'#365bce',...seed,Claude:claudeTab.value}
-    await changeProfile(managed?'addLoginProfile':'addProfile',p)
+      Color:claudeTab.value?'#bf6342':'#365bce',Claude:claudeTab.value}
+    await changeProfile('addLoginProfile',p)
     if(!feedback.value)return p.Name
   }
 
@@ -122,7 +139,51 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     saving.value = ++serial
     feedback.value = ''
     try { await window.workbenchCommand({Action, Config, ID:0, SendID:saving.value}) }
-    catch { saving.value = 0; afterSave=undefined; feedback.value = '无法保存，请检查工作台连接' }
+    catch { afterSave=undefined; feedback.value = '无法保存，请检查工作台连接'; saving.value = 0 }
+  }
+
+  // 发起 Codex API Key / 第三方中转站的新建、编辑或免费测通请求。
+  async function submitCodexProvider(
+    Action: 'addCodexProvider' | 'saveCodexProvider' | 'probeCodexProvider',
+    CodexProvider: CodexProviderInput,
+    rowTarget = '',
+  ) {
+    if (codexProviderPending.value || codexProviderBusy.value) return false
+    const seq = ++serial
+    codexProviderPending.value = seq
+    codexPendingAction = Action
+    codexPendingProfile = rowTarget || CodexProvider.Profile || ''
+    codexPendingFromForm = !rowTarget
+    codexProbeTarget.value = Action === 'probeCodexProvider' ? (rowTarget || '__form__') : ''
+    if (!rowTarget) {
+      codexProviderNotice.value = ''
+      if (Action === 'probeCodexProvider') codexProviderModels.value = []
+    }
+    try {
+      await window.workbenchCommand({ Action, CodexProvider, ID: 0, SendID: seq })
+      return true
+    } catch {
+      if (!rowTarget) codexProviderNotice.value = '操作失败，请检查工作台连接'
+      if (Action === 'probeCodexProvider' && rowTarget) {
+        codexProbeStatus.value = {
+          ...codexProbeStatus.value,
+          [rowTarget]: { status: 'err', label: '连接失败', detail: '操作失败，请检查工作台连接', at: Date.now() },
+        }
+      }
+      codexPendingAction = ''
+      codexPendingProfile = ''
+      codexPendingFromForm = false
+      codexProbeTarget.value = ''
+      codexProviderBusy.value = false
+      codexProviderPending.value = 0
+      return false
+    }
+  }
+
+  // 清除 Codex 中转站表单临时提示与已拉取模型候选，不影响行级已保存测通徽标。
+  function clearCodexProviderState() {
+    codexProviderNotice.value = ''
+    codexProviderModels.value = []
   }
 
   // 保存后只更新列表，新增账号在确认归属后登录或检测已有授权。
@@ -130,22 +191,59 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     ready.value=!!p.InstanceReady
     configs.value=p.Configs||[]
     profiles.value=configs.value.filter(c=>!c.Disabled&&!c.Claude).map(c=>c.Name)
-    allowed.value=p.Allowed??null
     running.value=p.Running||{}
     health.value=p.Health||{}
     profileError.value=p.ProfileError||''
     claudeError.value=p.ClaudeError||''
     catalogs.value=p.Catalogs||{}
+    const validIds = new Set(configs.value.map(c => c.Name))
+    for (const key of Object.keys(codexProbeStatus.value)) {
+      if (!validIds.has(key)) delete codexProbeStatus.value[key]
+    }
     // 首屏只有默认账号的模型时，切换会话也应读到这份快照。
     const first=profiles.value[0]
     if(first && !catalogs.value[first] && (p.Models?.length || p.ModelError)){
       catalogs.value={...catalogs.value,[first]:{Models:p.Models||[],Error:p.ModelError||''}}
     }
+    // 处理 Codex API Key / 中转站的新建、保存与测通回执（先写文案与模型，再释放 pending 锁）。
+    if (codexProviderPending.value && p.CodexProviderSeq === codexProviderPending.value) {
+      codexProviderBusy.value = !!p.CodexProviderBusy
+      if (!p.CodexProviderBusy) {
+        const msg = p.CodexProviderNotice || ''
+        const list = p.CodexProviderModels || []
+        const action = codexPendingAction
+        const target = codexPendingProfile
+        const fromForm = codexPendingFromForm
+        if (fromForm) {
+          codexProviderNotice.value = msg
+          if (action === 'probeCodexProvider') codexProviderModels.value = list
+        }
+        if (action === 'probeCodexProvider' && target) {
+          const ok = list.length > 0 || /\d+\s*ms/i.test(msg)
+          codexProbeStatus.value = {
+            ...codexProbeStatus.value,
+            [target]: {
+              status: ok ? 'ok' : 'err',
+              label: ok ? '✓ ' + (msg || '连接正常') : '测通失败',
+              detail: msg || (ok ? '接口连通' : '无法连接目标接口'),
+              at: Date.now(),
+            },
+          }
+        }
+        codexPendingAction = ''
+        codexPendingProfile = ''
+        codexPendingFromForm = false
+        codexProbeTarget.value = ''
+        codexProviderPending.value = 0
+      }
+    } else if (!codexProviderPending.value) {
+      codexProviderBusy.value = !!p.CodexProviderBusy
+    }
     if(!saving.value || saving.value!==p.Changed)return
     const added=afterSave
     afterSave=undefined
-    saving.value=0
     feedback.value=p.ChangeError||''
+    saving.value=0
     if(!added || p.ChangeError)return
     const account=config(added.name)
     if(!account || account.Disabled || !!account.Claude!==added.claude)return
@@ -183,7 +281,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
       const name=accountFor(provider)
       if(!name){
         if(configs.value.some(p=>!!p.Claude===claude))return {provider,message:'请先启用 '+provider+' 账号'}
-        if(claude ? claudeError.value : profileError.value || allowed.value && !addable.value?.length)return {provider,message:provider+' 账号不可用'}
+        if(claude ? claudeError.value : profileError.value)return {provider,message:provider+' 账号不可用'}
         return {provider,message:'登录 '+provider+' 后即可开始对话',login:''}
       }
       const p=config(name)
@@ -194,9 +292,11 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     }
   }
   return reactive({
-    autoSwitch, newSessionProfile, quotaWindows, accountRows, accountFor, probe,
+    autoSwitch, newSessionProfile, isReadyHealth, quotaWindows, accountRows, accountFor, probe,
     ready, issue, refresh, agents, receive, choose, selected, catalogs, saving, feedback,
-    claudeTab, group, groupError, claudes, configs, allowed, addable, canAdd, chooseAllowed, addingBlocked,
-    health, running, config, addAccount, changeProfile, profiles, profileError,
+    codexProviderBusy, codexProviderPending, codexProviderNotice, codexProviderModels, codexProbeTarget, codexProbeStatus,
+    submitCodexProvider, clearCodexProviderState,
+    claudeTab, group, groupError, claudes, configs, canAdd, canMountExisting, addingBlocked,
+    health, running, config, nextAccountId, addAccount, changeProfile, profiles, profileError, claudeError,
   })
 }

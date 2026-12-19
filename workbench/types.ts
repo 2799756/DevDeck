@@ -1,7 +1,19 @@
+import type { Ref } from 'vue'
+
 export type Status = '等待中' | '超时' | '已停止' | '进行中' | '待确认' | '已完成' | '失败' | '已归档'
 export type OpenerInfo = { key: string; label: string }
+export type ServicePhase = 'stopped' | 'starting' | 'running' | 'restarting' | 'failed'
+export type ServiceHealthStatus = 'unknown' | 'healthy' | 'unhealthy'
 export type ServiceInfo = {
   readySeconds?: number; restartCount?: number; portConflict?: number; conflictPID?: number
+  phase?: ServicePhase | string
+  healthStatus?: ServiceHealthStatus | string
+  healthDetail?: string
+  healthAt?: number
+  restartAt?: number
+  lastErrorLine?: string
+  conflictName?: string
+  conflictTaskID?: string
   pid: number
   status: string
   seconds: number
@@ -12,6 +24,11 @@ export type ServiceInfo = {
 }
 export type ServiceTask = {
   DependsOn?: string[]; HealthURL?: string; AutoRestart?: boolean; MaxRestarts?: number
+  Dir?: string
+  Command?: string
+  ReadyTimeoutSec?: number
+  HasPrevLog?: boolean
+  ErrorCount?: number
   ID: string
   Name: string
   Service: boolean
@@ -20,8 +37,23 @@ export type ServiceTask = {
   HasError?: boolean
   Info: ServiceInfo
 }
+export type DesktopProjectMeta = {
+  Group?: string
+  LastUsed?: number
+  Dir?: string
+  Opener?: string
+  RuntimeSummary?: string
+}
+export type ShellSlotMeta = {
+  Slot: number
+  Shell: string
+  Running: boolean
+  LastCmd?: string
+  WorktreeDir?: string
+}
 export type DesktopSnapshot = {
-  Shells?: ShellOption[]; ShellKind?: string; Projects?: Record<string, { Group?: string; LastUsed?: number }>
+  Shells?: ShellOption[]; ShellKind?: string; Projects?: Record<string, DesktopProjectMeta>
+  ShellSlots?: ShellSlotMeta[]
   Health?: string
   Pinned?: boolean
   Dark?: boolean
@@ -42,6 +74,80 @@ export type DesktopSnapshot = {
   LogTruncated?: boolean
   LogTruncated2?: boolean
   Error: string
+}
+export type LogStreamKind = 'stdout' | 'stderr' | 'system'
+export type LogLevelKind = 'info' | 'warn' | 'error'
+export type LogEntry = {
+  id: number
+  atMs: number
+  stream: LogStreamKind
+  level: LogLevelKind
+  raw: string
+  taskId?: string
+  projectId?: string
+  taskName?: string
+  continuation?: boolean
+}
+export type LogSnapshotEvent = {
+  entries: LogEntry[]
+  hasPrev?: boolean
+  truncated?: boolean
+  lastId: number
+}
+export type LogAppendEvent = {
+  entries: LogEntry[]
+  lastId: number
+}
+export type LogResetEvent = {
+  taskId: string
+}
+export type DockPlacement = 'auto' | 'bottom' | 'right'
+export type DockMode = 'log' | 'terminal' | 'split-term'
+export type LogTab = {
+  id: string
+  projectId?: string
+  label: string
+  prev?: boolean
+}
+export type LogTabItem = LogTab & {
+  projectName: string
+  running: boolean
+  failed: boolean
+  phase: string
+  errorCount: number
+  hasPrevLog: boolean
+  ports: number[]
+}
+export type ServiceAction = { op: string; project: string; task: string; group?: string }
+export type DesktopExtra = {
+  Text?: string
+  Opener?: string
+  Slot?: number
+  Group?: string
+  SkipDeps?: boolean
+  ForceLog?: boolean
+}
+export type ProjectEnvFile = {
+  name: string
+  path?: string
+  content?: string
+  entries?: { key: string; value: string; secret?: boolean }[]
+}
+export type ServiceOverviewExtras = {
+  projectMeta: Ref<DesktopSnapshot['Projects']>
+  projectSort: Ref<'manual' | 'recent' | 'name' | 'running'>
+  projectGitStatuses: Ref<Record<string, GitRemoteStatus>>
+  pendingTasks: Ref<Set<string>>
+  taskPendingOp: Ref<Record<string, string>>
+  isTaskPending: (taskID: string, projectID?: string) => boolean
+  isProjectPending: (projectID: string) => boolean
+  isGroupPending: (group: string) => boolean
+  isGlobalPending: Ref<boolean>
+  focusedProjectID: Ref<string>
+  reorderProjects: (ids: string[]) => Promise<boolean>
+  openServiceLog: (projectID: string, taskID: string, opts?: { focus?: boolean; prev?: boolean; split?: boolean }) => void
+  openAllLogs: () => void
+  refreshBranches: (force?: boolean) => Promise<void>
 }
 export type Project = { ID: string; Name: string; Group?: string; LastUsed?: number; FixedContext?: string; DefaultModels?: Record<string, string>; DefaultEfforts?: Record<string, string> }
 export type Model = {
@@ -99,7 +205,7 @@ export type Review = ReviewRound & {
   Patch: string
   At: number
 }
-export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ID:string;Name:string;Model:string;Base:string;Protocol:string}
+export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ExtraKeys?:string[];ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
   Verification?: Verification
   RelayID?:string
@@ -178,15 +284,54 @@ export type Profile = {
   Name:string; Home:string; Label:string; Color:string; Role:string; Model:string; Effort:string
   Disabled:boolean; Limit:number; Timeout:number
 }
-type Health = { Plan?:string; CheckedAt?:number; Windows?:{Label:string;Remaining:number;ResetsAt:number}[]; Login:string; Quota:string; Checking:boolean; Authenticating?:boolean; Checked:string }
+// 账号便携模板与原生对话框返回结构，与后端 agent_transfer.go 保持一致。
+export type ProfileTemplate = {
+  Version: number
+  Provider: string
+  Label: string
+  Color: string
+  Model: string
+  Effort: string
+  Role: string
+  Limit: number
+  Timeout: number
+}
+export type DialogResult = {
+  Kind: string
+  Folder: string
+  Error: string
+  Template?: ProfileTemplate | null
+  Canceled: boolean
+}
+export type Health = {
+  Plan?: string; CheckedAt?: number; Windows?: { Label: string; Remaining: number; ResetsAt: number }[]
+  Login: string; Quota: string; Checking: boolean; Authenticating?: boolean; Checked: string
+  AuthMode?: 'chatgpt' | 'apikey' | 'custom' | ''
+  Provider?: string
+  ServiceHost?: string
+  BaseURL?: string
+  Managed?: boolean
+}
+// Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
+export type CodexProviderInput = {
+  Profile?: string
+  Label?: string
+  Color?: string
+  BaseURL?: string
+  ProviderName?: string
+  Key?: string
+  Model?: string
+  Effort?: string
+}
 
-export type AgyAccount={ID:string;Label:string;Model:string;Effort:string}
+export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;HasSnapshot?:boolean;SnapshotAt?:number}
 export type Packet = {
-  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgySwitcher?:boolean;AgyProfileError?:string
+  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string;AgyVaultError?:string
  RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
- Configs?:Profile[]; Allowed?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
+ Configs?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
  Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
+ CodexProviderBusy?:boolean; CodexProviderSeq?:number; CodexProviderNotice?:string; CodexProviderModels?:string[]
   DailyBuckets?: DailyBucket[] | null
   WeekTokens?: number[]
   CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number
@@ -238,6 +383,9 @@ export type RuntimePlan = {
 }
 export type ProjectTaskEdit = {
   dependsOn?: string[]; healthURL?: string; autoRestart?: boolean; maxRestarts?: number
+  dir?: string
+  env?: string
+  readyTimeoutSec?: number
   id: string
   name: string
   command: string
@@ -262,6 +410,7 @@ export type ProjectSettingsPayload = {
   rules?: ProjectRuleFile[]
   project: ProjectDetail
   hasRunning: boolean
+  runningTasks?: Record<string, boolean>
   openers: OpenerInfo[]
   runtimes: RuntimeCatalog
   plan: RuntimePlan
@@ -287,8 +436,9 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
-  AgyAccount?:AgyAccount
+  AgyAccount?:Partial<AgyAccount>
  Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
+  CodexProvider?:CodexProviderInput
   Answers?:string[]
  Config?:Profile
   FollowID?: number
@@ -299,6 +449,9 @@ export type WorkbenchCmd = {
     Op: string
     Project?: string
     Task?: string
+    Group?: string
+    SkipDeps?: boolean
+    ForceLog?: boolean
     Watch?: string
     Watch2?: string
     LogSeq?: number
@@ -328,7 +481,7 @@ declare global {
   interface Window {
     pauseDesktop(): void
     resumeDesktop(): void
-    receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean): void
+    receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean, gen?: number): void
     receiveWindowState?: (maximized: boolean) => void
     chrome?: { webview?: { postMessage(msg: string): void } }
     workbenchCommand(cmd: WorkbenchCmd): Promise<void>

@@ -20,13 +20,22 @@ func TestJavaRuntimePriority(t *testing.T) {
 	if plan.java != j17 || plan.javaSource != "项目" {
 		t.Fatal(plan)
 	}
-	base := []string{"Path=old", "JAVA_HOME=old"}
-	env, err := childEnvironment(base, p, plan)
+	base := []string{"Path=old", "JAVA_HOME=old", "PORT=3000"}
+	p.Env = "port=4000\nCUSTOM_A=from-project"
+	env, err := buildChildEnvironment(base, p, plan, "PORT=5000\nFORCE_COLOR=0")
 	if err != nil || !slices.Contains(env, "JAVA_HOME="+j17.home) || !slices.Contains(env, "PATH="+filepath.Join(j17.home, "bin")+";old") || base[0] != "Path=old" {
-		t.Fatal(err)
+		t.Fatal(err, env)
 	}
+	// 验证 Windows 环境变量按大小写无关去重，且后写入（任务 > 项目 > 默认 > 系统）胜出。
+	if slices.Contains(env, "Path=old") || slices.Contains(env, "JAVA_HOME=old") || slices.Contains(env, "PORT=3000") || slices.Contains(env, "port=4000") {
+		t.Fatalf("存在未去重的旧环境变量：%v", env)
+	}
+	if !slices.Contains(env, "PORT=5000") || !slices.Contains(env, "CUSTOM_A=from-project") || !slices.Contains(env, "FORCE_COLOR=0") || !slices.Contains(env, "PYTHONUNBUFFERED=1") {
+		t.Fatalf("变量优先级或默认值错误：%v", env)
+	}
+	p.Env = ""
 	c.java = c.java[:1]
-	if _, err = childEnvironment(base, p, projectRuntime(p, c)); err == nil || !strings.Contains(err.Error(), "17") {
+	if _, err = buildChildEnvironment(base, p, projectRuntime(p, c)); err == nil || !strings.Contains(err.Error(), "17") {
 		t.Fatal("缺少指定版本应阻止启动")
 	}
 	p.Runtime.Java = "system"
@@ -60,13 +69,31 @@ func TestNodeRuntimePriority(t *testing.T) {
 	}
 	writeMavenFile(t, dir, ".nvmrc", "v16\n")
 	before := os.Getenv("PATH")
-	env, err := childEnvironment([]string{"PATH=old"}, p, projectRuntime(p, c))
-	if err != nil || !slices.Contains(env, "PATH="+node16.home+";old") || os.Getenv("PATH") != before {
-		t.Fatal(err)
+	env, err := buildChildEnvironment([]string{"PATH=old"}, p, projectRuntime(p, c))
+	if err != nil || !slices.Contains(env, "PATH="+node16.home+";old") || slices.Contains(env, "PATH=old") || os.Getenv("PATH") != before {
+		t.Fatal(err, env)
+	}
+	if !slices.Contains(env, "FORCE_COLOR=1") || !slices.Contains(env, "PYTHONUNBUFFERED=1") {
+		t.Fatalf("缺少默认终端变量：%v", env)
 	}
 	writeMavenFile(t, dir, ".nvmrc", "18")
-	if _, err := childEnvironment(nil, p, projectRuntime(p, c)); err == nil {
+	if _, err := buildChildEnvironment(nil, p, projectRuntime(p, c)); err == nil {
 		t.Fatal("缺少 Node 18 应提示")
+	}
+	// 验证 1 参/2 参 childEnvironment 签名兼容与任务变量覆盖。
+	goDir := t.TempDir()
+	writeMavenFile(t, goDir, "go.mod", "module demo\n")
+	goProj := Project{Dir: goDir, Env: "APP_MODE=dev"}
+	got1, _, err := childEnvironment(goProj)
+	if err != nil || !slices.Contains(got1, "APP_MODE=dev") || !slices.Contains(got1, "FORCE_COLOR=1") {
+		t.Fatalf("单参 childEnvironment 异常：%v %v", err, got1)
+	}
+	got2, _, err := childEnvironment(goProj, "app_mode=prod")
+	if err != nil || !slices.Contains(got2, "app_mode=prod") || slices.Contains(got2, "APP_MODE=dev") {
+		t.Fatalf("任务覆盖 childEnvironment 异常：%v %v", err, got2)
+	}
+	if summary := projectRuntimeSummary(goProj); summary != "Go" {
+		t.Fatalf("运行时摘要错误：%q", summary)
 	}
 }
 
@@ -81,5 +108,27 @@ func TestVersionRanges(t *testing.T) {
 		if matchesVersion(v.version, v.spec) != v.ok {
 			t.Fatal(v)
 		}
+	}
+}
+
+// TestProjectRuntimeSummaryCacheAndInvalidation 验证运行时摘要 30 秒缓存命中与显式失效刷新。
+func TestProjectRuntimeSummaryCacheAndInvalidation(t *testing.T) {
+	invalidateProjectRuntimeSummaryCache()
+	dir := t.TempDir()
+	writeMavenFile(t, dir, "go.mod", "module cached\n")
+	p := Project{Dir: dir}
+	if got := projectRuntimeSummary(p); got != "Go" {
+		t.Fatalf("首次摘要异常：%q", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	writeMavenFile(t, dir, "Cargo.toml", "[package]\nname=\"cached\"\n")
+	if got := projectRuntimeSummary(p); got != "Go" {
+		t.Fatalf("短期缓存未生效：%q", got)
+	}
+	invalidateProjectRuntimeSummaryCache()
+	if got := projectRuntimeSummary(p); got != "Rust" {
+		t.Fatalf("缓存失效后未重新识别：%q", got)
 	}
 }

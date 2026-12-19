@@ -269,3 +269,64 @@ func TestPermissionModes(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactExcerptPartial 验证局部脱敏保留错误上下文与文件位置，同时完全遮盖各类凭据值。
+func TestRedactExcerptPartial(t *testing.T) {
+	in := strings.Join([]string{
+		"ERROR invalid token at auth.go:88",
+		`ERROR login failed: password=mySecret99 {"api_key": "sk-abc123456789", "ok": false}`,
+		"Authorization: Bearer topSecretJwtValue",
+		"Cookie: sid=cookieSecret1; theme=dark",
+		"connect postgres://admin:dbPass123@127.0.0.1:5432/app?token=qSecret",
+		"run --token \"spaced secret value\" --verbose",
+	}, "\n")
+	got := redactExcerpt(in)
+	for _, leaked := range []string{"mySecret99", "sk-abc123456789", "topSecretJwtValue", "cookieSecret1", "admin:dbPass123", "qSecret", "spaced secret value"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("未脱敏敏感值 %q:\n%s", leaked, got)
+		}
+	}
+	for _, kept := range []string{"ERROR invalid token at auth.go:88", "ERROR login failed:", `"ok": false`, "Authorization: Bearer [已脱敏]", "postgres://[已脱敏]@127.0.0.1:5432/app", "--verbose"} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("错误上下文被误删 %q:\n%s", kept, got)
+		}
+	}
+	if pk := redactExcerpt("-----BEGIN RSA PRIVATE KEY-----\nabcdef"); strings.Contains(pk, "abcdef") {
+		t.Fatalf("未拦截私钥: %s", pk)
+	}
+}
+
+// TestRedactExcerptAuthorizationAndFormats 验证 JSON Authorization、非标准认证方案及 Cookie 脱敏无绕过与残留。
+func TestRedactExcerptAuthorizationAndFormats(t *testing.T) {
+	in := strings.Join([]string{
+		`{"authorization": "Basic dXNlcjpwYXNz", "ok": true}`,
+		`{"authorization": "plainSecretVal"}`,
+		`{"Proxy-Authorization": "Bearer proxySecret99"}`,
+		`Authorization: ApiKey apiKeySecret88`,
+		`curl -H "Authorization: ApiKey curlSecret77" https://example.com/health`,
+		`Proxy-Authorization: Basic cHJveHk6cGFzcw==`,
+		`Cookie: sid=cookieSecret1; theme=dark`,
+	}, "\n")
+	got := redactExcerpt(in)
+	for _, leaked := range []string{"dXNlcjpwYXNz", "plainSecretVal", "proxySecret99", "ApiKey", "apiKeySecret88", "curlSecret77", "cHJveHk6cGFzcw==", "cookieSecret1"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("脱敏存在绕过，泄漏 %q:\n%s", leaked, got)
+		}
+	}
+	for _, kept := range []string{
+		`"authorization": "[已脱敏]"`,
+		`"ok": true`,
+		`"Proxy-Authorization": "[已脱敏]"`,
+		`Authorization: [已脱敏]`,
+		`https://example.com/health`,
+		`Proxy-Authorization: Basic [已脱敏]`,
+		`Cookie: [已脱敏]`,
+	} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("期望保留上下文或标准标记 %q:\n%s", kept, got)
+		}
+	}
+	if strings.Contains(got, "[已脱敏]]") {
+		t.Fatalf("脱敏标记存在多余右括号:\n%s", got)
+	}
+}

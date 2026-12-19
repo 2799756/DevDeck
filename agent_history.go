@@ -152,6 +152,7 @@ type chatSession struct {
 type chatCommand struct {
 	AgyAccount     agyAccount
 	Relay          relayAccount
+	CodexProvider  codexProviderInput
 	Answers        []string
 	Config         agentProfile
 	FollowID       int64
@@ -173,7 +174,7 @@ type chatCommand struct {
 type chatStore struct {
 	db                 *sql.DB
 	relays             []relayAccount
-	profiles, allowed  agentProfiles
+	profiles           agentProfiles
 	managed            bool
 	claudeError        string
 	fixed, roots       map[string]string

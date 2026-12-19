@@ -14,9 +14,21 @@ import (
 	"time"
 )
 
-// agyAccount 仅记录登录身份指纹与本地偏好，不保存邮箱、令牌或登录输出。
+// agyAccount 记录登录身份指纹与本地偏好；快照状态由内存凭据库派生下发，不写入 agy-accounts.json。
 type agyAccount struct {
 	ID, Label, Model, Effort string
+	HasSnapshot              bool
+	SnapshotAt               int64
+}
+
+// agyAccountRecord 仅包含落盘到 agy-accounts.json 的公开字段，保证旧版配置完全兼容。
+type agyAccountRecord struct {
+	ID, Label, Model, Effort string
+}
+
+// isAgyGoogleID 校验账号标识是否为 64 位小写十六进制 Google OAuth 指纹（排除 gemini/custom/空）。
+func isAgyGoogleID(id string) bool {
+	return len(id) == 64 && strings.Trim(id, "0123456789abcdef") == ""
 }
 
 // agyIdentity 将官方登录回执转换为稳定标识，避免方案名称变化导致原会话失效。
@@ -110,28 +122,111 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	var items []agyAccount
-	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &items) != nil || len(items) > 64 {
+	var records []agyAccountRecord
+	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &records) != nil || len(records) > 64 {
 		return nil, fmt.Errorf("Antigravity 账号设置读取失败，原文件已保留")
 	}
+	items := make([]agyAccount, 0, len(records))
 	seen := map[string]bool{}
-	for _, p := range items {
+	for _, r := range records {
+		p := agyAccount{ID: r.ID, Label: r.Label, Model: r.Model, Effort: r.Effort}
 		if seen[p.ID] || !p.valid() {
 			return nil, fmt.Errorf("Antigravity 账号设置无效，原文件已保留")
 		}
 		seen[p.ID] = true
+		items = append(items, p)
 	}
 	return items, nil
 }
 
+// writeAgyAccounts 仅将公开字段原子写入 agy-accounts.json，避免落盘内存派生快照字段。
+func writeAgyAccounts(file string, items []agyAccount) error {
+	records := make([]agyAccountRecord, len(items))
+	for i, item := range items {
+		records[i] = agyAccountRecord{
+			ID:     item.ID,
+			Label:  item.Label,
+			Model:  item.Model,
+			Effort: item.Effort,
+		}
+	}
+	return writeProfileJSON(file, records)
+}
+
 // valid 拒绝异常标识与不适合展示的账号设置。
 func (p agyAccount) valid() bool {
-	return (p.ID == "gemini" || p.ID == "custom" || len(p.ID) == 64 && strings.Trim(p.ID, "0123456789abcdef") == "") &&
+	return (p.ID == "gemini" || p.ID == "custom" || isAgyGoogleID(p.ID)) &&
 		p.Label != "" && len(p.Label) <= 96 && !strings.ContainsAny(p.Label, "\r\n\x00") &&
 		(p.Model == "" && p.Effort == "" || validSlug(p.Model) && slices.Contains([]string{"", "none", "low", "medium", "high", "xhigh", "max"}, p.Effort))
 }
 
-// changeAgyAccount 只有本次检测到的身份能保存新偏好，移除偏好不会退出或删除官方登录。
+// nextAgyAccountLabel 为未指定名称的新 Google 账号生成不重复的默认名称。
+func nextAgyAccountLabel(items []agyAccount) string {
+	used := make(map[string]bool, len(items))
+	for _, item := range items {
+		used[strings.TrimSpace(item.Label)] = true
+	}
+	for n := 1; ; n++ {
+		label := fmt.Sprintf("Google 账号 %d", n)
+		if !used[label] {
+			return label
+		}
+	}
+}
+
+// ensureAgyAccount 为新保存快照的 Google 账号补建或更新名称，不清空已保存的模型偏好。
+func (p *workspacePacket) ensureAgyAccount(file, id, label string) error {
+	if p.AgyProfileError != "" {
+		return errors.New(p.AgyProfileError)
+	}
+	if !isAgyGoogleID(id) {
+		return fmt.Errorf("仅支持保存 Google OAuth 登录账号")
+	}
+	label = strings.TrimSpace(label)
+	if len(label) > 96 || strings.ContainsAny(label, "\r\n\x00") {
+		return fmt.Errorf("账号名称无效，请核对后重试")
+	}
+	items := slices.Clone(p.AgyAccounts)
+	index := slices.IndexFunc(items, func(item agyAccount) bool { return item.ID == id })
+	if index >= 0 {
+		if label == "" || items[index].Label == label {
+			return nil
+		}
+		items[index].Label = label
+	} else {
+		if len(items) >= 64 {
+			return fmt.Errorf("最多保存 64 组账号设置")
+		}
+		if label == "" {
+			label = nextAgyAccountLabel(items)
+		}
+		items = append(items, agyAccount{ID: id, Label: label})
+	}
+	if err := writeAgyAccounts(file, items); err != nil {
+		return fmt.Errorf("保存 Antigravity 账号设置失败：%w", err)
+	}
+	p.AgyAccounts = items
+	return nil
+}
+
+// syncAgyAccounts 将内存凭据库中的快照只读元数据同步到下发给前端的账号列表。
+func (p *workspacePacket) syncAgyAccounts(vault *agyVault) {
+	if len(p.AgyAccounts) == 0 {
+		return
+	}
+	items := slices.Clone(p.AgyAccounts)
+	for i := range items {
+		if vault != nil {
+			items[i].HasSnapshot, items[i].SnapshotAt = vault.snapshotMeta(items[i].ID)
+		} else {
+			items[i].HasSnapshot = false
+			items[i].SnapshotAt = 0
+		}
+	}
+	p.AgyAccounts = items
+}
+
+// changeAgyAccount 活跃账号可保存名称与模型偏好，非活跃已保存账号仅允许改名并保留原模型偏好。
 func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove bool) error {
 	if p.AgyProfileError != "" {
 		return errors.New(p.AgyProfileError)
@@ -145,21 +240,43 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 		items = slices.Delete(items, index, index+1)
 	} else {
 		a.Label = strings.TrimSpace(a.Label)
-		if !a.valid() || a.ID != p.AgyCurrent || p.AgyCatalog == nil {
+		a.Model = strings.TrimSpace(a.Model)
+		a.Effort = strings.TrimSpace(a.Effort)
+		a.HasSnapshot = false
+		a.SnapshotAt = 0
+		if !a.valid() {
 			return fmt.Errorf("请刷新登录，核对账号名称后重试")
 		}
-		if a.Model != "" && (!slices.Contains(p.AgyCatalog.Models, a.Model) || a.Effort != "" && !slices.Contains(p.AgyCatalog.Efforts[a.Model], a.Effort)) {
-			return fmt.Errorf("该账号不支持此模型或推理强度")
-		}
-		if index >= 0 {
-			items[index] = a
-		} else if len(items) < 64 {
-			items = append(items, a)
+		if a.ID == p.AgyCurrent {
+			if a.Model != "" || a.Effort != "" {
+				if p.AgyCatalog == nil {
+					return fmt.Errorf("请刷新登录，核对账号名称后重试")
+				}
+				if !slices.Contains(p.AgyCatalog.Models, a.Model) || a.Effort != "" && !slices.Contains(p.AgyCatalog.Efforts[a.Model], a.Effort) {
+					return fmt.Errorf("该账号不支持此模型或推理强度")
+				}
+			}
+			if index >= 0 {
+				a.HasSnapshot, a.SnapshotAt = items[index].HasSnapshot, items[index].SnapshotAt
+				items[index] = a
+			} else if len(items) < 64 {
+				items = append(items, a)
+			} else {
+				return fmt.Errorf("最多保存 64 组账号设置")
+			}
 		} else {
-			return fmt.Errorf("最多保存 64 组账号设置")
+			if index < 0 {
+				return fmt.Errorf("请刷新登录，核对账号名称后重试")
+			}
+			existing := items[index]
+			if (a.Model != "" && a.Model != existing.Model) || (a.Effort != "" && a.Effort != existing.Effort) {
+				return fmt.Errorf("请切换为此账号后再修改默认模型或推理强度")
+			}
+			existing.Label = a.Label
+			items[index] = existing
 		}
 	}
-	if err := writeProfileJSON(file, items); err != nil {
+	if err := writeAgyAccounts(file, items); err != nil {
 		return fmt.Errorf("保存 Antigravity 账号设置失败：%w", err)
 	}
 	p.AgyAccounts = items

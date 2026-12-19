@@ -1,75 +1,300 @@
-<!-- 本地账号和 API 共用列表，搜索与状态刷新只作用于当前范围。 -->
+<!-- 本地 CLI 账号整页详情与添加账号页：选中账号直接一页平铺，新增页按 3/2 大卡片原地展开表单。 -->
 <section class="instancePane directory">
-  <p v-if="notice" class="warning" role="status">{{notice}}</p>
-  <p v-if="!relay.open && instances.feedback" role="status" class="checkline">{{instances.feedback}}</p>
-  <p v-if="!relay.form && (relay.error || relay.notice) && relay.open" role="status" class="checkline">{{relay.error || relay.notice}}</p>
-  <p v-if="!relay.open && instances.groupError" class="warning">{{instances.groupError}}</p>
+  <p v-if="instances.feedback" role="status" class="checkline">{{ instances.feedback }}</p>
+  <p v-if="instances.groupError" class="warning">{{ instances.groupError }}</p>
 
-  <div v-if="relay.open && relay.form && !relay.form.ID" class="newRelay">
-    <template v-for="api in [relay.form]" :key="api.ID">
-      <!-- include:relay_accounts.html -->
-    </template>
-  </div>
-  <div v-if="!relay.open && !accountGroups.length && !instances.groupError" class="instanceBlank">
-    <template v-if="instances.canAdd">
-      <span class="agentIcon md" :data-agent="hubProvider" v-html="agentIconSvg(hubProvider)"></span>
-      <strong>{{instances.chooseAllowed?'选择要使用的账号':'登录后即可开始对话'}}</strong>
-      <select v-if="instances.chooseAllowed" aria-label="选择账号" :disabled="hubLocked || !!cliBusy" @change="addHubAccount($event.target.value)">
-        <option value="">选择账号</option><option v-for="p in instances.addable" :key="p.Name" :value="p.Name">{{p.Label || p.Name}}</option>
-      </select>
-      <button v-else class="primary" :disabled="hubLocked || !!cliBusy" @click="connectProvider()">{{instances.saving?'正在连接…':hubProvider==='Codex' && instances.allowed?'连接账号':'登录 '+hubProvider}}</button>
-    </template>
-    <span v-else>此设备没有可用的账号</span>
-  </div>
-  <template v-if="accountGroups.length">
-    <div v-if="hubSearch || accountGroups.reduce((n,g)=>n+g.items.length,0)>5" class="accountTools">
-      <label class="accountSearch">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.8"/><path d="m10.5 10.5 3.5 3.5"/></svg>
-        <input type="search" placeholder="搜索账号、模型或提供商" aria-label="搜索账号" title="搜索账号 (Ctrl+F)" :disabled="hubLocked" v-model="hubSearch">
-      </label>
-    </div>
-    <div v-if="!directory.length" class="instanceBlank" role="status">
-      <strong>没有匹配账号</strong><button @click="hubSearch=''">清除搜索</button>
-    </div>
-    <section v-for="g in directory" :key="g.provider+g.label" class="accountGroup" :aria-label="g.label">
-      <h3 v-if="relay.open">{{g.label}} <small>{{g.items.length}}</small></h3>
-      <div class="accountTable">
-        <article v-for="a in g.items" :key="a.key" class="accountEntry" :class="{disabled:a.disabled}">
-          <div class="accountHeader">
-            <div v-if="a.api" class="accountInfo">
-              <div class="accountName">
-                <input type="text" class="accountLabel" :value="relay.draftFor(a.api).Name" maxlength="64" :aria-label="'账号名称 · '+a.name" :title="a.name+'（点击改名）'"
-                       :readonly="relay.locked(a.api)" @input="relay.change(a.api,{Name:$event.target.value})">
-                <small v-if="a.current" class="current">当前会话</small>
+  <!-- ==================== 视图 A：添加本地 CLI 账号页 ==================== -->
+  <div v-if="hubView.kind === 'add' && (hubView.provider === 'Codex' || hubView.provider === 'Claude Code')" class="addPageWrap">
+    <section class="detailSectionCard addAccountCard" :aria-label="'选择添加 ' + hubView.provider + ' 账号的方式'">
+      <div class="detailSectionHead">
+        <strong>选择添加方式</strong>
+        <small>{{ hubView.provider === 'Codex' ? '不同账号使用独立配置目录，互不串号' : '每个 Claude Code 账号拥有独立的登录与配置目录' }}</small>
+      </div>
+
+      <template v-if="instances.canAdd || instances.canMountExisting">
+        <div class="addModeGrid" :class="{ threeCol: hubView.provider === 'Codex' }" role="group" :aria-label="hubView.provider + ' 添加方式'">
+          <button v-if="instances.canAdd" type="button" class="addModeCard primary"
+                  :disabled="hubLocked || instances.addingBlocked || !!cliBusy"
+                  @click="addHubAccount()">
+            <strong>{{ hubView.provider === 'Codex' ? (instances.saving ? '正在连接…' : '登录官方账号') : (instances.saving ? '正在连接…' : '登录新账号') }}</strong>
+            <small>{{ hubView.provider === 'Codex' ? 'ChatGPT 浏览器登录，自动隔离目录并查看 5h/每周额度' : '创建独立配置目录并完成官方账号授权' }}</small>
+          </button>
+
+          <button v-if="hubView.provider === 'Codex' && instances.canAdd" type="button" class="addModeCard"
+                  :class="{ active: !!codexProviderForm }"
+                  :aria-pressed="!!codexProviderForm"
+                  :disabled="hubBusy || !!cliBusy"
+                  @click="openCodexProviderForm()">
+            <strong>填 API Key / 中转站</strong>
+            <small>使用 OpenAI 官方 API 或第三方 Responses 中转站</small>
+          </button>
+
+          <button v-if="instances.canMountExisting" type="button" class="addModeCard"
+                  :class="{ active: mountOpen }"
+                  :aria-pressed="mountOpen"
+                  :disabled="hubBusy || instances.addingBlocked || !!cliBusy"
+                  @click="openMountForm()">
+            <strong>导入电脑里已有的 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
+            <small>{{ hubView.provider === 'Codex' ? '复用本机已有配置与登录，不改写原 config.toml' : '复用本机已有的配置与登录目录' }}</small>
+          </button>
+        </div>
+      </template>
+      <p v-else class="warning">账号数量已达上限（64 个）</p>
+    </section>
+
+    <!-- 原地展开 1：新建 Codex API Key / 第三方 Responses 中转站表单 -->
+    <section v-if="hubView.provider === 'Codex' && codexProviderForm && !codexProviderForm.Profile" class="inlineActionCard codexProviderCard" aria-label="添加 Codex API Key 或第三方中转站">
+      <form @submit.prevent="submitCodexProviderForm()">
+        <div class="inlineActionHead">
+          <strong>填 API Key / 第三方中转站</strong>
+          <button type="button" class="iconBtn xs" aria-label="收起接口配置表单" :disabled="hubBusy" @click="closeCodexProviderForm()">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+          </button>
+        </div>
+        <p class="codexProtocolHint">Codex CLI 仅支持 <strong>OpenAI Responses API</strong>（<code>/v1/responses</code>）。若中转站仅支持 Chat Completions，请改用左侧「API 账号」。</p>
+        <div class="inlineActionGrid">
+          <label class="configField">
+            <span>服务预设</span>
+            <select :value="codexProviderPreset" aria-label="Codex 服务预设" :disabled="hubBusy" @change="applyCodexPreset($event.target.value)">
+              <option v-for="preset in codexProviderPresets" :key="preset.id" :value="preset.id">{{ preset.label }}</option>
+            </select>
+          </label>
+          <label class="configField">
+            <span>账号名称</span>
+            <input type="text" maxlength="32" autocomplete="off" v-model.trim="codexProviderForm.Label" placeholder="例如 OpenAI API 或中转站名">
+          </label>
+          <label class="configField" :class="{ wide: codexProviderPreset !== 'custom' }">
+            <span>接口根地址（Base URL）</span>
+            <input type="url" autocomplete="off" spellcheck="false"
+                   :readonly="codexProviderPreset !== 'custom'"
+                   :value="codexProviderForm.BaseURL"
+                   @input="onCodexBaseInput($event.target.value)"
+                   placeholder="https://example.com/v1（本机可用 http://127.0.0.1:...）">
+          </label>
+          <label v-if="codexProviderPreset === 'custom'" class="configField">
+            <span>提供方名称（可选）</span>
+            <input type="text" maxlength="32" autocomplete="off" v-model.trim="codexProviderForm.ProviderName" placeholder="例如 代理站 / 公司网关">
+          </label>
+          <label class="configField wide">
+            <span>API 密钥</span>
+            <input type="password" autocomplete="new-password" v-model="codexProviderKey"
+                   placeholder="粘贴 sk-... API 密钥（仅保存在本机隔离目录）">
+          </label>
+          <div class="configField wide">
+            <span>初始模型 ID（可选，中转站有要求时可填）</span>
+            <div class="codexModelCombo">
+              <input type="text" maxlength="128" autocomplete="off" spellcheck="false"
+                     aria-label="Codex 接口初始模型"
+                     :value="codexProviderForm.Model"
+                     placeholder="留空走默认，或点击下方检查连通后选择 / 手填模型 ID"
+                     @input="onCodexProviderModelInput($event.target.value)"
+                     @focus="codexModelMenuOpen = !!instances.codexProviderModels.length">
+              <div v-if="codexModelMenuOpen && codexProviderFilteredModels.length" class="codexModelDrop" role="listbox" aria-label="中转站可用模型">
+                <button v-for="m in codexProviderFilteredModels" :key="m" type="button" class="codexModelOption"
+                        :aria-selected="codexProviderForm.Model === m"
+                        @mousedown.prevent @click="pickCodexProviderModel(m)">{{ m }}</button>
               </div>
             </div>
-            <template v-else>
-              <!-- include:instances.html -->
-            </template>
-            <div v-if="a.windows.length" class="accountWindows" aria-label="剩余额度">
-              <div v-for="w in a.windows" :key="w.label" class="quotaWindow" :class="{low:w.low,expired:w.expired}" :title="w.time?w.time+' 重置':''">
-                <span>{{w.label}}</span>
-                <button v-if="w.expired" class="groupLink" :disabled="a.checking || a.missing || hubLocked" @click="instances.probe(a.id)">已到重置时间，刷新</button>
-                <template v-else>
-                  <div class="quotaBar" role="meter" :aria-label="a.name+' '+w.label+' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{width:w.remaining+'%'}"></i></div>
-                  <strong>剩余 {{Math.round(w.remaining*10)/10}}%</strong>
-                  <small v-if="w.time">{{w.time}} 重置</small>
-                </template>
-              </div>
-            </div>
-            <small v-else-if="a.quota" class="accountQuota">{{a.quota}}</small>
-            <!-- include:account_actions.html -->
           </div>
-          <template v-if="a.api">
-            <template v-for="api in [relay.draftFor(a.api)]" :key="api.ID">
-              <!-- include:relay_accounts.html -->
-            </template>
-          </template>
-        </article>
+        </div>
+        <div class="codexProbeRow">
+          <button type="button" :disabled="hubBusy" title="免费检查 /models 连通性并拉取可用模型（不产生对话计费）" @click="probeCodexProviderForm()">
+            {{ instances.codexProviderBusy && instances.codexProbeTarget === '__form__' ? '检查中…' : '获取模型 / 检查连通' }}
+          </button>
+          <span v-if="instances.codexProviderNotice" class="codexProbeStatus" :class="codexProviderNoticeOk ? 'ok' : 'err'" role="status">
+            {{ instances.codexProviderNotice }}
+          </span>
+        </div>
+        <div class="inlineActionFoot">
+          <button type="button" :disabled="hubBusy" @click="closeCodexProviderForm()">取消</button>
+          <button type="submit" class="primary" :disabled="hubBusy || !codexProviderKey.trim() || (codexProviderPreset === 'custom' && !codexProviderForm.BaseURL.trim())">
+            {{ instances.codexProviderPending && !instances.codexProbeTarget ? '保存中…' : '保存账号' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 原地展开 2：导入电脑里已有的本地目录 -->
+    <section v-if="mountOpen" class="inlineActionCard" aria-label="导入电脑里已有的配置目录">
+      <div class="inlineActionHead">
+        <strong>导入电脑里已有的 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
+        <button type="button" class="iconBtn xs" aria-label="收起导入目录面板" @click="closeMountForm()">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </div>
+      <div class="inlineActionGrid">
+        <div class="configField wide">
+          <span>已有配置目录</span>
+          <div class="inlinePathRow">
+            <input type="text" readonly :value="mountForm.Home" placeholder="选择电脑里已有的 .codex / .claude 目录" aria-label="已有配置目录路径">
+            <button type="button" :disabled="hubBusy" @click="pickMountFolder()">选择文件夹…</button>
+          </div>
+        </div>
+        <label class="configField wide">
+          <span>显示名称（可选）</span>
+          <input type="text" maxlength="32" autocomplete="off" v-model.trim="mountForm.Label" placeholder="例如 工作账号（留空将自动命名）">
+        </label>
+      </div>
+      <div class="inlineActionFoot">
+        <button type="button" :disabled="hubBusy" @click="closeMountForm()">取消</button>
+        <button type="button" class="primary" :disabled="hubBusy || !mountForm.Home.trim()" @click="submitMountForm()">
+          {{ instances.saving ? '导入中…' : '导入目录' }}
+        </button>
       </div>
     </section>
-    <label v-if="hubProvider==='Codex' && instances.profiles.length>1 && (instances.autoSwitch || accountGroups.some(g=>g.items.some(a=>a.windows.length)))" class="accountOption">
-      <input type="checkbox" v-model="instances.autoSwitch">额度用完时，新会话自动换号
-    </label>
+  </div>
+
+  <!-- ==================== 视图 B：选中单个本地 CLI 账号整页详情 ==================== -->
+  <template v-else-if="hubView.kind === 'profile' && selectedAccount">
+    <!-- 1. 头部概览卡：行内改名 + 徽标 + 启用开关 + 状态 + 异常修复条 + Codex 额度条 -->
+    <section class="detailHeroCard" :class="{ disabled: selectedAccount.disabled }" :aria-label="selectedAccount.name + ' 概览'">
+      <div class="detailHeroTop">
+        <!-- include:instances.html -->
+        <div class="detailHeroToggle">
+          <div class="configSwitchRow compact">
+            <span>{{ selectedAccount.disabled ? '已禁用' : '已启用' }}</span>
+            <label class="toggleSwitch">
+              <input type="checkbox" aria-label="启用此账号" :checked="!selectedAccount.disabled"
+                     :disabled="hubBusy || (!selectedAccount.disabled && (!!selectedAccount.running || selectedAccount.queued)) || !!instances.groupError"
+                     @change="toggleAccountEnabled(selectedAccount, $event.target.checked)">
+              <span class="toggleTrack"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 状态与运行摘要行 -->
+      <div v-if="(selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin) || (selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt') || selectedAccount.p.Role || selectedAccount.running || (!selectedAccount.windows.length && selectedAccount.quota) || selectedAccount.probeStatus || (instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id)"
+           class="detailStatusRow accountMeta">
+        <span v-if="selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin"
+              :class="{ signedIn: selectedAccount.loggedIn && !selectedAccount.disabled && !selectedAccount.missing }"
+              :title="instances.health[selectedAccount.id]?.Checked ? '上次检测：' + instances.health[selectedAccount.id].Checked : ''">
+          {{ selectedAccount.info }}
+        </span>
+        <span v-if="selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt'" class="quotaPlan">{{ selectedAccount.plan }}</span>
+        <span v-if="selectedAccount.p.Role" class="accountBadge roleTag" title="已配置账号角色指令">角色指令</span>
+        <span v-if="selectedAccount.running" class="accountBadge running" :title="'当前运行任务 ' + selectedAccount.running + ' / 并发上限 ' + (selectedAccount.p.Limit || 3)">
+          运行中 {{ selectedAccount.running }}/{{ selectedAccount.p.Limit || 3 }}
+        </span>
+        <span v-if="instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id" class="codexProbeBadge checking" role="status">检查连通中…</span>
+        <span v-else-if="selectedAccount.probeStatus" class="codexProbeBadge" :class="selectedAccount.probeStatus.status" :title="selectedAccount.probeStatus.detail">
+          {{ selectedAccount.probeStatus.label }}
+        </span>
+        <small v-if="!selectedAccount.windows.length && selectedAccount.quota" class="accountQuota">{{ selectedAccount.quota }}</small>
+      </div>
+
+      <!-- 未登录 / 连接超时 / 连接失败直接提供「重试」与「登录/重新登录」双入口 -->
+      <div v-if="!selectedAccount.disabled && !selectedAccount.missing && (selectedAccount.problem || selectedAccount.needsLogin)"
+           class="detailAlertBanner" :class="selectedAccount.needsLogin ? 'warn' : 'err'" role="status">
+        <div class="detailAlertText">
+          <strong>{{ selectedAccount.needsLogin ? '此账号尚未登录' : '账号连接异常' }}</strong>
+          <span>{{ selectedAccount.needsLogin ? '请先完成授权登录，或重试检测本机已有凭据。' : selectedAccount.info }}</span>
+        </div>
+        <div class="detailAlertActions">
+          <button type="button" class="ghostBtn sm"
+                  :disabled="hubLocked || selectedAccount.checking"
+                  @click="selectedAccount.authMode === 'apikey' ? probeCodexAccountRow(selectedAccount) : instances.probe(selectedAccount.id)">
+            {{ selectedAccount.checking ? '检查中…' : '重试' }}
+          </button>
+          <button v-if="selectedAccount.authMode !== 'apikey' && selectedAccount.authMode !== 'custom'"
+                  type="button" class="primaryBtn sm"
+                  :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued || selectedAccount.authenticating"
+                  :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可登录' : ''"
+                  @click="command('loginProfile', 0, { Profile: selectedAccount.id })">
+            {{ selectedAccount.needsLogin ? '登录' : '重新登录' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Codex OAuth 额度条宽敞横铺 -->
+      <div v-if="selectedAccount.windows.length" class="accountQuotaRow" aria-label="剩余额度">
+        <div class="accountWindows">
+          <div v-for="w in selectedAccount.windows" :key="w.label" class="quotaWindow" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : ''">
+            <span>{{ w.label }}</span>
+            <button v-if="w.expired" type="button" class="groupLink" :disabled="selectedAccount.checking || selectedAccount.missing || hubLocked" @click="instances.probe(selectedAccount.id)">已到重置时间，刷新</button>
+            <template v-else>
+              <div class="quotaBar" role="meter" :aria-label="selectedAccount.name + ' ' + w.label + ' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: w.remaining + '%' }"></i></div>
+              <strong>剩余 {{ Math.round(w.remaining * 10) / 10 }}%</strong>
+              <small v-if="w.time">{{ w.time }} 重置</small>
+            </template>
+          </div>
+        </div>
+      </div>
+      <!-- 底部极轻 1 行只读配置目录（无嵌套边框） -->
+      <div v-if="selectedAccount.p.Home" class="detailHomeLine">
+        <span class="detailHomeLabel">配置目录</span>
+        <code class="detailHomePath" :title="selectedAccount.p.Home">{{ selectedAccount.p.Home }}</code>
+        <span v-if="!selectedAccount.p.Claude && selectedAccount.managed === false" class="unmanagedTag">外部目录 · 只读</span>
+        <button type="button" class="textBtn detailHomeCopy" @click="copyPlainText(selectedAccount.p.Home, '已复制目录路径')">复制</button>
+      </div>
+    </section>
+
+    <!-- Codex 多账号自动换号：仅多个可用 Codex 账号时直出 1 行清爽开关 -->
+    <div v-if="hubProvider === 'Codex' && instances.profiles.length > 1" class="autoSwitchRow">
+      <label class="autoSwitchLabel">
+        <input type="checkbox" v-model="instances.autoSwitch">
+        <span>额度用完时，新会话自动换号</span>
+      </label>
+      <small class="autoSwitchHint">仅参考最近 5 分钟内有效额度，自动跳过已耗尽或满负载账号</small>
+    </div>
+
+    <!-- 2. 托管 Codex API / 中转站接口与密钥配置卡（普通非托管账号不渲染空壳配置卡） -->
+    <section v-if="editingProvider && editingProvider.Profile === selectedAccount.id" class="detailSectionCard accountConfigCard" :aria-label="selectedAccount.name + ' 接口与密钥配置'">
+      <form @submit.prevent="saveProfileConfig()">
+        <div class="configProviderSection">
+          <div class="detailSectionHead">
+            <strong>接口与密钥配置</strong>
+            <small>仅更新本托管目录的 config.toml 与 auth.json</small>
+          </div>
+          <p class="codexProtocolHint">Codex CLI 仅支持 <strong>OpenAI Responses API</strong>（<code>/v1/responses</code>）。</p>
+          <div class="accountConfigGrid">
+            <label class="configField">
+              <span>服务预设</span>
+              <select :value="editingProvider.preset" aria-label="Codex 服务预设" :disabled="hubBusy" @change="applyEditingPreset($event.target.value)">
+                <option v-for="preset in codexProviderPresets" :key="preset.id" :value="preset.id">{{ preset.label }}</option>
+              </select>
+            </label>
+            <label v-if="editingProvider.preset === 'custom'" class="configField">
+              <span>提供方名称（可选）</span>
+              <input type="text" maxlength="32" autocomplete="off" v-model.trim="editingProvider.ProviderName" placeholder="例如 代理站 / 公司网关">
+            </label>
+            <label class="configField" :class="{ wide: editingProvider.preset === 'custom' }">
+              <span>接口根地址（Base URL）</span>
+              <input type="url" autocomplete="off" spellcheck="false"
+                     :readonly="editingProvider.preset !== 'custom'"
+                     :value="editingProvider.BaseURL"
+                     @input="onEditingBaseInput($event.target.value)"
+                     placeholder="https://example.com/v1">
+            </label>
+            <label class="configField wide">
+              <span>API 密钥</span>
+              <input type="password" autocomplete="new-password" v-model="editingProviderKey"
+                     :placeholder="editingProviderBaseChanged ? '已更换接口地址，请重新填写 API 密钥' : '留空保留原已保存密钥，填写则替换'">
+              <small v-if="editingProviderBaseChanged" class="codexKeyHint">更换接口地址后需重新填写新站点密钥，防止原密钥发往新站点。</small>
+            </label>
+          </div>
+          <div class="codexProbeRow">
+            <button type="button" :disabled="hubBusy" title="免费检查 /models 连通性并拉取可用模型（不产生对话计费）" @click="probeEditingProvider()">
+              {{ instances.codexProviderBusy && instances.codexProbeTarget === '__form__' ? '检查中…' : '获取模型 / 检查连通' }}
+            </button>
+            <span v-if="instances.codexProviderNotice" class="codexProbeStatus" :class="codexProviderNoticeOk ? 'ok' : 'err'" role="status">
+              {{ instances.codexProviderNotice }}
+            </span>
+          </div>
+        </div>
+
+        <div class="detailFormFooter">
+          <span v-if="editingProfileDirty" class="detailDirtyHint" role="status">有未保存的修改</span>
+          <span v-else class="detailDirtyHint"></span>
+          <div class="configActions">
+            <button v-if="editingProfileDirty" type="button" :disabled="hubBusy" @click="discardProfileEdits()">还原</button>
+            <button type="submit" class="primary"
+                    :disabled="hubBusy || !editingProfileDirty || (editingProviderBaseChanged && !editingProviderKey.trim()) || (editingProvider.preset === 'custom' && !editingProvider.BaseURL.trim())">
+              {{ instances.codexProviderPending && !instances.codexProbeTarget ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
   </template>
 </section>

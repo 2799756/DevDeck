@@ -203,11 +203,32 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const projectDefaultModel=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a]).model
   // 查看当前项目的显式等级覆盖。
   const projectDefaultEffort=(a:string)=>modelSelection(a,state.project.value?.DefaultModels?.[a],state.project.value?.DefaultEfforts?.[a]).effort
-  // 账号页仅需要连接状态，不为每个提供商构建版本、路径和模型清单。
+  // 汇总每个本地 CLI 的安装、版本、路径、主机与诊断建议，供侧栏状态和环境状态条共用。
   const agentHubCards=computed(()=>['Codex','Claude Code','Antigravity'].map(name=>{
     const d=diagnostics.value.find(d=>d.Agent===name)
     const installed=missing.value.includes(name)?false:d?.Installed
-    return {name,installed,connectionError:d?.Compatible===false || !!d?.Error}
+    const connectionError=d?.Compatible===false || !!d?.Error
+    const customPath=globalSettings.value.agent.cliPaths?.[name] || ''
+    const version=d?.Version || ''
+    const path=d?.Path || ''
+    const serviceHost=d?.ServiceHost || ''
+    const loginStatus=d?.LoginStatus || 'unknown'
+    const advice=d?.Advice || ''
+    const error=d?.Error || ''
+    const binary=d?.Binary || ''
+    const checkedAt=d?.CheckedAt || 0
+    const badgeClass=installed===false || connectionError ? 'err'
+      : loginStatus==='unauthenticated' ? 'warn'
+      : d?.Installed ? 'ok' : 'idle'
+    const statusLabel=installed===false ? '未安装'
+      : connectionError ? (error || '连接异常')
+      : loginStatus==='unauthenticated' ? '待登录'
+      : d?.Installed ? '已就绪' : '已安装'
+    return {
+      name, installed, connectionError, version, path, serviceHost,
+      loginStatus, advice, error, binary, checkedAt, customPath,
+      badgeClass, statusLabel,
+    }
   }))
   // 官方额度查询要求先启用统计，月度预警也需要完整日汇总。
   const monthlyReporting=computed(()=>globalSettings.value.usage.monthlyUSDWarn>0)
@@ -466,7 +487,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
     filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,
-    choices, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
+    choices, modelInfo, diagnostics, missing, agentHubCards, agentHubOpen, openAgentHub, refreshAgentHub, modelGroups, modelSearch, rememberModel,
     effortOptions, projectDefaultModel, projectDefaultEffort, rules, ruleStatus, loadRules, contextMeter, compactions,
     compactSaved, attachmentCount, quotaForecast, knownLimits, profileLimits, composerUsage,
     setGlobalDefaultModel:(a:string,v:string)=>setGlobal(a,v,true),

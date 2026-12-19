@@ -73,23 +73,37 @@
       </template>
 
       <template v-else>
+        <div class="rowBetween">
+          <span class="mutedText">运行中本地服务 {{ liveTaskCards.length }} 个 · CPU {{ totalCPU.toFixed(1) }}% · 内存 {{ totalMemory.toFixed(0) }} MB</span>
+          <div class="rowGapSm">
+            <button v-if="liveTaskCards.length" class="ghostBtn sm" type="button" @click="center = false; servicesOpen = true; openAllLogs()">查看聚合日志</button>
+            <button class="ghostBtn sm" type="button" @click="center = false; servicesOpen = true">打开服务总览</button>
+          </div>
+        </div>
         <div class="emptyBox" v-if="!liveTaskCards.length">当前暂无正在运行的本地开发服务</div>
         <div class="taskCard" v-for="item in liveTaskCards" :key="item.projectID + ':' + item.task.ID">
           <div class="taskCardMain" style="cursor:pointer" @click="openTaskLogFromCenter(item.projectID, item.task.ID)">
             <div class="rowGap">
-              <span class="statusPill running">运行中</span>
+              <span class="statusPill" :class="item.task.Info.healthStatus === 'unhealthy' ? 'failed' : 'running'">
+                {{ item.task.Info.phase === 'starting' ? '启动中' : item.task.Info.healthStatus === 'unhealthy' ? '健康异常' : '运行中' }}
+              </span>
               <span class="taskCardTitle">{{ item.projectName }} · {{ item.task.Name }}</span>
+              <span v-if="item.task.ErrorCount || item.task.HasError" class="statusPill failed">{{ item.task.ErrorCount ? item.task.ErrorCount + ' 错误' : '日志报错' }}</span>
             </div>
             <div class="taskCardSub">
               <span class="monoText">PID {{ item.task.Info.pid }}</span>
-              <span class="monoText">CPU {{ item.task.Info.cpu.toFixed(1) }}%</span>
-              <span class="monoText">内存 {{ item.task.Info.memory.toFixed(0) }} MB</span>
-              <span v-if="item.task.Info.ports?.length" class="monoText">端口 :{{ item.task.Info.ports.join(', :') }}</span>
+              <span class="monoText">{{ formatDuration(item.task.Info.seconds) }}</span>
+              <span class="monoText">CPU {{ (item.task.Info.cpu || 0).toFixed(1) }}%</span>
+              <span class="monoText">内存 {{ (item.task.Info.memory || 0).toFixed(0) }} MB</span>
+              <template v-if="item.task.Info.ports?.length">
+                <button v-for="port in item.task.Info.ports.slice(0, 3)" :key="port" type="button" class="portTag" :title="'打开 http://localhost:'+port" @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
+              </template>
             </div>
           </div>
-          <div class="rowGap">
+          <div class="rowGap" style="flex:none">
             <button class="ghostBtn sm" type="button" @click="openTaskLogFromCenter(item.projectID, item.task.ID)">查看日志</button>
-            <button class="dangerBtn sm" type="button" @click="desktop('stop', item.projectID, item.task.ID)">停止</button>
+            <button class="ghostBtn sm" type="button" :disabled="isTaskPending(item.task.ID, item.projectID)" @click="desktop('restart', item.projectID, item.task.ID)">重启</button>
+            <button class="dangerBtn sm" type="button" :disabled="isTaskPending(item.task.ID, item.projectID)" @click="desktop('stop', item.projectID, item.task.ID)">停止</button>
           </div>
         </div>
       </template>

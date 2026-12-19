@@ -23,18 +23,21 @@
 }
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
-/* 选择器与短菜单共用描边和投影。深色菜单底色更亮，危险操作需要更亮的文字。 */
-.menuPopover, .contextMenu, .gitMenuList { --red: light-dark(#b92736, #ff9191); }
+/* 选择器与所有浮层菜单共用描边、顶高光和投影。深色浮层底更亮，危险操作复用高对比红令牌。 */
 .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+  --red: var(--popover-danger);
   background: var(--popover-bg);
+  background-image: var(--sheen);
   border: 1px solid var(--line-strong);
-  border-radius: 13px;
+  border-radius: var(--radius-pop);
   box-shadow: var(--shadow-pop);
 }
+/* 支持毛玻璃且未开启减少透明或高对比度时，所有浮层菜单与轻提示统一半透明模糊 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .menuPopover, .contextMenu, .gitMenuList {
-      background: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
+    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory, .toastBubble {
+      background: var(--popover-glass);
+      background-image: var(--sheen);
       backdrop-filter: blur(20px) saturate(145%);
     }
   }

@@ -12,13 +12,22 @@
   --input-bg: light-dark(#fff, #191919);
   --bubble-bg: light-dark(#f1f1f1, #2b2b2b);
   --composer-bg: light-dark(#fcfcfc, #343434);
+  --composer-sheen: linear-gradient(light-dark(#fff, #ffffff08), transparent 12px, transparent calc(100% - 12px), light-dark(transparent, #ffffff06));
+  --send-disabled-bg: light-dark(#e1e1e1, #4b4b4b);
+  --send-disabled-fg: light-dark(#777, #b6b6b6);
   --popover-bg: light-dark(#fafafa, #383838);
+  --popover-glass: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
+  --popover-danger: light-dark(#b92736, #ff9191);
   --modal-bg: light-dark(#fcfcfc, #252525);
   --segment-bg: light-dark(#efeff0, #202020);
   --segment-active: light-dark(#fff, #3d3d3d);
   --on-composer: light-dark(#5c5c5c, #c4c4c4);
   --on-composer-danger: light-dark(#b42332, #ff9999);
   --scrim: light-dark(rgb(20 18 23 / 24%), rgb(0 0 0 / 48%));
+  --media-scrim: light-dark(rgb(10 10 10 / 70%), rgb(0 0 0 / 84%));
+  --media-badge-bg: rgb(16 16 18 / 80%);
+  --scroll-thumb: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 16%));
+  --scroll-thumb-hover: light-dark(rgb(0 0 0 / 34%), rgb(255 255 255 / 34%));
 
   /* 分隔线比可交互控件更淡，高光只沿控件边缘出现。 */
   --line: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 7%));
@@ -38,19 +47,32 @@
 
   /* 主操作沿用黑白对比，蓝色标识可交互状态，红色保留给错误和危险操作。 */
   --accent-fg: light-dark(#fff, #161616);
+  --accent-border: light-dark(rgb(0 0 0 / 20%), rgb(255 255 255 / 26%));
   --accent-grad: linear-gradient(light-dark(#313131, #fff), light-dark(#191919, #ededed));
   --accent-grad-hover: linear-gradient(light-dark(#404040, #fff), light-dark(#292929, #fafafa));
   --action-fill: light-dark(#086ada, #0872e0);
+  --action-fg: #fff;
   --blue: light-dark(#075fba, #70baff);
   --blue-soft: light-dark(rgb(0 112 232 / 9%), rgb(70 162 255 / 15%));
   --green: light-dark(#0e6e4d, #59d499);
   --green-soft: light-dark(rgb(18 135 93 / 10%), rgb(89 212 153 / 13%));
   --amber: light-dark(#954c00, #ffb347);
   --amber-soft: light-dark(rgb(183 99 0 / 10%), rgb(255 164 52 / 14%));
+  --star: light-dark(#d97706, #f5b942);
   --red: light-dark(#b92736, #ff6969);
   --red-soft: light-dark(rgb(201 44 56 / 9%), rgb(255 99 99 / 13%));
+  --purple: light-dark(#6d3fc4, #c9a7ff);
+  --purple-soft: light-dark(rgb(109 63 196 / 10%), rgb(201 167 255 / 14%));
   --danger-solid: light-dark(#c72f3c, #c5353d);
   --danger-solid-hover: light-dark(#b32030, #d43542);
+  --danger-border: color-mix(in srgb, var(--danger-solid) 68%, light-dark(rgb(0 0 0 / 24%), rgb(255 255 255 / 22%)));
+  /* Windows 原生无边框窗口关闭按钮悬停红 */
+  --win-close-hover: #c42b1c;
+  /* 账号色卡内高光、外描边以及 Agent 品牌语义色 */
+  --swatch-sheen: rgb(255 255 255 / 35%);
+  --swatch-ring: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 22%));
+  --brand-claude: light-dark(#d97757, #ee9274);
+  --brand-antigravity: light-dark(#4f52e2, #8b98ff);
 
   /* 终端与代码块共用外观，语法色、复制按钮和折叠遮罩跟随主题。 */
   --dock-bg: var(--bg);
@@ -67,21 +89,29 @@
   --diff-add: light-dark(#e2f2e8, #122b1e);
   --diff-del: light-dark(#fce8e9, #331414);
 
+  /* 统一圆角梯度：微徽标/键帽 → 按钮/列表行 → 卡片/浮层 → 弹窗 */
+  --radius-2xs: 4px;
+  --radius-kbd: 5px;
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-row: 10px;
   --radius-md: 12px;
+  --radius-pop: 13px;
   --radius-lg: 18px;
   --radius-pill: 999px;
 
   /* 紧贴背景的卡片只留短阴影，输入框、菜单和弹框依次拉开投影。 */
+  --shadow-rim: inset 0 1px 0 var(--rim-light);
   --shadow-sm: inset 0 1px var(--rim-light), 0 1px 2px light-dark(#0000000c, #0003);
-  --shadow-primary: 0 1px 2px rgba(0, 0, 0, .24), inset 0 1px 0 light-dark(rgba(255, 255, 255, .18), rgba(255, 255, 255, .95));
+  --shadow-primary: 0 1px 2px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 36%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 18%), rgb(255 255 255 / 95%));
+  --shadow-primary-hover: 0 3px 10px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 36%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 22%), #fff);
+  --shadow-danger: 0 1px 2px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 32%)), inset 0 1px 0 rgb(255 255 255 / 20%);
+  --shadow-danger-hover: 0 2px 6px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 40%)), inset 0 1px 0 rgb(255 255 255 / 22%);
   --shadow-tool: inset 0 0 0 1px var(--line), inset 0 1px var(--rim-light),
     inset 0 -1px light-dark(transparent, #ffffff09), 0 1px 4px light-dark(#0001, #0002);
   --shadow-segment: inset 0 0 0 1px light-dark(#0000000b, #ffffff0d),
     inset 0 1px var(--rim-light), 0 1px 2px light-dark(#0002, #0004);
-  --shadow-card: 0 1px 2px light-dark(#00000008, #0002), 0 3px 10px light-dark(#00000008, #0001);
+  --shadow-card: inset 0 1px 0 var(--rim-light), 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 18%)), 0 4px 12px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 16%));
   --shadow-composer: inset 0 1px var(--rim-light), inset 0 -1px light-dark(#fff, #ffffff0c),
     0 2px 5px light-dark(#00000009, #0002), 0 8px 22px light-dark(#0000000d, #0002);
   --shadow-pop: inset 0 1px var(--rim-light), 0 0 0 .5px light-dark(#00000012, #0009),
@@ -90,6 +120,8 @@
     0 4px 12px light-dark(#0001, #0004), 0 20px 60px light-dark(#0003, #0008);
   --shadow-inset: inset 0 1px 2px light-dark(#00000009, #0002);
   --shadow-kbd: inset 0 1px var(--rim-light), 0 1px light-dark(#0002, #0007);
+  --shadow-thumb: 0 1px 3px light-dark(rgb(0 0 0 / 28%), rgb(0 0 0 / 48%));
+  --focus-outline: color-mix(in srgb, var(--blue) 78%, transparent);
   --focus-ring: 0 0 0 3px light-dark(rgb(0 112 232 / 15%), rgb(83 171 255 / 22%));
 
   /* 自定义字体优先。默认用 Windows 的可变字重字体，中文和等宽文字独立回退。 */
@@ -129,6 +161,25 @@
   --ansi-magenta: light-dark(#7c3aed, #c9a4ff);
   --ansi-cyan: light-dark(#0e7490, #4bd7eb);
   --ansi-white: light-dark(#3f3f46, #e4e4e7);
+  /* ANSI 亮色令牌（深色下 bright-black 提亮至 #a1a1aa 满足 WCAG AA） */
+  --ansi-bright-black: light-dark(#71717a, #a1a1aa);
+  --ansi-bright-red: light-dark(#dc2626, #ff9999);
+  --ansi-bright-green: light-dark(#059669, #7ae8b2);
+  --ansi-bright-yellow: light-dark(#b45309, #fde047);
+  --ansi-bright-blue: light-dark(#2563eb, #93c5fd);
+  --ansi-bright-magenta: light-dark(#9333ea, #e9b3ff);
+  --ansi-bright-cyan: light-dark(#0891b2, #67e8f9);
+  --ansi-bright-white: light-dark(#18181b, #ffffff);
+
+  /* 聚合日志 8 色服务前缀令牌 */
+  --svc-tone-0: var(--blue);
+  --svc-tone-1: var(--ansi-green);
+  --svc-tone-2: var(--ansi-magenta);
+  --svc-tone-3: var(--amber);
+  --svc-tone-4: var(--ansi-cyan);
+  --svc-tone-5: light-dark(#be185d, #f472b6);
+  --svc-tone-6: light-dark(#4338ca, #a5b4fc);
+  --svc-tone-7: light-dark(#4d7c0f, #a3e635);
 }
 
 :root[data-theme=dark] { color-scheme: dark; }
@@ -158,9 +209,9 @@ body {
   color: var(--ink);
 }
 
-/* 全局统一键盘焦点轮廓 */
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--blue) 76%, transparent);
+/* 全局统一键盘焦点轮廓，覆盖交互控件、链接与可 Tab 聚焦容器（不给 tabindex="-1" 弹窗容器加外框） */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible, [tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 
@@ -183,12 +234,14 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
     appearance: none; flex: none; display: inline-grid; place-items: center;
     width: 15px; height: 15px; vertical-align: -2px; padding: 0;
     background: var(--ctrl-grad); border: 1px solid var(--line-bright);
-    border-radius: 4px; box-shadow: var(--shadow-sm); cursor: pointer;
+    border-radius: var(--radius-2xs); box-shadow: var(--shadow-sm); cursor: pointer;
+    transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease;
   }
   input[type=radio]:not(.toggleSwitch input) { border-radius: 50%; }
   input:is([type=checkbox], [type=radio]):not(.toggleSwitch input):enabled:hover { border-color: var(--blue); }
   input:is([type=checkbox], [type=radio]):not(.toggleSwitch input):checked {
-    color: white; background: var(--action-fill); border-color: transparent;
+    color: var(--action-fg); background: var(--action-fill); border-color: transparent;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%);
   }
   input[type=checkbox]:not(.toggleSwitch input):checked::before {
     content: ""; width: 5px; height: 9px; margin-bottom: 2px;
@@ -216,28 +269,32 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .subtlePill {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 500;
+  font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums;
   color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 var(--rim-light);
+  box-shadow: var(--shadow-rim);
   white-space: nowrap; flex: none;
 }
 
 .kbd {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 20px; height: 20px; padding: 0 5px;
-  border-radius: 5px;
-  font: 500 var(--fs-xs)/1 var(--font-mono);
+  border-radius: var(--radius-kbd);
+  font: 500 var(--fs-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums;
   color: var(--ink-2); background: var(--kbd-bg); border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-kbd);
   white-space: nowrap;
 }
+/* 可点击键帽（如命令面板 Esc 按钮）悬停提亮，强化触感反馈 */
+button.kbd:hover:not(:disabled) {
+  background: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
+}
 
-/* 细滚动条：平时隐匿，悬停浮现 */
+/* 细滚动条：平时隐匿，悬停时按中性灰度柔和浮现 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
-*:hover::-webkit-scrollbar-thumb { background: var(--line-strong); }
-*::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--radius-pill); }
+*:hover::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+*::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
 
 .appShell { display: flex; flex-direction: column; height: 100vh; background: var(--bg); }
 .layoutSplit { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -270,7 +327,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .iconBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .iconBtn.on {
   background: var(--selected); color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 1px 0 var(--rim-light);
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
 }
 
 /* 紧凑行内小按钮 */
@@ -300,9 +357,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .textBtn.on { color: var(--blue); background: var(--blue-soft); font-weight: 500; }
 .textBtn.brand {
   color: var(--ink); background: var(--brand-soft); font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
 }
-.textBtn.brand:hover:not(:disabled) { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.textBtn.brand:hover:not(:disabled) { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim); }
 .textBtn.danger { color: var(--red); }
 .textBtn.danger:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
 
@@ -317,12 +374,12 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .primaryBtn svg, .subtleBtn svg, .ghostBtn svg, .dangerBtn svg { width: 14px; height: 14px; }
 .primaryBtn {
   background: var(--accent-grad); color: var(--accent-fg);
-  border: 1px solid light-dark(rgba(0, 0, 0, .20), rgba(255, 255, 255, .26));
+  border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-primary);
 }
 .primaryBtn:hover:not(:disabled) {
   background: var(--accent-grad-hover);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .26), inset 0 1px 0 light-dark(rgba(255, 255, 255, .22), #ffffff);
+  box-shadow: var(--shadow-primary-hover);
 }
 .subtleBtn, .ghostBtn {
   background: var(--ctrl-grad); color: var(--ink-2);
@@ -334,13 +391,13 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   border-color: var(--line-bright);
 }
 .dangerBtn {
-  background: linear-gradient(180deg, var(--danger-solid-hover), var(--danger-solid)); color: #ffffff;
-  border: 1px solid color-mix(in srgb, var(--danger-solid) 65%, rgba(255, 255, 255, .24));
-  box-shadow: 0 1px 2px #0002, inset 0 1px #fff3;
+  background: linear-gradient(180deg, var(--danger-solid-hover), var(--danger-solid)); color: var(--action-fg);
+  border: 1px solid var(--danger-border);
+  box-shadow: var(--shadow-danger);
 }
 .dangerBtn:hover:not(:disabled) {
   background: var(--danger-solid-hover);
-  box-shadow: 0 2px 5px #0002, inset 0 1px #fff3;
+  box-shadow: var(--shadow-danger-hover);
 }
 
 .primaryBtn.sm, .subtleBtn.sm, .ghostBtn.sm, .dangerBtn.sm {
@@ -350,10 +407,11 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   height: 25px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--fs-xs);
 }
 
-/* 分段控件把选择状态放在一层浅色圆角底上，文字宽度不因切换而变化。 */
+/* 分段控件把选择状态放在内凹槽的亮面胶囊上，文字宽度不因切换而变化。 */
 .segTabs, .usageSwitch {
   display: inline-flex; gap: 2px; padding: 2px;
   border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--segment-bg);
+  box-shadow: var(--shadow-inset);
 }
 .segTabs button, .usageSwitch button {
   padding: 4px 11px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.45;
@@ -365,19 +423,22 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   background: var(--segment-active); color: var(--ink); box-shadow: var(--shadow-segment);
 }
 
-/* 统一下拉选择器 */
+/* 统一下拉选择器：描边与次级按钮齐平，非高对比度下以单层焦点光晕替代双轮廓 */
 .softSelect, .selectCtrl {
   height: 30px; padding: 0 10px; border-radius: var(--radius-sm);
   font-size: var(--fs-control); font-weight: 400; line-height: 1.4;
   background-color: var(--surface); background-image: var(--ctrl-grad);
-  border: 1px solid var(--line); color: var(--ink); outline: none;
+  border: 1px solid var(--line-strong); color: var(--ink);
   box-shadow: var(--shadow-sm);
   transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
 }
 select option { background: var(--surface); color: var(--ink); }
 .softSelect:hover:not(:disabled), .selectCtrl:hover:not(:disabled) { border-color: var(--line-bright); background-image: var(--ctrl-grad-hover); }
 .softSelect:focus, .selectCtrl:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
-.softSelect.xs, .selectCtrl.xs { height: 26px; padding: 0 7px; font-size: var(--fs-sm); border-color: var(--line); }
+@media (forced-colors: none) {
+  :is(.softSelect, .selectCtrl, .menuSearch):is(:focus, :focus-visible) { outline: none; }
+}
+.softSelect.xs, .selectCtrl.xs { height: 26px; padding: 0 7px; font-size: var(--fs-sm); border-color: var(--line-strong); }
 
 /* 保留原生选择和键盘操作，旧版 WebView2 与高对比度模式使用系统菜单。 */
 @supports (appearance: base-select) and selector(select::picker(select)) {
@@ -399,7 +460,7 @@ select option { background: var(--surface); color: var(--ink); }
       max-width: min(max(anchor-size(width), 420px), 100vw - 16px);
       max-height: min(340px, 60vh); overflow: auto; overscroll-behavior: contain;
       margin-block: 4px; padding: 5px; border: 1px solid var(--line-strong);
-      background: var(--popover-bg); border-radius: 13px; box-shadow: var(--shadow-pop);
+      background: var(--popover-bg); background-image: var(--sheen); border-radius: var(--radius-pop); box-shadow: var(--shadow-pop);
       color: var(--ink); font: var(--fs-control)/1.45 var(--font-sans); text-align: left;
     }
     select option {
@@ -412,7 +473,7 @@ select option { background: var(--surface); color: var(--ink); }
     /* 鼠标或键盘移动时只高亮目标行，原选项保留勾选。 */
     select:not(:has(option:enabled:is(:hover, :focus-visible))) option:enabled:checked,
     select:not(:has(option:enabled:hover)) option:enabled:focus-visible,
-    select option:enabled:hover { background: var(--action-fill); color: white; }
+    select option:enabled:hover { background: var(--action-fill); color: var(--action-fg); }
     select option:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
     select option:disabled { color: var(--muted); cursor: not-allowed; opacity: .7; }
   }
@@ -430,6 +491,7 @@ select option { background: var(--surface); color: var(--ink); }
   from { opacity: 0; transform: translateY(-3px) scale(.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+.menuPopover.leftAlign { right: auto; left: 0; }
 .mainTop .menuPopover, .filterPopover { max-height: min(420px, 55vh); max-width: min(360px, 90vw); overflow: auto; }
 .menuItem > span { overflow-wrap: anywhere; }
 .menuItem small { flex: none; }
@@ -445,15 +507,16 @@ select option { background: var(--surface); color: var(--ink); }
 .projectTree .menuItem { font-weight: 400; }
 .projectTree .menuItem.checked { font-weight: 600; }
 .menuSearch {
-  width: 100%; border: 1px solid var(--line-strong); outline: none; background: var(--input-bg);
+  width: 100%; border: 1px solid var(--line-strong); background: var(--input-bg); color: var(--ink);
   border-radius: var(--radius-pill); padding: 6px 11px; font-size: var(--fs-sm); margin-bottom: 3px;
   box-shadow: var(--shadow-inset);
   transition: border-color .13s ease, background-color .13s ease, box-shadow .13s ease;
 }
+.menuSearch::placeholder { color: var(--muted); }
 .menuSearch:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
 .menuItem {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 6px 9px; border-radius: var(--radius-sm); font-size: var(--fs-control); color: var(--ink); text-align: left;
+  width: 100%; min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 5px 9px; border-radius: var(--radius-sm); font-size: var(--fs-control); color: var(--ink); text-align: left;
 }
 .menuItem:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .menuItem.checked { background: var(--selected); color: var(--ink); font-weight: 600; }

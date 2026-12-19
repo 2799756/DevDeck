@@ -27,23 +27,8 @@
 .windowButtons button:active:not(:disabled) { transform: none; }
 .windowButtons svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 .windowButtons button:hover { background: var(--surface-hover); color: var(--ink); }
-.windowButtons button:last-child:hover { background: #c42b1c; color: #fff; }
-
-.topUsagePill {
-  height: 28px; padding: 0 10px; border-radius: var(--radius-pill);
-  display: inline-flex; align-items: center; gap: 6px;
-  font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums;
-  color: var(--ink-2); background: var(--ctrl-grad); border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-sm);
-  white-space: nowrap;
-}
-.topUsagePill svg { width: 13.5px; height: 13.5px; color: var(--muted); }
-.topUsagePill:hover { background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright); }
-.topUsagePill:hover svg { color: var(--ink); }
-.topUsagePill.warn { color: var(--amber); background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 34%, transparent); }
-.topUsagePill.warn svg { color: var(--amber); }
-.topUsagePill.danger { color: var(--red); background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 38%, transparent); font-weight: 600; }
-.topUsagePill.danger svg { color: var(--red); }
+.windowButtons button:focus-visible { outline-offset: -2px; }
+.windowButtons button:last-child:hover { background: var(--win-close-hover); color: var(--action-fg); }
 
 .mainTop {
   height: 46px; flex: none;
@@ -55,55 +40,63 @@
 .treeProgress {
   display: inline-flex; flex: none; align-items: center; gap: 4px;
   padding: 2px 7px; border-radius: var(--radius-pill); white-space: nowrap;
-  background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-xs);
+  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  color: var(--ink-2); font-size: var(--fs-xs); font-weight: 500;
 }
 .treeProgress svg { width: 13px; height: 13px; }
-.treeProgress.applying { background: var(--blue-soft); color: var(--blue); }
+.treeProgress.applying { background: var(--blue-soft); border-color: color-mix(in srgb, var(--blue) 28%, transparent); color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .treeProgress.applying svg { animation: spin 1.6s linear infinite; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 @container workspace (max-width: 540px) {
   .treeProgress { padding: 4px; }
   .treeProgress span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .crumbProj { font-size: var(--fs-control); color: var(--muted); white-space: nowrap; flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.crumbSlash { color: var(--muted); font-size: var(--fs-sm); flex: none; }
-.crumbTitle, .pageTitle { font-size: var(--fs-base); font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.crumbSlash { color: var(--muted); opacity: .55; font-size: var(--fs-sm); flex: none; }
+.crumbTitle, .pageTitle { font-size: var(--fs-base); font-weight: 500; letter-spacing: -.012em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
 .crumbMuted { font-size: var(--fs-sm); color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topRightActs { display: flex; align-items: center; gap: 4px; flex: none; }
 
-/* 项目服务运行胶囊 */
+/* 项目服务运行胶囊与顶栏一体工具组齐高（28px 内控 + 1px 外气口 = 30px） */
 .runSplitPill {
-  height: 29px; display: inline-flex; align-items: center;
-  border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--ctrl-grad);
+  height: 28px; display: inline-flex; align-items: center;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: var(--ctrl-grad);
   box-shadow: var(--shadow-sm);
-  font-size: var(--fs-sm); margin: 0 4px;
+  font-size: var(--fs-sm); margin: 0 2px;
 }
-.runSplitPill.running { border-color: color-mix(in srgb, var(--green) 38%, var(--line-strong)); background: var(--green-soft); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); }
+.runSplitPill.running { border-color: color-mix(in srgb, var(--green) 38%, var(--line-strong)); background: var(--green-soft); box-shadow: var(--shadow-rim); }
 .runSplitMain {
   height: 100%; display: inline-flex; align-items: center; gap: 6px;
   padding: 0 8px 0 9px; border-radius: var(--radius-pill) 0 0 var(--radius-pill); color: var(--ink);
 }
 .runSplitMain:hover:not(:disabled) { background: var(--surface-hover); }
 .runSplitDrop {
-  height: 27px; width: 23px; display: inline-flex; align-items: center; justify-content: center;
+  height: 26px; width: 23px; display: inline-flex; align-items: center; justify-content: center;
   color: var(--muted); border-left: 1px solid var(--line); border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
 }
 .runSplitDrop svg { width: 11px; height: 11px; }
 .runSplitDrop:hover { color: var(--ink); background: var(--surface-hover); }
 
 .portTag {
-  font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600;
-  color: var(--green); padding: 2px 6px; border-radius: 5px;
+  display: inline-flex; align-items: center; white-space: nowrap; flex: none;
+  font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--green); padding: 2px 6px; border-radius: var(--radius-kbd);
 }
 .portTag:hover { background: var(--green); color: var(--bg); }
 
-/* 顶栏操作共用一层底色，保留服务菜单和各按钮的定位。 */
+/* 顶栏操作共用一层底色，与侧栏工具胶囊保持一致的 30px 高度和描边质感。 */
 .chatMain .topRightActs:has(> .topBtn) {
+  gap: 2px; padding: 1px;
   border-radius: var(--radius-pill);
   background: var(--ctrl-grad);
   box-shadow: var(--shadow-tool);
 }
+.chatMain .topRightActs:has(> .topBtn) .runSplitPill { margin: 0; }
 .chatMain .topRightActs:has(> .topBtn) .runSplitPill:not(.running) { background: transparent; border-color: transparent; box-shadow: none; }
 .topBtn {
-  height: 30px; min-width: 30px; padding: 0 7px; border-radius: var(--radius-pill);
+  height: 28px; min-width: 28px; padding: 0 7px; border-radius: var(--radius-pill);
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   font-size: var(--fs-control); color: var(--ink-2); position: relative;
   flex-shrink: 0; white-space: nowrap;
@@ -111,10 +104,17 @@
 .topBtn svg { width: 16px; height: 16px; color: var(--ink-2); }
 .topBtn:hover { background: var(--surface-hover); color: var(--ink); }
 .topBtn:hover svg { color: var(--ink); }
-.topBtn.active { background: var(--selected); color: var(--ink); font-weight: 550; }
+.topBtn.active {
+  background: var(--selected); color: var(--ink); font-weight: 550;
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
+}
 .topBtn.active svg { color: var(--ink); }
 .errDot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
-.softTag { font-size: var(--fs-xs); font-weight: 550; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); flex: none; }
+.softTag {
+  font-size: var(--fs-xs); font-weight: 550; padding: 2px 7px; border-radius: var(--radius-xs);
+  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  color: var(--muted); flex: none; font-variant-numeric: tabular-nums;
+}
 .softTag.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 24%, transparent); color: var(--green); }
 .softTag.warn { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 24%, transparent); color: var(--amber); }
 
@@ -122,8 +122,8 @@
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 7px 18px; font-size: var(--fs-control); border-bottom: 1px solid var(--line);
 }
-.inlineAlert.warn { background: var(--amber-soft); color: var(--amber); }
-.inlineAlert.info { background: var(--blue-soft); color: var(--blue); }
+.inlineAlert.warn { background: var(--amber-soft); color: var(--amber); border-bottom-color: color-mix(in srgb, var(--amber) 24%, var(--line)); }
+.inlineAlert.info { background: var(--blue-soft); color: var(--blue); border-bottom-color: color-mix(in srgb, var(--blue) 24%, var(--line)); }
 
 /* ============ 空会话黄金居中舞台 ============ */
 .emptyCenterStage {
@@ -133,13 +133,14 @@
 }
 .emptyCenterStage > * { flex-shrink: 0; }
 .heroBlock { text-align: center; margin-bottom: 24px; max-width: 460px; }
+.heroBlock > :is(.primaryBtn, .subtleBtn) { margin-top: 18px; }
 .heroEmblem {
   width: 44px; height: 44px; margin: 0 auto 14px;
   display: flex; align-items: center; justify-content: center;
-  border-radius: 12px; background: var(--ctrl-grad); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md); background: var(--ctrl-grad); border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-card);
   color: var(--ink);
 }
 .heroEmblem svg { width: 22px; height: 22px; }
-.heroTitle { margin: 0 0 6px; font-size: clamp(21px, 2vw, 25px); font-weight: 700; letter-spacing: -.025em; }
-.heroSub { margin: 0; font-size: var(--fs-label); color: var(--muted); }
+.heroTitle { margin: 0 0 6px; font-size: clamp(21px, 2vw, 25px); font-weight: 700; letter-spacing: -.03em; color: var(--ink); }
+.heroSub { margin: 0; font-size: var(--fs-label); line-height: 1.65; color: var(--muted); }

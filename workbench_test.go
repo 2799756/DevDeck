@@ -293,11 +293,11 @@ func TestAccountSetupWorkspace(t *testing.T) {
 	}
 }
 
-// TestInstanceWorkspace 验证受限实例管理命令、默认切换与磁盘恢复，不启动真实 CLI。
+// TestInstanceWorkspace 验证实例管理命令、默认切换与磁盘恢复，不启动真实 CLI。
 func TestInstanceWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	a, b := agentProfile{Name: "Blue", Home: t.TempDir()}, agentProfile{Name: "Green", Home: t.TempDir()}
-	for file, data := range map[string]agentProfiles{"codex-allowed.json": {a, b}, "codex-profiles.json": {a}, "claude-profiles.json": {}} {
+	for file, data := range map[string]agentProfiles{"codex-profiles.json": {a}, "claude-profiles.json": {}} {
 		if err := writeProfileJSON(filepath.Join(dir, file), data); err != nil {
 			t.Fatal(err)
 		}
@@ -339,8 +339,8 @@ func TestInstanceWorkspace(t *testing.T) {
 			}
 		}
 	}
-	if v := change("addProfile", agentProfile{Name: "Other", Home: t.TempDir()}); v.ChangeError == "" {
-		t.Fatal("名单外实例通过")
+	if v := change("addProfile", agentProfile{Name: "Other", Home: a.Home}); v.ChangeError == "" {
+		t.Fatal("重复目录实例通过")
 	}
 	if v := change("addProfile", b); v.ChangeError != "" || len(v.Profiles) != 2 {
 		t.Fatal("新增实例失败", v.ChangeError)
@@ -355,5 +355,79 @@ func TestInstanceWorkspace(t *testing.T) {
 	restored := chatStore{file: store.file}
 	if err := restored.loadInstances(); err != nil || len(restored.profiles) != 2 || !restored.profiles[0].Disabled {
 		t.Fatal("恢复失败", err)
+	}
+}
+
+// TestWorkbenchProbeFallbackLogin 验证工作台账号探测在无具体登录提示时填充兜底文案且保留端点摘要。
+func TestWorkbenchProbeFallbackLogin(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"PATH", "USERPROFILE", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+	original := currentSettings()
+	defer storeSettings(original)
+	settings := original
+	settings.Agent.CLIPaths = nil
+	storeSettings(settings)
+
+	home := filepath.Join(dir, "agent-homes", "codex-relay")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tomlData := renderCodexConfigTOML("https://relay.example.com/v1", false, "RelayA", "gpt-5.3-codex", "")
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), tomlData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string]agentProfiles{
+		"codex-profiles.json":  {{Name: "RelayA", Home: home}},
+		"claude-profiles.json": {},
+	} {
+		if err := writeProfileJSON(filepath.Join(dir, file), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := loadChats(filepath.Join(dir, "agent-sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := &workbenchWindow{make(chan chatCommand, 3), make(chan workspacePacket, 4), make(chan struct{})}
+	updates := make(chan workspaceState, 1)
+	updates <- workspaceState{Activate: true}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) { return win, nil }, nil)
+	}()
+	defer func() {
+		close(updates)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("工作台未正常退出")
+		}
+	}()
+	await := func(ready func(workspacePacket) bool) workspacePacket {
+		timer := time.NewTimer(4 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case p := <-win.packets:
+				if ready(p) {
+					return p
+				}
+			case <-timer.C:
+				t.Fatal("等待探测回执超时")
+			}
+		}
+	}
+	await(func(p workspacePacket) bool { return p.InstanceReady })
+	win.commands <- chatCommand{Action: "probeProfile", Request: agentRequest{Profile: "RelayA"}}
+	checked := await(func(p workspacePacket) bool {
+		h, ok := p.Health["RelayA"]
+		return ok && !h.Checking && h.Checked != ""
+	})
+	got := checked.Health["RelayA"]
+	if got.Login != "暂时无法连接，请重试" || !got.Managed || got.Provider != "RelayA" || got.ServiceHost != "relay.example.com" || got.BaseURL != "https://relay.example.com/v1" {
+		t.Fatalf("工作台探测失败兜底异常：%+v", got)
 	}
 }

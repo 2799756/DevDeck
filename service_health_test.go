@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -103,5 +104,90 @@ func TestTopoOrder(t *testing.T) {
 		if _, err := topoOrderNodes(nodes); err == nil || !strings.Contains(err.Error(), "循环依赖") {
 			t.Errorf("循环依赖: %v", err)
 		}
+	}
+}
+
+// TestProbeTaskHealthAndStartOrder 验证任务健康探活、依赖补齐及循环依赖识别。
+func TestProbeTaskHealthAndStartOrder(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			w.WriteHeader(200)
+			return
+		}
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+
+	if st, _ := probeTaskHealth(t.Context(), Task{}, nil); st != "unknown" {
+		t.Fatalf("无端口应为 unknown，实际 %s", st)
+	}
+	if st, _ := probeTaskHealth(t.Context(), Task{}, []int{port}); st != "healthy" {
+		t.Fatalf("TCP 监听端口应为 healthy，实际 %s", st)
+	}
+	if st, _ := probeTaskHealth(t.Context(), Task{HealthURL: srv.URL + "/ok"}, nil); st != "healthy" {
+		t.Fatalf("HTTP 200 应为 healthy，实际 %s", st)
+	}
+	if st, _ := probeTaskHealth(t.Context(), Task{HealthURL: srv.URL + "/fail"}, nil); st != "unhealthy" {
+		t.Fatalf("HTTP 500 应为 unhealthy，实际 %s", st)
+	}
+
+	p := Project{Tasks: []Task{
+		{ID: "db", Name: "数据库", Service: true},
+		{ID: "api", Name: "接口", Service: true, DependsOn: []string{"db"}},
+		{ID: "web", Name: "前端", Service: true, DependsOn: []string{"api"}},
+	}}
+	// 单服务启动包含未标星的同项目依赖。
+	seq, err := collectStartOrder(p, []Task{p.Tasks[2]}, true)
+	if err != nil || len(seq) != 3 || seq[0].ID != "db" || seq[1].ID != "api" || seq[2].ID != "web" {
+		t.Fatalf("依赖补齐顺序异常：%v %+v", err, seq)
+	}
+	// SkipDeps 时仅启动目标任务自身。
+	only, err := collectStartOrder(p, []Task{p.Tasks[2]}, false)
+	if err != nil || len(only) != 1 || only[0].ID != "web" {
+		t.Fatalf("跳过依赖结果异常：%v %+v", err, only)
+	}
+	// 循环依赖提示任务名称。
+	cyclic := Project{Tasks: []Task{
+		{ID: "a", Name: "服务A", DependsOn: []string{"b"}},
+		{ID: "b", Name: "服务B", DependsOn: []string{"a"}},
+	}}
+	if _, err := collectStartOrder(cyclic, []Task{cyclic.Tasks[0]}, true); err == nil || !strings.Contains(err.Error(), "循环依赖") {
+		t.Fatalf("未拦截循环依赖：%v", err)
+	}
+	if name := processImageName(uint32(os.Getpid())); name == "" {
+		t.Fatal("未能读取当前进程镜像名")
+	}
+}
+
+// TestDialLoopbackIPv6Fallback 验证纯 IPv6 [::1] 监听服务的 TCP 与 HTTP(localhost) 探活及显式 127.0.0.1 隔离。
+func TestDialLoopbackIPv6Fallback(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("当前环境未启用 IPv6 回环：%v", err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	srv.Listener = ln
+	srv.Start()
+	defer srv.Close()
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	if st, detail := probeTaskHealth(t.Context(), Task{}, []int{port}); st != "healthy" || !strings.Contains(detail, "[::1]") {
+		t.Fatalf("纯 IPv6 TCP 探活失败：status=%s detail=%q", st, detail)
+	}
+	if detail := checkLocalService(Info{PID: os.Getpid(), Ports: []int{port}}); !strings.Contains(detail, "TCP 可连接") || !strings.Contains(detail, "[::1]") {
+		t.Fatalf("纯 IPv6 本地服务检测失败：%q", detail)
+	}
+	if st, detail := probeTaskHealth(t.Context(), Task{HealthURL: fmt.Sprintf("http://localhost:%d/ok", port)}, nil); st != "healthy" || detail != "HTTP 200 正常" {
+		t.Fatalf("纯 IPv6 localhost HTTP 探活失败：status=%s detail=%q", st, detail)
+	}
+	if st, _ := probeTaskHealth(t.Context(), Task{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/ok", port)}, nil); st != "unhealthy" {
+		t.Fatalf("显式 127.0.0.1 不应回退 IPv6：status=%s", st)
 	}
 }

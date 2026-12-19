@@ -39,7 +39,7 @@ func TestClaudeProfileLifecycle(t *testing.T) {
 	a := agentProfile{Name: "A", Home: t.TempDir()}
 	b := agentProfile{Claude: true, Name: "B", Home: t.TempDir(), Limit: 1}
 	c := agentProfile{Claude: true, Name: "C", Home: t.TempDir()}
-	s := chatStore{file: filepath.Join(dir, "history.json"), allowed: agentProfiles{a}, jobs: agentSessions{}}
+	s := chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
 	for _, p := range []agentProfile{a, b, c} {
 		if err := s.profileChange("addProfile", p); err != nil {
 			t.Fatal(err)

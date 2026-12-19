@@ -28,9 +28,25 @@ func TestAgyAccountIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.AgyCurrent = b
-	if p.changeAgyAccount(file, pref, false) == nil {
-		t.Fatal("跨账号覆盖设置")
+	c, _ := agyIdentity("Signed in as carol@example.invalid (Google OAuth).")
+	if p.changeAgyAccount(file, agyAccount{ID: c, Label: "未保存非活跃"}, false) == nil {
+		t.Fatal("跨账号新建设置")
 	}
+	if p.changeAgyAccount(file, agyAccount{ID: a, Label: "工作", Model: "other", Effort: "low"}, false) == nil {
+		t.Fatal("跨账号修改模型与推理强度")
+	}
+	savedCatalog := p.AgyCatalog
+	p.AgyCatalog = nil
+	if err := p.changeAgyAccount(file, agyAccount{ID: a, Label: "工作重命名"}, false); err != nil {
+		t.Fatal("非活跃已保存账号应允许改名", err)
+	}
+	if p.AgyAccounts[0].Label != "工作重命名" || p.AgyAccounts[0].Model != "sample" || p.AgyAccounts[0].Effort != "high" {
+		t.Fatal("非活跃改名应保留原模型偏好")
+	}
+	if err := p.changeAgyAccount(file, agyAccount{ID: a, Label: "工作"}, false); err != nil {
+		t.Fatal(err)
+	}
+	p.AgyCatalog = savedCatalog
 	if err := p.changeAgyAccount(file, agyAccount{ID: b, Label: "私人"}, false); err != nil {
 		t.Fatal(err)
 	}

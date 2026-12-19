@@ -3,12 +3,31 @@ package main
 import (
 	"encoding/binary"
 	"golang.org/x/sys/windows"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"syscall"
 	"time"
 	"unsafe"
 )
+
+// processImageName 查询目标进程的可执行文件名，权限不足或进程已退出时返回空字符串。
+func processImageName(pid uint32) string {
+	if pid == 0 {
+		return ""
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil || size == 0 {
+		return ""
+	}
+	return filepath.Base(windows.UTF16ToString(buf[:size]))
+}
 
 // workingSet 读取单个受管进程的工作集大小。
 func workingSet(pid uint32) float64 {

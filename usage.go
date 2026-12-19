@@ -165,18 +165,66 @@ func sessionArgs(name string, q agentRequest) ([]string, error) {
 	return append(args, "--resume", q.Thread), nil
 }
 
-var sensitiveLog = regexp.MustCompile(`(?i)(authorization|cookie|password|passwd|secret|api[_-]?key|token|bearer\s|sk-[a-z0-9]|gh[pousr]_|github_pat_|://[^/\s]+@|private key)`)
+var (
+	sensitiveLog     = regexp.MustCompile(`(?i)(authorization|cookie|password|passwd|secret|api[_-]?key|token|bearer\s|sk-[a-z0-9]|gh[pousr]_|github_pat_|://[^/\s]+@|private key)`)
+	redactURLCreds   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
+	redactCookieHdr  = regexp.MustCompile(`(?i)(\b(?:set-)?cookie\s*:\s*).+$`)
+	redactAuthHdr    = regexp.MustCompile(`(?i)(\b(?:proxy-)?authorization\s*[:=]\s*)(?:(bearer|basic|token|digest)\s+)?("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"` + "`" + `}\]\r\n][^,;'"` + "`" + `}\]\r\n]*)`)
+	redactBearerTok  = regexp.MustCompile(`(?i)(\bbearer\s+)([^\s,;'"` + "`" + `]+)`)
+	redactSecretPref = regexp.MustCompile(`\b(?:sk-[a-zA-Z0-9_-]{8,}|gh[pousr]_[a-zA-Z0-9_]{8,}|github_pat_[a-zA-Z0-9_]{8,}|AKIA[0-9A-Z]{16}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{6,})\b`)
+	redactKVSecret   = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:(?:proxy-)?authorization|password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|x-api-key|x-auth-token|token|cookie|credential)[a-z0-9_.-]*["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|(?:(?:bearer|basic|token|digest)\s+)?\[已脱敏\]|(?:[^\s,&;}\]]|\[已脱敏\])+)`)
+	redactCLIFlag    = regexp.MustCompile(`(?i)(--?(?:password|passwd|secret|api[_-]?key|token)\s+)("[^"\r\n]*"|'[^'\r\n]*'|[^\s]+)`)
+)
 
-// redactExcerpt 整行遮盖常见凭据，拒绝把多行私钥带入草稿。
+// redactMatchedValue 保留引号样式，仅将凭据值替换为脱敏标记。
+func redactMatchedValue(prefix, val string) string {
+	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+		return prefix + val[:1] + "[已脱敏]" + val[len(val)-1:]
+	}
+	return prefix + "[已脱敏]"
+}
+
+// redactExcerpt 局部遮盖日志中的常见凭据值，保留报错上下文，拒绝把多行私钥带入草稿。
 func redactExcerpt(raw string) string {
 	if strings.Contains(strings.ToUpper(raw), "PRIVATE KEY") {
 		return "（选区含私钥标记，已隐藏全部内容）"
 	}
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"), "\n")
 	for i, line := range lines {
-		if sensitiveLog.MatchString(line) {
-			lines[i] = "[已隐藏]"
-		}
+		line = redactURLCreds.ReplaceAllString(line, "${1}[已脱敏]@")
+		line = redactCookieHdr.ReplaceAllString(line, "${1}[已脱敏]")
+		line = redactAuthHdr.ReplaceAllStringFunc(line, func(m string) string {
+			sub := redactAuthHdr.FindStringSubmatch(m)
+			if len(sub) < 4 {
+				return m
+			}
+			prefix := sub[1]
+			if sub[2] != "" {
+				prefix += sub[2] + " "
+			}
+			return redactMatchedValue(prefix, strings.TrimSpace(sub[3]))
+		})
+		line = redactBearerTok.ReplaceAllString(line, "${1}[已脱敏]")
+		line = redactSecretPref.ReplaceAllString(line, "[已脱敏]")
+		line = redactKVSecret.ReplaceAllStringFunc(line, func(m string) string {
+			sub := redactKVSecret.FindStringSubmatch(m)
+			if len(sub) < 3 {
+				return m
+			}
+			val := sub[2]
+			if val == "[已脱敏]" || strings.EqualFold(val, "bearer [已脱敏]") || strings.EqualFold(val, "basic [已脱敏]") || strings.EqualFold(val, "token [已脱敏]") || strings.EqualFold(val, "digest [已脱敏]") {
+				return m
+			}
+			return redactMatchedValue(sub[1], val)
+		})
+		line = redactCLIFlag.ReplaceAllStringFunc(line, func(m string) string {
+			sub := redactCLIFlag.FindStringSubmatch(m)
+			if len(sub) < 3 {
+				return m
+			}
+			return redactMatchedValue(sub[1], sub[2])
+		})
+		lines[i] = line
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }

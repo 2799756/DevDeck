@@ -1,7 +1,16 @@
               <!-- include:chat_alerts.html -->
               <div v-if="unavailable.length" class="composerNote info">{{unavailable[0]}} 尚未连接 <button type="button" class="textBtn" @click="connectFromChat(unavailable[0])">开始使用</button></div>
-              <div v-else-if="accountIssue" class="composerNote info">{{accountIssue.message}}
+              <div v-else-if="accountIssue" class="composerNote info" :class="{ accountIssueNote: !!accountIssue.switchAgyId }">{{accountIssue.message}}
                 <button v-if="accountIssue.login!==undefined" type="button" class="textBtn" @click="connectFromChat(accountIssue.provider,accountIssue.login)">登录</button>
+                <template v-else-if="accountIssue.switchAgyId">
+                  <button type="button" class="composerQuickSwitchBtn"
+                          :disabled="agyBusy || !!cliBusy || !!agyVaultError"
+                          :title="agyBusy ? '请先等待当前 Antigravity 任务结束后再切号' : '一键切回 ' + accountIssue.switchAgyLabel"
+                          @click="switchAgyAccount(accountIssue.switchAgyId)">
+                    {{ cliBusy === 'switchAgyAccount' && agySwitchingId === accountIssue.switchAgyId ? '切换中…' : '一键切回 ' + accountIssue.switchAgyLabel }}
+                  </button>
+                  <button type="button" class="textBtn" @click="openHubAccount('Antigravity', accountIssue.switchAgyId)">管理账号</button>
+                </template>
                 <button v-else-if="!accountIssue.waiting" type="button" class="textBtn" @click="openAgentHub();chooseProvider(accountIssue.provider)">选择账号</button>
               </div>
               <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">暂时无法获取 Codex 模型 <button type="button" class="textBtn" @click="instances.refresh()">重试</button></div>
@@ -79,16 +88,10 @@
                   </button>
                 </nav>
                 <div class="pickerBody">
-                  <div class="pickerAccounts" v-if="switchableAgents.length || relay.accounts.length">
-                    <div v-if="relay.accounts.length" class="relayChoice">
-                      <select aria-label="切换 API 账号" :disabled="busy(active)" :value="active.RelayID || ''" @change="relay.choose($event.target.value)">
-                        <option value="" disabled>API 账号</option>
-                        <option v-for="a in relay.accounts" :key="a.ID" :value="a.ID">{{a.Name}} · {{a.Model}}</option>
-                      </select>
-                    </div>
-                    <div v-if="switchableAgents.length" class="rowGap instancePick">
-                      <label v-for="agent in switchableAgents" :key="agent">{{agent}}
-                        <select class="selectCtrl" :aria-label="agent+' 账号'" :disabled="busy(active)" :title="providers.has(active.ID)?'切换账号将新建会话':'选择账号'"
+                  <div class="pickerAccounts" v-if="collaboratorSwitchableAgents.length">
+                    <div class="rowGap instancePick">
+                      <label v-for="agent in collaboratorSwitchableAgents" :key="agent">协作者 {{agent}}
+                        <select class="selectCtrl" :aria-label="agent+' 协作者账号'" :disabled="busy(active)" :title="providers.has(active.ID)?'切换账号将新建会话':'选择协作者账号'"
                                 :value="instances.accountFor(agent)" @change="switchAccount($event.target.value,agent)">
                           <option v-for="p in instances.configs.filter(p=>!!p.Claude===(agent==='Claude Code') && !p.Disabled)" :key="p.Name" :disabled="instances.health[p.Name]?.Authenticating" :value="p.Name">{{p.Label||p.Name}}</option>
                         </select>
@@ -123,6 +126,10 @@
                       {{ item.label }}
                     </button>
                   </div>
+                  <button type="button" class="pickerManageBtn" @click="openAgentHubFromPicker()">
+                    <span>管理 Agent 与账号</span>
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                  </button>
                 </div>
                 <aside class="pickerEffort" aria-label="推理强度">
                   <div>推理强度</div>
@@ -134,6 +141,37 @@
                   </button>
                 </aside>
               </section>
+              <section v-if="accountSwitchOpen" ref="accountSwitchRoot" class="accountSwitchPopover" :style="accountSwitchStyle"
+                       role="dialog" aria-label="切换对话账户" @click.stop @keydown.stop="accountSwitchKeysDown">
+                <div class="accountSwitchList">
+                  <template v-if="accountSwitchGroups.length">
+                    <div v-for="group in accountSwitchGroups" :key="group.provider" class="accountSwitchGroup">
+                      <div class="accountSwitchGroupHead">
+                        <span v-if="group.provider==='API'" class="agentIcon xs apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
+                        <span v-else class="agentIcon xs" :data-agent="group.provider" v-html="agentIconSvg(group.provider)"></span>
+                        <span>{{ group.label }}</span>
+                      </div>
+                      <button v-for="item in group.items" :key="item.key" type="button"
+                              class="accountSwitchRow" :class="{ active: item.current, needsAction: item.action==='hub', snapshot: !!item.isSnapshot, switching: !!item.switching }"
+                              :disabled="item.disabled" :aria-current="item.current ? 'true' : undefined" :title="item.title"
+                              @click="item.action==='hub' ? (accountSwitchOpen=false, openHubAccount(item.provider, item.id)) : selectComposerAccount(item.provider, item.id)">
+                        <span v-if="item.color" class="accountSwitchDot" :style="{ background: item.color }" aria-hidden="true"></span>
+                        <span class="accountSwitchInfo">
+                          <span class="accountSwitchName">{{ item.name }}</span>
+                          <small v-if="item.summary" class="accountSwitchSub">{{ item.summary }}</small>
+                        </span>
+                        <span v-if="item.statusLabel" class="accountSwitchStatus" :class="item.statusTone">{{ item.statusLabel }}</span>
+                        <svg v-if="item.current" class="accountSwitchCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
+                      </button>
+                    </div>
+                  </template>
+                  <p v-else class="accountSwitchEmpty">暂无可用账户，请前往管理页添加</p>
+                </div>
+                <button type="button" class="accountSwitchManageBtn" @click="accountSwitchOpen=false; openAgentHubFromPicker()">
+                  <span>管理账号与模型…</span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                </button>
+              </section>
               <div v-if="team.length>1" class="composerNote info">只读协作者：{{ team.slice(1).join('、') }} · 由 {{ active.Lead }} 汇总</div>
 
                 <div class="attachStrip" v-if="draft.images.length||draft.files.length">
@@ -143,7 +181,7 @@
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
                   </div>
-                  <span v-for="(path,i) in draft.files" :key="i" class="attachFileChip">{{ typeof path==='string' ? path : path.Name }}<button title="移除文件" aria-label="移除文件" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>
+                  <span v-for="(path,i) in draft.files" :key="i" class="attachFileChip"><span class="attachFileName">{{ typeof path==='string' ? path : path.Name }}</span><button title="移除文件" aria-label="移除文件" @click="draft.files.splice(i,1)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></span>
                 </div>
                 <textarea style="transition:height .12s ease"
                   ref="editor"
@@ -177,12 +215,22 @@
                         <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                       </span>
                     </template>
-              <div v-if="active.Lead==='API'" class="relayChoice">
-                  <select aria-label="切换 API 账号" :disabled="busy(active)" :value="active.RelayID || ''" @change="relay.choose($event.target.value)">
-                    <option value="" disabled>API 账号</option>
-                    <option v-for="a in relay.accounts" :key="a.ID" :value="a.ID">{{a.Name}} · {{a.Model}}</option>
-                  </select>
-                </div>
+                    <button
+                      ref="accountSwitchTrigger" type="button" class="chipBtn accountSwitchBtn"
+                      :class="{ open: accountSwitchOpen, warn: currentAccount.warn, busy: currentAccount.busy }"
+                      :aria-expanded="accountSwitchOpen" aria-haspopup="dialog"
+                      :aria-label="'当前账户：' + currentAccount.name + '，点击切换账户'"
+                      :title="currentAccount.title"
+                      @click.stop="toggleAccountSwitch"
+                    >
+                      <span v-if="currentAccount.provider==='API'" class="agentIcon sm apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
+                      <span v-else class="agentIcon sm" :data-agent="currentAccount.provider" v-html="agentIconSvg(currentAccount.provider)"></span>
+                      <span v-if="currentAccount.color" class="accountSwitchDot" :style="{ background: currentAccount.color }" aria-hidden="true"></span>
+                      <span class="accountSwitchLabel">{{ currentAccount.name }}</span>
+                      <small v-if="currentAccount.modelHint" class="accountSwitchModel">{{ currentAccount.modelHint }}</small>
+                      <span v-if="currentAccount.warn" class="accountSwitchWarnDot" aria-hidden="true"></span>
+                      <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                    </button>
                     <button
                       v-if="active.Lead!=='API'" ref="pickerTrigger" class="chipBtn modelTrigger" :aria-expanded="agentPopover"
                       :class="{ open: agentPopover }"
@@ -192,7 +240,6 @@
                       <span class="agentIcon sm" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
                       <span v-if="active.Lead==='Codex'" class="modelTriggerName">{{ agentDisplayName(active.Lead) }}</span>
                       <span v-else class="modelTriggerName">{{ draft[keyOf(active.Lead)] ? formatModelName(draft[keyOf(active.Lead)], active.Lead) : agentMeta(active.Lead).name }}</span>
-                      <small class="accountHint" v-if="active.Lead==='Claude Code'">{{active.ClaudeProfile||instances.claudes[0]?.Name}}</small>
                       <span v-if="activeEffort(active.Lead)" class="effortBadge">{{ formatEffortShort(activeEffort(active.Lead)) }}</span>
                       <span v-if="!draft.plan" class="permissionBadge" :class="{full:selectedPermission.id==='full'}"
                             :title="composerAction.kind === 'append' && !defaultSteer ? composerAction.title : selectedPermission.hint">

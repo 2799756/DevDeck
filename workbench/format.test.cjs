@@ -187,3 +187,73 @@ test('renderAnsiLogs 按带时区的时间戳筛选，跨午夜保留堆栈', ()
   const midnight=renderAnsiLogs('23:51:00 previous\n23:59:00 recent\ntrace','',false,10,{sinceMinutes:5,nowMs:new Date(2026,3,2,0,1,20).getTime()})
   assert.equal(midnight.plain, '23:59:00 recent\ntrace')
 })
+
+test('renderAnsiLogs 支持 256/真彩色 ANSI、背景色、斜体下划线与跨行状态延续', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const raw = '\x1b[38;5;208;48;2;10;20;30;3;4m橙字背景\n延续第二行\x1b[0m普通'
+  const view = renderAnsiLogs(raw)
+  assert.match(view.html, /color:#ff8700/)
+  assert.match(view.html, /background-color:rgb\(10,20,30\)/)
+  assert.match(view.html, /ansi-italic/)
+  assert.match(view.html, /ansi-underline/)
+  assert.match(view.html, /data-line="2"><span class="ansi-italic ansi-underline" style="color:#ff8700;background-color:rgb\(10,20,30\)">延续第二行<\/span>普通/)
+
+  // xterm 256 色 0–15 映射到主题适配 CSS 类，不输出硬编码 hex。
+  const std256 = renderAnsiLogs('\x1b[38;5;0m黑\x1b[38;5;15;48;5;9m亮白红底\x1b[0m\x1b[48;5;2m绿底\x1b[0m')
+  assert.match(std256.html, /<span class="ansi-black">黑<\/span>/)
+  assert.match(std256.html, /<span class="ansi-bright-white ansi-bg-bright-red">亮白红底<\/span>/)
+  assert.match(std256.html, /<span class="ansi-bg-green">绿底<\/span>/)
+  assert.doesNotMatch(std256.html, /#1f2328|#f0f6fc|style="color:#/)
+})
+
+test('renderAnsiLogs 过滤误报并让错误堆栈续行随仅看错误保留', () => {
+  const { renderAnsiLogs } = loadFormat()
+  const raw = [
+    'INFO compiled with 0 errors, 0 warnings',
+    'INFO loaded ErrorBoundary.tsx (error_count=0)',
+    'GET /api/error-codes HTTP/1.1 200',
+    'java.lang.NullPointerException: boom',
+    '    at com.demo.App.main(App.java:42)',
+    'Caused by: java.io.IOException: disk full',
+    'INFO recovered',
+  ].join('\n')
+  const all = renderAnsiLogs(raw)
+  assert.equal(all.errorCount, 1)
+  assert.equal(all.warnCount, 0)
+  const errOnly = renderAnsiLogs(raw, '', true)
+  assert.equal(errOnly.matched, 3)
+  assert.match(errOnly.plain, /NullPointerException/)
+  assert.match(errOnly.plain, /App\.java:42/)
+  assert.match(errOnly.plain, /Caused by:/)
+  assert.doesNotMatch(errOnly.plain, /ErrorBoundary|0 errors|recovered/)
+})
+
+test('renderAnsiLogs 支持正则、大小写、排除词、查找模式、项目绝对路径、TS 行列和本机链接', () => {
+  const { renderAnsiLogs, parseJsonLogLine } = loadFormat()
+  const raw = [
+    'INFO healthcheck ok',
+    'INFO Ready at http://localhost:5173/app',
+    'ERROR src/main.ts(18,5) failed',
+    'ERROR D:\\work\\demo\\src\\api.go:99 timeout',
+    'ERROR C:\\outside\\secret.go:12 leak',
+  ].join('\n')
+  const excl = renderAnsiLogs(raw, '-healthcheck', false, 100, { linkFiles: true, projectDir: 'D:\\work\\demo' })
+  assert.doesNotMatch(excl.plain, /healthcheck/)
+  assert.match(excl.html, /data-open-url="http:\/\/localhost:5173\/app"/)
+  assert.match(excl.html, /data-open-file="src\/main\.ts" data-open-line="18"/)
+  assert.match(excl.html, /data-open-file="src\/api\.go" data-open-line="99"/)
+  assert.doesNotMatch(excl.html, /data-open-file="[^"]*secret\.go/)
+
+  const findOnly = renderAnsiLogs(raw, 'timeout', false, 100, { filterMode: 'find' })
+  assert.equal(findOnly.matched, 5)
+  assert.match(findOnly.html, /<mark class="logHit">timeout<\/mark>/)
+
+  const badRe = renderAnsiLogs(raw, '[unclosed', false, 100, { regex: true })
+  assert.ok(badRe.regexError)
+
+  const parsed = parseJsonLogLine('{"level":"error","time":"2026-12-19T10:00:00Z","msg":"db failed","code":500}')
+  assert.ok(parsed)
+  assert.equal(parsed.level, 'err')
+  assert.equal(parsed.msg, 'db failed')
+  assert.equal(parsed.fields[0].key, 'code')
+})

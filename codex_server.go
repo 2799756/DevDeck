@@ -656,7 +656,7 @@ func checkAttachment(url string) error {
 	return nil
 }
 
-// checkModelOptions 仅使用当前 CLI 报告的能力，避免在不支持的模型上提交高成本请求。
+// checkModelOptions 仅使用当前 CLI 报告的能力；自定义目录外模型放行合法基础推理强度，仍拦截未声明的 Fast 档位。
 func checkModelOptions(q agentRequest, models []codexModel) error {
 	if q.FastTier == "" && len(q.images()) == 0 && q.Effort == "" {
 		return nil
@@ -676,7 +676,16 @@ func checkModelOptions(q agentRequest, models []codexModel) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("请刷新并选择支持该选项的 Codex 模型")
+	if !validCodexModel(q.Model) {
+		return fmt.Errorf("请刷新并选择支持该选项的 Codex 模型")
+	}
+	if q.FastTier != "" {
+		return fmt.Errorf("此模型未声明 Fast 支持")
+	}
+	if q.Effort != "" && !validCodexEffort(q.Effort) {
+		return fmt.Errorf("请重新选择思考等级")
+	}
+	return nil
 }
 
 // commandTail 对命令输出脱敏，仅保留末尾完整字符。

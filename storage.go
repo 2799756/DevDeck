@@ -7,7 +7,11 @@ import (
 	"path/filepath"
 )
 
-const maxLogBytes = 256 * 1024
+const (
+	maxLogBytes    = 256 * 1024
+	maxRunLogBytes = 2 * 1024 * 1024
+	maxRunLogLines = 10000
+)
 
 // id 生成项目、任务和审批标识。
 func id() string { b := make([]byte, 12); rand.Read(b); return fmt.Sprintf("%x", b) }

@@ -23,7 +23,7 @@ type agentProfile struct {
 
 type agentProfiles []agentProfile
 
-// loadProfiles 只从用户目录加载实例白名单，配置出错时禁止回退到其他账号。
+// loadProfiles 从用户目录加载实例配置，配置出错时禁止回退到其他账号。
 func loadProfiles(file string) (agentProfiles, error) {
 	data, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
@@ -62,6 +62,9 @@ func (profiles agentProfiles) validate() error {
 		}
 		if p.Claude && (!slices.Contains([]string{"", "low", "medium", "high", "xhigh", "max"}, p.Effort) || !validClaudeModel(p.Model) || strings.ContainsRune(p.Role, 0)) {
 			return fmt.Errorf("Claude Code 模型或推理强度无效")
+		}
+		if !p.Claude && (p.Model != "" && !validCodexModel(p.Model) || strings.ContainsRune(p.Effort, 0) || strings.ContainsRune(p.Role, 0)) {
+			return fmt.Errorf("Codex 模型或配置字段无效")
 		}
 		if len(p.Name) > 96 || len(p.Label) > 96 || len(p.Role) > 4096 || len(p.Model) > 128 || len(p.Effort) > 32 || p.Limit < 0 || p.Limit > 32 || p.Timeout < 0 || p.Timeout > 240 || (p.Color != "" && !profileColor.MatchString(p.Color)) || p.Model == "" && p.Effort != "" {
 			return fmt.Errorf("请检查实例字段、并发数与超时时间")
@@ -129,27 +132,8 @@ func (s *chatStore) running(name string) int {
 	return count
 }
 
-// permit 限定本机允许的标识和目录组合，未设置策略的用户可自由添加。
-func (allowed agentProfiles) permit(profiles agentProfiles) error {
-	if allowed == nil {
-		return nil
-	}
-	for _, p := range profiles {
-		if p.Claude {
-			continue
-		}
-		if !slices.ContainsFunc(allowed, func(a agentProfile) bool { return a.Name == p.Name && strings.EqualFold(a.Home, p.Home) }) {
-			return fmt.Errorf("该实例或目录不在本机允许范围内")
-		}
-	}
-	return nil
-}
-
 // addLoginProfile 为新登录创建独立空目录，账号名称不会拼进文件路径。
 func (s *chatStore) addLoginProfile(p agentProfile) error {
-	if !p.Claude && s.allowed != nil {
-		return fmt.Errorf("本机只允许使用已登记的 Codex 目录")
-	}
 	if p.Disabled || p.Home != "" || !filepath.IsAbs(s.file) {
 		return fmt.Errorf("请检查新账号状态和配置目录")
 	}
@@ -224,9 +208,6 @@ func (s *chatStore) profileChange(action string, p agentProfile) error {
 	if err := next.validate(); err != nil {
 		return err
 	}
-	if err := s.allowed.permit(next); err != nil {
-		return err
-	}
 	if (action == "addProfile" || action == "saveProfile") && !p.Disabled {
 		if _, err := next.resolve(p.Name); err != nil {
 			return err
@@ -284,21 +265,13 @@ func localProfile(claude bool, existing agentProfiles) agentProfiles {
 	return agentProfiles{p}
 }
 
-// loadInstances 优先使用明确保存的账号，空列表表示用户已移除，受限设备不自动添加 Codex。
+// loadInstances 优先使用明确保存的账号，空列表表示用户已移除。
 func (store *chatStore) loadInstances() error {
 	store.managed = true
 	profiles, profileErr := loadProfiles(filepath.Join(filepath.Dir(store.file), "codex-profiles.json"))
-	allowed, errPolicy := loadProfiles(filepath.Join(filepath.Dir(store.file), "codex-allowed.json"))
-	if errPolicy != nil {
-		profileErr = errPolicy
-	}
-	if profileErr == nil {
-		profileErr = allowed.permit(profiles)
-	}
-	store.allowed = allowed
 	claudes, ce := loadProfiles(filepath.Join(filepath.Dir(store.file), "claude-profiles.json"))
 	if profileErr == nil {
-		if profiles == nil && allowed == nil {
+		if profiles == nil {
 			profiles = localProfile(false, claudes)
 		}
 		store.profiles = profiles

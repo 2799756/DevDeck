@@ -20,7 +20,12 @@
   transition: border-color .13s ease, background-color .13s ease, box-shadow .13s ease;
 }
 .settingsSearch:focus-within { border-color: var(--line-bright); box-shadow: var(--focus-ring); color: var(--ink); }
-.settingsSearch input { min-width: 0; flex: 1; background: transparent; border: 0; outline: none; font-size: var(--fs-control); color: var(--ink); }
+.settingsSearch input { min-width: 0; flex: 1; background: transparent; border: 0; font-size: var(--fs-control); color: var(--ink); }
+.settingsSearch input::placeholder { color: var(--muted); }
+/* 非高对比度下由外层搜索胶囊承载焦点光晕，避免内部输入框叠加矩形外轮廓 */
+@media (forced-colors: none) {
+  .settingsSearch input:is(:focus, :focus-visible) { outline: none; }
+}
 .settingsSearch span { flex: none; font-size: var(--fs-sm); }
 .settingsSearch input:not(:placeholder-shown) + span { display: none; }
 @container settingsSearch (max-width: 138px) {
@@ -28,7 +33,7 @@
 }
 
 .globalSettingsLayout .settingsNav { gap: 2px; }
-.settingsSection { padding: 10px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
+.settingsSection { padding: 10px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 500; letter-spacing: .02em; }
 .settingsSection:first-child { padding-top: 2px; }
 .globalSettingsLayout .settingsTabBtn { min-height: 33px; padding: 5px 10px; flex: none; }
 .settingsChanged { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
@@ -52,17 +57,11 @@
   .settingsBody .settingRow + .settingRow { padding-top: 9px; }
 }
 
-/* 少量账号按内容收紧弹窗，长列表只滚动右侧。 */
-.agentPage {
-  width: min(848px, 100%); min-height: min(280px, 90dvh, 100%);
-  max-height: min(660px, 90dvh, 100%); outline: none;
-}
-.agentPage .hubLayout { flex-basis: auto; }
-
+/* 实例空状态卡片补齐顶高光与统一卡片圆角 */
 .instanceBlank {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
-  padding: 44px 20px; border-radius: 14px; background: var(--surface);
-  border: 1px dashed var(--line-strong); color: var(--muted); text-align: center;
+  padding: 44px 20px; border-radius: var(--radius-md); background: var(--surface); background-image: var(--sheen);
+  border: 1px dashed var(--line-strong); box-shadow: var(--shadow-sm); color: var(--muted); text-align: center;
 }
 .instanceBlank .agentIcon { width: 38px; height: 38px; border-radius: var(--radius-pill); }
 .instanceBlank .agentIcon svg { width: 20px; height: 20px; }

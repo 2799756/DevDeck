@@ -1,21 +1,55 @@
-<!-- 常用操作就地完成，只有退出登录和移除账号需要确认。 -->
-<div class="accountActions">
-  <template v-if="a.p">
-    <button v-if="a.disabled" :disabled="hubLocked || !!a.running || a.queued || a.checking" @click="instances.changeProfile('saveProfile',{...a.p,Disabled:false})">启用</button>
-    <button v-else-if="a.needsLogin && !a.missing" :disabled="hubLocked || !!cliBusy || !!a.running || a.queued || a.authenticating" :title="a.running || a.queued?'任务结束后可登录':''" @click="command('loginProfile',0,{Profile:a.id})">登录</button>
-    <button v-else-if="a.problem && !a.missing" :disabled="hubLocked || a.checking" @click="instances.probe(a.id)">重试</button>
+<!-- 当前选中本地 CLI 账号的顶部高频管理动作（已彻底移除「使用 / 新建会话」按钮）。 -->
+<template v-if="selectedAccount">
+  <button v-if="!selectedAccount.disabled && !selectedAccount.preferred && !selectedAccount.problem && !selectedAccount.checking && !selectedAccount.authenticating"
+          type="button" class="ghostBtn sm" :disabled="hubLocked"
+          title="新会话默认使用此账号"
+          @click="instances.changeProfile('defaultProfile', selectedAccount.p)">
+    设为默认
+  </button>
+
+  <button v-if="selectedAccount.authMode === 'apikey' && !selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
+          type="button" class="ghostBtn sm"
+          :disabled="hubLocked || instances.codexProviderBusy"
+          title="免费检查 /models 连通性与响应延迟（不产生对话计费）"
+          @click="probeCodexAccountRow(selectedAccount)">
+    {{ instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id ? '检查中…' : '检查连通' }}
+  </button>
+  <button v-else-if="!selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating"
+          type="button" class="ghostBtn sm refreshAccounts"
+          :aria-busy="selectedAccount.checking"
+          :disabled="hubLocked || selectedAccount.checking"
+          :title="selectedAccount.provider === 'Codex' ? '刷新登录状态与剩余额度' : '刷新登录状态'"
+          @click="instances.probe(selectedAccount.id)">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
+    {{ selectedAccount.checking ? '刷新中…' : '刷新' }}
+  </button>
+
+  <template v-if="!selectedAccount.disabled && !selectedAccount.missing && !selectedAccount.authenticating && selectedAccount.authMode !== 'apikey' && selectedAccount.authMode !== 'custom'">
+    <button v-if="selectedAccount.needsLogin" type="button" class="primaryBtn sm"
+            :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued"
+            :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可登录' : '登录此账号'"
+            @click="command('loginProfile', 0, { Profile: selectedAccount.id })">
+      登录
+    </button>
+    <button v-else type="button" class="ghostBtn sm"
+            :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued"
+            :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可重新登录' : '重新发起浏览器授权登录'"
+            @click="command('loginProfile', 0, { Profile: selectedAccount.id })">
+      重新登录
+    </button>
+    <button v-if="selectedAccount.loggedIn" type="button" class="ghostBtn sm"
+            :disabled="hubLocked || !!cliBusy || !!selectedAccount.running || selectedAccount.queued || selectedAccount.checking"
+            :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可退出登录' : '退出当前登录状态'"
+            @click="logoutProfile(selectedAccount.id, selectedAccount.name)">
+      退出登录
+    </button>
   </template>
-  <button v-if="!a.disabled && !a.current && !a.missing && !a.checking && !a.authenticating && !a.problem"
-          :disabled="hubLocked || (a.api && (relay.busy || !!relay.error))" @click="useDirectoryAccount(g.provider,a)"
-          :title="needsNewSession(a)?'用此账号新建会话，保留原会话和草稿':'使用此账号继续当前草稿'">
-    {{needsNewSession(a)?'新建会话':'使用'}}
+
+  <button type="button" class="removeAccount"
+          :aria-label="'移除账号 · ' + selectedAccount.name"
+          :disabled="!canRemoveAccount(selectedAccount)"
+          :title="selectedAccount.running || selectedAccount.queued ? '任务结束后可移除' : '移除账号'"
+          @click="removeDirectoryAccount(selectedAccount)">
+    移除
   </button>
-  <button v-if="a.loggedIn && !a.disabled && !a.missing && !a.authenticating" class="rowLink" :disabled="hubLocked || !!cliBusy || !!a.running || a.queued || a.checking"
-          :title="a.running || a.queued?'任务结束后可退出登录':''" @click="logoutProfile(a.id,a.name)">退出登录</button>
-  <button class="removeAccount" type="button" :aria-label="'移除账号 · '+a.name" :title="a.running || a.queued?'任务结束后可移除':'移除账号'"
-          :disabled="!canRemoveAccount(a)" @click="removeDirectoryAccount(a)">
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M2 4h12M6 4V2h4v2m-6.5 0 .7 9a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1l.7-9M6.6 7v4M9.4 7v4"/>
-    </svg>
-  </button>
-</div>
+</template>

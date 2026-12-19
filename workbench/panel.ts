@@ -437,7 +437,8 @@ function setup() {
     })
     return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
   })
-  const hub = createAgentHub(state, chat, usage, settings)
+  const hub = createAgentHub(state, chat, usage, settings, api)
+  chat.setAgentHubCloser(() => { void hub.closeHub() })
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
   const { controls, taskCenter, ...chatBindings } = chat
   // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
