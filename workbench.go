@@ -44,6 +44,20 @@ type profileStatus struct {
 	Checked                  string
 }
 
+// cliDefault 表示从本地 CLI 配置目录直接读取的默认模型、推理强度与速度模式。
+type cliDefault struct {
+	Model  string `json:",omitempty"`
+	Effort string `json:",omitempty"`
+	Fast   bool   `json:",omitempty"`
+}
+
+// quotaProviderStatus 记录各平台官方额度通道的刷新态、最近成功时间与脱敏错误提示。
+type quotaProviderStatus struct {
+	Checking  bool   `json:",omitempty"`
+	UpdatedAt int64  `json:",omitempty"`
+	Error     string `json:",omitempty"`
+}
+
 // setProfileLimits 将手动检测结果交给会话和管理页共用，按账号替换旧窗口并保留已发出的快照。
 func (p *workspacePacket) setProfileLimits(name string, windows []accountQuota) []allowance {
 	var limits []allowance
@@ -52,7 +66,7 @@ func (p *workspacePacket) setProfileLimits(name string, windows []accountQuota) 
 		if label == "7 天" {
 			label = "每周"
 		}
-		limits = append(limits, allowance{Agent: "Codex", Name: label, Remaining: w.Remaining, Reset: w.ResetsAt * 1000})
+		limits = append(limits, allowance{Agent: "Codex", Name: label, Remaining: w.Remaining, Reset: w.ResetsAt * 1000, WindowMins: w.WindowMins})
 	}
 	if len(p.Profiles) > 0 && name == p.Profiles[0] {
 		others := slices.DeleteFunc(slices.Clone(p.Limits), func(q allowance) bool { return q.Agent == "Codex" })
@@ -70,7 +84,7 @@ func (p *workspacePacket) setProfileLimits(name string, windows []accountQuota) 
 	return limits
 }
 
-// checkAgentAccounts 按实际参与者验证登录状态和模型能力，续聊优先使用原账号。
+// checkAgentAccounts 按实际参与者验证登录状态和模型能力，未切换时续聊优先使用原账号。
 func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSession) error {
 	var codex string
 	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
@@ -80,10 +94,10 @@ func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSessio
 		name := q.Profile
 		if agent == "Claude Code" {
 			name = q.ClaudeProfile
-			if session != nil && session.ClaudeProfile != "" {
+			if session != nil && session.ClaudeProfile != "" && (!q.AllowSwitch || name == "") {
 				name = session.ClaudeProfile
 			}
-		} else if session != nil && session.Profile != "" {
+		} else if session != nil && session.Profile != "" && (!q.AllowSwitch || name == "") {
 			name = session.Profile
 		}
 		if name == "" {
@@ -128,6 +142,7 @@ type workspacePacket struct {
 	ClaudeError                 string
 	Configs                     agentProfiles
 	Health                      map[string]profileStatus
+	CLIDefaults                 map[string]cliDefault
 	Running                     map[string]int
 	Changed                     int64
 	ChangeError                 string
@@ -137,6 +152,7 @@ type workspacePacket struct {
 	Catalogs                    map[string]instanceCatalog
 	DailyBuckets                []dailyBucket `json:",omitempty"`
 	WeekTokens                  [7]int64
+	TotalTokens                 int64
 	CLIBusy, CLIMessage         string
 	CLIAgent                    string
 	CLISeq                      int64
@@ -161,6 +177,7 @@ type workspacePacket struct {
 	AgyError                    string
 	Limits                      []allowance
 	ProfileLimits               map[string][]allowance
+	QuotaStatus                 map[string]quotaProviderStatus `json:",omitempty"`
 	Rows                        []reportRow
 	Checking                    bool
 	Delta                       string `json:",omitempty"`
@@ -175,6 +192,12 @@ type workspacePacket struct {
 
 // newAgyVaultForLoop 供单测注入隔离的 Mock 凭据库，生产环境固定使用原生 DPAPI + WinCred 实现。
 var newAgyVaultForLoop = newAgyVault
+
+// fetchCodexLimits 与 fetchAgyLimits 供单测注入隔离的额度查询桩，生产环境分别走官方 RPC 与 CLI。
+var (
+	fetchCodexLimits = readCodexLimits
+	fetchAgyLimits   = readAgyLimits
+)
 
 // isAgyAccountAction 判断当前是否有 Antigravity 登录、添加或切号操作在进行。
 func isAgyAccountAction(action string) bool {
@@ -242,9 +265,11 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 	select {
 	case previous := <-win.packets:
 		if packet.Delta != "" {
-			previous.appendDelta(packet.Selected, packet.Delta)
-			win.packets <- previous
-			return
+			if previous.Delta == "" || previous.Selected == packet.Selected {
+				previous.appendDelta(packet.Selected, packet.Delta)
+				win.packets <- previous
+				return
+			}
 		}
 		packet.State.preserveActivation(previous.State)
 	default:
@@ -280,14 +305,39 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	packet.InstanceReady = store.managed
 	packet.ClaudeError = store.claudeError
 	health := map[string]profileStatus{}
+	cliDefaults := map[string]cliDefault{}
 	syncProfiles := func() {
 		packet.Configs = store.profiles
 		packet.Profiles = nil
+		nextDefaults := make(map[string]cliDefault, len(store.profiles))
 		for _, p := range store.profiles {
 			if !p.Claude && !p.Disabled {
 				packet.Profiles = append(packet.Profiles, p.Name)
 			}
+			if p.Disabled {
+				continue
+			}
+			var def cliDefault
+			if p.Claude {
+				def.Model, def.Effort = readClaudeConfigDefaults(p.Home)
+			} else {
+				pub := readCodexConfigPublic(p.Home)
+				def.Model, def.Effort, def.Fast = pub.DefaultModel, pub.DefaultEffort, pub.DefaultFast
+			}
+			if def.Model == "" {
+				def.Model = health[p.Name].DefaultModel
+			}
+			if def.Effort == "" {
+				def.Effort = health[p.Name].DefaultEffort
+			}
+			if !def.Fast {
+				def.Fast = health[p.Name].DefaultFast
+			}
+			if def.Model != "" || def.Effort != "" || def.Fast {
+				nextDefaults[p.Name] = def
+			}
 		}
+		cliDefaults = nextDefaults
 	}
 	syncProfiles()
 
@@ -370,11 +420,43 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	probeCtx, stopProbes := context.WithCancel(context.Background())
 	defer stopProbes()
-	var pendingLimits []allowance
+	var pendingCodexLimits []allowance
 	var probedDefault bool
+	var codexChecking, agyChecking bool
+	var codexRetry, agyRetry bool
+	quotaStatus := map[string]quotaProviderStatus{}
+	// syncQuotaStatus 同步全局及分平台额度刷新状态，写入独立副本避免污染已发布快照。
+	syncQuotaStatus := func() {
+		packet.Checking = codexChecking || agyChecking
+		if len(quotaStatus) == 0 {
+			packet.QuotaStatus = nil
+			return
+		}
+		packet.QuotaStatus = maps.Clone(quotaStatus)
+	}
+	// updateQuotaStatus 局部更新指定提供方的额度状态并同步到当前快照。
+	updateQuotaStatus := func(agent string, fn func(*quotaProviderStatus)) {
+		s := quotaStatus[agent]
+		fn(&s)
+		if !s.Checking && s.UpdatedAt == 0 && s.Error == "" {
+			delete(quotaStatus, agent)
+		} else {
+			quotaStatus[agent] = s
+		}
+		syncQuotaStatus()
+	}
 	// 批量刷新最多并发检测三个账号，未登录的结果也记录时间，便于之后自动复查。
 	probeSlots := make(chan struct{}, 3)
 	probeSeq := map[string]int{}
+	// pendingAuth 记录进行中的账号登录/退出流程，支持用户主动取消并恢复之前状态。
+	type pendingAuth struct {
+		cancel   context.CancelFunc
+		seq      int
+		previous profileStatus
+		logout   bool
+	}
+	authOps := map[string]pendingAuth{}
+	authSeq := map[string]int{}
 	check := func(name string) {
 		if health[name].Checking {
 			return
@@ -392,11 +474,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 		health[name] = profileStatus{
 			agentHealth: agentHealth{
-				AuthMode:    prev.AuthMode,
-				Provider:    prev.Provider,
-				ServiceHost: prev.ServiceHost,
-				BaseURL:     prev.BaseURL,
-				Managed:     prev.Managed,
+				AuthMode:      prev.AuthMode,
+				Provider:      prev.Provider,
+				ServiceHost:   prev.ServiceHost,
+				BaseURL:       prev.BaseURL,
+				DefaultModel:  prev.DefaultModel,
+				DefaultEffort: prev.DefaultEffort,
+				DefaultFast:   prev.DefaultFast,
+				Managed:       prev.Managed,
 			},
 			Checking: true,
 		}
@@ -420,11 +505,41 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			result.CheckedAt = time.Now().Unix()
 			dispatch(func() {
 				if probeSeq[name] == seq && health[name].Checking {
+					authInvalid := result.Login == "未登录" || quotaAuthHint(result.Login) || (err != nil && quotaAuthHint(err.Error()))
+					if authInvalid {
+						result.Windows = nil
+						result.Quota = ""
+					}
 					health[name] = profileStatus{agentHealth: result, Checked: time.Now().Format("15:04:05")}
-					if !p.Claude && (len(result.Windows) > 0 || result.Login == "未登录" || result.AuthMode == "apikey" || result.AuthMode == "custom") {
+					if result.DefaultModel != "" || result.DefaultEffort != "" || result.DefaultFast {
+						cliDefaults[name] = cliDefault{Model: result.DefaultModel, Effort: result.DefaultEffort, Fast: result.DefaultFast}
+					}
+					if !p.Claude && (len(result.Windows) > 0 || authInvalid || result.AuthMode == "apikey" || result.AuthMode == "custom") {
 						limits := packet.setProfileLimits(name, result.Windows)
-						if packet.Checking && store.profiles.matchesCodex(name, base.codex) {
-							probedDefault, pendingLimits = true, limits
+						if store.profiles.matchesCodex(name, base.codex) {
+							if codexChecking {
+								probedDefault, pendingCodexLimits = true, limits
+							}
+							if len(result.Windows) > 0 {
+								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+									s.UpdatedAt = time.Now().UnixMilli()
+									s.Error = ""
+								})
+							} else if authInvalid {
+								errText := ""
+								if result.Login != "未登录" {
+									errText = result.Login
+								}
+								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+									s.UpdatedAt = 0
+									s.Error = errText
+								})
+							} else if result.AuthMode == "apikey" || result.AuthMode == "custom" {
+								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+									s.UpdatedAt = 0
+									s.Error = ""
+								})
+							}
 						}
 					}
 				}
@@ -482,7 +597,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	var lastModels, lastAgy time.Time
 	var mentionSeq int
 	var stopMentions context.CancelFunc
-	// 先确认共享登录再加载模型，区分未登录、检测中与网络错误。
+	// 先确认共享登录再加载模型，区分未登录、检测中与网络错误；仅明确未登录时清空既有账号与模型缓存。
 	queryModels := func() {
 		if packet.AgyChecking || agyAccountBusy.Load() || isAgyAccountAction(packet.CLIBusy) || time.Since(lastAgy) < 15*time.Second || slices.Contains(packet.MissingCLI, "Antigravity") {
 			return
@@ -491,7 +606,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.AgyChecking = true
 		current := lastAgy
 		go func() {
-			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
+			ctx, cancel := context.WithTimeout(loopCtx, 30*time.Second)
 			defer cancel()
 			account, e := vault.currentAccount(ctx, dir)
 			var catalog *agyCatalog
@@ -503,20 +618,31 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					return
 				}
 				packet.AgyChecking = false
-				packet.AgyNeedsLogin = errors.Is(e, errAgyLogin)
-				if packet.AgyNeedsLogin {
-					account = ""
+				if errors.Is(e, errAgyLogin) {
+					packet.AgyNeedsLogin = true
+					packet.AgyCurrent = ""
+					packet.AgyCatalog = nil
+					packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+					updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
+					packet.AgyError = e.Error()
+					return
 				}
-				if packet.AgyCurrent != "" && packet.AgyCurrent != account || account == "gemini" || account == "custom" || account == "" {
-					packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+				packet.AgyNeedsLogin = false
+				if account != "" {
+					if packet.AgyCurrent != "" && packet.AgyCurrent != account || account == "gemini" || account == "custom" {
+						packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+						updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
+					}
+					packet.AgyCurrent = account
 				}
-				packet.AgyCurrent = account
-				packet.AgyCatalog = catalog
-				packet.Stars = catalog.favorites(packet.Stars)
+				if catalog != nil {
+					packet.AgyCatalog = catalog
+					packet.Stars = catalog.favorites(packet.Stars)
+				}
 				packet.AgyError = ""
 				if e != nil {
 					packet.AgyError = "暂时无法获取 Antigravity 模型，请重试"
-					if account == "" {
+					if packet.AgyCurrent == "" {
 						packet.AgyError = e.Error()
 					}
 				}
@@ -565,45 +691,145 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 	}
-	var usageRetry bool
-	var refreshUsage func(bool)
-	// 对话自动刷新、手动刷新与 Antigravity 切号共用额度查询，必要时在旧查询结束后补刷一次。
-	refreshUsage = func(retryIfBusy bool) {
-		if packet.Checking {
-			if retryIfBusy {
-				usageRetry = true
+	var refreshUsage func(string, bool)
+	// 分平台并行查询并各自独立回传，失败时保留上次有效缓存并记录脱敏原因，避免慢接口拖垮整页。
+	refreshUsage = func(target string, retryIfBusy bool) {
+		wantCodex := target == "" || target == "Codex"
+		wantAgy := target == "" || target == "Antigravity"
+		if wantCodex {
+			defaultCodex := ""
+			if len(packet.Profiles) > 0 {
+				defaultCodex = packet.Profiles[0]
 			}
-			return
+			authMode := health[defaultCodex].AuthMode
+			switch {
+			case slices.Contains(packet.MissingCLI, "Codex"):
+				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.Error = false, "" })
+			case packet.InstanceReady && len(packet.Profiles) == 0:
+				packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
+				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
+			case defaultCodex != "" && (authMode == "apikey" || authMode == "custom"):
+				packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
+				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
+			case codexChecking:
+				if retryIfBusy {
+					codexRetry = true
+				}
+			default:
+				codexRetry = false
+				codexChecking = true
+				probedDefault = false
+				pendingCodexLimits = nil
+				updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking, s.Error = true, "" })
+				current, h := profileCtx, helper
+				go func() {
+					ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
+					defer cancel()
+					limits, err := fetchCodexLimits(ctx, h)
+					dispatch(func() {
+						if current != profileCtx {
+							return
+						}
+						codexChecking = false
+						if probedDefault {
+							// 逐账号探测已直接替换默认账号窗口，丢弃慢查询旧结果，仅补合实时通知。
+							probedDefault = false
+							if len(pendingCodexLimits) > 0 {
+								packet.Limits = mergeCodexLimits(packet.Limits, pendingCodexLimits)
+							}
+							pendingCodexLimits = nil
+							updateQuotaStatus("Codex", func(s *quotaProviderStatus) { s.Checking = false })
+						} else if err != nil {
+							if quotaAuthHint(err.Error()) {
+								// 明确认证失效或令牌被撤销时立即清空旧额度缓存，避免继续展示过期数值。
+								packet.Limits = replaceAgentLimits(packet.Limits, "Codex", nil)
+								pendingCodexLimits = nil
+								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+									s.Checking = false
+									s.UpdatedAt = 0
+									s.Error = err.Error()
+								})
+							} else {
+								// 临时网络或超时失败保留上次成功缓存，仅合并期间收到的实时推送。
+								if len(pendingCodexLimits) > 0 {
+									packet.Limits = mergeCodexLimits(packet.Limits, pendingCodexLimits)
+								}
+								pendingCodexLimits = nil
+								updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+									s.Checking = false
+									s.Error = err.Error()
+								})
+							}
+						} else {
+							next := replaceAgentLimits(packet.Limits, "Codex", limits)
+							packet.Limits = mergeCodexLimits(next, pendingCodexLimits)
+							pendingCodexLimits = nil
+							updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+								s.Checking = false
+								s.UpdatedAt = time.Now().UnixMilli()
+								s.Error = ""
+							})
+						}
+						if codexRetry {
+							codexRetry = false
+							refreshUsage("Codex", false)
+						}
+					})
+				}()
+			}
 		}
-		usageRetry = false
-		packet.Checking = true
-		current, h := profileCtx, helper
-		identity := packet.AgyCurrent
-		go func() {
-			ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
-			defer cancel()
-			limits := readLimits(ctx, dir, h)
-			dispatch(func() {
-				if current != profileCtx {
-					return
+		if wantAgy {
+			switch {
+			case slices.Contains(packet.MissingCLI, "Antigravity"):
+				updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.Checking, s.Error = false, "" })
+			case packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom":
+				packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+				updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.Checking, s.UpdatedAt, s.Error = false, 0, "" })
+			case agyAccountBusy.Load() || isAgyAccountAction(packet.CLIBusy):
+				if retryIfBusy {
+					agyRetry = true
 				}
-				// 逐账号检测已替换整个窗口集合时，丢弃慢查询中该账号的旧额度。
-				if (identity != "" && identity != packet.AgyCurrent) || packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
-					limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Antigravity" })
+			case agyChecking:
+				if retryIfBusy {
+					agyRetry = true
 				}
-				if probedDefault {
-					limits = slices.DeleteFunc(limits, func(q allowance) bool { return q.Agent == "Codex" })
-					probedDefault = false
-				}
-				packet.Limits = mergeCodexLimits(limits, pendingLimits)
-				pendingLimits = nil
-				packet.Checking = false
-				if usageRetry {
-					usageRetry = false
-					refreshUsage(false)
-				}
-			})
-		}()
+			default:
+				agyRetry = false
+				agyChecking = true
+				updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.Checking, s.Error = true, "" })
+				current, identity := profileCtx, packet.AgyCurrent
+				go func() {
+					ctx, cancel := context.WithTimeout(loopCtx, 20*time.Second)
+					defer cancel()
+					limits, err := fetchAgyLimits(ctx, dir)
+					dispatch(func() {
+						if current != profileCtx {
+							return
+						}
+						agyChecking = false
+						if (identity != "" && identity != packet.AgyCurrent) || packet.AgyCurrent == "gemini" || packet.AgyCurrent == "custom" {
+							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.Checking, s.Error = false, "" })
+						} else if err != nil {
+							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) {
+								s.Checking = false
+								s.Error = err.Error()
+							})
+						} else {
+							packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", limits)
+							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) {
+								s.Checking = false
+								s.UpdatedAt = time.Now().UnixMilli()
+								s.Error = ""
+							})
+						}
+						if agyRetry {
+							agyRetry = false
+							refreshUsage("Antigravity", false)
+						}
+					})
+				}()
+			}
+		}
 	}
 	// 切换默认目录或登录身份后，旧连接的模型、诊断和额度不再适用。
 	resetDefault := func() {
@@ -613,8 +839,10 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		helper = newCodexHelper(profileCtx, 30*time.Second, startCodexProbe(dir))
 		modelsForWindow = helper.models
 		lastModels = time.Time{}
-		packet.Diagnostics, packet.Models, packet.Limits, pendingLimits = nil, nil, nil, nil
-		probedDefault, usageRetry = false, false
+		packet.Diagnostics, packet.Models, packet.Limits, pendingCodexLimits = nil, nil, nil, nil
+		probedDefault, codexChecking, agyChecking, codexRetry, agyRetry = false, false, false, false, false
+		quotaStatus = map[string]quotaProviderStatus{}
+		packet.QuotaStatus = nil
 		packet.ModelError = ""
 		packet.ProfileLimits = nil
 		packet.Diagnosing, packet.Checking, loading = false, false, false
@@ -676,13 +904,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				return
 			}
-			if packet.Checking {
-				pendingLimits = mergeCodexLimits(pendingLimits, e.limits)
+			if codexChecking {
+				pendingCodexLimits = mergeCodexLimits(pendingCodexLimits, e.limits)
 			}
 			packet.Limits = mergeCodexLimits(packet.Limits, e.limits)
+			updateQuotaStatus("Codex", func(s *quotaProviderStatus) {
+				s.UpdatedAt = time.Now().UnixMilli()
+				s.Error = ""
+			})
 			return
 		}
-		// 后台会话的增量文本不在侧栏显示，切换时再发送最新正文。
+		// 仅向当前选中主会话及其直属子线程推送实时增量文本，其余后台会话切换后再拉取正文。
 		skipSnapshot = e.Delta != ""
 		if skipSnapshot {
 			s := store.find(e.ID)
@@ -690,7 +922,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				return
 			}
 			store.update(e)
-			if win != nil && e.ID == packet.Selected && s.belongsTo(packet.State.dirs) {
+			if win != nil && (e.ID == packet.Selected || (packet.Selected > 0 && s.ParentID == packet.Selected)) && s.belongsTo(packet.State.dirs) {
 				win.enqueue(workspacePacket{Selected: e.ID, Delta: e.Delta})
 			}
 			return
@@ -702,7 +934,39 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 		store.update(e)
-		if e.Done || e.Thread != "" || e.Approval != "" || e.steering != nil && e.steering.id != 0 {
+		if e.Done && e.Failed && (e.Agent == "Codex" || e.Agent == "Claude Code") && quotaAuthHint(e.Body) {
+			if s := store.find(e.ID); s != nil {
+				target := s.Profile
+				if e.Agent == "Claude Code" {
+					target = s.ClaudeProfile
+					if target == "" {
+						for _, p := range store.profiles {
+							if p.Claude && !p.Disabled {
+								target = p.Name
+								break
+							}
+						}
+					}
+				} else if target == "" && len(packet.Profiles) > 0 {
+					target = packet.Profiles[0]
+				}
+				if target != "" {
+					if e.Agent == "Codex" {
+						packet.setProfileLimits(target, nil)
+						if store.profiles.matchesCodex(target, base.codex) {
+							updateQuotaStatus("Codex", func(qs *quotaProviderStatus) {
+								qs.UpdatedAt = 0
+								qs.Error = "未登录或授权已过期，请重新登录 Codex"
+							})
+						}
+					}
+					if cur := health[target]; !cur.Checking && !cur.Authenticating {
+						check(target)
+					}
+				}
+			}
+		}
+		if e.Done || e.Thread != "" || e.Approval != "" || len(e.subtasks) > 0 || e.steering != nil && e.steering.id != 0 {
 			save()
 		}
 	}
@@ -817,11 +1081,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				previous := health[name]
 				probeSeq[name]++
+				authSeq[name]++
+				seq := authSeq[name]
+				authCtx, cancelAuth := context.WithCancel(loopCtx)
+				authOps[name] = pendingAuth{cancel: cancelAuth, seq: seq, previous: previous, logout: logout}
 				health[name] = profileStatus{Checking: true, Authenticating: true, agentHealth: agentHealth{Login: label}}
 				clearCatalog(name)
 				go func() {
-					err := profileAuth(loopCtx, filepath.Dir(store.file), p, logout)
+					defer cancelAuth()
+					err := profileAuth(authCtx, filepath.Dir(store.file), p, logout)
 					dispatch(func() {
+						if authSeq[name] != seq {
+							return
+						}
+						delete(authOps, name)
 						delete(health, name)
 						if err != nil {
 							// 保留退出前的有效状态，首次授权取消后仍可在原账号上重试。
@@ -848,6 +1121,28 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						check(name)
 					})
 				}()
+			case "cancelLogin":
+				name := cmd.Request.Profile
+				op, ok := authOps[name]
+				if !ok {
+					break
+				}
+				authSeq[name]++
+				delete(authOps, name)
+				op.cancel()
+				prev := op.previous
+				prev.Checking = false
+				prev.Authenticating = false
+				if op.logout {
+					health[name] = prev
+					packet.Notice = "已取消退出"
+				} else {
+					if prev.Login == "" {
+						prev = profileStatus{agentHealth: agentHealth{Login: "未登录", CheckedAt: time.Now().Unix()}}
+					}
+					health[name] = prev
+					packet.Notice = "已取消登录"
+				}
 			case "probeCodexProvider":
 				if packet.CodexProviderBusy {
 					break
@@ -1037,10 +1332,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						packet.ChangeError = ""
 						if prevCurrent != "" && prevCurrent != id {
 							packet.AgyCatalog, packet.AgyError = nil, ""
-							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+							packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
 							lastAgy, packet.AgyChecking = time.Time{}, false
 							queryModels()
-							refreshUsage(true)
+							refreshUsage("Antigravity", true)
 						}
 					})
 				}()
@@ -1094,12 +1390,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						packet.AgyCurrent = res.NewID
 						packet.AgyNeedsLogin = false
 						packet.AgyCatalog, packet.AgyError = nil, ""
-						packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+						packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+						updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
 						packet.syncAgyAccounts(vault)
 						packet.CLIMessage = ""
 						lastAgy, packet.AgyChecking = time.Time{}, false
 						queryModels()
-						refreshUsage(true)
+						refreshUsage("Antigravity", true)
 					})
 				}()
 			case "switchAgyAccount":
@@ -1149,12 +1446,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						packet.AgyCurrent = res.TargetID
 						packet.AgyNeedsLogin = false
 						packet.AgyCatalog, packet.AgyError = nil, ""
-						packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+						packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+						updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
 						packet.syncAgyAccounts(vault)
 						packet.CLIMessage = ""
 						lastAgy, packet.AgyChecking = time.Time{}, false
 						queryModels()
-						refreshUsage(true)
+						refreshUsage("Antigravity", true)
 					})
 				}()
 			case "downloadCLI", "installCLI", "updateCLI", "checkCLI", "openCLI":
@@ -1202,7 +1500,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						}
 						if action == "openCLI" || action == "installCLI" && agent == "Antigravity" {
 							packet.AgyCatalog, packet.AgyCurrent, packet.AgyError = nil, "", ""
-							packet.Limits = slices.DeleteFunc(slices.Clone(packet.Limits), func(q allowance) bool { return q.Agent == "Antigravity" })
+							packet.Limits = replaceAgentLimits(packet.Limits, "Antigravity", nil)
+							updateQuotaStatus("Antigravity", func(s *quotaProviderStatus) { s.UpdatedAt, s.Error = 0, "" })
 							lastAgy, packet.AgyChecking, packet.AgyNeedsLogin = time.Time{}, false, false
 							queryModels()
 						}
@@ -1281,7 +1580,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				// 进入账号页时也能识别从官网安装的组件，不要求重启工作台。
 				checkCLI()
 			case "refreshUsage":
-				refreshUsage(false)
+				refreshUsage(cmd.Request.Lead, false)
 			case "select":
 				if stopMentions != nil {
 					stopMentions()
@@ -1304,6 +1603,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if cmd.Action == "send" || cmd.Action == "enqueueFollow" {
 					cmd.Request.AgyModel, cmd.Request.AgyEffort = packet.AgyCatalog.selection(cmd.Request.AgyModel, cmd.Request.AgyEffort)
 					request := cmd.Request
+					if cmd.Action == "send" {
+						request.AllowSwitch = cmd.AllowSwitch || cmd.Request.AllowSwitch
+						store.setAgyLabels(packet.AgyAccounts)
+					} else {
+						request.AllowSwitch = false
+					}
 					session := store.find(cmd.ID)
 					if cmd.Action == "enqueueFollow" && session != nil {
 						request.Lead = session.Lead
@@ -1340,7 +1645,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						packet.Notice = "已应用到主目录，未自动暂存或提交，会话已归档"
 					}
 					if cmd.Action == "send" {
-						packet.Selected = cmd.ID
+						if item := store.find(cmd.ID); item != nil && item.ParentID > 0 {
+							packet.Selected = item.ParentID
+						} else {
+							packet.Selected = cmd.ID
+						}
 					} else if cmd.Action == "fork" {
 						packet.Selected = cmd.ForkID
 					}
@@ -1390,6 +1699,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 		packet.Running = make(map[string]int)
 		packet.WeekTokens = store.weekTokens(time.Now())
+		packet.TotalTokens = store.totalTokens()
 		for _, job := range store.jobs {
 			if job.profile != "" {
 				packet.Running[job.profile]++
@@ -1399,6 +1709,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 		packet.Health = maps.Clone(health)
+		packet.CLIDefaults = maps.Clone(cliDefaults)
 		packet.Catalogs = maps.Clone(catalogs)
 
 		packet.Chats, err = store.workspaceList(packet.State.dirs, packet.Selected, true)
@@ -1417,13 +1728,12 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 }
 
-// appendDelta 合并尚未发送的片段，防止慢窗口丢字或丢掉首次打开的完整快照。
+// appendDelta 合并尚未发送的主会话或直属子线程增量片段，防止慢窗口丢字。
 func (p *workspacePacket) appendDelta(id int, delta string) {
-	if p.Selected != id {
-		return
-	}
 	if p.Delta != "" {
-		p.Delta += delta
+		if p.Selected == id {
+			p.Delta += delta
+		}
 		return
 	}
 	for i := range p.Chats {

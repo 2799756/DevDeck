@@ -45,6 +45,27 @@
 .planLabel input { margin-top: 3px; accent-color: var(--green); }
 
 .msgItem { display: flex; flex-direction: column; }
+/* 同会话原位切换 Agent / 账号的居中时间线分隔胶囊（适配浅色/深色/毛玻璃主题） */
+.msgSwitchDivider {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  margin: 4px 0; padding: 2px 0;
+}
+.msgSwitchDivider::before, .msgSwitchDivider::after {
+  content: ""; flex: 1; height: 1px; background: var(--line);
+}
+.msgSwitchPill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 88%;
+  padding: 4px 12px; border-radius: var(--radius-pill);
+  background: var(--bg-subtle); background-image: var(--sheen);
+  border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  font-size: var(--fs-xs); line-height: 1.4; color: var(--muted);
+}
+.msgSwitchIcon { width: 13px; height: 13px; flex: none; color: var(--blue); opacity: .88; }
+.msgSwitchLabel { font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.msgSwitchBody { color: var(--muted); overflow-wrap: anywhere; }
+.msgSwitchDivider.highlightJump .msgSwitchPill {
+  border-color: var(--blue); background: var(--blue-soft); color: var(--ink);
+}
 .msgItem.isUser { align-items: flex-end; gap: 4px; }
 .userTools .msgHoverBar { justify-content: flex-end; }
 .sentFiles { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }

@@ -25,16 +25,16 @@
   border-left: none; border-top: 1px solid var(--line-strong);
 }
 
-/* 无边框模式下窗口控制按钮（144px×45px）避让：兼顾文件栏隐藏、右侧分栏及观测区最大化 */
+/* 无边框模式下窗口控制按钮（144px×45px）避让：兼顾文件栏、内置浏览器、右侧分栏及观测区最大化 */
 @container workspaceStage (min-width: 801px) {
-  .framed .layoutSplit:has(.servicesPage) .workspace:not(.dockRight) .servicesPage .mainTop { padding-right: 144px; }
+  .framed .layoutSplit:has(.servicesPage):not(:has(.browserPane)) .workspace:not(.dockRight) .servicesPage .mainTop { padding-right: 144px; }
 }
 .framed .layoutSplit:is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockRight .mainTop { padding-right: 14px; }
 .framed .layoutSplit:is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockRight .servicesPage .topCrumb { padding-right: 0; }
 .framed .dockPanel:is(.dockRight, .expanded) > .dockBar { user-select: none; }
-/* 右侧分栏与最大化顶栏固定 46px 与左侧 .mainTop 水平对齐，仅在未展示右侧文件栏时右留 144px 避让窗口三键 */
-.framed .layoutSplit:is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockRight > .dockPanel:not(.expanded) > .dockBar,
-.framed .layoutSplit:is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockMaximized > .dockPanel.expanded > .dockBar {
+/* 右侧分栏与最大化顶栏固定 46px 与左侧 .mainTop 水平对齐，仅在未展示右侧文件栏与内置浏览器时右留 144px 避让窗口三键 */
+.framed .layoutSplit:not(:has(.browserPane)):is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockRight > .dockPanel:not(.expanded) > .dockBar,
+.framed .layoutSplit:not(:has(.browserPane)):is(:not(:has(.fileDrawer)), :has(.servicesPage)) .workspace.dockMaximized > .dockPanel.expanded > .dockBar {
   padding-right: 144px;
 }
 
@@ -149,10 +149,11 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
   .layoutSplit .fileDrawer { width: clamp(200px, 25vw, 260px); }
 }
 @container sidebar (max-width: 220px) {
-  .sideQuickNav .navItem { gap: 7px; padding-inline: 6px; white-space: nowrap; }
+  .sideQuickNav .navItem, .sideFooter .navItem { gap: 7px; padding-inline: 6px; white-space: nowrap; }
   .sideTop { padding-inline: 9px 6px; }
   .brandMark { gap: 6px; }
-  .sideQuickNav { padding-inline: 7px; }
+  .sideQuickNav, .sideFooter { padding-inline: 7px; }
+  .sideFooter .sideFooterKbd, .liveList .sideMetrics { display: none; }
 }
 /* 按主区实际可用宽度自适应，兼顾可拖动侧栏、右侧观测分栏和文件栏 */
 @container workspaceStage (max-width: 820px) {
@@ -163,7 +164,7 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
 @container workspace (max-width: 640px) {
   .dockPanel:not(.dockRight):not(.expanded) > .dockBar { flex-wrap: wrap; gap: 0 6px; padding-inline: 8px; }
   .dockPanel:not(.dockRight):not(.expanded) > .dockBar > .paneTools { order: 1; flex: 0 0 100%; border: none; padding: 1px 0 5px; }
-  .dockPanel:has(.shellBar,.logSnippetBar,.logSearchBar) { min-height: min(245px, 55vh); }
+  .dockPanel:has(.shellBar,.logSearchBar) { min-height: min(245px, 55vh); }
   .shellBar { gap: 3px; padding-inline: 6px; }
   .shellKind .softSelect { max-width: 90px; }
 }
@@ -186,5 +187,5 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
 }
 @media (max-height: 620px) {
   .liveList { display: none; }
-  .sideQuickNav .navItem { min-height: 30px; padding-block: 4px; }
+  .sideQuickNav .navItem, .sideFooter .navItem { min-height: 30px; padding-block: 4px; }
 }

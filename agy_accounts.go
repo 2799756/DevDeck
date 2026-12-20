@@ -68,7 +68,7 @@ func currentAgyAccount(parent context.Context, dir string) (string, error) {
 	if cfg.ModelProvider != "" || strings.EqualFold(os.Getenv("AGY_ADC_AUTH"), "true") {
 		return "custom", nil
 	}
-	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	raw, err := agentTransport(ctx, []string{"agy.exe", "login", "--status"}, dir, false, func(r, w *os.File) (string, error) {
 		w.Close()

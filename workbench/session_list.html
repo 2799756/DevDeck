@@ -11,6 +11,19 @@
     </span>
     <span v-if="s.Lead || s.Actual" class="agentIcon xs sessionModel" role="img" v-bind="sessionModelIcon(s)"></span>
     <span class="sessionTitle" :title="s.Progress || s.Title">{{ s.Title }}</span>
+    <template v-for="subStats in [parentSubtaskStats(s.ID)]" :key="'st'">
+      <span v-if="subStats" class="sessionSubtasksBadge"
+            :class="{ live: subStats.activeCount > 0, waiting: subStats.waitingCount > 0 }"
+            :aria-label="subStats.waitingCount ? subStats.count + ' 个子线程（' + subStats.waitingCount + ' 个待确认）' : subStats.activeCount ? subStats.count + ' 个子线程（' + subStats.activeCount + ' 个运行中）' : subStats.count + ' 个子线程'"
+            :title="subStats.waitingCount ? subStats.count + ' 个子线程（' + subStats.waitingCount + ' 个待确认）' : subStats.activeCount ? subStats.count + ' 个子线程（' + subStats.activeCount + ' 个运行中）' : subStats.count + ' 个子线程'">
+        <i v-if="subStats.activeCount > 0 || subStats.waitingCount > 0" class="subtaskLiveDot" aria-hidden="true"></i>
+        <svg v-else class="sessionSubtasksIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="4" cy="4" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="4" r="1.8"/>
+          <path d="M5.8 4h4.4M4 5.8V9a3 3 0 0 0 3 3h3.2"/>
+        </svg>
+        <span>{{ subStats.count }}</span>
+      </span>
+    </template>
     <svg v-if="s.WorktreeDir" class="sessionWorktree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" role="img" :aria-label="worktreeHint(s)">
       <title>{{ worktreeHint(s) }}</title><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/>
     </svg>

@@ -107,8 +107,11 @@ func TestTaskDirAndStreamSeparation(t *testing.T) {
 		t.Fatal("子任务退出超时")
 	}
 	entries, _, _, _ := a.LogEntriesSnapshot([]string{"t"}, false, 0, false)
-	var sawOut, sawErr bool
+	var sawStartCmd, sawOut, sawErr bool
 	for _, e := range entries {
+		if e.Stream == "system" && strings.Contains(e.Raw, "[DevDeck] 启动 emit") && strings.Contains(e.Raw, "node emit.js") && !strings.Contains(e.Raw, "命令参数已隐藏") {
+			sawStartCmd = true
+		}
 		if e.Stream == "stdout" && strings.Contains(e.Raw, "OUT:from-task:") && strings.Contains(strings.ToLower(e.Raw), strings.ToLower(sub)) {
 			sawOut = true
 		}
@@ -116,8 +119,8 @@ func TestTaskDirAndStreamSeparation(t *testing.T) {
 			sawErr = true
 		}
 	}
-	if !sawOut || !sawErr {
-		t.Fatalf("任务目录/变量或分流异常: sawOut=%v sawErr=%v entries=%+v", sawOut, sawErr, entries)
+	if !sawStartCmd || !sawOut || !sawErr {
+		t.Fatalf("任务启动命令/目录/变量或分流异常: sawStartCmd=%v sawOut=%v sawErr=%v entries=%+v", sawStartCmd, sawOut, sawErr, entries)
 	}
 }
 

@@ -17,13 +17,13 @@ func TestSettingsDefaults(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(s, d) {
 		t.Fatal("零值未恢复默认设置", err)
 	}
-	if s.General.TrayResident || s.General.CloseBehavior != "exit" || s.General.StartView != "chat" || s.Appearance.Theme != "system" || s.Appearance.FontSize != "md" || s.Appearance.Density != "normal" || !s.Workbench.RememberLayout || !s.Workbench.SidebarOpen || s.Workbench.SidebarWidth != 256 || s.Workbench.DockHeight != 220 {
+	if s.General.TrayResident || s.General.CloseBehavior != "exit" || s.General.StartView != "chat" || s.General.DefaultOpener != "" || s.Appearance.Theme != "system" || s.Appearance.FontSize != "md" || s.Appearance.Density != "normal" || !s.Workbench.RememberLayout || !s.Workbench.SidebarOpen || s.Workbench.SidebarWidth != 256 || s.Workbench.DockHeight != 220 {
 		t.Fatal("界面默认值异常")
 	}
-	if s.Agent.DefaultLead != "Codex" || !s.Agent.SteerByDefault || s.Agent.DefaultWrite || s.Agent.ParallelLimit != 3 || s.Context.Warn70 != 70 || s.Context.Warn85 != 85 || s.Context.Warn95 != 95 || !s.Context.AutoCompactHint || !s.Context.DetectRuleFiles || s.Usage.DefaultRange != "本月" || s.Usage.QuotaLowPercent != 20 || s.Git.BranchPrefix != "feat/" {
+	if s.Agent.DefaultLead != "Codex" || s.Agent.SendKey != "enter" || !s.Agent.SteerByDefault || s.Agent.DefaultWrite || s.Agent.ParallelLimit != 3 || s.Context.Warn70 != 70 || s.Context.Warn85 != 85 || s.Context.Warn95 != 95 || !s.Context.AutoCompactHint || !s.Context.DetectRuleFiles || s.Usage.DefaultRange != "本月" || s.Usage.QuotaLowPercent != 20 || s.Git.BranchPrefix != "feat/" {
 		t.Fatal("工作流默认值异常")
 	}
-	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 6 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
+	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || !s.Notifications.FlashTaskbar || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 5 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
 		t.Fatal("系统默认值异常")
 	}
 	s.Shortcuts.Bindings["dock"] = "Alt+D"
@@ -56,14 +56,14 @@ func TestCLIPathSettings(t *testing.T) {
 // TestSettingsValidation 验证边界、枚举、快捷键冲突及集合上限。
 func TestSettingsValidation(t *testing.T) {
 	for _, raw := range []string{
-		`{"general":{"closeBehavior":"hide"}}`, `{"general":{"startView":"web"}}`,
+		`{"general":{"closeBehavior":"hide"}}`, `{"general":{"startView":"web"}}`, `{"general":{"defaultOpener":"vim"}}`,
 		`{"appearance":{"theme":"blue"}}`, `{"appearance":{"density":"large"}}`, `{"appearance":{"fontSize":"xl"}}`,
 		`{"workbench":{"sidebarWidth":179}}`, `{"workbench":{"dockHeight":601}}`,
-		`{"agent":{"parallelLimit":9}}`, `{"agent":{"defaultLead":"unknown"}}`,
+		`{"agent":{"parallelLimit":9}}`, `{"agent":{"defaultLead":"unknown"}}`, `{"agent":{"sendKey":"alt+enter"}}`,
 		`{"context":{"warn70":85}}`, `{"context":{"warn95":101}}`,
 		`{"usage":{"dailyTokenWarn":-1}}`, `{"usage":{"monthlyUSDWarn":-1}}`, `{"usage":{"quotaLowPercent":101}}`, `{"usage":{"defaultRange":"昨天"}}`,
 		`{"git":{"worktreeDir":"relative"}}`, `{"terminal":{"defaultShell":"bash"}}`, `{"terminal":{"fontSize":9}}`, `{"terminal":{"historyLimit":501}}`,
-		`{"shortcuts":{"bindings":{"dock":"shift+ctrl+j"}}}`, `{"shortcuts":{"bindings":{"files":"Ctrl+Ctrl+A"}}}`, `{"shortcuts":{"bindings":{"files":"Ctrl+Bad"}}}`,
+		`{"shortcuts":{"bindings":{"dock":"ctrl+k"}}}`, `{"shortcuts":{"bindings":{"files":"Ctrl+Ctrl+A"}}}`, `{"shortcuts":{"bindings":{"files":"Ctrl+Bad"}}}`,
 		`{"privacy":{"maxSessions":19}}`, `{"privacy":{"historyRetentionDays":366}}`, `{"advanced":{"pollIntervalMs":499}}`, `{"advanced":{"diagnosticLevel":"trace"}}`,
 	} {
 		s := defaultGlobalSettings()
@@ -79,11 +79,14 @@ func TestSettingsValidation(t *testing.T) {
 	s.Agent.CustomPrompts[0].Content = strings.Repeat("汉", 2000)
 	s.Terminal.FavoriteCommands = make([]favCommand, 100)
 	s.Agent.RecentModels["Codex"] = make([]string, 8)
-	s.Shortcuts.Bindings = map[string]string{"files": "shift+ctrl+b"}
+	s.Shortcuts.Bindings = map[string]string{"files": "shift+ctrl+b", "tasks": "Ctrl+Shift+J", "dock": "shift+ctrl+j"}
 	s.Git.WorktreeDir = t.TempDir()
 	got, err := normalizeSettings(s)
-	if err != nil || got.Shortcuts.Bindings["files"] != "Ctrl+Shift+B" || len(got.Shortcuts.Bindings) != 6 {
+	if err != nil || got.Shortcuts.Bindings["files"] != "Ctrl+Shift+B" || got.Shortcuts.Bindings["dock"] != "Ctrl+Shift+J" || len(got.Shortcuts.Bindings) != 5 {
 		t.Fatal("边界或快捷键补齐失败", err)
+	}
+	if _, ok := got.Shortcuts.Bindings["tasks"]; ok {
+		t.Fatal("旧版已移除的任务中心快捷键未被忽略")
 	}
 	s.Agent.CustomPrompts[0].Content += "字"
 	if _, err = normalizeSettings(s); err == nil {
@@ -119,8 +122,12 @@ func TestSettingsStorage(t *testing.T) {
 	if err != nil || s.General.TrayResident || s.General.CloseBehavior != "exit" || !s.Workbench.RememberLayout {
 		t.Fatal("部分配置加载失败", err)
 	}
+	s.General.DefaultOpener = "code"
 	s.Workbench.WindowX = -1920
 	s.Agent.DefaultModels["Codex"] = "model"
+	s.Agent.DefaultFast = "fast"
+	s.Agent.SendKey = "ctrl+enter"
+	s.Notifications.FlashTaskbar = false
 	s.Agent.CustomPrompts = []customPrompt{{"1", "说明", "正文"}}
 	s.Terminal.FavoriteCommands = []favCommand{{"2", "测试", "go test", "项目"}}
 	saved, err := saveGlobalSettings(path, s)
@@ -131,7 +138,7 @@ func TestSettingsStorage(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(saved, got) {
 		t.Fatal("往返配置不一致", err)
 	}
-	for _, raw := range []string{"{", "null", `{"agent":{"parallelLimit":99}}`} {
+	for _, raw := range []string{"{", "null", `{"agent":{"parallelLimit":99}}`, `{"agent":{"defaultFast":"turbo"}}`} {
 		if err = os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -184,13 +191,9 @@ func TestDiagnosticReportPrivacy(t *testing.T) {
 	s.Terminal.FavoriteCommands = []favCommand{{Command: secret}}
 	s.Appearance.FontSans = secret
 	s.Agent.DefaultLead = secret
-	if _, ok := buildDiagnosticReport(s, 4, 7, nil)["maxSessions"]; ok {
-		t.Fatal("常规报告不应包含详细偏好")
-	}
-	s.Advanced.DiagnosticLevel = "verbose"
 	r := buildDiagnosticReport(s, 4, 7, []string{"Codex", secret, "Codex"})
 	b, err := json.Marshal(r)
-	if err != nil || strings.Contains(string(b), secret) || r["maxSessions"] != s.Privacy.MaxSessions || r["projectCount"] != 4 || r["sessionCount"] != 7 || !reflect.DeepEqual(r["missingCLI"], []string{"Codex"}) {
+	if err != nil || strings.Contains(string(b), secret) || r["maxSessions"] != s.Privacy.MaxSessions || r["flashTaskbar"] != s.Notifications.FlashTaskbar || r["projectCount"] != 4 || r["sessionCount"] != 7 || !reflect.DeepEqual(r["missingCLI"], []string{"Codex"}) {
 		t.Fatal("诊断内容或脱敏异常", err)
 	}
 }

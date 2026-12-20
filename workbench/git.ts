@@ -10,7 +10,7 @@ import type { createApi } from './api'
 export function createGit(state: PanelState, api: ReturnType<typeof createApi>, settings?: ReturnType<typeof createSettings>) {
   const {
     current, active, draft, editor, notice,
-    contextOpen, command,
+    command,
   } = state
   const {
     showToast, apiRequest,
@@ -353,7 +353,6 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     }
     d.text = text
     d.write = false
-    contextOpen.value = false
     closeChanges()
     nextTick(() => editor.value?.focus())
   }
@@ -689,7 +688,6 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     }
     d.text = text
     d.write = false
-    contextOpen.value = false
     closeChanges()
     nextTick(() => editor.value?.focus())
     return true

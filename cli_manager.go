@@ -68,7 +68,7 @@ func runAgyLogin(parent context.Context) error {
 		return fmt.Errorf("创建登录目录失败：%w", err)
 	}
 	defer os.Remove(cwd)
-	return runAccountAuth(parent, cwd, []string{"agy.exe", "login"})
+	return runAccountAuth(parent, cwd, []string{"agy.exe", "login"}, true)
 }
 
 // authorizeAgy 通过官方浏览器授权登录 Antigravity。
@@ -147,22 +147,25 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 	return cliResult{}, nil
 }
 
-// profileAuth 只向官方程序传入当前账号的独立配置目录。
+// profileAuth 只向官方程序传入当前账号的独立配置目录；仅登录流程保留当前桌面以唤起浏览器。
 func profileAuth(parent context.Context, dir string, p agentProfile, logout bool) error {
 	action := "login"
 	if logout {
 		action = "logout"
 	}
 	if p.Claude {
-		return runAccountAuth(withInstances(parent, "", p.Home), dir, []string{"claude.exe", "auth", action})
+		return runAccountAuth(withInstances(parent, "", p.Home), dir, []string{"claude.exe", "auth", action}, !logout)
 	}
-	return runAccountAuth(withInstances(parent, p.Home, ""), dir, []string{"codex.exe", action})
+	return runAccountAuth(withInstances(parent, p.Home, ""), dir, []string{"codex.exe", action}, !logout)
 }
 
-// runAccountAuth 在受控进程中等待浏览器授权，将登录输出直接丢弃。
-func runAccountAuth(parent context.Context, dir string, args []string) error {
+// runAccountAuth 在受控进程中执行账号登录或退出，非交互退出自动隔离到隐藏桌面。
+func runAccountAuth(parent context.Context, dir string, args []string, interactive bool) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
+	if interactive {
+		ctx = withInteractiveDesktop(ctx)
+	}
 	_, err := agentTransport(ctx, args, filepath.Clean(dir), false, func(r, w *os.File) (string, error) {
 		w.Close()
 		_, err := io.Copy(io.Discard, r)

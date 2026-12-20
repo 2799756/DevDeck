@@ -26,7 +26,7 @@ func TestUsageDesktopChild(t *testing.T) {
 	fmt.Println(windows.UTF16ToString(buf[:]))
 }
 
-// TestUsageDesktop 验证实际子进程桌面、输出管道和普通调用隔离。
+// TestUsageDesktop 验证显式指定桌面、默认自动隔离隐藏桌面与交互登录放行当前桌面。
 func TestUsageDesktop(t *testing.T) {
 	base, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -40,13 +40,21 @@ func TestUsageDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []context.Context{ctx, base} {
+	runChild := func(c context.Context) string {
+		t.Helper()
 		out, err := runAgentCLI(c, []string{exe, "-test.run=^TestUsageDesktopChild$", "--", "usage-desktop-child"}, t.TempDir(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out, name) != (c == ctx) {
-			t.Fatalf("子进程桌面不符 %q", out)
-		}
+		return out
+	}
+	if out := runChild(ctx); !strings.Contains(out, name) {
+		t.Fatalf("显式隐藏桌面不符 %q", out)
+	}
+	if out := runChild(base); strings.Contains(out, name) || !strings.Contains(out, "DevDeckUsage-") {
+		t.Fatalf("默认受管 CLI 未自动隔离到独立隐藏桌面 %q", out)
+	}
+	if out := runChild(withInteractiveDesktop(base)); strings.Contains(out, "DevDeckUsage-") {
+		t.Fatalf("交互式登录桌面不应被隔离到隐藏桌面 %q", out)
 	}
 }

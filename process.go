@@ -343,7 +343,11 @@ func (a *App) startWithInput(p Project, t Task, workDir string, env []string, st
 	a.runs[t.ID] = r
 	resetSeq := logEntryCounter.Add(1)
 	a.notifyLogResetSeq(t.ID, resetSeq)
-	r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, "命令参数已隐藏"))
+	if cmdText := strings.TrimSpace(t.Command); cmdText != "" {
+		r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, cmdText))
+	} else {
+		r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d)\n", t.Name, r.PID))
+	}
 
 	ioDone := make(chan struct{})
 	var ioWG sync.WaitGroup
@@ -662,6 +666,7 @@ func launchManaged(exe, command, dir string, desktop *uint16, env []string, stdi
 	runtime.KeepAlive(jobList)
 	runtime.KeepAlive(inherit)
 	runtime.KeepAlive(envBlock)
+	runtime.KeepAlive(desktop)
 	if e != nil {
 		return job, pi, e
 	}

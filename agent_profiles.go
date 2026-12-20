@@ -292,13 +292,18 @@ func (store *chatStore) loadInstances() error {
 	return profileErr
 }
 
-// bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录。
+// bindInstances 将本轮参与的每个提供方绑定到已校验的配置目录，显式允许切换时重绑非 API 的 CLI 账号。
 func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
+	canSwitch := s != nil && q.AllowSwitch && !q.Compact && s.Lead != "API" && q.Lead != "API"
 	if q.usesAgy() && s != nil && s.AgyProfile != "" {
-		if err := matchAgyAccount(s.AgyProfile, q.agyProfile); err != nil {
-			return err
+		if !canSwitch {
+			if err := matchAgyAccount(s.AgyProfile, q.agyProfile); err != nil {
+				return err
+			}
+			q.agyProfile = s.AgyProfile
+		} else if q.agyProfile == "" && s.Lead == q.Lead {
+			q.agyProfile = s.AgyProfile
 		}
-		q.agyProfile = s.AgyProfile
 	}
 	if !store.managed && store.profiles == nil {
 		return nil
@@ -318,17 +323,25 @@ func (store *chatStore) bindInstances(q *agentRequest, s *chatSession) error {
 			if claude {
 				bound, key = s.ClaudeProfile, s.ClaudeKey
 			}
-			if bound != "" {
-				if *name != "" && *name != bound {
-					return fmt.Errorf("原 %s 实例已绑定，请新建会话", agent)
+			if !canSwitch {
+				if bound != "" {
+					if *name != "" && *name != bound {
+						return fmt.Errorf("原 %s 实例已绑定，请新建会话", agent)
+					}
+					*name = bound
+					p, err := store.profiles.resolve(bound)
+					if err != nil || p.binding() != key {
+						return fmt.Errorf("原 %s 实例已移除、禁用或换目录", agent)
+					}
+				} else if s.Lead == agent && s.Thread != "" {
+					return fmt.Errorf("原线程没有实例绑定，请分支后继续")
 				}
-				*name = bound
-				p, err := store.profiles.resolve(bound)
-				if err != nil || p.binding() != key {
+			} else if *name == "" && bound != "" {
+				if p, err := store.profiles.resolve(bound); err == nil && p.binding() == key {
+					*name = bound
+				} else if s.Lead == q.Lead && agent == q.Lead {
 					return fmt.Errorf("原 %s 实例已移除、禁用或换目录", agent)
 				}
-			} else if s.Lead == agent && s.Thread != "" {
-				return fmt.Errorf("原线程没有实例绑定，请分支后继续")
 			}
 		}
 		if *name == "" {

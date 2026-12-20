@@ -4,23 +4,26 @@ import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { createChat } from './chat'
 import { createServices } from './services'
-import { createUsage } from './usage'
+import { createUsage, type QuotaAction } from './usage'
 import { createAgentHub } from './agentHub'
 import { createGit } from './git'
 import { createApi } from './api'
+import { createBrowser } from './browser'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem, Packet } from './types'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, SubtaskDraft, ChatActions, ContextMenuItem, Packet, WorkbenchCmd } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp } from 'vue'
 declare function render(): unknown
 
-// 由浏览器同步选中项内容，单独裁剪长名称，避免覆盖下拉箭头。
-function mountSelectLabel(select: HTMLSelectElement) {
-  if (!('HTMLSelectedContentElement' in window) || select.multiple || select.size > 1) return
-  const label = document.createElement('button')
+// 在元素插入 DOM 前同步挂入 selectedcontent 按钮，既能单独裁剪长名称避免覆盖箭头，又避免 Chromium base-select 挂载后补插导致重复文本。
+function mountSelectLabel(select: HTMLSelectElement | null | undefined) {
+  if (!select || !('HTMLSelectedContentElement' in window) || select.multiple || select.size > 1) return
+  if (select.firstElementChild?.tagName === 'BUTTON') return
+  const doc = select.ownerDocument || document
+  const label = doc.createElement('button')
   label.type = 'button'
-  label.append(document.createElement('selectedcontent'))
+  label.append(doc.createElement('selectedcontent'))
   select.prepend(label)
 }
 
@@ -42,11 +45,13 @@ function createState() {
   const hasFork = ref(false)
   const openers = ref<OpenerInfo[]>([])
   const agentPopover = ref(false)
+  const permissionPopoverOpen = ref(false)
   const projects = ref<Project[]>([])
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
   const sessions = computed(() => [...empty.value, ...saved.value])
   const drafts = ref<Record<number, Draft>>({})
+  const subtaskDrafts = ref<Record<number, SubtaskDraft>>({})
   const current = ref(0)
   const filter = ref<Status | '全部' | '任务' | '草稿'>('全部')
   const active = computed(() => sessions.value.find(s => s.ID === current.value))
@@ -58,18 +63,17 @@ function createState() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[] }>())
+  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }>())
   const deleting = ref(0)
   const limit = ref(3)
   const targetProject = ref('')
   const query = ref('')
-  const center=ref(false)
   const shortcuts=ref(true)
   const stars = ref<string[]>([])
+  const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
   const agyCatalog = ref<Packet['AgyCatalog']>()
   const agy = computed(() => agyCatalog.value?.Models ?? [])
   const agyError = ref('')
-  const contextOpen = ref(false)
   // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
   const outgoing = computed(() => {
     const request = pending.value.get(current.value)
@@ -81,11 +85,13 @@ function createState() {
     }
   })
 
-  // 发送未被接受时恢复原文，避免覆盖等待期间输入的新草稿。
+  // 发送未被接受时恢复主会话或子线程原文，避免覆盖等待期间输入的新草稿。
   function rejectSend(id: number) {
     const request = pending.value.get(id)
     const d = drafts.value[id]
     if (request?.text && d && !d.text) d.text = request.text
+    const sd = subtaskDrafts.value[id]
+    if (request?.text && sd && !sd.text) sd.text = request.text
     pending.value.delete(id)
   }
   // 自动应用期间也锁定会话，避免向即将清理的工作树发送任务。
@@ -93,10 +99,10 @@ function createState() {
     return !!s.TreeApplying || s.Status === '等待中' || s.Status === '进行中' || s.Status === '待确认' || pending.value.has(s.ID)
   }
 
-  // 统一发送命令，失败时解除发送锁。
-  async function command(Action: string, ID = current.value, Request?: object, ApprovalID?: string, SendID?: number) {
+  // 统一发送命令，失败时解除发送锁；支持附带原位切换等顶层控制字段。
+  async function command(Action: string, ID = current.value, Request?: object, ApprovalID?: string, SendID?: number, extra?: Partial<WorkbenchCmd>) {
     try {
-      await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID })
+      await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID, ...extra })
     } catch (err) {
       if (SendID && pending.value.get(ID)?.seq === SendID) {
         rejectSend(ID)
@@ -115,12 +121,12 @@ function createState() {
   }
   return {
     isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
-    hasFork, openers, agentPopover, projects, saved, empty,
-    sessions, drafts, current, filter, active,
+    hasFork, openers, agentPopover, permissionPopoverOpen, projects, saved, empty,
+    sessions, drafts, subtaskDrafts, current, filter, active,
     project, draft, models, efforts, history, editor,
     notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
-    query, center, shortcuts, stars,
-    agy, agyCatalog, agyError, contextOpen, busy, command, scroll, scrollLocked, atBottom,
+    query, shortcuts, stars, cliDefaults,
+    agy, agyCatalog, agyError, busy, command, scroll, scrollLocked, atBottom,
   }
 }
 
@@ -283,9 +289,9 @@ function setup() {
     if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
     return parts.map(n => String(n).padStart(2, '0')).join(':')
   }
-  // 引导截断上一段计时，审批记录不改变分段。普通回复沿用后端耗时。
+  // 引导截断上一段计时，审批记录不改变分段，切换与子线程同步标记不计耗时。普通回复沿用后端耗时。
   function segmentTime(m: Message, i: number) {
-    if (m.User && !isSteer(m)) return ''
+    if (m.Role === 'switch' || m.Role === 'subtask-sync' || (m.User && !isSteer(m))) return ''
     const messages = state.active.value?.Messages || []
     i-=Math.max(0,(state.active.value?.HistoryCount||0)-messages.length)
     let prev = messages[--i]
@@ -352,7 +358,8 @@ function setup() {
     select: s => chat.select(s),
     create: id => chat.create(id),
     newSession: id => chat.newSession(id),
-    openContext: s => chat.openContext(s),
+    canCompact: s => chat.canCompact(s),
+    compact: s => chat.compact(s),
     closeDraft: s => chat.closeDraft(s),
     forkAt: i => chat.forkAt(i),
     togglePalette: () => chat.togglePalette(),
@@ -396,6 +403,16 @@ function setup() {
   },{flush:'sync'})
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
+  // 为子线程抽屉过滤正在运行的默认推理阶段并复用统一执行步骤分组。
+  function liveWorkGroups(s?: Session) {
+    if (!s?.Activities?.length) return []
+    const note = s.Activities.find(a => a.Kind === 'commentary' && a.Status === 'running')
+    return workGroups(
+      s.Activities
+        .filter(a => !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
+        .map(a => a === note ? { ...a, Detail: s.Partial || '' } : a),
+    )
+  }
   const expandedPrompts = ref(new Set<number>())
   const collapsedProcesses = ref(new Set<number>())
   watch(state.current, () => collapsedProcesses.value.clear(), {flush:'sync'})
@@ -439,18 +456,102 @@ function setup() {
   })
   const hub = createAgentHub(state, chat, usage, settings, api)
   chat.setAgentHubCloser(() => { void hub.closeHub() })
+  // 任意全屏弹层、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
+  const browserObscured = computed(() =>
+    services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
+    chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
+    !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
+    services.svcPickerOpen.value || services.filterMenuOpen.value,
+  )
+  const browser = createBrowser(state, api, {
+    framed: services.framed,
+    frameAction: services.frameAction,
+    obscured: browserObscured,
+    taskMap: services.taskMap,
+    projects: state.projects,
+  })
+  services.setBrowserOpener(url => { void browser.openBrowser(url) })
+  if (typeof window !== 'undefined') {
+    window.receiveBrowserState = browser.receiveBrowserState
+    window.receiveBrowserPicked = browser.receiveBrowserPicked
+  }
+  // 聚合各平台多账号额度、分平台刷新态与消耗节奏，供「用量中心 → 账号额度」展示。
+  const quotaOverview = computed(() => usage.buildQuotaOverview({
+    configs: chat.instances.configs,
+    profiles: chat.instances.profiles,
+    health: chat.instances.health,
+    instanceReady: chat.instances.ready,
+    agyCurrent: chat.agyCurrent.value,
+    agyAccounts: chat.agyAccounts.value,
+    agyChecking: chat.agyChecking.value,
+    agyNeedsLogin: chat.agyNeedsLogin.value,
+    agyError: state.agyError.value,
+  }))
+  // 刷新单个平台或指定 Codex 账号的官方额度，不阻塞其余平台。
+  function refreshQuotaAccount(agent: string, profile = '') {
+    if (agent === 'Codex') {
+      if (profile && profile !== chat.instances.profiles[0]) {
+        void chat.instances.probe(profile)
+        return
+      }
+      void state.command('refreshUsage', 0, { Lead: 'Codex' })
+      return
+    }
+    if (agent === 'Antigravity') {
+      void state.command('refreshUsage', 0, { Lead: 'Antigravity' })
+    }
+  }
+  // 一键刷新全部可查询额度的官方账号（默认通道流式更新 + 非默认 Codex 账号并发探测）。
+  function refreshQuotaAll() {
+    const defaultCodex = chat.instances.profiles[0]
+    for (const p of chat.instances.configs) {
+      if (p.Claude || p.Disabled || p.Name === defaultCodex) continue
+      const h = chat.instances.health[p.Name]
+      if (h?.AuthMode === 'apikey' || h?.AuthMode === 'custom' || h?.Authenticating || h?.Checking) continue
+      void chat.instances.probe(p.Name)
+    }
+    void state.command('refreshUsage')
+  }
+  // 执行账号额度卡片中的快捷操作（重试刷新、切回该平台消耗概览、直达 Agent 管理）。
+  function runQuotaAction(action: QuotaAction) {
+    if (action.kind === 'refresh') {
+      refreshQuotaAccount(action.agent || '', action.profile || '')
+    } else if (action.kind === 'overview') {
+      usage.provider.value = action.agent || ''
+      usage.modelFilter.value = ''
+      usage.usageTab.value = '概览'
+    } else if (action.kind === 'hub') {
+      usage.showUsage(false)
+      hub.openHubAccount(action.agent || 'Codex', action.profile || '')
+    }
+  }
+  // 进入账号额度页时补查尚未探测或已过期的非默认 Codex 账号。
+  watch(() => usage.dashboard.value && usage.usageTab.value === '账号额度', open => {
+    if (!open) return
+    const defaultCodex = chat.instances.profiles[0]
+    const nowSec = Date.now() / 1000
+    for (const p of chat.instances.configs) {
+      if (p.Claude || p.Disabled || p.Name === defaultCodex) continue
+      const h = chat.instances.health[p.Name]
+      if (h?.AuthMode === 'apikey' || h?.AuthMode === 'custom' || h?.Checking || h?.Authenticating) continue
+      if (!h || !h.CheckedAt || nowSec - h.CheckedAt > 300) {
+        void chat.instances.probe(p.Name, true)
+      }
+    }
+  })
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
-  const { controls, taskCenter, ...chatBindings } = chat
+  const { controls, ...chatBindings } = chat
   // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
   const chatToast=computed(()=>state.active.value && state.draft.value && !state.active.value.Detached &&
     !services.servicesOpen.value && !services.expanded.value && !services.filePreviewOpen.value &&
-    !settings.globalSettingsOpen.value && !usage.agentHubOpen.value && !state.center.value &&
-    !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value && !state.contextOpen.value)
+    !settings.globalSettingsOpen.value && !usage.agentHubOpen.value &&
+    !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value)
   return {
-    ...state, ...services, ...settings, ...usage, ...git, ...controls, ...taskCenter, ...chatBindings,
+    ...state, ...services, ...settings, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
     openGitFileMenu, ...hub, standaloneChat,
-    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
+    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

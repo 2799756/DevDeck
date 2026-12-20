@@ -54,22 +54,12 @@
   color: var(--amber); font-size: var(--fs-sm); line-height: 1.55;
 }
 
-/* 上下文分级进度条与组成清单 */
-.ctxMeterWrap { display: flex; flex-direction: column; gap: 6px; }
+/* 上下文分级进度条 */
 .ctxBarTrack { height: 7px; border-radius: var(--radius-pill); background: var(--surface-2); box-shadow: var(--shadow-inset); overflow: hidden; }
 .ctxBarFill { height: 100%; border-radius: var(--radius-pill); background: var(--green); transition: width .2s ease; }
 .ctxBarFill.tier70 { background: var(--blue); }
 .ctxBarFill.tier85 { background: var(--amber); }
 .ctxBarFill.tier95 { background: var(--red); }
-.ctxPartsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
-.ctxPartBox {
-  padding: 10px 12px; border-radius: var(--radius-row); border: 1px solid var(--line);
-  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
-  display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-control); font-weight: 550;
-  color: var(--ink); font-variant-numeric: tabular-nums;
-}
-.ctxPartBox small { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; }
-.ruleChipsRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 
 /* 右侧按需项目文件树 */
 .fileDrawer {
@@ -120,29 +110,7 @@
 /* 文件预览弹窗顶部操作按钮固定不换行，优先省略过长文件路径。 */
 .filePreviewModal .modalHead > .rowGap { flex: none; }
 
-/* 日志错误聚合与可点击堆栈链接 */
-.logErrBanner {
-  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; max-height: 36px; overflow: auto;
-  padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--red-soft);
-  font-size: var(--fs-xs); color: var(--red); flex: none;
-}
-/* 错误聚合拆分芯片：左侧点击定位错误，右侧 + 按钮加入待排查片段 */
-.logErrChip {
-  display: inline-flex; align-items: center; gap: 0; max-width: 260px; flex: none;
-  padding: 0; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-family: var(--font-mono);
-  background: var(--surface); color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 30%, transparent);
-  box-shadow: var(--shadow-sm); overflow: hidden;
-}
-.logErrChipMain {
-  padding: 2px 8px; color: inherit; font-size: inherit; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.logErrChipMain:hover:not(:disabled) { background: var(--red-soft); }
-.logErrChipAdd {
-  flex: none; padding: 2px 7px; border-left: 1px solid color-mix(in srgb, var(--red) 24%, transparent);
-  color: inherit; font-weight: 700;
-}
-.logErrChipAdd:hover:not(:disabled) { background: var(--danger-solid); color: var(--action-fg); border-left-color: transparent; }
+/* 日志重复折叠标记与可点击堆栈链接 */
 .logRepeatTag {
   display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-pill);
   font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums;

@@ -45,10 +45,18 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     return !!(status.Login?.startsWith('已登录') || status.Login?.startsWith('已配置') || status.AuthMode === 'custom')
   }
 
-  // 管理页和新会话换号共用账号窗口；API 密钥和自定义提供方不展示订阅额度窗口。
+  // 判断实例健康态是否已明确指向未登录或认证失效，排除探测超时文案，避免误清额度或误阻断发送。
+  function isAuthInvalidHealth(status?: Health) {
+    if (!status || status.Checking || isReadyHealth(status)) return false
+    const login = status.Login || ''
+    if (/超时/.test(login)) return false
+    return login === '未登录' || /身份验证失败|密钥无效|授权已过期|授权失效|登录已失效|重新登录|401/.test(login)
+  }
+
+  // 管理页和新会话换号共用账号窗口；API 密钥、自定义提供方与认证失效账号不展示订阅额度窗口。
   function quotaWindows(p:Profile) {
     const status=health.value[p.Name]
-    if(p.Claude || p.Disabled || status?.Authenticating || status?.Login==='未登录' || status?.AuthMode==='apikey' || status?.AuthMode==='custom')return []
+    if(p.Claude || p.Disabled || status?.Authenticating || isAuthInvalidHealth(status) || status?.AuthMode==='apikey' || status?.AuthMode==='custom')return []
     const source=p.Name===profiles.value[0] ? usageState.knownLimits.value : usageState.profileLimits.value[p.Name] ?? []
     const live=source.filter(q=>q.Agent==='Codex' && Number.isFinite(q.Remaining) && q.Remaining>=0 && q.Remaining<=100)
     if(live.length)return live.map(q=>({label:q.Name,remaining:q.Remaining,reset:q.Reset}))
@@ -72,10 +80,14 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     return profiles.value.find(name=>remaining(name)>0 && (running.value[name]||0)<(config(name)?.Limit||3)) || first
   }
 
-  // 只使用当前会话绑定的账号，未绑定的新草稿才回退到默认账号。
+  // 只使用当前会话生效的绑定账号（优先读取待生效的原位切换目标），未绑定的新草稿才回退到默认账号。
   function accountFor(provider:string) {
     if(provider==='Codex')return selected.value
-    if(provider==='Claude Code')return active.value?.ClaudeProfile || claudes.value[0]?.Name || ''
+    if(provider==='Claude Code'){
+      const sw=draft.value?.pendingSwitch
+      if(sw?.lead==='Claude Code' && sw.claudeProfile)return sw.claudeProfile
+      return active.value?.ClaudeProfile || claudes.value[0]?.Name || ''
+    }
     return ''
   }
 
@@ -260,7 +272,12 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     if(claude){s.ClaudeProfile=name;d.claude=s.ClaudeModel=model;d.ce=s.ClaudeEffort=effort}
     else{s.Profile=name;d.model=s.Model=model;d.effort=s.Effort=effort;d.fast=false}
   }
-  const selected=computed(()=>active.value?.Profile||profiles.value[0]||'')
+  // 当前生效的 Codex 账号，存在待生效的原位切换目标时优先反映目标账号。
+  const selected=computed(()=>{
+    const sw=draft.value?.pendingSwitch
+    if(sw?.lead==='Codex' && sw.profile)return sw.profile
+    return active.value?.Profile||profiles.value[0]||''
+  })
   // 即时清除旧实例的模型选项，随后按当前实例加载。
   function refresh(){
     const name=selected.value
@@ -272,8 +289,17 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     state.modelError.value=catalogs.value[name]?.Error||''
     refresh()
   })
-  // 指明需要登录的账号，未配置或正在授权时保留原会话草稿。
-  function issue(team:string[]):{provider:string;message:string;login?:string;waiting?:boolean}|undefined{
+  // 指明需要登录或重新认证的账号，未配置、认证失效或正在授权时保留原会话草稿。
+  function issue(team:string[]):{
+    provider:string
+    message:string
+    login?:string
+    relogin?:boolean
+    manageId?:string
+    probeId?:string
+    tone?:'info'|'warn'|'err'
+    waiting?:boolean
+  }|undefined{
     if(!ready.value)return
     for(const provider of team){
       if(!agents.includes(provider))continue
@@ -289,10 +315,17 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
       const status=health.value[name]
       if(status?.Authenticating)return {provider,message:provider+' · '+status.Login,waiting:true}
       if(status?.Login==='未登录')return {provider,message:provider+' 账号未登录',login:name}
+      if(isAuthInvalidHealth(status)){
+        const label=p.Label?.trim()||name
+        if(!claude && (status?.AuthMode==='apikey' || status?.Managed)){
+          return {provider,message:`${label} 认证失败或密钥无效，请更新配置`,manageId:name,probeId:name,tone:'err'}
+        }
+        return {provider,message:`${label} 登录已失效或被撤销，请重新登录`,login:name,relogin:true,probeId:name,tone:'err'}
+      }
     }
   }
   return reactive({
-    autoSwitch, newSessionProfile, isReadyHealth, quotaWindows, accountRows, accountFor, probe,
+    autoSwitch, newSessionProfile, isReadyHealth, isAuthInvalidHealth, quotaWindows, accountRows, accountFor, probe,
     ready, issue, refresh, agents, receive, choose, selected, catalogs, saving, feedback,
     codexProviderBusy, codexProviderPending, codexProviderNotice, codexProviderModels, codexProbeTarget, codexProbeStatus,
     submitCodexProvider, clearCodexProviderState,

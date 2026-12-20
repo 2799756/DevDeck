@@ -21,6 +21,9 @@ type chatImages struct {
 }
 type chatMessage struct {
 	chatImages
+	Role          string            `json:",omitempty"`
+	Done          bool              `json:",omitempty"`
+	Subtasks      []int             `json:",omitempty"`
 	Verification  *testVerification `json:",omitempty"`
 	Tasks         []agentTask       `json:",omitempty"`
 	At            int64             `json:",omitempty"`
@@ -79,6 +82,9 @@ type turnFinish struct {
 }
 
 type chatSession struct {
+	ParentID                                      int    `json:",omitempty"`
+	SubTask                                       string `json:",omitempty"`
+	ActiveSubtasks                                []int  `json:",omitempty"`
 	AgyProfile                                    string `json:",omitempty"`
 	SharedFile                                    string `json:",omitempty"`
 	CanSteer                                      bool   `json:",omitempty"`
@@ -150,6 +156,8 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	AllowSwitch    bool   `json:",omitempty"`
+	Text           string `json:",omitempty"`
 	AgyAccount     agyAccount
 	Relay          relayAccount
 	CodexProvider  codexProviderInput
@@ -173,6 +181,7 @@ type chatCommand struct {
 
 type chatStore struct {
 	db                 *sql.DB
+	agyLabels          map[string]string
 	relays             []relayAccount
 	profiles           agentProfiles
 	managed            bool
@@ -203,7 +212,11 @@ func (s *chatSession) belongsTo(dirs map[string]string) bool {
 		return false
 	}
 	if s.Project == standaloneChat {
-		return s.ID > 0 && s.WorktreeDir == "" && s.Dir == chatDir(root, s.ID)
+		owner := s.ID
+		if s.ParentID > 0 {
+			owner = s.ParentID
+		}
+		return s.ID > 0 && s.WorktreeDir == "" && s.Dir == chatDir(root, owner)
 	}
 	if s.WorktreeDir == "" {
 		return s.Dir == root
@@ -318,20 +331,22 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 	return store.sessionSummaries(dirs, selected, false)
 }
 
-// sessionSummaries 已保存的空闲对话通过独立接口分页，实时会话仍推送完整状态。
+// sessionSummaries 已保存的空闲对话通过独立接口分页，当前主会话及其直属子线程推送完整状态。
 func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, paged bool) []chatSession {
 	list := []chatSession{}
 	for _, s := range store.items {
 		if !s.belongsTo(dirs) {
 			continue
 		}
-		separate := paged && s.canPageHistory()
-		if s.ID == selected && !separate {
+		visible := s.ID == selected || (selected > 0 && s.ParentID == selected)
+		separate := paged && s.canPageHistory() && s.ParentID == 0
+		if visible && !separate {
 			if store.ensureBody(s) != nil {
 				continue
 			}
 		}
 		item := *s
+		item.ActiveSubtasks = slices.Clone(s.ActiveSubtasks)
 		if separate {
 			item.HistoryKey, item.HistoryCount = s.historyKey, s.historyCount
 			item.historyDir = s.Dir
@@ -339,6 +354,8 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 			if s.ID == selected && !s.lazy {
 				item.Messages = s.Messages[max(0, len(s.Messages)-historyPageSize):]
 			}
+		} else if !visible && s.ParentID > 0 {
+			item.HistoryCount = max(s.historyCount, len(s.Messages))
 		}
 		item.Finish = s.finish
 		item.TreeWaiting = slices.ContainsFunc(store.treeQueue, func(c treeCompletion) bool { return c.session == s && s.SendID == c.sendID })
@@ -352,7 +369,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		item.ProjectRoot = ""
 		item.Activities = nil
 		item.Tasks = nil
-		if selected == s.ID {
+		if visible {
 			item.Tasks = slices.Clone(s.Tasks)
 			item.Activities = slices.Clone(s.Activities)
 		}
@@ -361,7 +378,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 			item.Follows[i].Bindings = nil
 		}
 		item.Steps = nil
-		if selected == s.ID {
+		if visible {
 			item.Steps = slices.Clone(s.Steps)
 		}
 		item.Baseline = nil
@@ -386,7 +403,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		item.Native = s.Thread != "" && s.Helper == ""
 		item.Thread = ""
 		item.ProfileKey, item.ClaudeKey = "", ""
-		if s.ID != selected {
+		if !visible {
 			item.Messages = nil
 			item.Partial = ""
 			item.Interaction = nil
@@ -419,6 +436,10 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if e.agyProfile != "" {
 		s.AgyProfile, s.saved = e.agyProfile, false
+		return
+	}
+	if len(e.subtasks) > 0 && !e.Done && e.Body == "" && e.Stage == "" {
+		s.saved = false
 		return
 	}
 	if len(e.edited) > 0 {
@@ -562,6 +583,12 @@ func (store *chatStore) update(e agentEvent) {
 		return
 	}
 	if e.Stage != "" {
+		if !e.Done && s.Status == "等待中" {
+			s.Status = "进行中"
+			if s.Started == 0 {
+				s.Started = time.Now().UnixMilli()
+			}
+		}
 		s.Progress = e.Stage
 		if e.Agent != "" {
 			s.Progress = e.Agent + " · " + e.Stage
@@ -605,6 +632,10 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		msg := chatMessage{Label: s.Progress, Body: body, Tasks: tasks, Activities: activities, Millis: millis, Context: e.Done && !e.Failed && e.Body != "" && e.Stage != "压缩上下文"}
 		if e.Done {
+			if len(s.ActiveSubtasks) > 0 {
+				msg.Subtasks = slices.Clone(s.ActiveSubtasks)
+				s.ActiveSubtasks = nil
+			}
 			msg.Verification = s.Verification
 			if f := s.finish; f != nil {
 				msg.At, msg.Millis = f.At, f.Millis
@@ -718,9 +749,18 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
 		if cmd.Action == "finishTree" {
+			if s.ParentID > 0 {
+				return fmt.Errorf("子线程不支持应用工作树，请在主会话操作")
+			}
 			return store.applyParallel(s, dirs, cmd.ApprovalID, nil, cmd.Resolution)
 		}
+		if cmd.Action == "syncSubtask" {
+			return store.syncSubtask(cmd, dirs)
+		}
 		if cmd.Action == "relink" {
+			if s.ParentID > 0 {
+				return fmt.Errorf("子线程跟随主会话项目，不支持单独重新关联")
+			}
 			dir := dirs[cmd.Request.Project]
 			if (!detached && s.Project != standaloneChat) || cmd.Request.Project == standaloneChat || dir == "" || s.interrupted() || store.jobs[s.ID] != nil {
 				return fmt.Errorf("无法重新关联")
@@ -737,6 +777,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				s.Messages[i].Context = false
 			}
 			s.saved = false
+			store.relinkChildren(s)
 			return nil
 		}
 		if detached && cmd.Action != "delete" && cmd.Action != "archive" {
@@ -786,6 +827,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 		case "enqueueFollow":
 			q := cmd.Request
+			q.AllowSwitch = false
 			// 新队列逐条保存用户选择，旧客户端只能继承已有的完全访问。
 			mode := cmd.NextPermission
 			if mode == "" && q.Permission == "full" && s.fullAccess {
@@ -809,6 +851,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
 				return fmt.Errorf("追加任务已失效、队列已满或请求无效")
+			}
+			if s.ParentID > 0 && (q.Helper != "" || q.Second != "") {
+				return fmt.Errorf("子线程暂不支持继续派生子任务")
 			}
 			for _, f := range s.Follows {
 				if f.ID == cmd.FollowID {
@@ -876,6 +921,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.append(chatMessage{Label: "DevDeck", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
 		case "fork":
+			if s.ParentID > 0 {
+				return fmt.Errorf("子线程不支持分支，请直接继续对话或同步回主会话")
+			}
 			if s.interrupted() || job != nil || cmd.SendID != s.SendID || cmd.ForkID <= 0 || store.find(cmd.ForkID) != nil || cmd.Index < 0 || cmd.Index >= len(s.Messages) || !s.Messages[cmd.Index].Context || store.activeCount(dirs) >= maxSessions {
 				return fmt.Errorf("分支位置已失效或会话已达上限")
 			}
@@ -948,20 +996,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			s.Interaction = nil
 			s.Approval, s.ApprovalID = "", ""
 		case "delete":
-			if job != nil || s.interrupted() || (s.Status != "已归档" && cmd.SendID != s.SendID) {
-				return fmt.Errorf("会话正在执行或已更新，请停止任务后再删除")
-			}
-			if store.file != "" {
-				if err := store.deleteSession(s.ID); err != nil {
-					return err
-				}
-			}
-			for i, item := range store.items {
-				if item == s {
-					store.items = slices.Delete(store.items, i, i+1)
-					break
-				}
-			}
+			return store.stopAndDeleteSession(s, cmd.SendID)
 		case "rename", "pin", "unpin":
 			if job != nil || s.interrupted() || s.Status == "已归档" {
 				return fmt.Errorf("请先停止任务或恢复会话")
@@ -977,19 +1012,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				s.Pinned = cmd.Action == "pin"
 			}
 		case "archive", "restore":
-			if job != nil || s.interrupted() {
-				return fmt.Errorf("请先停止任务")
-			}
-			if cmd.Action == "archive" && s.Status != "已归档" {
-				s.Previous, s.Status = s.Status, "已归档"
-			}
-			if cmd.Action == "restore" && s.Status == "已归档" {
-				s.Status = s.Previous
-				if s.Status == "" {
-					s.Status = "已完成"
-				}
-				s.Previous = ""
-			}
+			return store.archiveCascade(s, cmd.Action)
 		default:
 			return fmt.Errorf("未知会话操作")
 		}
@@ -997,6 +1020,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	q := cmd.Request
 	q.ID = cmd.ID
+	q.AllowSwitch = cmd.AllowSwitch || cmd.Request.AllowSwitch
 	// 审核通过后可能写入，与自动模式共用变更记录和撤销保护。
 	if q.Review {
 		if q.Write || q.Plan || q.Compact || (q.Lead != "Codex" && q.Lead != "Antigravity") {
@@ -1008,13 +1032,37 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	if err := store.bindRelay(&q, s); err != nil {
 		return err
 	}
+	if s != nil && (s.Lead == "API" || q.Lead == "API") && s.Lead != q.Lead {
+		if q.AllowSwitch {
+			return fmt.Errorf("API 会话不支持跨类型切换，请新建会话")
+		}
+		return fmt.Errorf("会话归属或状态错误")
+	}
 	if err := store.bindInstances(&q, s); err != nil {
 		return err
+	}
+	sw := detectSwitch(s, q)
+	if sw.switched() {
+		if q.Compact {
+			return fmt.Errorf("原生压缩不支持切换 Agent 或账号")
+		}
+		if !q.AllowSwitch {
+			return fmt.Errorf("会话归属或状态错误")
+		}
+		if s.interrupted() || store.jobs[s.ID] != nil {
+			return fmt.Errorf("会话已在运行或排队")
+		}
+		if len(s.Follows) > 0 {
+			return fmt.Errorf("当前会话存在待发队列，请先清空后再切换 Agent 或账号")
+		}
+		if s.Status == "已归档" {
+			return fmt.Errorf("已归档会话请先恢复后再切换 Agent 或账号")
+		}
 	}
 	if s != nil && cmd.SendID != 0 && s.SendID >= cmd.SendID {
 		return fmt.Errorf("该请求已处理，请勿重复发送")
 	}
-	if s != nil && s.Thread != "" {
+	if s != nil && s.Thread != "" && !sw.switched() {
 		for _, other := range store.items {
 			if other != s && other.Thread == s.Thread && s.Lead == other.Lead {
 				return fmt.Errorf("多个会话引用了同一原生线程，请新开会话")
@@ -1049,11 +1097,18 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if !filepath.IsAbs(dir) || q.WorktreeDir != "" || len(q.AttachedFiles) != 0 {
 			return fmt.Errorf("独立对话不支持项目文件或工作树")
 		}
-		dir = chatDir(dir, q.ID)
+		owner := q.ID
+		if s != nil && s.ParentID > 0 {
+			owner = s.ParentID
+		}
+		dir = chatDir(dir, owner)
 	}
 	if s != nil {
 		if !s.belongsTo(dirs) {
 			return fmt.Errorf("会话项目目录已变更")
+		}
+		if s.ParentID > 0 && (q.Helper != "" || q.Second != "") {
+			return fmt.Errorf("子线程暂不支持继续派生子任务")
 		}
 		if q.WorktreeDir == "" {
 			q.WorktreeDir = s.WorktreeDir
@@ -1124,33 +1179,20 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if s.interrupted() || store.jobs[s.ID] != nil {
 			return fmt.Errorf("会话已在运行或排队")
 		}
-		if s.Project != q.Project || s.Dir != dir || s.Lead != q.Lead || (s.Status == "已归档" && q.Compact) {
+		if q.Write && store.hasFamilyWriteBusy(s, dir) {
+			return fmt.Errorf("同一工作区已有其他线程正在写入，请等待完成后再修改文件")
+		}
+		if s.Project != q.Project || s.Dir != dir || (s.Lead != q.Lead && !sw.switched()) || (s.Status == "已归档" && q.Compact) {
 			return fmt.Errorf("会话归属或状态错误")
 		}
 		if s.Status == "已归档" && store.activeCount(dirs) >= maxSessions {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		if q.Helper == "" && s.Helper == "" && s.Thread != "" {
+		if !sw.switched() && q.Helper == "" && s.Helper == "" && s.Thread != "" {
 			q.Thread = s.Thread
 			q.baseline = s.Baseline
 		} else {
-			prior := ""
-			for i := len(s.Messages) - 1; i >= 0; i-- {
-				m := s.Messages[i]
-				if !m.Context {
-					continue
-				}
-				if len(prior)+len(m.Body)+len(m.Label)+6 > 48000 {
-					if prior == "" {
-						return fmt.Errorf("最后一条历史消息过长，请使用精简交接")
-					}
-					break
-				}
-				prior = m.Label + "：" + m.Body + "\n" + prior
-			}
-			if prior != "" {
-				q.Prompt = "历史对话，仅供参考：\n" + prior + "\n当前请求：\n" + q.Prompt
-			}
+			q.Prompt = store.buildLocalContextPrompt(s, q, dir, sw)
 		}
 	} else {
 		if store.file != "" {
@@ -1169,6 +1211,16 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		store.items = append([]*chatSession{s}, store.items...)
 	}
 	s.saved = false
+	if sw.switched() {
+		// 原地切换主 Agent 或账号时清空旧原生线程与计费基线，首轮完成后建立新原生线程。
+		s.Lead = q.Lead
+		s.Thread = ""
+		s.Baseline = nil
+		s.ClaudeCost = nil
+		if sw.leadChanged && q.Lead == "Antigravity" && q.agyProfile == "" {
+			s.AgyProfile = ""
+		}
+	}
 	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact && q.Lead != "API" {
 		chars := []rune(fixed)
 		q.Prompt = "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n" + q.Prompt
@@ -1198,6 +1250,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		s.Thread, s.Baseline = "", nil
 	}
 	s.Helper, s.Second = q.Helper, q.Second
+	s.ActiveSubtasks = nil
 	s.Activities = nil
 	s.Tasks = nil
 	s.turnMillis = 0
@@ -1221,6 +1274,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Status = "等待中"
 	s.Progress = "等待可用执行名额"
 	s.Actual = ""
+	if sw.switched() {
+		s.append(store.switchMarker(s, sw))
+	}
 	if q.Compact {
 		s.append(chatMessage{Label: "DevDeck", Body: body, User: true, Maintenance: true})
 	} else {
@@ -1239,11 +1295,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	return nil
 }
 
-// activeCount 仅统计当前项目中尚未归档的会话。
+// activeCount 仅统计当前项目中尚未归档的主会话（子线程不占活跃主会话上限）。
 func (store *chatStore) activeCount(dirs map[string]string) int {
 	n := 0
 	for _, s := range store.items {
-		if s.Status != "已归档" && s.belongsTo(dirs) {
+		if s.ParentID == 0 && s.Status != "已归档" && s.belongsTo(dirs) {
 			n++
 		}
 	}

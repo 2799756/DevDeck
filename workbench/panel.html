@@ -26,7 +26,7 @@
   </div>
 
   <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''"><img class="lightboxImg" :src="lightbox" alt="点击关闭图片预览"></div>
-  <div class="layoutSplit" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || center || palette || dashboard || !!review || settingsOpen || contextOpen">
+  <div class="layoutSplit" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
     <aside v-show="sidebarOpen" class="sidebar">
       <!-- 侧栏顶部品牌与快捷动作 -->
@@ -57,10 +57,6 @@
           <span class="flex1 textLeft">服务总览</span>
           <span v-if="totalIssueCount" class="navIssueBadge" :title="totalIssueCount + ' 项异常'">{{ totalIssueCount }}</span>
           <small v-if="live.length">{{ live.length }} 运行中</small>
-        </button>
-        <button class="navItem" :class="{ active: center }" @click="center=true" title="任务中心 (Ctrl+Shift+J)">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6.5 10 2.4 2.4 4.8-5"/></svg>
-          <span class="flex1 textLeft">任务中心</span><small v-if="running">{{ running }}</small>
         </button>
       </div>
 
@@ -137,27 +133,9 @@
             </span>
             <button class="projName" :title="p.Name" :aria-expanded="p.ID ? !collapsed[p.ID] : undefined">{{ p.Name }}</button>
 
-            <div v-if="p.ID && filter !== '已归档'" class="projHoverTools" @click.stop>
-              <button
-                v-if="taskFor(p.ID)"
-                class="tinyBtn"
-                :class="taskFor(p.ID).Info.pid ? 'stop' : 'play'"
-                :disabled="isTaskPending(taskFor(p.ID).ID, p.ID)"
-                :title="(taskFor(p.ID).Info.pid ? '停止 ' : '启动 ') + taskFor(p.ID).Name"
-                @click="inspectProject(p.ID, taskFor(p.ID).ID, taskFor(p.ID).Info.pid ? 'stop' : 'start')"
-              >
-                <svg v-if="taskFor(p.ID).Info.pid" viewBox="0 0 12 12" fill="currentColor"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
-                <svg v-else viewBox="0 0 12 12" fill="currentColor"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
-              </button>
-            </div>
-            <template v-if="p.ID && filter !== '已归档'">
-              <button class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-              </button>
-              <button class="tinyBtn projectMore" :aria-label="'更多操作 · ' + p.Name" title="更多项目操作" @click.stop="openProjectContextMenu($event, p)">
-                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>
-              </button>
-            </template>
+            <button v-if="p.ID && filter !== '已归档'" class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+            </button>
           </div>
 
           <!-- 会话列表（极简轻盈） -->
@@ -169,41 +147,28 @@
       </nav>
 
       <div v-if="live.length" class="liveList">
-        <div class="sideSectionHead"><span>运行中的服务</span><button class="textBtn" @click="servicesOpen=true">全部</button></div>
+        <div class="sideSectionHead">
+          <span>运行中的服务</span>
+          <div class="rowGapSm">
+            <span class="sideMetrics" :title="'总 CPU ' + totalCPU.toFixed(1) + '% · 托管内存 ' + totalMemory.toFixed(0) + ' MB'">{{ totalCPU.toFixed(0) }}% · {{ totalMemory.toFixed(0) }}M</span>
+            <button class="textBtn" @click="servicesOpen=true">全部</button>
+          </div>
+        </div>
         <button v-for="item in liveTaskCards.slice(0,4)" :key="item.projectID+':'+item.task.ID" class="liveTask" :title="item.projectName+' · '+item.task.Name+' · 查看日志'" @click="inspectProject(item.projectID,item.task.ID)">
           <i class="connDot"></i><span>{{item.projectName}} / {{item.task.Name}}</span>
           <small>{{item.task.Info.ports?.length?':'+item.task.Info.ports[0]:Math.round(item.task.Info.memory||0)+' MB'}}</small>
         </button>
       </div>
-      <div v-if="!running && live.length" class="sideBottom">
-        <span class="sideMetrics" :title="'总 CPU ' + totalCPU.toFixed(1) + '% · 托管内存 ' + totalMemory.toFixed(0) + ' MB'">
-          {{ totalCPU.toFixed(0) }}% · {{ totalMemory.toFixed(0) }}M
-        </span>
-      </div>
       <div class="sideFooter">
-        <div v-if="agentUsage.quota" class="sideUsage">
-          <button class="sideQuota" :class="{ low: agentUsage.quota.low }"
-                  :title="agentUsage.quota.title" :aria-label="'账号剩余额度 '+agentUsage.quota.remaining+'%'"
-                  @click="showUsage(true); usageTab='账号额度'">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
-              <circle cx="10" cy="10" r="8" opacity=".18"/>
-              <circle cx="10" cy="10" r="8" pathLength="100" :stroke-dasharray="agentUsage.quota.remaining+' 100'" transform="rotate(-90 10 10)"/>
-            </svg>
-            {{ agentUsage.quota.remaining }}%
-          </button>
-        </div>
-        <div class="popAnchor settingsRow" @click.stop>
-          <button class="iconBtn agentEntry" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="9" rx="2"/><path d="M8 2v2.5M6 8v2m4-2v2M1 8v2m14-2v2"/></svg>
-            <span>Agent 管理</span>
-          </button>
-          <button v-if="runningAgents" class="sideRunning" :title="runningAgents+' 个会话运行中，点击打开任务中心'" @click="closePopovers(); center=true">
-            <span class="pulseDot" aria-hidden="true"></span>{{ runningAgents }}<span>运行中</span>
-          </button>
-          <button class="iconBtn" aria-label="设置" :title="'设置 ' + globalSettings.shortcuts.bindings.settings" @click="closePopovers(); openGlobalSettings()">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h6m4 0h2M5 3h4v4H5zM8 9h4v4H8z"/></svg>
-          </button>
-        </div>
+        <button type="button" class="navItem" :class="{ active: agentHubOpen }" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="12" height="10.5" rx="2.5"/><path d="M10 3v3M7.8 10.2v2m4.4-2v2M1.8 10.2v2.2m16.4-2.2v2.2"/></svg>
+          <span class="flex1 textLeft">Agent 管理</span>
+        </button>
+        <button type="button" class="navItem" :class="{ active: globalSettingsOpen }" aria-label="设置" aria-haspopup="dialog" :title="'设置' + (globalSettings.shortcuts.enabled ? ' (' + globalSettings.shortcuts.bindings.settings + ')' : '')" @click="closePopovers(); openGlobalSettings()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span class="flex1 textLeft">设置</span>
+          <kbd v-if="globalSettings.shortcuts.enabled" class="sideFooterKbd">{{ globalSettings.shortcuts.bindings.settings }}</kbd>
+        </button>
       </div>
       <div class="sideResize" @pointerdown.prevent="resizeSidebar" title="拖动调整侧栏宽度"></div>
     </aside>
@@ -263,31 +228,62 @@
                 :title="'打开 http://localhost:' + port"
                 @click="openLocalPort(port)"
               >:{{ port }}</button>
-              <div class="popAnchor">
-                <button class="runSplitDrop" title="切换服务、重启或打开终端" aria-label="切换服务、重启或打开终端" @click="svcPickerOpen = !svcPickerOpen">
-                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-                </button>
-                <div v-if="svcPickerOpen" class="menuPopover">
-                  <button
-                    v-for="t in (taskMap[project.ID] || [])"
-                    :key="t.ID"
-                    class="menuItem"
-                    :class="{ checked: t.ID === chatProjectTask.ID }"
-                    @click="inspectProject(project.ID, t.ID)"
-                  >
-                    <span>{{ t.Info.pid ? '● ' : '' }}{{ t.Name }}</span>
-                    <small>{{ t.Service ? '服务' : '脚本' }}</small>
-                  </button>
-                  <div class="menuDivider"></div>
-                  <button v-if="chatProjectTask.Info.pid" class="menuItem" :disabled="isTaskPending(chatProjectTask.ID, project.ID)" @click="inspectProject(project.ID, chatProjectTask.ID, 'restart')"><span>重启当前服务</span></button>
-                  <button class="menuItem" @click="inspectProject(project.ID, '', 'console')"><span>打开项目终端</span></button>
-                  <button class="menuItem" @click="openProjectSettings(project.ID); closePopovers()"><span>配置项目命令…</span></button>
+              <button class="runSplitDrop" title="切换服务、启动任务或打开终端" aria-label="切换服务、一键启停或打开终端" aria-haspopup="menu" :aria-expanded="svcPickerOpen" @click="toggleSvcPicker()">
+                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+              </button>
+              <div v-if="svcPickerOpen" class="menuPopover taskMenuPopover" role="menu">
+                <div v-for="t in (taskMap[project.ID] || [])" :key="t.ID" class="taskMenuRow" :class="{ checked: t.ID === chatProjectTask.ID, running: !!t.Info.pid }">
+                  <template v-if="t.Info.pid">
+                    <button type="button" class="taskMenuSelect" role="menuitem" :title="'查看 ' + t.Name + ' 日志'" @click="inspectProject(project.ID, t.ID)">
+                      <span class="taskMenuIcon"><i class="taskMenuDot running" aria-hidden="true"></i></span>
+                      <span class="taskMenuLabel">{{ t.Name }}</span>
+                    </button>
+                    <div class="taskMenuActs">
+                      <button type="button" class="tinyBtn taskMenuAct taskMenuRestart" :disabled="isTaskPending(t.ID, project.ID)" :title="'重启 ' + t.Name" :aria-label="'重启 ' + t.Name" @click.stop="triggerTaskFromMenu(project.ID, t.ID, 'restart')">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 3v2.5h-2.5"/></svg>
+                      </button>
+                      <button type="button" class="tinyBtn stop taskMenuAct" :disabled="isTaskPending(t.ID, project.ID)" :title="'停止 ' + t.Name" :aria-label="'停止 ' + t.Name" @click.stop="triggerTaskFromMenu(project.ID, t.ID, 'stop')">
+                        <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                      </button>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <button type="button" class="taskMenuSelect" role="menuitem" :disabled="isTaskPending(t.ID, project.ID)" :title="'切换并启动 ' + t.Name" @click="triggerTaskFromMenu(project.ID, t.ID, 'start')">
+                      <span class="taskMenuIcon play"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg></span>
+                      <span class="taskMenuLabel">{{ t.Name }}</span>
+                      <small v-if="t.HasError || t.Info.status === 'failed' || !!t.Info.error" class="taskMenuErr">失败</small>
+                    </button>
+                    <button v-if="t.HasLog" type="button" class="tinyBtn taskMenuAct taskMenuLog" title="仅查看日志" :aria-label="'仅查看 ' + t.Name + ' 日志'" @click.stop="inspectProject(project.ID, t.ID)">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11H4zM6 5.5h4M6 8h4M6 10.5h2.5"/></svg>
+                    </button>
+                  </template>
                 </div>
+                <div class="menuDivider"></div>
+                <button class="menuItem" @click="inspectProject(project.ID, '', 'console')"><span>打开项目终端</span></button>
+                <button class="menuItem" @click="openProjectSettings(project.ID); closePopovers()"><span>配置项目命令…</span></button>
               </div>
             </div>
 
+            <button v-if="activeSubtasks.length" type="button" class="topBtn subtaskTopBtn"
+                    :class="{ active: !!activeSubtask, waiting: !!activeSubtaskStats?.waitingCount }"
+                    :title="activeSubtask ? '收起子线程面板' : '查看 ' + activeSubtasks.length + ' 个子线程'"
+                    :aria-expanded="!!activeSubtask"
+                    @click="toggleSubtaskDrawer()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/>
+                <path d="M8.5 6h7M6 8.5V14a4 4 0 0 0 4 4h5.5"/>
+              </svg>
+              <span>子线程 ({{ activeSubtasks.length }})</span>
+              <i v-if="activeSubtaskStats?.waitingCount" class="badgeDot waiting" aria-hidden="true"></i>
+              <i v-else-if="activeSubtaskStats?.activeCount" class="badgeDot running" aria-hidden="true"></i>
+            </button>
             <button v-if="project" class="topBtn" :class="{active:fileDrawerOpen}" @click="toggleFileDrawer()" :title="'项目文件 · ' + globalSettings.shortcuts.bindings.files" aria-label="项目文件">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/></svg>
+            </button>
+            <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+              <i v-if="browserErrorTotal > 0" class="browserBtnBadge err" aria-hidden="true"></i>
+              <i v-else-if="browserState.agentBusy" class="browserBtnBadge" aria-hidden="true"></i>
             </button>
             <button v-if="project" class="topBtn" :class="{ active: dock && !consoleOpen }" @click="togglePanel(false)" :title="projectErrorCount(project.ID) ? '运行日志 · ' + projectErrorCount(project.ID) + ' 项错误' : '运行日志'" aria-label="运行日志">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></svg>
@@ -306,7 +302,9 @@
           </div>
         </header>
 
-        <!-- 轻量状态提示条 -->
+        <!-- 轻量状态提示条与主/子线程分栏主体 -->
+        <div class="chatSplitBody">
+        <div class="chatMainColumn">
         <template v-if="active.Detached">
           <!-- include:chat_alerts.html -->
         </template>
@@ -391,6 +389,28 @@
               <template v-if="approvals && m.Label==='权限审批'">
                 <!-- include:approval_history.html -->
               </template>
+              <div v-else-if="m.Role==='switch'" :data-message="i" class="msgSwitchDivider" :class="{highlightJump:highlightJump===i}" role="separator" :aria-label="[m.Label, m.Body].filter(Boolean).join('：')">
+                <span class="msgSwitchPill" :title="m.At ? new Date(m.At).toLocaleString() : undefined">
+                  <svg class="msgSwitchIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 5.5h9.5m-2.5-2.5 2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/>
+                  </svg>
+                  <span v-if="m.Label" class="msgSwitchLabel">{{ m.Label }}</span>
+                  <span v-if="m.Body" class="msgSwitchBody">{{ m.Body }}</span>
+                </span>
+              </div>
+              <article v-else-if="m.Role==='subtask-sync'" :data-message="i" class="msgItem subtaskSyncItem" :class="{highlightJump:highlightJump===i}">
+                <details class="subtaskSyncCard" open>
+                  <summary class="subtaskSyncHead">
+                    <svg class="subtaskSyncIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13 8a5 5 0 0 1-8.5 3.5L3 10m0-2a5 5 0 0 1 8.5-3.5L13 6M3 13v-3h3M13 3v3h-3"/>
+                    </svg>
+                    <span class="subtaskSyncLabel">{{ m.Label || '子线程同步' }}</span>
+                    <span v-if="m.Subtasks?.length && subtaskById(m.Subtasks[0])?.SubTask" class="subtaskSyncMeta">{{ subtaskById(m.Subtasks[0])?.SubTask }}</span>
+                    <button v-if="m.Subtasks?.length && subtaskById(m.Subtasks[0])" type="button" class="textBtn subtaskSyncJump" @click.stop.prevent="openSubtask(m.Subtasks[0])">查看子线程</button>
+                  </summary>
+                  <div class="subtaskSyncBody mdBody" v-html="historyHTML(m)"></div>
+                </details>
+              </article>
               <article v-else :data-message="i" class="msgItem" :class="[m.User ? 'isUser' : 'isAgent',{highlightJump:highlightJump===i}]" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
 
                 <div v-if="m.User" class="userBubble">
@@ -433,6 +453,9 @@
                   </template>
                 </div>
                 <template v-if="!m.User">
+                  <template v-if="m.Subtasks?.length" v-for="subtaskList in [subtaskCardsFor(m.Subtasks)]" :key="'st-msg-' + i">
+                    <!-- include:subtask_cards.html -->
+                  </template>
                   <template v-for="check in [m.Verification]">
                     <!-- include:verification.html -->
                   </template>
@@ -464,7 +487,7 @@
 
               </template>
 
-              <div v-if="!newerCount && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && !busy(active) && !active.TreeWaiting && !active.TreeApplying && !active.Follows?.length" class="treeResult">
+              <div v-if="!newerCount && !active.ParentID && (active.Parallel || active.TreeIssue) && !active.Detached && active.Status!=='已归档' && !busy(active) && !active.TreeWaiting && !active.TreeApplying && !active.Follows?.length" class="treeResult">
                 <span v-if="active.TreeIssue" role="status">{{ active.TreeIssue }}</span>
                 <template v-if="active.Parallel">
                   <button class="ghostBtn sm" :disabled="treeFinishing" @click="finishTree(active,true)">{{ active.TreeIssue?.includes('冲突') ? '查看冲突' : '查看改动' }}</button>
@@ -487,8 +510,8 @@
               <article v-if="!active.TreeApplying && (busy(active) || liveGroups.length)" class="msgItem isAgent">
                 <div :class="showLiveHead ? 'agentHead' : 'replyHead'">
                   <template v-if="showLiveHead">
-                    <span class="agentIcon lg pulsing" :data-agent="active.Lead" v-html="agentIconSvg(active.Lead)"></span>
-                    <span class="agentName" :title="active.Actual">{{ agentDisplayName(active.Lead) }}</span>
+                    <span class="agentIcon lg pulsing" :data-agent="activeLead" v-html="agentIconSvg(activeLead)"></span>
+                    <span class="agentName" :title="active.Actual">{{ agentDisplayName(activeLead) }}</span>
                   </template>
                   <span v-if="liveStatus" class="replyStatus" role="status">{{ liveStatus }}</span>
                   <small v-if="active.Finish" class="replyTime" title="模型工作耗时">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}{{ finishedTime }}</small>
@@ -502,6 +525,9 @@
                     <span class="workTrackRail"><span class="workTrackBeam"></span></span>
                   </span>
                 </div>
+                <template v-if="active.ActiveSubtasks?.length" v-for="subtaskList in [subtaskCardsFor(active.ActiveSubtasks)]" :key="'st-live-' + active.ID">
+                  <!-- include:subtask_cards.html -->
+                </template>
                 <div v-if="liveExpanded && liveGroups.length" class="workProcess">
                   <template v-for="group in liveGroups" :key="group.key">
                     <!-- include:work_steps.html -->
@@ -569,9 +595,13 @@
             </div>
           </div>
           <!-- 底部悬浮 Composer -->
-          <div v-if="active.Diagnosis && ['失败','超时'].includes(active.Status) && !active.Detached" class="diagnosisBar" role="status">
-            <span>{{ active.Diagnosis }}</span>
-            <button v-if="active.Native" class="textBtn" @click="openContext(active)">上下文管理</button>
+          <div v-if="diagnosisNotice" class="diagnosisBar" role="status">
+            <span>{{ diagnosisNotice.message }}</span>
+            <div v-if="diagnosisNotice.action" class="diagnosisActions">
+              <button v-if="diagnosisNotice.action.kind==='relogin'" type="button" class="textBtn" @click="connectFromChat(diagnosisNotice.action.provider, diagnosisNotice.action.id)">{{ diagnosisNotice.action.label }}</button>
+              <button v-else-if="diagnosisNotice.action.kind==='manage'" type="button" class="textBtn" @click="openHubAccount(diagnosisNotice.action.provider, diagnosisNotice.action.id)">{{ diagnosisNotice.action.label }}</button>
+              <button v-else-if="diagnosisNotice.action.kind==='localHistory'" type="button" class="textBtn" @click="localHistory(active)">切换到本地历史</button>
+            </div>
           </div>
           <div v-if="!active.Detached" class="composerFooter" @click.stop>
             <div class="composerWrap">
@@ -580,6 +610,9 @@
             </div>
           </div>
         </template>
+        </div>
+        <!-- include:subtask_drawer.html -->
+        </div>
       </main>
 
       <!-- 模式 C：尚无任何项目/会话空页 -->
@@ -594,6 +627,13 @@
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>
             <strong class="pageTitle">DevDeck</strong>
+          </div>
+          <div class="topRightActs">
+            <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+              <i v-if="browserErrorTotal > 0" class="browserBtnBadge err" aria-hidden="true"></i>
+              <i v-else-if="browserState.agentBusy" class="browserBtnBadge" aria-hidden="true"></i>
+            </button>
           </div>
         </header>
         <div class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
@@ -620,12 +660,68 @@
       <!-- include:output_dock.html -->
     </div>
     <!-- include:file_drawer.html -->
+    <!-- include:browser_pane.html -->
   </div>
+  <!-- 软件全局底部状态栏（全宽 26px）：左侧承接当前仓库分支与会话上下文，右侧承接全机用量与当前账号额度 -->
+  <footer class="appStatusBar" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen" aria-label="状态栏">
+    <div class="statusBarLeft">
+      <button v-if="project && active && !active.Detached && !servicesOpen && gitQuickStatus?.IsRepo"
+              type="button" class="statusGit" :class="{ warn: gitEntry.dot === 'warn', err: gitEntry.dot === 'err' }"
+              :title="gitEntry.title" @click="openChanges(gitEntry.mode)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM5 7v10m2 2a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm13-14a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-2 2c0 9-13 2-13 10"/></svg>
+        <span class="statusGitBranch">{{ gitQuickStatus.Branch || 'HEAD' }}</span>
+        <span v-if="gitQuickStatus.Conflicts?.length" class="statusGitCount err">!{{ gitQuickStatus.Conflicts.length }}</span>
+        <span v-else-if="gitQuickStatus.Dirty + gitQuickStatus.Staged" class="statusGitCount">+{{ gitQuickStatus.Dirty + gitQuickStatus.Staged }}</span>
+        <span v-if="gitQuickStatus.Ahead || gitQuickStatus.Behind" class="statusGitSync">
+          <template v-if="gitQuickStatus.Ahead">↑{{ gitQuickStatus.Ahead }}</template>
+          <template v-if="gitQuickStatus.Behind">↓{{ gitQuickStatus.Behind }}</template>
+        </span>
+      </button>
+      <span v-if="project && active && !active.Detached && !servicesOpen && gitQuickStatus?.IsRepo && contextMeter.size" class="statusSep" aria-hidden="true"></span>
+      <button v-if="active && !active.Detached && !servicesOpen && contextMeter.size" type="button" class="ctxMiniChip"
+              :class="contextMeter.tier"
+              :disabled="!canCompact(active)" @click="confirmCompact(active)"
+              :title="contextChipTitle">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>
+        <span>上下文</span>
+        <span class="ctxBarTrack"><span class="ctxBarFill" :class="contextMeter.tier" :style="{width:Math.min(100,contextMeter.percent)+'%'}"></span></span>
+        <strong>{{ contextMeter.percent }}%</strong>
+      </button>
+    </div>
+    <div class="statusBarRight">
+      <button type="button" class="usageDetails" :class="{ warn: topUsage.danger }" :title="topUsage.title" @click="scope=''; showUsage(true)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m6 7V4m6 16V9m5 11H2"/></svg>
+        <span v-if="active && !servicesOpen && !agentUsage.windows.length && agentUsage.tokens" class="usageSession">本会话 {{ agentUsage.tokens }}</span>
+        <span class="usageToday">{{ topUsage.todayCompact }}</span>
+        <span class="usageTotal">{{ topUsage.totalLabel }}</span>
+        <span v-if="!topUsage.byCalls || topUsage.totalTokens > 0" class="usageUnit">Token</span>
+      </button>
+      <template v-if="active && !servicesOpen && agentUsage.visibleWindows.length">
+        <span class="statusSep" aria-hidden="true"></span>
+        <button type="button" class="quotaSummary" :title="agentUsage.quota?.title || ''" @click="scope=''; showUsage(true); usageTab='账号额度'">
+          <span v-for="q in agentUsage.visibleWindows" :key="q.name" class="usageWindow" :class="{ expired: q.expired }" :title="q.title">
+            <span aria-hidden="true" class="quotaRing" :class="{ low: q.low, critical: q.critical, expired: q.expired }" :style="{'--remaining': q.expired ? '0%' : q.remaining+'%'}"></span>
+            <span class="quotaName">{{ q.name }}</span>
+            <span v-if="q.expired" class="quotaExpired">{{ q.countdown || '已重置' }}</span>
+            <template v-else>
+              <strong :class="{ low: q.low, critical: q.critical }">余 {{ q.remaining }}%</strong>
+              <span v-if="q.countdown" class="quotaTime">{{ q.countdown }}</span>
+            </template>
+          </span>
+          <span v-if="agentUsage.hiddenWindowsCount > 0" class="quotaMore">+{{ agentUsage.hiddenWindowsCount }}</span>
+        </button>
+      </template>
+      <button v-if="active && !servicesOpen && canRefreshQuota" type="button" class="quotaRefresh"
+              :class="{ spinning: quotaRefreshing }" :disabled="quotaRefreshing"
+              :title="quotaRefreshTitle" aria-label="刷新额度" @click="refreshActiveQuota()">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+      </button>
+    </div>
+  </footer>
 
   <!-- include:file_preview.html -->
 
   <!-- ============ Modal 1：项目设置 ============ -->
-  <!-- include:task_center.html -->
 <div v-if="treePicker && active" class="modalVeil" @click.self="treePicker=false">
   <section class="modalCard treePicker" role="dialog" aria-modal="true" aria-label="选择工作树">
     <header class="modalHead"><h3>选择工作树</h3><button class="iconBtn sm" aria-label="关闭" title="关闭 (Esc)" @click="treePicker=false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></header>
@@ -767,9 +863,6 @@
                 </button>
                 <button class="iconBtn xs" :disabled="idx===settingsDraft.tasks.length-1" title="下移启动顺序" aria-label="下移启动顺序" @click="moveSettingsTask(idx, 1)">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/></svg>
-                </button>
-                <button class="starBtn" :class="{ starred: t.favorite }" :title="t.favorite ? '取消常用标星' : '设为常用服务'" :aria-label="t.favorite ? '取消常用标星' : '设为常用服务'" @click="t.favorite = !t.favorite">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
                 </button>
                 <div class="flex1 minW0">
                   <div class="rowGapSm">
@@ -937,186 +1030,263 @@
     </section>
   </div>
 
-  <!-- ============ Modal 2：上下文管理 / 重置 / 压缩 / 交接 ============ -->
+  <!-- ============ Agent 管理与全局设置弹窗 ============ -->
   <!-- include:agent_hub.html -->
   <!-- include:settings_modal.html -->
-  <div v-if="contextOpen && active" class="modalVeil" @click.self="contextOpen = false">
-    <section class="modalCard ctxModal" role="dialog" aria-modal="true" aria-label="上下文与重置">
-      <header class="modalHead">
-        <div>
-          <h3>上下文管理 · {{ active.Native ? '原生会话' : active.Helper ? '协作历史' : '本地历史' }}</h3>
-          <p class="modalSub">原生压缩、跨 Agent 精简交接或重置为空白新会话</p>
-        </div>
-        <button class="iconBtn sm" aria-label="关闭上下文管理" title="关闭 (Esc)" @click="contextOpen = false">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-        </button>
-      </header>
-      <div class="ctxBody">
-        <div class="runtimeCard">
-          <div v-if="contextMeter.size" class="ctxMeterWrap">
-            <div class="rowBetween"><strong>当前上下文占用 {{ contextMeter.percent }}%</strong><span class="ctxMiniChip" v-if="contextMeter.warning" :class="contextMeter.tier">{{ contextMeter.warning }}</span></div>
-            <div class="ctxBarTrack"><div class="ctxBarFill" :class="contextMeter.tier" :style="{width:Math.min(100,contextMeter.percent)+'%'}"></div></div>
-            <small>已用 {{ contextMeter.used.toLocaleString() }} · 剩余 {{ contextMeter.remaining.toLocaleString() }} · 总容量 {{ contextMeter.size.toLocaleString() }} Token</small>
-          </div>
-          <span v-else class="modalSub">当前 CLI 未上报上下文占用数据。</span>
-          <p class="modalSub" v-if="globalSettings.context.autoCompactHint">{{ active.Native && ['Codex','Antigravity'].includes(active.Lead) && !active.Helper ? '压缩由当前 CLI 执行，可能消耗模型额度。原始对话保留在本地。' : '当前 CLI 或协作模式未报告原生自动压缩能力，建议精简摘录后交接。' }}</p>
-        </div>
-        <div class="ctxPartsGrid">
-          <div class="ctxPartBox">项目固定上下文<small>{{ project?.FixedContext?.trim() ? '已设置' : '未设置' }}</small></div>
-          <div class="ctxPartBox">历史消息 {{ active.Messages?.length || 0 }} 条<small>本轮附件 {{ attachmentCount }} 个</small></div>
-          <div class="ctxPartBox" style="grid-column:1/-1">项目规则文件<small>{{ ruleStatus }}</small>
-            <div class="ruleChipsRow" v-if="rules.length">
-              <span class="ruleFileChip" v-for="r in rules" :key="r.path" :title="r.path">{{ r.name }} · {{ r.nativeCLI?.join(' / ') }}</span>
-            </div>
-          </div>
-        </div>
-        <details class="disclosureCard" v-if="active.Native && !active.Helper && !active.Detached && active.Status!=='已归档' && !busy(active)" :key="active.ID">
-          <summary>原生线程无法恢复？切换到本地历史</summary>
-          <div class="disclosureBody">
-            <p class="modalSub" style="margin:0">解除关联后无法在此对话切回原线程。CLI 历史仍保留，下次发送会携带最近约 48 KB 的有效本地对话，不重发附件。待发队列将暂停。</p>
-            <div><button class="subtleBtn sm" @click="localHistory(active)">确认切换到本地历史</button></div>
-          </div>
-        </details>
-        <div class="compactHistList">
-          <strong>上下文压缩历史 · 节省 {{ compactSaved.toLocaleString() }} Token</strong>
-          <small v-if="!compactions.length">暂无压缩记录</small>
-          <div class="compactHistRow" v-for="c in compactions" :key="c.At"><span>{{ new Date(c.At).toLocaleString() }}</span><span>{{ c.Before || '未知' }} → {{ c.After || '等待读数' }}</span><strong v-if="c.After">节省 {{ c.Saved }}</strong></div>
-        </div>
-        <div class="rowGap">
-          <button v-if="active.Native && !active.Helper && ['Codex','Antigravity'].includes(active.Lead) && active.Status!=='已归档'" class="subtleBtn" @click="compact(active)">压缩 {{active.Lead}} 原生上下文</button>
-          <button class="subtleBtn" @click="transferDraft(active, true)">重置为空白新会话</button>
-        </div>
-        <div class="fieldGroup">
-          <span>精简摘录与交接草稿（可编辑，不会自动发送）</span>
-          <textarea class="textField" v-model="transfer" rows="7" maxlength="4000" aria-label="可编辑的交接内容"></textarea>
-          <div class="rowBetween modalSub"><span>仅创建草稿，原会话保留。</span><span>{{ transfer.length }} / 4000</span></div>
-        </div>
-      </div>
-      <footer class="modalFoot">
-        <select class="softSelect" v-model="destination" aria-label="目标 Agent">
-          <option v-for="a in agents" :key="a" :value="a">目标：{{ agentMeta(a).name }} ({{ agentMeta(a).vendor }})</option>
-        </select>
-        <div class="rowGapSm">
-          <button class="subtleBtn sm" @click="contextOpen = false">取消</button>
-          <button class="primaryBtn sm" :disabled="!transfer.trim()" @click="transferDraft(active)">{{ destination === active.Lead ? '用精简稿新开会话' : '生成交接草稿' }}</button>
-        </div>
-      </footer>
-    </section>
-  </div>
 
   <!-- ============ Modal 3：用量中心 ============ -->
   <div v-if="dashboard" class="modalVeil" @click.self="showUsage(false)">
     <section class="modalCard usageModal" role="dialog" aria-modal="true" aria-label="用量中心">
-      <header class="modalHead">
-        <h3><svg class="headIcon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m6 7V4m6 16V9m5 11H2"/></svg>用量中心</h3>
-        <button class="iconBtn sm" aria-label="关闭用量中心" title="关闭 (Esc)" @click="showUsage(false)">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
-        </button>
-      </header>
-      <div class="usageTabs" role="group" aria-label="用量视图">
-        <button v-for="tab in ['概览','账号额度','调用记录']" :key="tab" :aria-pressed="usageTab === tab" @click="usageTab = tab">
-          {{ tab }}
-          <span v-if="tab === '账号额度' && topUsage.minQuota !== null" :class="{ low: topUsage.minQuota <= globalSettings.usage.quotaLowPercent }">最低余 {{ topUsage.minQuota }}%</span>
-        </button>
-      </div>
-      <div class="usageScroll" :key="usageTab">
-        <div class="spendWarnBanner" v-if="topUsage.danger">{{ topUsage.warning }}</div>
-        <div v-if="usageTab !== '账号额度'" class="filterBar">
-          <div class="usageSwitch" role="group" aria-label="统计周期">
-            <button v-for="period in ['今日','本周','本月','全部']" :key="period" :aria-pressed="range === period" @click="range = period">{{ period }}</button>
-          </div>
-          <select class="softSelect" aria-label="统计范围" v-model="scope"><option value="">所有项目</option><option value="current">当前会话</option><option v-for="p in projects" :key="p.ID" :value="p.ID">{{ p.Name }}</option></select>
-          <select class="softSelect" aria-label="Agent" v-model="provider" @change="modelFilter = ''"><option value="">全部 Agent</option><option v-for="a in agents" :key="a" :value="a">{{ a }}</option></select>
-          <select class="softSelect" aria-label="模型" v-model="modelFilter"><option value="">全部模型</option><option v-for="m in modelKeys" :key="m" :value="m">{{ formatModelName(m) }}</option></select>
-        </div>
-        <div v-if="usageTab === '概览'" class="usageOverview">
-          <div v-if="totals.calls" class="usageMetrics">
-            <div><span>Token 消耗</span><strong>{{ totals.total }}</strong><small>压缩节省 {{ totals.compactSaved.toLocaleString() }}</small></div>
-            <div><span>调用次数</span><strong>{{ totals.calls.toLocaleString() }}</strong><small>{{ totals.known }} 次上报 Token</small></div>
-            <div title="优先使用上报费用，缺失时按已知模型的标准 API 价格估算，仅供参考"><span>预估费用</span><strong>{{ totals.cost }}</strong><small>{{ totals.costs ? '计入 ' + totals.costs + '/' + totals.calls + ' 次 · ' + (totals.estimated ? '含估算' : '已上报') : totals.known ? '未上报费用或缺少适用单价' : '暂无费用或 Token 数据' }}</small></div>
-          </div>
-          <div v-if="totals.known" class="usageBreakdown">
-            <span>输入 <b>{{ totals.input }}</b></span><span>输出 <b>{{ totals.output }}</b></span>
-            <span>缓存 <b>{{ totals.cache }}</b></span>
-            <span title="缓存读取 Token ÷ 输入 Token">缓存占比 <b>{{ totals.cacheRatio }}</b></span>
-            <span>推理 <b>{{ totals.thinking }}</b></span>
-          </div>
-          <div v-if="!totals.calls" class="usageEmpty">
-            <svg aria-hidden="true" viewBox="0 0 64 40"><path d="M3 36h58"/><rect x="10" y="20" width="9" height="16" rx="3"/><rect x="27" y="5" width="9" height="31" rx="3"/><rect x="44" y="13" width="9" height="23" rx="3"/></svg>
-            <strong>所选范围暂无调用</strong><small>试试其他时间范围，或切换项目查看。</small>
-          </div>
-          <div class="trendCard" v-if="trend.length > 1 && totals.calls">
-            <div class="rowBetween">
-              <strong>{{ '最近 ' + trend.length + ' 天趋势' }}</strong>
-              <div class="usageSwitch" role="group" aria-label="趋势指标">
-                <button v-for="metric in ['Token','调用次数']" :key="metric" :aria-pressed="trendMetric === metric" @click="trendMetric = metric">{{ metric }}</button>
-              </div>
-            </div>
-            <div class="trendList">
-              <div v-for="d in trend" :key="d.date" class="trendColumn" :title="d.date + ' · ' + d.label + ' ' + trendMetric + ' · ' + d.calls + ' 次调用 · ' + d.known + ' 次上报 Token'">
-                <div class="trendPlot">
-                  <span>{{ d.shortLabel }}</span>
-                  <i :style="{ height: d.height + '%' }"></i>
-                </div>
-                <span>{{ d.shortDate }}</span>
-              </div>
-            </div>
-            <small v-if="trendMetric === 'Token' && trend.some(d => d.known < d.calls)">— 未上报 · * 部分调用已上报</small>
-          </div>
-          <div v-if="contextMeter.size" class="usageContext">
-            <div class="rowBetween"><strong>当前会话上下文</strong><strong>{{ contextMeter.percent }}%</strong></div>
-            <progress max="100" :value="contextMeter.percent" aria-label="上下文占用"></progress>
-            <small>{{ contextMeter.used.toLocaleString() }} / {{ contextMeter.size.toLocaleString() }} Token</small>
-          </div>
-        </div>
-        <div v-else-if="usageTab === '账号额度'" class="usageAccounts">
-          <div class="rowBetween">
-            <strong>账号剩余额度</strong>
-            <button class="subtleBtn sm" :disabled="checking" @click="command('refreshUsage')">
+      <div class="usageLayout">
+        <aside class="modalSide">
+          <h3>用量中心</h3>
+          <nav class="settingsNav usageNav" aria-label="用量视图">
+            <button
+              type="button"
+              class="settingsTabBtn"
+              :aria-current="usageTab === '概览' ? 'page' : undefined"
+              @click="usageTab = '概览'"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9m6 10V4m6 15v-6m5 7H3"/></svg>
+              <span>概览</span>
+            </button>
+            <button
+              type="button"
+              class="settingsTabBtn"
+              :aria-current="usageTab === '账号额度' ? 'page' : undefined"
+              @click="usageTab = '账号额度'"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9m-9-5v5l3 2"/></svg>
+              <span>账号额度</span>
+              <span v-if="topUsage.minQuota !== null" class="settingsCount" :class="{ low: topUsage.minQuota <= globalSettings.usage.quotaLowPercent, critical: topUsage.minQuota <= 5 }">余 {{ topUsage.minQuota }}%</span>
+            </button>
+            <button
+              type="button"
+              class="settingsTabBtn"
+              :aria-current="usageTab === '调用记录' ? 'page' : undefined"
+              @click="usageTab = '调用记录'"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>
+              <span>调用记录</span>
+            </button>
+          </nav>
+        </aside>
+
+        <header class="modalPageHead">
+          <h4>{{ usageTab }}</h4>
+          <div class="modalPageActions">
+            <button v-if="usageTab === '账号额度'" type="button" class="ghostBtn sm refreshAccounts" :aria-busy="quotaOverview.summary.anyChecking" :disabled="quotaOverview.summary.anyChecking" @click="refreshQuotaAll()">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
-              <span>{{ checking ? '读取中…' : '刷新额度' }}</span>
+              <span>{{ quotaOverview.summary.anyChecking ? '读取中…' : '刷新额度' }}</span>
             </button>
           </div>
-          <div v-for="a in agents" :key="a" class="usageAccount">
-            <div class="rowBetween">
-              <div class="rowGap">
-                <span class="agentIcon md" :data-agent="a" v-html="agentIconSvg(a)"></span>
-                <div><strong>{{ agentMeta(a).name }}</strong><div class="vendorSub">{{ agentMeta(a).vendor }}</div></div>
-              </div>
-              <small v-if="!knownLimits.some(l => l.Agent === a)">{{ checking && a !== 'Claude Code' ? '查询中…' : '暂无数据' }}</small>
+          <button class="iconBtn sm" type="button" aria-label="关闭用量中心" title="关闭 (Esc)" @click="showUsage(false)">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+          </button>
+        </header>
+
+        <div class="usageScroll" :key="usageTab" @vue:mounted="revealModalTab($event.el)">
+          <div class="spendWarnBanner" v-if="topUsage.danger">{{ topUsage.warning }}</div>
+          <div v-if="usageTab !== '账号额度'" class="filterBar">
+            <div class="usageSwitch" role="group" aria-label="统计周期">
+              <button type="button" v-for="period in ['今日','本周','本月','全部']" :key="period" :aria-pressed="range === period" @click="range = period">{{ period }}</button>
             </div>
-            <div v-for="l in knownLimits.filter(l => l.Agent === a)" :key="l.Name" class="quotaItem" :class="{ low: l.Remaining <= globalSettings.usage.quotaLowPercent }">
-              <div class="rowBetween"><span>{{ l.Name }}</span><strong>{{ l.Remaining.toFixed(1) }}%</strong></div>
-              <progress :aria-label="a + l.Name + '剩余额度'" max="100" :value="l.Remaining"></progress>
-              <small v-if="l.Reset">{{ new Date(l.Reset).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}) }} 重置</small>
+            <select class="softSelect" aria-label="统计范围" v-model="scope"><option value="">所有项目</option><option value="current">当前会话</option><option v-for="p in projects" :key="p.ID" :value="p.ID">{{ p.Name }}</option></select>
+            <select class="softSelect" aria-label="Agent" v-model="provider" @change="modelFilter = ''"><option value="">全部 Agent</option><option v-for="a in agents" :key="a" :value="a">{{ a }}</option></select>
+            <select class="softSelect" aria-label="模型" v-model="modelFilter"><option value="">全部模型</option><option v-for="m in modelKeys" :key="m" :value="m">{{ formatModelName(m) }}</option></select>
+          </div>
+          <div v-if="usageTab === '概览'" class="usageOverview">
+            <div v-if="totals.calls" class="usageMetrics">
+              <div><span>Token 消耗</span><strong>{{ totals.total }}</strong><small>压缩节省 {{ totals.compactSaved.toLocaleString() }}</small></div>
+              <div><span>调用次数</span><strong>{{ totals.calls.toLocaleString() }}</strong><small>{{ totals.known }} 次上报 Token</small></div>
+              <div title="优先使用上报费用，缺失时按已知模型的标准 API 价格估算，仅供参考"><span>预估费用</span><strong>{{ totals.cost }}</strong><small>{{ totals.costs ? '计入 ' + totals.costs + '/' + totals.calls + ' 次 · ' + (totals.estimated ? '含估算' : '已上报') : totals.known ? '未上报费用或缺少适用单价' : '暂无费用或 Token 数据' }}</small></div>
+            </div>
+            <div v-if="totals.known" class="usageBreakdown">
+              <span>输入 <b>{{ totals.input }}</b></span><span>输出 <b>{{ totals.output }}</b></span>
+              <span>缓存 <b>{{ totals.cache }}</b></span>
+              <span title="缓存读取 Token ÷ 输入 Token">缓存占比 <b>{{ totals.cacheRatio }}</b></span>
+              <span>推理 <b>{{ totals.thinking }}</b></span>
+            </div>
+            <div v-if="!totals.calls" class="usageEmpty">
+              <svg aria-hidden="true" viewBox="0 0 64 40"><path d="M3 36h58"/><rect x="10" y="20" width="9" height="16" rx="3"/><rect x="27" y="5" width="9" height="31" rx="3"/><rect x="44" y="13" width="9" height="23" rx="3"/></svg>
+              <strong>所选范围暂无调用</strong><small>试试其他时间范围，或切换项目查看。</small>
+            </div>
+            <div class="trendCard" v-if="trend.length > 1 && totals.calls">
+              <div class="rowBetween">
+                <strong>{{ '最近 ' + trend.length + ' 天趋势' }}</strong>
+                <div class="usageSwitch" role="group" aria-label="趋势指标">
+                  <button type="button" v-for="metric in ['Token','调用次数']" :key="metric" :aria-pressed="trendMetric === metric" @click="trendMetric = metric">{{ metric }}</button>
+                </div>
+              </div>
+              <div class="trendList">
+                <div v-for="d in trend" :key="d.date" class="trendColumn" :title="d.date + ' · ' + d.label + ' ' + trendMetric + ' · ' + d.calls + ' 次调用 · ' + d.known + ' 次上报 Token'">
+                  <div class="trendPlot">
+                    <span>{{ d.shortLabel }}</span>
+                    <i :style="{ height: d.height + '%' }"></i>
+                  </div>
+                  <span>{{ d.shortDate }}</span>
+                </div>
+              </div>
+              <small v-if="trendMetric === 'Token' && trend.some(d => d.known < d.calls)">— 未上报 · * 部分调用已上报</small>
+            </div>
+            <div v-if="contextMeter.size" class="usageContext">
+              <div class="rowBetween"><strong>当前会话上下文</strong><strong>{{ contextMeter.percent }}%</strong></div>
+              <progress max="100" :value="contextMeter.percent" aria-label="上下文占用"></progress>
+              <small>{{ contextMeter.used.toLocaleString() }} / {{ contextMeter.size.toLocaleString() }} Token</small>
             </div>
           </div>
-          <small>{{ quotaForecast || '显示官方接口最近一次返回的额度' }}</small>
-        </div>
-        <div v-else class="usageHistory">
-          <div class="rowBetween"><strong>最近调用</strong><small>每个会话保留 256 条 · 最多显示 {{ recentCallLimit }} 条</small></div>
-          <div v-if="!recentCalls.length" class="emptyBox">当前范围内无调用记录。</div>
-          <div v-else class="tableCard">
-            <table class="dataTable">
-              <thead><tr><th>时间</th><th>Agent / 模型</th><th>阶段</th><th>耗时</th><th>Token</th></tr></thead>
-              <tbody v-memo="[recentCalls]">
-                <tr v-for="(r, idx) in recentCalls" :key="idx">
-                  <td>{{ new Date(r.At).toLocaleString() }}</td>
-                  <td>
-                    <div class="rowGap">
-                      <span class="agentIcon sm" :data-agent="r.Agent" v-html="agentIconSvg(r.Agent)"></span>
-                      <div>
-                        <strong>{{ r.Agent }}</strong>
-                        <div class="modalSub" :title="r.Model">{{ formatModelName(r.Model, r.Agent) || '默认模型' }}</div>
-                      </div>
+          <div v-else-if="usageTab === '账号额度'" class="usageAccounts">
+            <div class="quotaSummaryStrip" :class="quotaOverview.summary.tone">
+              <div class="quotaSummaryMain">
+                <span class="quotaSummaryDot" aria-hidden="true"></span>
+                <span>{{ quotaOverview.summary.text }}</span>
+              </div>
+              <small v-if="quotaOverview.summary.anyChecking" class="quotaSummaryTime">正在刷新…</small>
+              <small v-else-if="quotaOverview.summary.updatedText" class="quotaSummaryTime">上次更新 {{ quotaOverview.summary.updatedText }}</small>
+            </div>
+            <div v-for="card in quotaOverview.cards" :key="card.agent" class="usageAccount">
+              <div class="quotaCardHead">
+                <div class="rowGap">
+                  <span class="agentIcon md" :data-agent="card.agent" v-html="agentIconSvg(card.agent)"></span>
+                  <div>
+                    <div class="quotaCardTitleRow">
+                      <strong>{{ agentMeta(card.agent).name }}</strong>
+                      <template v-if="card.accounts.length === 1">
+                        <span v-for="b in card.accounts[0].badges" :key="b.text" class="quotaBadge" :class="b.tone">{{ b.text }}</span>
+                        <span v-if="card.headerTag" class="quotaBadge muted">{{ card.headerTag }}</span>
+                      </template>
+                      <span v-else class="quotaBadge muted">{{ card.accounts.length }} 个账号</span>
                     </div>
-                  </td>
-                  <td>{{ r.Stage }} <span v-if="r.Failed" class="usageFailed">未完成</span></td>
-                  <td>{{ (r.Millis / 1000).toFixed(1) }}s</td>
-                  <td class="mono">{{ r.Tokens?.totalTokens?.toLocaleString() ?? '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
+                    <div class="vendorSub">{{ agentMeta(card.agent).vendor }}</div>
+                  </div>
+                </div>
+                <div v-if="card.accounts.length === 1" class="quotaCardTools">
+                  <small v-if="card.accounts[0].checking && card.accounts[0].windows.length" class="quotaSyncText">刷新中…</small>
+                  <small v-else-if="card.accounts[0].updatedText" class="quotaSyncText">更新于 {{ card.accounts[0].updatedText }}</small>
+                  <button v-if="card.accounts[0].canRefresh" type="button" class="iconBtn xs quotaMiniRefresh"
+                          :class="{ spinning: card.accounts[0].checking }" :disabled="card.accounts[0].checking"
+                          :aria-label="'刷新 ' + agentMeta(card.agent).name + ' 额度'"
+                          :title="card.accounts[0].checking ? '正在刷新…' : '单独刷新 ' + agentMeta(card.agent).name + ' 额度'"
+                          @click="refreshQuotaAccount(card.agent, card.accounts[0].id)">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div v-for="acc in card.accounts" :key="acc.key" class="quotaAccountBlock" :class="{ multi: card.accounts.length > 1 }">
+                <div v-if="card.accounts.length > 1" class="quotaAccountSubHead">
+                  <div class="quotaAccountIdentity">
+                    <span v-if="acc.color" class="quotaAccountDot" :style="{ background: acc.color }" aria-hidden="true"></span>
+                    <strong>{{ acc.label }}</strong>
+                    <span v-for="b in acc.badges" :key="b.text" class="quotaBadge" :class="b.tone">{{ b.text }}</span>
+                  </div>
+                  <div class="quotaCardTools">
+                    <small v-if="acc.checking && acc.windows.length" class="quotaSyncText">刷新中…</small>
+                    <small v-else-if="acc.updatedText" class="quotaSyncText">更新于 {{ acc.updatedText }}</small>
+                    <button v-if="acc.canRefresh" type="button" class="iconBtn xs quotaMiniRefresh"
+                            :class="{ spinning: acc.checking }" :disabled="acc.checking"
+                            :aria-label="'刷新 ' + acc.label + ' 额度'"
+                            :title="acc.checking ? '正在刷新…' : '刷新 ' + acc.label + ' 额度'"
+                            @click="refreshQuotaAccount(card.agent, acc.id)">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="acc.windows.length && acc.error" class="quotaCacheWarn" role="status">
+                  <span>刷新失败：{{ acc.error }}（当前显示上次缓存）</span>
+                  <button type="button" class="quotaActionBtn" :disabled="acc.checking" @click="refreshQuotaAccount(card.agent, acc.id)">重试</button>
+                </div>
+
+                <template v-if="acc.windows.length">
+                  <div v-for="w in acc.windows" :key="w.name" class="quotaItem" :class="w.tier">
+                    <div class="quotaItemHead">
+                      <div class="quotaWinLeft">
+                        <span class="quotaWinName">{{ w.name }}</span>
+                        <span v-if="w.pace?.label" class="quotaPaceBadge" :class="w.pace.tone" :title="w.pace.title">{{ w.pace.label }}</span>
+                      </div>
+                      <strong v-if="!w.expired" class="quotaWinPct">余 {{ w.remainingText }}%</strong>
+                      <span v-else class="quotaExpiredTag">已到重置时间</span>
+                    </div>
+                    <div class="quotaTrack" role="meter" :aria-label="acc.label + ' ' + w.name + ' 剩余额度'"
+                         :aria-valuenow="w.expired ? 0 : w.remaining" aria-valuemin="0" aria-valuemax="100">
+                      <i class="quotaFill" :style="{ width: (w.expired ? 0 : w.remaining) + '%' }"></i>
+                      <span v-if="w.pace?.showTick" class="quotaPaceTick" :style="{ left: w.pace.tickPct + '%' }" :title="w.pace.title" aria-hidden="true"></span>
+                    </div>
+                    <div class="quotaItemMeta">
+                      <span class="quotaResetGroup">
+                        <template v-if="!w.expired && w.reset">
+                          <span class="quotaCountdown">{{ w.countdown }}重置</span>
+                          <span class="quotaDotSep" aria-hidden="true">·</span>
+                          <span>{{ w.resetText }}</span>
+                        </template>
+                        <template v-else-if="w.expired">
+                          <span>已过重置时间{{ w.resetText ? '（' + w.resetText + '）' : '' }}</span>
+                        </template>
+                        <template v-else>
+                          <span>官方未返回重置时间</span>
+                        </template>
+                      </span>
+                      <button v-if="w.expired && acc.canRefresh" type="button" class="textBtn brand" :disabled="acc.checking" @click="refreshQuotaAccount(card.agent, acc.id)">立即刷新</button>
+                      <span v-else-if="w.pace?.detail" class="quotaPaceDetail" :class="w.pace.tone" :title="w.pace.title">{{ w.pace.detail }}</span>
+                    </div>
+                  </div>
+                </template>
+
+                <div v-else-if="acc.empty" class="quotaStateBox" :class="acc.empty.tone" :role="acc.empty.tone === 'err' ? 'status' : undefined">
+                  <div class="quotaStateBody">
+                    <span v-if="acc.empty.tone === 'loading'" class="quotaSpinner" aria-hidden="true"></span>
+                    <div class="quotaStateCopy">
+                      <strong class="quotaStateTitle">{{ acc.empty.title }}</strong>
+                      <small v-if="acc.empty.detail" class="quotaStateDetail">{{ acc.empty.detail }}</small>
+                    </div>
+                  </div>
+                  <div v-if="acc.empty.actions.length" class="quotaStateActions">
+                    <template v-for="act in acc.empty.actions" :key="act.label">
+                      <a v-if="act.kind === 'link'" class="quotaActionBtn" :href="act.href" target="_blank" rel="noopener noreferrer">{{ act.label }}</a>
+                      <button v-else type="button" class="quotaActionBtn" :class="{ primary: act.primary }"
+                              :disabled="act.kind === 'refresh' && acc.checking" @click="runQuotaAction(act)">{{ act.label }}</button>
+                    </template>
+                  </div>
+                </div>
+
+                <div v-if="acc.footerNote" class="quotaFooterNote">
+                  <span>{{ acc.footerNote.text }}</span>
+                  <div class="quotaFooterActions">
+                    <button v-for="act in acc.footerNote.actions" :key="act.label" type="button" class="textBtn brand" @click="runQuotaAction(act)">{{ act.label }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="usageHistory">
+            <div class="rowBetween"><strong>最近调用</strong><small>每个会话保留 256 条 · 最多显示 {{ recentCallLimit }} 条</small></div>
+            <div v-if="!recentCalls.length" class="usageEmpty">
+              <svg aria-hidden="true" viewBox="0 0 64 40"><path d="M3 36h58"/><rect x="10" y="20" width="9" height="16" rx="3"/><rect x="27" y="5" width="9" height="31" rx="3"/><rect x="44" y="13" width="9" height="23" rx="3"/></svg>
+              <strong>当前范围内无调用记录</strong><small>试试其他时间范围，或切换项目查看。</small>
+            </div>
+            <div v-else class="tableCard">
+              <table class="dataTable">
+                <thead><tr><th>时间</th><th>Agent / 模型</th><th>阶段</th><th>耗时</th><th>Token</th></tr></thead>
+                <tbody v-memo="[recentCalls]">
+                  <tr v-for="(r, idx) in recentCalls" :key="idx">
+                    <td>{{ new Date(r.At).toLocaleString() }}</td>
+                    <td>
+                      <div class="rowGap">
+                        <span class="agentIcon sm" :data-agent="r.Agent" v-html="agentIconSvg(r.Agent)"></span>
+                        <div>
+                          <strong>{{ r.Agent }}</strong>
+                          <div class="modalSub" :title="r.Model">{{ formatModelName(r.Model, r.Agent) || '默认模型' }}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>{{ r.Stage }} <span v-if="r.Failed" class="usageFailed">未完成</span></td>
+                    <td>{{ (r.Millis / 1000).toFixed(1) }}s</td>
+                    <td class="mono">{{ r.Tokens?.totalTokens?.toLocaleString() ?? '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -1134,7 +1304,9 @@
         <input ref="paletteInput" v-model="search" @input="pick = 0" placeholder="搜索历史对话标题…" aria-label="搜索历史对话标题"
                role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="historyResults"
                :aria-activedescendant="hits[pick] ? 'historyHit-'+hits[pick].id : undefined">
-        <button class="kbd" type="button" aria-label="关闭历史搜索" @click="togglePalette" @keydown.enter.stop>Esc</button>
+        <button class="iconBtn sm" type="button" aria-label="关闭历史搜索" title="关闭 (Esc)" @click="togglePalette" @keydown.enter.stop>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
       </div>
       <div class="paletteList" id="historyResults" role="listbox" aria-label="历史对话">
         <button v-for="(hit, i) in hits" :key="hit.id" class="paletteRow" :class="{ chosen: i === pick }"

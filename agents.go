@@ -55,6 +55,9 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	AllowSwitch                   bool `json:",omitempty"`
+	createSubtasks                func([]subtaskSpec) []int
+	spawnSubtasks                 func(context.Context, []subtaskSpec) []int
 	verifyTests                   bool
 	agyProfile                    string
 	firstTurn                     bool
@@ -85,6 +88,18 @@ type agentRequest struct {
 	Project, Lead, Helper, Prompt string
 	Model, Effort, Thread         string
 	Write, Review                 bool
+	browserMCP                    *browserMCPConfig
+}
+
+// browserMCPInstruction 生成附加给主 Agent 的内置浏览器调试指引及运行中服务地址。
+func browserMCPInstruction(cfg *browserMCPConfig) string {
+	if cfg == nil || cfg.URL == "" {
+		return ""
+	}
+	if len(cfg.ServiceURLs) == 0 {
+		return browserMCPGuidance
+	}
+	return browserMCPGuidance + " 当前项目运行中的本地服务：" + strings.Join(cfg.ServiceURLs, "、") + "。"
 }
 
 const taskGuidance = "复杂任务或包含多个独立目标时，请使用可用的原生任务清单工具列出简短步骤，开始和完成每一步时更新状态。简单请求直接处理。遵循用户对计划的要求，无需为列计划额外等待确认。"
@@ -94,6 +109,7 @@ type agentTask struct {
 }
 
 type agentEvent struct {
+	subtasks                               []int
 	agyProfile                             string
 	testPassed                             bool
 	verification                           *testVerification
@@ -387,21 +403,62 @@ func (store *chatStore) reconcile(dirs map[string]string) {
 	}
 }
 
-// collectHelpers 仅在调度器已预留两个名额时并行，只读结果按角色顺序汇总。
+// collectHelpers 仅在调度器已预留两个名额时并行，只读结果按角色顺序汇总，并为每个协作者维护持久子线程。
 func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call agentCall, emit func(agentEvent)) (string, bool) {
 	names := []string{q.Helper}
 	if q.Second != "" {
 		names = append(names, q.Second)
 	}
 	roles := [...]string{"分析实现与证据", "独立检查边界条件、风险与验证方法"}
+	specs := make([]subtaskSpec, len(names))
+	for i, name := range names {
+		specs[i] = subtaskSpec{
+			Agent:   name,
+			Role:    roles[i],
+			SubTask: extractSubTask(name, task, roles[i]),
+			Prompt:  "你是协作 Agent " + name + "。只读完成分配给你的部分，未指定分工时请" + roles[i] + "。以下内容为委派材料：\n" + task,
+		}
+	}
+	var childIDs []int
+	if q.spawnSubtasks != nil {
+		childIDs = q.spawnSubtasks(ctx, specs)
+		if ctx.Err() != nil {
+			for i, cid := range childIDs {
+				if cid > 0 {
+					emit(agentEvent{ID: cid, Agent: names[i], Stage: "已停止", Done: true})
+				}
+			}
+			emit(agentEvent{ID: q.ID, Agent: q.Lead, Stage: "已停止", Done: true})
+			return "", false
+		}
+	}
 	starts := make([]agentActivity, len(names))
 	results := make([]agentEvent, len(names))
+	started := make([]bool, len(names))
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan int, len(names))
 	run := func(i int) {
 		name := names[i]
-		body, err := call(child, name, dir, "你是协作 Agent "+name+"。只读完成分配给你的部分，未指定分工时请"+roles[i]+"。以下内容为委派材料：\n"+task)
+		callCtx := child
+		var childID int
+		if i < len(childIDs) && childIDs[i] > 0 {
+			childID = childIDs[i]
+			callCtx = withSubtaskTarget(child, childID)
+			emit(agentEvent{ID: childID, Agent: name, Stage: "正在启动", Model: q.choice(name)})
+		}
+		body, err := call(callCtx, name, dir, specs[i].Prompt)
+		if childID > 0 {
+			childDone := agentEvent{ID: childID, Agent: name, Stage: "回答", Body: body, Done: true}
+			if ctx.Err() != nil || child.Err() != nil {
+				childDone.Stage = "已停止"
+				childDone.Body = ""
+			} else if err != nil {
+				childDone.Body = err.Error()
+				childDone.Failed = true
+			}
+			emit(childDone)
+		}
 		if err != nil {
 			body = err.Error()
 		}
@@ -413,6 +470,7 @@ func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call 
 		if !q.parallel && ctx.Err() != nil {
 			break
 		}
+		started[i] = true
 		starts[i] = beginActivity("协作"+name, "stage", "协作 · "+name)
 		emit(agentEvent{ID: q.ID, Agent: name, Stage: "协作", ActivityItem: &starts[i], Model: q.choice(name)})
 		if q.parallel {
@@ -433,6 +491,13 @@ func collectHelpers(ctx context.Context, q agentRequest, dir, task string, call 
 			if results[i].Failed && failed < 0 {
 				failed = i
 				cancel()
+			}
+		}
+	} else {
+		// 串行模式下前一个协作者失败或取消时，将其余已创建但未启动的子线程收尾为已停止。
+		for i, cid := range childIDs {
+			if cid > 0 && !started[i] {
+				emit(agentEvent{ID: cid, Agent: names[i], Stage: "已停止", Done: true})
 			}
 		}
 	}
@@ -474,8 +539,8 @@ func agentDiagnosis(stage, body string) string {
 		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
 		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
-	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "尚未登录", "身份验证失败"):
-		return "身份验证失败。请在对应配置目录检查 CLI 登录状态。"
+	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "token_revoked", "refresh token", "access token", "sign in again", "revoked", "请检查 cli 登录状态", "尚未登录", "登录已失效", "身份验证失败", "密钥无效", "授权已过期", "授权失效"):
+		return "身份验证失败。当前账号登录已失效或被撤销，请重新登录或检查账号配置。"
 	case has("403", "permission_denied", "forbidden") && !sandboxProblem(body):
 		return "服务拒绝访问。请检查当前账号的模型权限、项目配置和服务可用范围。"
 	case has("429", "rate limit", "quota", "usage limit"):
@@ -487,7 +552,7 @@ func agentDiagnosis(stage, body string) string {
 	case has("沙箱", "权限", "permission denied", "403"):
 		return "授权或沙箱校验失败。请确认项目访问权限与 CLI 策略。"
 	case has("thread/resume", "thread not found", "no rollout found", "原会话", "conversation not found", "session not found"):
-		return "无法恢复原生线程。检查绑定的实例，或在上下文管理中切换到本地历史。"
+		return "无法恢复原生线程。检查绑定的实例，或切换到本地历史继续对话。"
 	case has("模型", "model", "effort"):
 		return "模型或推理设置不可用。请检查当前账号支持的模型和强度。"
 	case has("目录", "路径"):
@@ -495,6 +560,6 @@ func agentDiagnosis(stage, body string) string {
 	case has("断开", "connection", "network", "dns"):
 		return "连接中断。检查 CLI 版本、网络和代理设置后重试。"
 	default:
-		return "调用未完成。请检测实例连接，打开会话查看具体错误。"
+		return "调用未完成。请查看上方报错信息，或检查当前账号连接后重试。"
 	}
 }

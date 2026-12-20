@@ -19,11 +19,9 @@ type codexHelper struct {
 
 type probeServer func(context.Context, func(*codexRPC) error) error
 
-// startCodexProbe 启动独立于聊天的只读查询服务，桌面句柄与进程同寿命。
+// startCodexProbe 启动独立于聊天的只读查询服务，隐藏桌面句柄与进程同寿命。
 func startCodexProbe(dir string) probeServer {
 	return func(ctx context.Context, serve func(*codexRPC) error) error {
-		ctx, release := queryDesktop(ctx)
-		defer release()
 		_, err := agentTransport(ctx, agentArgs("Codex"), dir, true, func(r, w *os.File) (string, error) {
 			c, err := connectCodex(r, w)
 			if err != nil {

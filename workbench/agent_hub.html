@@ -37,7 +37,7 @@
             </button>
           </div>
 
-          <div v-if="!group.uninstalled || group.items.length" class="railAccountList">
+          <div v-if="group.items.length" class="railAccountList">
             <button v-for="item in group.items" :key="item.key" type="button" class="railAccountItem"
                     :class="{ disabled: item.disabled, active: isRailItemActive(item) }"
                     :aria-pressed="isRailItemActive(item)"
@@ -55,14 +55,6 @@
               </span>
               <span v-if="item.current" class="railCurrentMark" title="当前对话正在使用">使用中</span>
               <span v-else-if="item.tag" class="railAccountTag" :class="item.tagClass">{{ item.tag }}</span>
-            </button>
-
-            <button v-if="!group.items.length && !group.uninstalled && !hubSearch.trim() && group.canAdd"
-                    type="button" class="railEmptyBtn"
-                    :aria-pressed="group.id === 'Antigravity' ? hubView.kind === 'agy' : (hubView.kind === 'add' && hubView.provider === group.id)"
-                    :disabled="hubBusy || (group.id === 'Antigravity' && !!cliBusy)"
-                    @click="onRailEmptyClick(group)">
-              {{ group.emptyLabel || '+ 添加第一个账号' }}
             </button>
           </div>
         </section>

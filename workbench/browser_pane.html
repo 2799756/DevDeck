@@ -1,0 +1,245 @@
+<!-- ========== 右侧内置交互式浏览器面板 ========== -->
+<aside v-if="browserOpen" class="browserPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="内置浏览器">
+  <div class="browserResize" @pointerdown.prevent="resizeBrowserPane" title="拖动调整浏览器宽度"></div>
+
+  <!-- 顶部标签栏（46px，与主顶栏水平对齐，无边框模式自动避让右上角窗口三键） -->
+  <header class="browserTabBar">
+    <div class="browserTabs" role="tablist" aria-label="浏览器标签页">
+      <div
+        v-for="tab in browserState.tabs"
+        :key="tab.id"
+        class="browserTab"
+        :class="{ active: tab.id === browserActiveTab?.id, loading: tab.loading }"
+        role="tab"
+        :aria-selected="tab.id === browserActiveTab?.id"
+        :title="tab.url || tab.title"
+        @click="browserSelectTab(tab.id)"
+      >
+        <span class="browserTabDot" :class="{ loading: tab.loading }" aria-hidden="true"></span>
+        <span class="browserTabTitle">{{ tab.title || '新标签页' }}</span>
+        <button
+          type="button"
+          class="browserTabClose"
+          title="关闭标签页"
+          aria-label="关闭标签页"
+          @click.stop="browserCloseTab(tab.id)"
+        >
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg>
+        </button>
+      </div>
+      <span v-if="!browserState.tabs.length" class="browserTabEmptyLabel">内置浏览器</span>
+      <button
+        type="button"
+        class="iconBtn xs browserNewTabBtn"
+        :disabled="browserState.tabs.length >= 8"
+        title="新建标签页"
+        aria-label="新建标签页"
+        @click="browserNewTab()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+      </button>
+    </div>
+
+    <div class="browserTabActs">
+      <span v-if="browserState.agentBusy" class="browserAgentPill" role="status">
+        <i class="browserAgentDot" aria-hidden="true"></i>
+        <span>{{ browserState.agentLabel || 'Thinking...' }}</span>
+      </span>
+      <button type="button" class="iconBtn xs" title="收起内置浏览器" aria-label="收起内置浏览器" @click="closeBrowser()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 导航地址栏与调试工具条 -->
+  <div class="browserToolbar">
+    <div class="browserNavBtns">
+      <button type="button" class="iconBtn xs" :disabled="!browserActiveTab?.canGoBack" title="后退" aria-label="后退" @click="browserBack()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+      </button>
+      <button type="button" class="iconBtn xs" :disabled="!browserActiveTab?.canGoForward" title="前进" aria-label="前进" @click="browserForward()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+      </button>
+      <button type="button" class="iconBtn xs" :disabled="!browserActiveTab" :title="browserActiveTab?.loading ? '停止加载' : '刷新'" :aria-label="browserActiveTab?.loading ? '停止加载' : '刷新'" @click="browserReload()">
+        <svg v-if="browserActiveTab?.loading" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
+      </button>
+    </div>
+
+    <form class="browserUrlForm" @submit.prevent="browserNavigate()">
+      <span class="browserUrlIcon" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M2.8 8h10.4M8 2.5a8 8 0 0 1 0 11M8 2.5a8 8 0 0 0 0 11"/></svg>
+      </span>
+      <input
+        class="browserUrlInput"
+        v-model="browserUrlInput"
+        placeholder="输入本地端口或网址，例如 localhost:5173"
+        aria-label="浏览器地址栏"
+        spellcheck="false"
+        @focus="browserUrlFocused = true; ($event.target as HTMLInputElement).select()"
+        @blur="browserUrlFocused = false"
+        @keydown.esc.stop="browserUrlInput = browserActiveTab?.url && browserActiveTab.url !== 'about:blank' ? browserActiveTab.url : ''; ($event.target as HTMLInputElement).blur()"
+      >
+    </form>
+
+    <div class="browserToolBtns">
+      <button
+        type="button"
+        class="iconBtn xs browserToolBtn"
+        :class="{ active: browserState.pickerActive }"
+        :disabled="!browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank'"
+        title="点选页面元素并插入对话"
+        aria-label="点选页面元素"
+        @click="browserTogglePicker()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h4M3 3v4M13 3h-4M13 3v4M3 13h4M3 13v-4"/><path d="m8.5 8.5 4.8 1.8-2 .9-.9 2-1.9-4.7Z"/></svg>
+      </button>
+      <button
+        type="button"
+        class="iconBtn xs browserToolBtn"
+        :disabled="browserBusy || !browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank'"
+        title="截图并附到当前对话"
+        aria-label="截图并附到对话"
+        @click="browserCaptureToChat()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.2a1.4 1.4 0 0 1 1.4-1.4h1.4l1-1.3h3.4l1 1.3h1.4a1.4 1.4 0 0 1 1.4 1.4v6.3a1.4 1.4 0 0 1-1.4 1.4H3.9a1.4 1.4 0 0 1-1.4-1.4V5.2Z"/><circle cx="8" cy="8.3" r="2.2"/></svg>
+      </button>
+      <button
+        type="button"
+        class="iconBtn xs browserToolBtn browserLogBtn"
+        :class="{ active: browserLogsOpen, hasErr: browserErrorTotal > 0 }"
+        title="控制台与网络日志"
+        aria-label="控制台与网络日志"
+        @click="toggleBrowserLogs()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="m5 6.4 2.2 1.8L5 10M8.6 10h2.4"/></svg>
+        <span v-if="browserErrorTotal > 0" class="browserErrCount">{{ browserErrorTotal > 99 ? '99+' : browserErrorTotal }}</span>
+      </button>
+      <button
+        type="button"
+        class="iconBtn xs browserToolBtn"
+        :disabled="!browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank'"
+        title="打开 DevTools 开发者工具"
+        aria-label="打开 DevTools"
+        @click="browserOpenDevTools()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3M9 3.5l-2 9"/></svg>
+      </button>
+      <button
+        type="button"
+        class="iconBtn xs browserToolBtn"
+        :disabled="!browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank'"
+        title="在系统浏览器中打开"
+        aria-label="在系统浏览器中打开"
+        @click="browserOpenExternal()"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12.5 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V4.8a1.3 1.3 0 0 1 1.3-1.3H7"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div v-if="browserError" class="browserNotice warn" role="alert">
+    <span>{{ browserError }}</span>
+    <button type="button" class="iconBtn xs" aria-label="关闭提示" @click="browserError = ''">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+    </button>
+  </div>
+
+  <!-- 原生 WebView2 视口占位区（空态展示快捷入口与当前运行服务端口） -->
+  <div ref="browserViewportEl" class="browserViewport" :class="{ empty: !browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank', resizing: browserResizing }">
+    <div v-if="!browserActiveTab || !browserActiveTab.url || browserActiveTab.url === 'about:blank'" class="browserEmpty">
+      <div class="browserEmptyIcon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+      </div>
+      <strong>内置调试浏览器</strong>
+      <p>你和 Agent 共用同一个实时页面：Agent 可自动浏览、点击、读报错并截图，你也可以随时直接点击和登录。</p>
+
+      <div v-if="browserQuickPorts.length" class="browserQuickGroup">
+        <span class="browserQuickLabel">运行中的本地服务</span>
+        <div class="browserQuickChips">
+          <button
+            v-for="item in browserQuickPorts"
+            :key="item.port"
+            type="button"
+            class="browserQuickChip"
+            :class="{ current: item.current }"
+            @click="openBrowser(item.url)"
+          >
+            <i class="connDot" aria-hidden="true"></i>
+            <span>{{ item.label }}</span>
+          </button>
+        </div>
+      </div>
+
+      <form class="browserQuickForm" @submit.prevent="browserNavigate()">
+        <input
+          class="modelSearchInput"
+          v-model="browserUrlInput"
+          placeholder="输入网址，如 http://localhost:5173"
+          aria-label="快速打开网址"
+          spellcheck="false"
+        >
+        <button type="submit" class="primaryBtn sm" :disabled="!browserUrlInput.trim() || browserBusy">打开</button>
+      </form>
+    </div>
+
+    <div v-else-if="browserResizing" class="browserOverlayHint">
+      <span>正在调整宽度 ({{ browserWidth }}px)…</span>
+    </div>
+
+    <div v-else-if="!framed" class="browserWebFallback">
+      <div class="browserFallbackCard">
+        <span class="softTag">桌面端原生 WebView2 预览区</span>
+        <strong>{{ browserActiveTab.title || browserActiveTab.url }}</strong>
+        <code class="monoText">{{ browserActiveTab.url }}</code>
+        <p>在 DevDeck 桌面窗口中，此处直接嵌入可实时交互的原生 Edge WebView2 页面，支持点击、点选元素、Console/Network 监控与 Agent MCP 联动。</p>
+      </div>
+      <div v-if="browserState.agentBusy" class="browserFallbackFloat" aria-hidden="true">
+        <span class="browserFallbackPill">{{ browserState.agentLabel || 'Thinking...' }}</span>
+        <span class="browserFallbackDots"><i></i><i></i><i></i><i></i></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部可折叠 Console / Network 观测条 -->
+  <section v-if="browserLogsOpen" class="browserLogsPane" aria-label="浏览器控制台与网络日志">
+    <header class="browserLogsHead">
+      <div class="browserLogsTabs" role="tablist">
+        <button type="button" role="tab" :class="{ active: browserLogsTab === 'console' }" @click="browserLogsTab = 'console'">
+          Console <small v-if="browserConsoleLogs.length">{{ browserConsoleLogs.length }}</small>
+        </button>
+        <button type="button" role="tab" :class="{ active: browserLogsTab === 'network' }" @click="browserLogsTab = 'network'">
+          Network <small v-if="browserNetworkLogs.length">{{ browserNetworkLogs.length }}</small>
+        </button>
+      </div>
+      <div class="browserLogsActs">
+        <label class="browserErrFilter">
+          <input type="checkbox" v-model="browserOnlyErrors">
+          <span>仅错误</span>
+        </label>
+        <button type="button" class="tinyBtn" title="把当前报错填入对话输入框" @click="sendBrowserErrorsToChat()">发给 Agent</button>
+        <button type="button" class="tinyBtn" title="刷新日志" @click="refreshBrowserLogs()">刷新</button>
+        <button type="button" class="tinyBtn" title="清空日志" @click="clearBrowserLogs()">清空</button>
+      </div>
+    </header>
+    <div class="browserLogsBody">
+      <template v-if="browserLogsTab === 'console'">
+        <div v-if="!filteredBrowserConsole.length" class="browserLogsEmpty">暂无控制台日志</div>
+        <div v-for="(entry, idx) in filteredBrowserConsole" :key="idx" class="browserLogRow" :data-level="entry.level">
+          <span class="browserLogTag">{{ entry.level }}</span>
+          <span class="browserLogText">{{ entry.text }}</span>
+          <span v-if="entry.url" class="browserLogLoc">{{ entry.url.split('/').pop() }}:{{ entry.line || 0 }}</span>
+        </div>
+      </template>
+      <template v-else>
+        <div v-if="!filteredBrowserNetwork.length" class="browserLogsEmpty">暂无网络请求记录</div>
+        <div v-for="(entry, idx) in filteredBrowserNetwork" :key="entry.id || idx" class="browserLogRow" :data-level="entry.failed ? 'error' : 'info'">
+          <span class="browserLogTag">{{ entry.status || 'ERR' }}</span>
+          <span class="browserNetMethod">{{ entry.method }}</span>
+          <span class="browserLogText">{{ entry.url }}</span>
+          <span v-if="entry.durationMs" class="browserLogLoc">{{ entry.durationMs }}ms</span>
+        </div>
+      </template>
+    </div>
+  </section>
+</aside>

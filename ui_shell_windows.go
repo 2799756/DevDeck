@@ -34,6 +34,10 @@ const (
 	shellSyncMsg     = 0x8027
 	shellPaintedMsg  = 0x8028
 	shellResizeMsg   = 0x8029
+	shellFlashMsg    = 0x802a
+
+	flashwTray      uint32 = 0x00000002
+	flashwTimerNoFG uint32 = 0x0000000C
 
 	// 裁剪 WebView2 后台特性与独立 GPU 进程，显著降低工作台内存占用。
 	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
@@ -54,8 +58,36 @@ var (
 	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
 	procDrawMascot          = user32.NewProc("DrawIconEx")
 	procFillRectShell       = user32.NewProc("FillRect")
+	procFlashWindowEx       = user32.NewProc("FlashWindowEx")
+	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	procCreateSolidBrushSh  = gdi32DLL.NewProc("CreateSolidBrush")
 )
+
+type flashWInfo struct {
+	cbSize    uint32
+	hwnd      w.HWND
+	dwFlags   uint32
+	uCount    uint32
+	dwTimeout uint32
+}
+
+// flashShellWindow 在窗口未处于前台时闪烁任务栏图标，提醒用户查看待审批或已完成任务。
+func flashShellWindow(h w.HWND) {
+	if h == 0 {
+		return
+	}
+	fg, _, _ := procGetForegroundWindow.Call()
+	if w.HWND(fg) == h && !w.IsIconic(h) {
+		return
+	}
+	info := flashWInfo{
+		cbSize:  uint32(unsafe.Sizeof(flashWInfo{})),
+		hwnd:    h,
+		dwFlags: flashwTray | flashwTimerNoFG,
+		uCount:  3,
+	}
+	procFlashWindowEx.Call(uintptr(unsafe.Pointer(&info)))
+}
 
 var (
 	iidController2 = windows.GUID{Data1: 0xc979903e, Data2: 0xd4ca, Data3: 0x4228, Data4: [8]byte{0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}}
@@ -63,10 +95,12 @@ var (
 )
 
 type shellDirective struct {
-	Parent w.HWND `json:"parent,omitempty"`
-	Op     string `json:"op"`
-	URL    string `json:"url,omitempty"`
-	Dark   bool   `json:"dark,omitempty"`
+	Parent  w.HWND          `json:"parent,omitempty"`
+	Op      string          `json:"op"`
+	URL     string          `json:"url,omitempty"`
+	Dark    bool            `json:"dark,omitempty"`
+	ID      uint64          `json:"id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
 type shellProcess struct {
@@ -153,14 +187,21 @@ func openShellWindow() error {
 	if err != nil {
 		return fmt.Errorf("创建工作台通信管道失败：%w", err)
 	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = in.Close()
+		return fmt.Errorf("创建工作台回传管道失败：%w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		_ = in.Close()
+		_ = out.Close()
 		return fmt.Errorf("启动工作台进程失败：%w", err)
 	}
 	job := attachKillOnCloseJob(cmd.Process.Pid)
 	p := &shellProcess{cmd: cmd, in: in, job: job, done: make(chan struct{})}
 	if err := p.send(shellDirective{Op: "init", Parent: wnd, URL: dashboardURL, Dark: desktopDark.Load()}); err != nil {
 		_ = in.Close()
+		_ = out.Close()
 		if job != 0 {
 			_ = windows.CloseHandle(job)
 		}
@@ -170,6 +211,13 @@ func openShellWindow() error {
 	shellHostMu.Lock()
 	activeProc = p
 	shellHostMu.Unlock()
+	go func() {
+		scanner := bufio.NewScanner(out)
+		scanner.Buffer(make([]byte, 64<<10), 24<<20)
+		for scanner.Scan() {
+			handleBrowserShellLine(scanner.Bytes())
+		}
+	}()
 	go func() {
 		err := cmd.Wait()
 		if p.job != 0 {
@@ -183,6 +231,7 @@ func openShellWindow() error {
 			}
 		}
 		shellHostMu.Unlock()
+		notifyBrowserShellClosed()
 		close(p.done)
 	}()
 	return nil
@@ -285,6 +334,9 @@ type uiShell struct {
 	viewHidden    bool
 	splash        w.HICON
 	splashTimeout *time.Timer
+	createEnvProc uintptr
+	cacheDir      string
+	browser       *browserShell
 	controller    *shellComObj
 	controller2   *shellComObj
 	webview       *shellComObj
@@ -478,6 +530,9 @@ func (s *uiShell) setViewHidden(hidden bool) {
 	}
 	syscall.SyscallN(s.controller.vtbl[4], uintptr(unsafe.Pointer(s.controller)), visible)
 	s.viewHidden = hidden
+	if s.browser != nil {
+		s.browser.onHostHidden(hidden)
+	}
 }
 
 // onWebMessageReceived 将前端窗口操作转交宿主消息线程。
@@ -509,15 +564,33 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 	windows.CoTaskMemFree(unsafe.Pointer(msgPtr))
 
 	var q struct {
-		Op   string `json:"op"`
-		Dir  string `json:"dir"`
-		Dark *bool  `json:"dark"`
+		Op       string `json:"op"`
+		Dir      string `json:"dir"`
+		Dark     *bool  `json:"dark"`
+		Visible  bool   `json:"visible"`
+		PaneOpen bool   `json:"paneOpen"`
+		Left     int32  `json:"left"`
+		Top      int32  `json:"top"`
+		Right    int32  `json:"right"`
+		Bottom   int32  `json:"bottom"`
 	}
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return 0
 	}
 	// 所有窗口操作异步投递到宿主消息循环，避免在 COM 回调内触发模态拖拽或重入。
 	switch q.Op {
+	case "browserLayout":
+		if s.browser != nil {
+			s.browser.enqueue(0, browserShellReq{
+				Op:       "layout",
+				Visible:  q.Visible,
+				PaneOpen: q.PaneOpen,
+				Left:     q.Left,
+				Top:      q.Top,
+				Right:    q.Right,
+				Bottom:   q.Bottom,
+			})
+		}
 	case "painted":
 		w.PostMessage(s.hwnd, shellPaintedMsg, 0, 0)
 	case "drag":
@@ -544,6 +617,8 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 			}
 			w.PostMessage(s.hwnd, shellThemeMsg, val, 0)
 		}
+	case "flash":
+		w.PostMessage(s.hwnd, shellFlashMsg, 0, 0)
 	}
 	return 0
 }
@@ -624,6 +699,10 @@ func (s *uiShell) notifyMaximized() {
 }
 
 func (s *uiShell) releaseCOM() {
+	if s.browser != nil {
+		s.browser.release()
+		s.browser = nil
+	}
 	if s.controller != nil {
 		syscall.SyscallN(s.controller.vtbl[24], uintptr(unsafe.Pointer(s.controller))) // Close
 		syscall.SyscallN(s.controller.vtbl[2], uintptr(unsafe.Pointer(s.controller)))  // Release
@@ -802,6 +881,9 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 				w.InvalidateRect(h, nil, false)
 			}
 			s.resizeWebView()
+			if s.browser != nil {
+				s.browser.syncLayout()
+			}
 			s.notifyMaximized()
 		}
 		return 0
@@ -811,11 +893,17 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			rc := (*w.RECT)(b)
 			w.SetWindowPos(h, 0, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, w.SWP_NOZORDER|w.SWP_NOACTIVATE)
 			s.resizeWebView()
+			if s.browser != nil {
+				s.browser.syncLayout()
+			}
 		}
 		return 0
 	case w.WM_MOVE:
 		if s != nil && s.controller != nil {
 			syscall.SyscallN(s.controller.vtbl[23], uintptr(unsafe.Pointer(s.controller))) // NotifyParentWindowPositionChanged
+		}
+		if s != nil && s.browser != nil {
+			s.browser.notifyParentMoved()
 		}
 		return 0
 	case w.WM_ACTIVATE:
@@ -859,6 +947,9 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		if s != nil && s.splash != 0 {
 			s.clearSplash()
 			s.resizeWebView()
+			if s.browser != nil {
+				s.browser.syncLayout()
+			}
 			w.InvalidateRect(h, nil, false)
 		}
 		return 0
@@ -874,8 +965,19 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 				s.dark = next
 				s.applyDwm()
 				s.applyWebViewBg()
+				if s.browser != nil {
+					s.browser.applyTheme()
+				}
 				w.InvalidateRect(h, nil, true)
 			}
+		}
+		return 0
+	case shellFlashMsg:
+		flashShellWindow(h)
+		return 0
+	case shellBrowserMsg:
+		if s != nil && s.browser != nil {
+			s.browser.drainQueue()
 		}
 		return 0
 	case w.WM_CLOSE:
@@ -970,7 +1072,15 @@ func runUIShell() error {
 		return syscall.GetLastError()
 	}
 
-	s := &uiShell{parent: initCfg.Parent, dark: initCfg.Dark, url: initCfg.URL, origin: origin, dpi: 96}
+	s := &uiShell{
+		parent:        initCfg.Parent,
+		dark:          initCfg.Dark,
+		url:           initCfg.URL,
+		origin:        origin,
+		dpi:           96,
+		createEnvProc: createEnvProc,
+		cacheDir:      cacheDir,
+	}
 	s.envHandler = &shellHandler{vtbl: &shellEnvVtbl, shell: s}
 	s.ctrlHandler = &shellHandler{vtbl: &shellCtrlVtbl, shell: s}
 	s.msgHandler = &shellHandler{vtbl: &shellMsgVtbl, shell: s}
@@ -997,6 +1107,7 @@ func runUIShell() error {
 		return syscall.GetLastError()
 	}
 	s.hwnd = hwnd
+	s.browser = newBrowserShell(s)
 	if procGetDpiForWindow.Find() == nil {
 		if d, _, _ := procGetDpiForWindow.Call(uintptr(hwnd)); d > 0 {
 			s.dpi = int32(d)
@@ -1038,6 +1149,15 @@ func runUIShell() error {
 					val = 1
 				}
 				w.PostMessage(hwnd, shellThemeMsg, val, 0)
+			case "flash":
+				w.PostMessage(hwnd, shellFlashMsg, 0, 0)
+			case "browser":
+				var req browserShellReq
+				if json.Unmarshal(cmd.Payload, &req) == nil && s.browser != nil {
+					s.browser.enqueue(cmd.ID, req)
+				} else if cmd.ID != 0 {
+					writeShellOutbound(shellOutbound{Kind: "resp", ID: cmd.ID, Error: "浏览器指令格式无效"})
+				}
 			case "close":
 				w.PostMessage(hwnd, shellCloseMsg, 0, 0)
 				return

@@ -1,12 +1,5 @@
-/* ============ 任务中心、全局设置中心、文件预览与状态徽章 ============ */
-.taskCenterModal { width: min(780px, 100%); height: min(630px, 88vh); }
-.taskFilterTabs {
-  display: flex; align-items: center; gap: 6px; padding: 10px 20px 0;
-  border-bottom: 1px solid var(--line); background: transparent; overflow-x: auto; flex: none;
-}
-.taskFilterTabs .dockTab { flex: none; white-space: nowrap; }
-.taskFilterTabs .dockTab:focus-visible { outline-offset: -3px; }
-/* 任务卡片统一表面高光与微抬升，保留紧急态琥珀语义底色 */
+/* ============ 全局设置中心、文件预览与状态徽章 ============ */
+/* 卡片选项统一表面高光与微抬升 */
 .taskCard {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 11px 14px; border-radius: var(--radius-md); border: 1px solid var(--line);
@@ -14,43 +7,35 @@
   text-align: left;
 }
 .taskCard:hover { background-color: var(--surface); border-color: var(--line-strong); box-shadow: var(--shadow-card); }
-.taskCard.urgent {
-  border-color: color-mix(in srgb, var(--amber) 45%, var(--line-strong));
-  background-color: color-mix(in srgb, var(--amber-soft) 50%, var(--surface));
-}
-.taskCard.urgent:hover {
-  border-color: color-mix(in srgb, var(--amber) 64%, var(--line-strong));
-  background-color: color-mix(in srgb, var(--amber-soft) 62%, var(--surface));
-  box-shadow: var(--shadow-card);
-}
 .taskCardMain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.taskCardTitle { font-size: var(--fs-label); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .taskCardSub { font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.taskCenterModal .taskCardSub { overflow-wrap: anywhere; }
-.taskCenterModal .taskCard:focus-within { border-color: var(--line-bright); }
-.taskCenterModal .modalFoot { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-@media (max-width: 560px) {
-  .taskCenterModal .taskCard { flex-direction: column; align-items: stretch; gap: 8px; }
-  .taskCenterModal .taskCard > .rowGap { justify-content: flex-end; flex-wrap: wrap; }
-  .taskCenterModal .modalSub { display: none; }
-  .taskCenterModal .modalFoot { flex-wrap: wrap; font-size: var(--fs-sm); }
-}
 
-.globalSettingsModal { width: min(920px, 100%); height: min(690px, 88vh); }
-.settingsSecDesc { margin: 0 0 6px; font-size: var(--fs-control); color: var(--muted); line-height: 1.55; }
-
+/* 全局设置弹窗尺寸与 Agent 管理、项目设置、用量中心在 dialogs.css 统一维护 */
 /* 搜索时收起空分组，保留当前分类的编辑和撤销入口。 */
 .settingsBody .twoCol:empty, .settingsBody .settingGroupCard:empty { display: none; }
-.settingsTools { display: flex; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
-.settingsTools .settingsSecDesc { margin: 0; }
-.settingsTools .rowGap { margin-left: auto; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
-@container settingsDialog (max-width: 760px) {
-  .settingsTools { flex-wrap: wrap; margin-bottom: 12px; }
-  .globalSettingsLayout .settingRow > .selectCtrl { width: 100%; }
+.settingCardTitle {
+  margin: 0 0 2px; font-size: var(--fs-xs); font-weight: 600;
+  color: var(--muted); letter-spacing: .02em;
 }
-/* 全局设置页脚状态提示左对齐，保留右侧操作按钮稳定停靠 */
-.globalSettingsLayout .modalFoot .settingsIssue,
-.globalSettingsLayout .modalFoot .settingsPending { margin-right: auto; }
+.settingCardTitle + .settingRow { padding-top: 2px; }
+.settingRow + .settingFontRow { border-top: 1px solid var(--line); padding-top: 13px; }
+.settingRow.dimmed { opacity: .52; }
+.settingRow.dimmed:hover { opacity: .82; }
+.settingInlineInput { width: 176px; max-width: 100%; flex: none; }
+.settingPathWrap { flex: 0 1 380px; min-width: 220px; }
+.settingNumWrap { display: inline-flex; align-items: center; gap: 7px; flex: none; }
+.settingNum { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
+.settingNum.wide { width: 112px; }
+.settingUnit { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+.settingsFootLeft {
+  margin-right: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+}
+@container settingsDialog (max-width: 760px) {
+  .globalSettingsLayout .settingRow { flex-wrap: wrap; gap: 8px 12px; }
+  .globalSettingsLayout .settingRow > .selectCtrl,
+  .globalSettingsLayout .settingInlineInput,
+  .globalSettingsLayout .settingPathWrap { width: 100%; flex-basis: 100%; min-width: 0; }
+}
 .settingsSearch span.kbd { min-width: 0; height: 19px; padding: 0 5px; font-size: calc(var(--fs-xs) - 1px); }
 .settingsIssue { overflow-wrap: anywhere; color: var(--red); font-size: var(--fs-sm); text-align: left; text-decoration: underline; }
 .settingsFilter[aria-pressed=true], .settingsFilter[aria-pressed=true]:hover:enabled {
@@ -65,6 +50,16 @@
 }
 .settingsTabBtn[aria-current=page] .settingsCount {
   background: var(--surface); border-color: var(--line-strong); color: var(--ink-2);
+}
+.settingsTabBtn .settingsCount.low,
+.settingsTabBtn[aria-current=page] .settingsCount.low {
+  color: var(--amber); background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.settingsTabBtn .settingsCount.critical,
+.settingsTabBtn[aria-current=page] .settingsCount.critical {
+  color: var(--red); background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 28%, transparent);
 }
 
 /* 文件树语义色板全部收敛到基础主题变量，避免硬编码色值 */
@@ -107,15 +102,6 @@
 .globalSettingsLayout .fieldGroup .selectCtrl { min-width: 0; width: 100%; text-overflow: ellipsis; }
 
 /* 字体预览与真实消息、代码块使用相同的字号、行高和字体。 */
-.fontPreview {
-  padding: 11px 14px; border-radius: var(--radius-row);
-  background: var(--bg-subtle); border: 1px solid var(--line); box-shadow: var(--shadow-inset);
-  font: var(--fs-msg)/var(--lh-msg) var(--font-sans); color: var(--ink); overflow-wrap: anywhere;
-}
-.fontPreview code {
-  display: block; margin-top: 4px; color: var(--code-ink);
-  font: var(--fs-code)/var(--lh-code) var(--font-mono); font-variant-ligatures: none;
-}
 .settingLabel small { font-size: var(--fs-sm); color: var(--muted); line-height: 1.55; }
 .kbdCaptureBtn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -222,12 +208,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
   color: var(--ink); font-weight: 600;
 }
 
-/* 日志片段收集与侧栏项目排序 */
-.logSnippetBar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--blue-soft);
-  font-size: var(--fs-sm); color: var(--blue); flex: none;
-}
+/* 侧栏项目排序与服务标签 */
 .projSortSelect {
   height: 22px; padding: 0 7px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong);
   background-color: var(--surface); background-image: var(--ctrl-grad); box-shadow: var(--shadow-sm);
@@ -258,18 +239,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 }
 .codeLine .lineRef.commentRef:hover { background: var(--amber-soft); color: var(--amber); }
 
-/* 规则芯片、压缩历史、文件预览与状态胶囊 */
-.ruleFileChip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-family: var(--font-mono); background: var(--surface);
-  border: 1px solid var(--line); box-shadow: var(--shadow-rim); color: var(--ink-2);
-}
-.compactHistList { display: flex; flex-direction: column; gap: 6px; max-height: 155px; overflow-y: auto; }
-.compactHistRow {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 10px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--line);
-  font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
-}
+/* 消耗预警、文件预览与状态胶囊 */
 .spendWarnBanner {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 14px; border-radius: var(--radius-row); background: var(--amber-soft); color: var(--amber);

@@ -102,6 +102,7 @@ func (s *chatSession) recoverInterrupted() {
 		return
 	}
 	s.Status = "失败"
+	s.ActiveSubtasks = nil
 	s.Interaction = nil
 	s.Progress = "上次运行已中断"
 	s.Diagnosis = "上次运行已中断。先检查已执行的操作，再决定是否回填问题。"

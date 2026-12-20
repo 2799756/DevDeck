@@ -23,7 +23,7 @@ async function fixture(handler = () => ({}), root = '', clock) {
   new Function('module', 'require', 'window', 'document', 'Date', 'EventSource', code)(mod, require, host, clock?.document, clock || Date, clock?.EventSource)
   const state = {
     current: ref('s'), active: ref({ ID: 's', Project: 'p' }), notice: ref(''),
-    draft: ref({ text: '', write: true }), editor: ref(null), contextOpen: ref(true),
+    draft: ref({ text: '', write: true }), editor: ref(null),
     command: action => commands.push({ Action: action }),
   }
   const api = {

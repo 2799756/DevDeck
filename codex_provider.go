@@ -39,9 +39,27 @@ type codexProviderInput struct {
 
 // codexConfigSummary 表示从 Codex 配置提取的脱敏公开摘要，不含任何密钥或查询参数。
 type codexConfigSummary struct {
-	Provider    string
-	ServiceHost string
-	BaseURL     string
+	Provider      string
+	ServiceHost   string
+	BaseURL       string
+	DefaultModel  string
+	DefaultEffort string
+	DefaultFast   bool
+}
+
+// isCodexFastTier 判断 Codex 配置的 service_tier 是否开启 Fast 快速模式。
+func isCodexFastTier(raw string) bool {
+	tier := strings.ToLower(strings.TrimSpace(raw))
+	return tier == "fast" || tier == "priority"
+}
+
+// sanitizeCodexConfigEffort 校验 Codex 配置中的默认推理强度标识。
+func sanitizeCodexConfigEffort(raw string) string {
+	effort := strings.ToLower(strings.TrimSpace(raw))
+	if effort == "" || len(effort) > 32 || !validSlug(effort) {
+		return ""
+	}
+	return effort
 }
 
 type codexAuthFile struct {
@@ -395,6 +413,12 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 		return codexConfigSummary{}
 	}
 	parsed := parseCodexConfigTOML(string(raw))
+	defaultModel := strings.TrimSpace(parsed.top["model"])
+	if !validCodexModel(defaultModel) {
+		defaultModel = ""
+	}
+	defaultEffort := sanitizeCodexConfigEffort(parsed.top["model_reasoning_effort"])
+	defaultFast := isCodexFastTier(parsed.top["service_tier"])
 	provider := strings.TrimSpace(parsed.top["model_provider"])
 	var endpoint, providerLabel string
 	if provider == "" || provider == "openai" {
@@ -406,7 +430,7 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 			endpoint = parsed.top["openai_base_url"]
 		}
 		if endpoint == "" {
-			return codexConfigSummary{Provider: providerLabel, ServiceHost: "Codex 默认服务"}
+			return codexConfigSummary{Provider: providerLabel, ServiceHost: "Codex 默认服务", DefaultModel: defaultModel, DefaultEffort: defaultEffort, DefaultFast: defaultFast}
 		}
 	} else {
 		providerLabel = sanitizeProviderLabel(provider)
@@ -419,9 +443,12 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 	}
 	host, cleanURL := sanitizeCodexPublicURL(endpoint)
 	return codexConfigSummary{
-		Provider:    providerLabel,
-		ServiceHost: host,
-		BaseURL:     cleanURL,
+		Provider:      providerLabel,
+		ServiceHost:   host,
+		BaseURL:       cleanURL,
+		DefaultModel:  defaultModel,
+		DefaultEffort: defaultEffort,
+		DefaultFast:   defaultFast,
 	}
 }
 
@@ -479,6 +506,8 @@ func diagnoseCodexProbeFailure(home string, err error) string {
 		return "config.toml 配置解析失败，请检查格式与字段"
 	case strings.Contains(msg, "cli 参数不兼容"):
 		return "Codex CLI 版本不兼容，请更新后重试"
+	case strings.Contains(msg, "token_revoked") || strings.Contains(msg, "refresh token"):
+		return "登录已失效或被撤销，请重新登录"
 	case strings.Contains(msg, "请检查 cli 登录状态") || strings.Contains(msg, "unauthorized") ||
 		strings.Contains(msg, "invalid api key"):
 		return "API 密钥无效或身份验证失败，请检查配置"

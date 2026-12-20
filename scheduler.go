@@ -16,7 +16,7 @@ func (store *chatStore) capacity() int {
 	return store.limit
 }
 
-// stop 支持取消排队和运行中的任务，并立即撤销待确认操作。
+// stop 支持取消排队和运行中的任务，并立即撤销待确认操作；协作期子线程则停止所属主会话。
 func (store *chatStore) stop(s *chatSession) {
 	if job := store.jobs[s.ID]; job != nil {
 		job.stopping = true
@@ -32,6 +32,11 @@ func (store *chatStore) stop(s *chatSession) {
 			store.queue = slices.Delete(store.queue, i, i+1)
 			store.update(agentEvent{ID: s.ID, Stage: "已停止", Done: true})
 			return
+		}
+	}
+	if s.ParentID > 0 {
+		if parent := store.find(s.ParentID); parent != nil && slices.Contains(parent.ActiveSubtasks, s.ID) && store.jobs[parent.ID] != nil {
+			store.stop(parent)
 		}
 	}
 }
@@ -83,7 +88,7 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			changed = true
 			continue
 		}
-		conflict := q.Write && store.overlappingWrite(s.Dir, true)
+		conflict := q.Write && (store.overlappingWrite(s.Dir, true) || store.hasFamilyWriteBusy(s, s.Dir))
 		free := store.capacity() - len(store.jobs)
 		for _, job := range store.jobs {
 			if job.parallel {
@@ -110,6 +115,11 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 		}
 		changed = true
 		s.saved = false
+		if q.Helper != "" {
+			q.createSubtasks = func(specs []subtaskSpec) []int {
+				return store.createSubtasks(q.ID, q, specs)
+			}
+		}
 		if err := s.startChecked(q, dirs, start); err != nil {
 			store.update(agentEvent{ID: q.ID, Stage: "启动", Body: err.Error(), Done: true, Failed: true})
 			continue
@@ -128,12 +138,21 @@ func (store *chatStore) workspaceChats(dirs map[string]string, selected int) ([]
 	return store.workspaceList(dirs, selected, false)
 }
 
-// workspaceList 失关联记录沿用完整读取，正常历史会话允许独立分页。
+// workspaceList 失关联记录沿用完整读取，选中主会话及其直属子线程加载完整正文。
 func (store *chatStore) workspaceList(dirs map[string]string, selected int, paged bool) ([]chatSession, error) {
 	s := store.find(selected)
-	if s != nil && (!paged || !s.belongsTo(dirs) || !s.canPageHistory()) {
+	if s != nil && (!paged || !s.belongsTo(dirs) || !s.canPageHistory() || s.ParentID > 0) {
 		if err := store.ensureBody(s); err != nil {
 			return nil, err
+		}
+	}
+	if selected > 0 {
+		for _, c := range store.childSessions(selected) {
+			if c.belongsTo(dirs) {
+				if err := store.ensureBody(c); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	list := store.sessionSummaries(dirs, selected, paged)
@@ -141,12 +160,12 @@ func (store *chatStore) workspaceList(dirs map[string]string, selected int, page
 		if s.belongsTo(dirs) {
 			continue
 		}
-		item := chatSession{ID: s.ID, Title: s.Title, Lead: s.Lead, Helper: s.Helper, Status: s.Status, Detached: true}
+		item := chatSession{ID: s.ID, ParentID: s.ParentID, SubTask: s.SubTask, Title: s.Title, Lead: s.Lead, Helper: s.Helper, Status: s.Status, Detached: true}
 		if len(s.Stats) > 0 {
 			daily := s.dailyUsage()
 			item.Today = &daily
 		}
-		if s.ID == selected {
+		if s.ID == selected || (selected > 0 && s.ParentID == selected) {
 			item.Messages = s.Messages
 		}
 		list = append(list, item)
@@ -154,17 +173,17 @@ func (store *chatStore) workspaceList(dirs map[string]string, selected int, page
 	return list, nil
 }
 
-// releaseBodies 释放后台已落盘会话的正文，保持摘要可用。
+// releaseBodies 释放后台已落盘会话的正文，保留当前主会话及其直属子线程正文。
 func (store *chatStore) releaseBodies(selected int) {
 	for _, s := range store.items {
-		if s.ID != selected && s.saved && !s.interrupted() && !s.lazy {
+		if s.ID != selected && !(selected > 0 && s.ParentID == selected) && s.saved && !s.interrupted() && !s.lazy {
 			s.Messages = nil
 			s.lazy = true
 		}
 	}
 }
 
-// batch 在归档或删除前复核整批编号，避免部分执行后才发现重复项。
+// batch 在归档或删除前复核整批编号，避免部分执行后才发现重复项，并兼容父会话级联删除子线程。
 func (store *chatStore) batch(ids []int, action string, dirs map[string]string) error {
 	if len(ids) == 0 {
 		return fmt.Errorf("请先选择会话")
@@ -179,8 +198,18 @@ func (store *chatStore) batch(ids []int, action string, dirs map[string]string) 
 		if s == nil || s.interrupted() || store.jobs[id] != nil || action == "delete" && s.Status != "已归档" {
 			return fmt.Errorf("所选会话状态已改变")
 		}
+		if action == "archive" && s.ParentID == 0 {
+			for _, c := range store.childSessions(s.ID) {
+				if c.interrupted() || store.jobs[c.ID] != nil {
+					return fmt.Errorf("所选会话状态已改变")
+				}
+			}
+		}
 	}
 	for _, id := range ids {
+		if action == "delete" && store.find(id) == nil {
+			continue
+		}
 		if err := store.handle(chatCommand{ID: id, Action: action}, dirs); err != nil {
 			return err
 		}

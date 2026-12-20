@@ -52,13 +52,16 @@ func diagnosticFailure(d *cliDiagnostic, err error) {
 	}
 }
 
-// readCodexConfigSummary 从 config/read 提取脱敏的提供方名称、主机与无凭据根地址，不暴露认证或查询字段。
+// readCodexConfigSummary 从 config/read 提取脱敏的提供方名称、主机、无凭据根地址与默认模型/推理强度。
 func readCodexConfigSummary(c *codexRPC) codexConfigSummary {
 	var result struct {
 		Config struct {
-			Provider  string `json:"model_provider"`
-			OpenAI    string `json:"openai_base_url"`
-			Providers map[string]struct {
+			Model       string `json:"model"`
+			Effort      string `json:"model_reasoning_effort"`
+			ServiceTier string `json:"service_tier"`
+			Provider    string `json:"model_provider"`
+			OpenAI      string `json:"openai_base_url"`
+			Providers   map[string]struct {
 				Name    string `json:"name"`
 				BaseURL string `json:"base_url"`
 			} `json:"model_providers"`
@@ -68,6 +71,12 @@ func readCodexConfigSummary(c *codexRPC) codexConfigSummary {
 		return codexConfigSummary{}
 	}
 	cfg := result.Config
+	defaultModel := strings.TrimSpace(cfg.Model)
+	if !validCodexModel(defaultModel) {
+		defaultModel = ""
+	}
+	defaultEffort := sanitizeCodexConfigEffort(cfg.Effort)
+	defaultFast := isCodexFastTier(cfg.ServiceTier)
 	provider := strings.TrimSpace(cfg.Provider)
 	var providerLabel, endpoint string
 	if provider == "" || provider == "openai" {
@@ -77,7 +86,7 @@ func readCodexConfigSummary(c *codexRPC) codexConfigSummary {
 			endpoint = cfg.OpenAI
 		}
 		if endpoint == "" {
-			return codexConfigSummary{Provider: providerLabel, ServiceHost: "Codex 默认服务"}
+			return codexConfigSummary{Provider: providerLabel, ServiceHost: "Codex 默认服务", DefaultModel: defaultModel, DefaultEffort: defaultEffort, DefaultFast: defaultFast}
 		}
 	} else {
 		providerLabel = sanitizeProviderLabel(provider)
@@ -90,9 +99,12 @@ func readCodexConfigSummary(c *codexRPC) codexConfigSummary {
 	}
 	host, cleanURL := sanitizeCodexPublicURL(endpoint)
 	return codexConfigSummary{
-		Provider:    providerLabel,
-		ServiceHost: host,
-		BaseURL:     cleanURL,
+		Provider:      providerLabel,
+		ServiceHost:   host,
+		BaseURL:       cleanURL,
+		DefaultModel:  defaultModel,
+		DefaultEffort: defaultEffort,
+		DefaultFast:   defaultFast,
 	}
 }
 
@@ -145,7 +157,7 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 		return d
 	}
 	d.Installed, d.Path = true, path
-	// 首次安装尚无账号，版本检测不依赖登录目录。
+	// 首次安装尚无账号，版本检测不依赖登录目录；隐藏桌面隔离由 agentTransport 统一保障。
 	raw, err := cliRun(context.WithValue(ctx, instanceContext{}, struct{}{}), []string{path, "--version"}, dir, "")
 	if err != nil {
 		diagnosticFailure(&d, err)

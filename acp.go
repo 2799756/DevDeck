@@ -24,8 +24,11 @@ type acpFrame struct {
 }
 
 type acpCapabilities struct {
-	LoadSession         bool
-	PromptCapabilities  struct{ Image bool }
+	LoadSession        bool
+	PromptCapabilities struct{ Image bool }
+	MCPCapabilities    struct {
+		HTTP bool `json:"http"`
+	} `json:"mcpCapabilities"`
 	SessionCapabilities struct {
 		Resume, Close *struct{}
 	}

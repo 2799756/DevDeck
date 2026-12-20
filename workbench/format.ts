@@ -1176,6 +1176,8 @@ const EFFORT_LABELS: Record<string, { full: string; short: string }> = {
   high: { full: 'High · 深度', short: 'High' },
   xhigh: { full: 'Extra High · 极深', short: 'XHigh' },
   max: { full: 'Max · 最大推理', short: 'Max' },
+  ultra: { full: 'Ultra · 超深推理', short: 'Ultra' },
+  persistent: { full: 'Persistent · 持续深度', short: 'Pers' },
 }
 
 // 格式化推理强度标签，模型选择器可省略档位说明。

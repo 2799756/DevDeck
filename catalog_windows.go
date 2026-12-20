@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -18,6 +21,7 @@ type allowance struct {
 	Agent, Name string
 	Remaining   float64
 	Reset       int64
+	WindowMins  int64 `json:",omitempty"`
 }
 type reportRow struct {
 	callStat
@@ -73,6 +77,8 @@ func (p *workspacePacket) toggleFavorite(file string, q agentRequest) error {
 type agyCatalog struct {
 	Models                   []string
 	Efforts                  map[string][]string
+	DefaultModel             string `json:",omitempty"`
+	DefaultEffort            string `json:",omitempty"`
 	Image, Auto, AcceptEdits bool
 }
 
@@ -120,6 +126,7 @@ func (s *acpSession) catalog(image bool) (*agyCatalog, error) {
 		}
 	}
 	current := s.option("model").current()
+	rawEffort := strings.TrimSpace(s.option("thought_level").current())
 	for _, choice := range s.option("model").values() {
 		model := choice.Value
 		if !validSlug(model) || slices.Contains(out.Models, model) {
@@ -148,6 +155,19 @@ func (s *acpSession) catalog(image bool) (*agyCatalog, error) {
 	}
 	if len(out.Models) == 0 {
 		return nil, fmt.Errorf("Antigravity ACP 未提供可用模型")
+	}
+	if slices.Contains(out.Models, current) {
+		out.DefaultModel = current
+	} else {
+		out.DefaultModel = out.Models[0]
+	}
+	if rawEffort != "" && out.DefaultModel == current {
+		for _, level := range out.Efforts[out.DefaultModel] {
+			if sel := s.option("thought_level").selection("thought_level", level); sel != "" && strings.EqualFold(sel, rawEffort) {
+				out.DefaultEffort = level
+				break
+			}
+		}
 	}
 	return out, nil
 }
@@ -207,7 +227,7 @@ type usageWindow struct {
 
 type usageDesktopKey struct{}
 
-// usageDesktop 将额度查询及其子进程的窗口隔离到临时桌面，不切换用户桌面。
+// usageDesktop 将受管 CLI 及其子进程的窗口隔离到临时桌面，不切换用户桌面。
 func usageDesktop(ctx context.Context) (context.Context, func(), error) {
 	name := u("DevDeckUsage-" + rand.Text())
 	const desktopCreateWindow = 0x0002
@@ -239,15 +259,28 @@ type codexUsage struct {
 // allowances 统一转换主动查询和聊天通知中的额度窗口。
 func (res codexUsage) allowances() []allowance {
 	var out []allowance
-	for _, v := range []*usageWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
+	for i, v := range []*usageWindow{res.RateLimits.Primary, res.RateLimits.Secondary} {
 		if v != nil && v.UsedPercent != nil && *v.UsedPercent >= 0 && *v.UsedPercent <= 100 {
-			label := fmt.Sprintf("%d 分钟", v.WindowDurationMins)
-			if v.WindowDurationMins == 10080 {
-				label = "每周"
-			} else if v.WindowDurationMins%60 == 0 {
-				label = fmt.Sprintf("%d 小时", v.WindowDurationMins/60)
+			label := []string{"主要额度", "次要额度"}[i]
+			if mins := v.WindowDurationMins; mins > 0 {
+				switch {
+				case mins == 10080:
+					label = "每周"
+				case mins%1440 == 0:
+					label = fmt.Sprintf("%d 天", mins/1440)
+				case mins%60 == 0:
+					label = fmt.Sprintf("%d 小时", mins/60)
+				default:
+					label = fmt.Sprintf("%d 分钟", mins)
+				}
 			}
-			out = append(out, allowance{"Codex", label, 100 - *v.UsedPercent, v.ResetsAt * 1000})
+			out = append(out, allowance{
+				Agent:      "Codex",
+				Name:       label,
+				Remaining:  100 - *v.UsedPercent,
+				Reset:      v.ResetsAt * 1000,
+				WindowMins: v.WindowDurationMins,
+			})
 		}
 	}
 	return out
@@ -267,53 +300,138 @@ func mergeCodexLimits(current, updates []allowance) []allowance {
 	return next
 }
 
-// readLimits 并行读取额度，Codex 复用模型查询连接。
-func readLimits(ctx context.Context, dir string, helper *codexHelper) []allowance {
-	rows := make(chan []allowance, 2)
-	go func() {
-		var out []allowance
-		_ = helper.query(ctx, func(c *codexRPC) error {
-			var res codexUsage
-			if err := c.request(2, "account/rateLimits/read", nil, &res); err != nil {
-				return err
-			}
-			out = res.allowances()
-			return nil
-		})
-		rows <- out
-	}()
-	go func() {
-		var out []allowance
-		ctx, release := queryDesktop(ctx)
-		defer release()
-		raw, err := runAgentCLI(ctx, []string{"agy.exe", "usage", "--json"}, dir, "")
-		var res struct {
-			Status  string
-			Command struct {
-				Data struct {
-					Groups []struct {
-						Name    string
-						Buckets []struct {
-							Window   string
-							Fraction *float64 `json:"remaining_fraction"`
-							Reset    string   `json:"reset_time"`
-						}
+// replaceAgentLimits 仅替换指定提供方的额度窗口，保留其余提供方缓存且不改写旧快照。
+func replaceAgentLimits(current []allowance, agent string, updates []allowance) []allowance {
+	next := slices.DeleteFunc(slices.Clone(current), func(a allowance) bool { return a.Agent == agent })
+	return append(next, updates...)
+}
+
+var quotaWindowUnitRe = regexp.MustCompile(`(?i)(\d+)\s*(weeks?|wks?|w|days?|d|hours?|hrs?|h|mins?|minutes?|m|周|天|小时|分钟)`)
+
+// parseQuotaWindowMins 从窗口标签提取周期时长（分钟），无法识别时返回 0。
+func parseQuotaWindowMins(label string) int64 {
+	s := strings.ToLower(strings.TrimSpace(label))
+	if s == "" {
+		return 0
+	}
+	if strings.Contains(s, "weekly") || strings.Contains(s, "每周") {
+		return 10080
+	}
+	if strings.Contains(s, "daily") || strings.Contains(s, "每日") {
+		return 1440
+	}
+	if strings.Contains(s, "hourly") || strings.Contains(s, "每小时") {
+		return 60
+	}
+	sub := quotaWindowUnitRe.FindStringSubmatch(s)
+	if len(sub) < 3 {
+		return 0
+	}
+	n, err := strconv.ParseInt(sub[1], 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	switch sub[2] {
+	case "w", "wk", "wks", "week", "weeks", "周":
+		return n * 10080
+	case "d", "day", "days", "天":
+		return n * 1440
+	case "h", "hr", "hrs", "hour", "hours", "小时":
+		return n * 60
+	case "m", "min", "mins", "minute", "minutes", "分钟":
+		return n
+	}
+	return 0
+}
+
+// quotaAuthHint 检查错误或输出文本是否明确指向未登录或授权失效，排除网络与探测超时文案。
+func quotaAuthHint(text string) bool {
+	s := strings.ToLower(text)
+	if strings.Contains(s, "超时") || strings.Contains(s, "timeout") || strings.Contains(s, "timed out") || strings.Contains(s, "deadline exceeded") {
+		return false
+	}
+	for _, k := range []string{"unauthenticated", "unauthorized", "not logged in", "not signed in", "sign in", "please login", "login required", "token_revoked", "refresh token", "revoked", "请检查 cli 登录状态", "未登录", "登录已失效", "重新登录", "授权失效", "授权已过期", "身份验证失败", "密钥无效"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// classifyQuotaError 将底层 CLI/RPC 错误收敛为脱敏中文提示，区分超时、未登录与常规连接异常。
+func classifyQuotaError(agent string, ctx context.Context, err error, raw string) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("查询超时，请检查网络或稍后重试")
+	}
+	if quotaAuthHint(raw) || (err != nil && quotaAuthHint(err.Error())) {
+		return fmt.Errorf("未登录或授权已过期，请先登录 %s", agent)
+	}
+	return fmt.Errorf("暂时无法读取 %s 额度，请检查网络或稍后重试", agent)
+}
+
+// readCodexLimits 单独读取默认 Codex 账号的官方额度窗口，失败时返回脱敏中文错误。
+func readCodexLimits(ctx context.Context, helper *codexHelper) ([]allowance, error) {
+	var out []allowance
+	err := helper.query(ctx, func(c *codexRPC) error {
+		var res codexUsage
+		if err := c.request(2, "account/rateLimits/read", nil, &res); err != nil {
+			return err
+		}
+		out = res.allowances()
+		return nil
+	})
+	if err != nil {
+		return nil, classifyQuotaError("Codex", ctx, err, "")
+	}
+	return out, nil
+}
+
+// readAgyLimits 单独读取 Antigravity 当前登录账号的官方额度窗口，失败时返回脱敏中文错误。
+func readAgyLimits(ctx context.Context, dir string) ([]allowance, error) {
+	raw, err := runAgentCLI(ctx, []string{"agy.exe", "usage", "--json"}, dir, "")
+	if err != nil {
+		return nil, classifyQuotaError("Antigravity", ctx, err, raw)
+	}
+	var res struct {
+		Status  string
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string
+					Buckets []struct {
+						Window   string
+						Fraction *float64 `json:"remaining_fraction"`
+						Reset    string   `json:"reset_time"`
 					}
 				}
 			}
 		}
-		if err == nil && json.Unmarshal([]byte(raw), &res) == nil && res.Status == "SUCCESS" {
-			for _, g := range res.Command.Data.Groups {
-				for _, b := range g.Buckets {
-					if b.Fraction == nil || *b.Fraction < 0 || *b.Fraction > 1 {
-						continue
-					}
-					t, _ := time.Parse(time.RFC3339, b.Reset)
-					out = append(out, allowance{"Antigravity", g.Name + " " + b.Window, *b.Fraction * 100, max(0, t.UnixMilli())})
-				}
-			}
+	}
+	if json.Unmarshal([]byte(raw), &res) != nil || res.Status != "SUCCESS" {
+		if quotaAuthHint(raw) {
+			return nil, fmt.Errorf("未登录或授权已过期，请先登录 Antigravity")
 		}
-		rows <- out
-	}()
-	return append(<-rows, (<-rows)...)
+		return nil, fmt.Errorf("Antigravity 额度接口返回异常，请稍后重试")
+	}
+	var out []allowance
+	for _, g := range res.Command.Data.Groups {
+		for _, b := range g.Buckets {
+			if b.Fraction == nil || *b.Fraction < 0 || *b.Fraction > 1 {
+				continue
+			}
+			t, _ := time.Parse(time.RFC3339, b.Reset)
+			name := strings.TrimSpace(g.Name + " " + b.Window)
+			if name == "" {
+				name = "订阅额度"
+			}
+			out = append(out, allowance{
+				Agent:      "Antigravity",
+				Name:       name,
+				Remaining:  *b.Fraction * 100,
+				Reset:      max(0, t.UnixMilli()),
+				WindowMins: parseQuotaWindowMins(b.Window),
+			})
+		}
+	}
+	return out, nil
 }

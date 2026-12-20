@@ -1,19 +1,15 @@
 package main
 
 import (
-	"context"
 	"fmt"
 
 	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 )
 
 type opener struct{ key, label, path string }
@@ -45,21 +41,6 @@ func lookupProgram(name string) string {
 	return path
 }
 
-// desktopT3 从桌面端注册的协议中读取启动程序。
-func desktopT3() string {
-	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Classes\t3code\shell\open\command`, registry.QUERY_VALUE)
-	if err != nil {
-		return ""
-	}
-	defer k.Close()
-	s, _, _ := k.GetStringValue("")
-	exe, _, _ := strings.Cut(strings.TrimPrefix(s, `"`), `"`)
-	if !strings.EqualFold(filepath.Ext(exe), ".exe") {
-		return ""
-	}
-	return firstProgram(exe)
-}
-
 // detectOpeners 启动时检查编辑器，绘制列表时不扫描磁盘。
 func detectOpeners() []opener {
 	local := os.Getenv("LOCALAPPDATA")
@@ -82,10 +63,8 @@ func detectOpeners() []opener {
 			}
 		}
 	}
-	home, _ := os.UserHomeDir()
 	options := []opener{{"folder", "打开目录", ""},
 		{"fork", "Fork", firstProgram(filepath.Join(local, "Fork", "Fork.exe"), filepath.Join(local, "Fork", "current", "Fork.exe"), lookupProgram("Fork.exe"))},
-		{"t3", "T3 Code", firstProgram(filepath.Join(home, ".t3", "bin", "t3.cmd"), lookupProgram("t3.cmd"), lookupProgram("t3.exe"))},
 		{"code", "VS Code", firstProgram(code, lookupProgram("Code.exe"), filepath.Join(local, "Programs", "Microsoft VS Code", "Code.exe"), filepath.Join(pf, "Microsoft VS Code", "Code.exe"))},
 		{"idea", "IntelliJ IDEA", firstProgram(idea64, idea)},
 		{"terminal", "终端", ""}}
@@ -98,10 +77,13 @@ func detectOpeners() []opener {
 	return result
 }
 
-// defaultOpener 显式偏好优先，混合项目以根目录 Java 构建文件为准。
+// defaultOpener 依次采用项目偏好、全局默认打开工具，最后按根目录构建文件推断。
 func defaultOpener(p Project) string {
 	if p.Opener != "" {
 		return p.Opener
+	}
+	if pref := currentSettings().General.DefaultOpener; pref != "" {
+		return pref
 	}
 	for _, name := range []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} {
 		if _, err := os.Stat(filepath.Join(p.Dir, name)); err == nil {
@@ -124,52 +106,6 @@ func startExternal(path string, args ...string) error {
 	return nil
 }
 
-// activateT3 通过工作目录传递路径，不把项目名拼接进 shell 命令。
-func activateT3(cli, dir string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	for attempt := 0; attempt < 6; attempt++ {
-		c := exec.CommandContext(ctx, cli, "app")
-		if strings.EqualFold(filepath.Ext(cli), ".cmd") {
-			shell, err := resolveComSpec()
-			if err != nil {
-				return err
-			}
-			c = exec.CommandContext(ctx, shell)
-			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe /d /v:off /s /c ""` + cli + `" app"`}
-		} else {
-			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		}
-		c.Dir = dir
-		c.WaitDelay = time.Second
-		output, err := c.CombinedOutput()
-		if err == nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("T3 Code 打开超时")
-		}
-		msg := strings.TrimSpace(string(output))
-		if !strings.Contains(msg, "Could not reach the T3 Code desktop app") {
-			if len(msg) > 480 {
-				msg = msg[:480]
-			}
-			return fmt.Errorf("T3 Code 打开失败：%w %s", err, msg)
-		}
-		if attempt == 0 {
-			exe := desktopT3()
-			if exe == "" {
-				return fmt.Errorf("请先启动 T3 Code 桌面端")
-			}
-			if err := startExternal(exe); err != nil {
-				return fmt.Errorf("启动 T3 Code：%w", err)
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	return fmt.Errorf("T3 Code 尚未就绪，请稍后重试")
-}
-
 // openWithTool 校验项目目录并按偏好启动，缺少编辑器时回退到资源管理器。
 func openWithTool(p Project) error {
 	if st, err := os.Stat(p.Dir); err != nil || !st.IsDir() || !filepath.IsAbs(p.Dir) {
@@ -185,8 +121,6 @@ func openWithTool(p Project) error {
 			return deck.OpenDir(p.Dir)
 		case "terminal":
 			return deck.OpenTerminal(p.Dir)
-		case "t3":
-			return activateT3(o.path, p.Dir)
 		default:
 			if err := startExternal(o.path, p.Dir); err != nil {
 				return fmt.Errorf("打开 %s：%w", o.label, err)

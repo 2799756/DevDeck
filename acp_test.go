@@ -136,7 +136,7 @@ func TestACPCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{
 		"configOptions":[
 			{"id":"model","currentValue":"a","options":[{"value":"a"},{"options":[{"value":"b"},{"value":"a"},{"value":"--bad"}]}]},
-			{"id":"thought_level","options":[{"value":"none"},{"value":"extra"}]},
+			{"id":"thought_level","currentValue":"extra","options":[{"value":"none"},{"value":"extra"}]},
 			{"id":"mode","options":[{"value":"auto"}]}
 		],
 		"models":{"availableModels":[{"modelId":"b-low"},{"modelId":"b-high"},{"modelId":"a-medium"}]}
@@ -145,6 +145,7 @@ func TestACPCatalog(t *testing.T) {
 	}
 	catalog, err := s.catalog(true)
 	if err != nil || !catalog.Image || !catalog.Auto || !slices.Equal(catalog.Models, []string{"a", "b"}) ||
+		catalog.DefaultModel != "a" || catalog.DefaultEffort != "xhigh" ||
 		!slices.Equal(catalog.Efforts["a"], []string{"none", "xhigh"}) || !slices.Equal(catalog.Efforts[""], catalog.Efforts["a"]) ||
 		!slices.Equal(catalog.Efforts["b"], []string{"low", "high"}) {
 		t.Fatal(catalog, err)

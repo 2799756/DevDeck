@@ -8,7 +8,6 @@ import type {
 const filters = [
   { key: 'all', label: '全部', title: '所有服务和脚本', empty: '没有匹配的命令' },
   { key: 'running', label: '运行中', title: '正在运行的服务和脚本', empty: '没有正在运行的任务' },
-  { key: 'favorite', label: '常用', title: '参与批量启动的标星常驻服务', empty: '还没有常用服务' },
   { key: 'issue', label: '异常', title: '运行失败、端口冲突、健康异常或日志包含错误', empty: '没有发现异常' },
 ] as const
 type ServiceFilter = typeof filters[number]['key']
@@ -191,7 +190,6 @@ export function createServiceOverview(
 
   const collapsedGroups = ref<Record<string, boolean>>({})
   const collapsedCards = ref<Record<string, boolean>>({})
-  const expandedScripts = ref<Record<string, boolean>>({})
   const draggingProjectID = ref('')
   const dragOverProjectID = ref('')
 
@@ -246,7 +244,7 @@ export function createServiceOverview(
       groupProjectCount.set(g, (groupProjectCount.get(g) || 0) + 1)
     }
 
-    const counts = { all: 0, running: 0, favorite: 0, issue: 0 }
+    const counts = { all: 0, running: 0, issue: 0 }
     let serviceCount = 0
     let scriptCount = 0
     let startable = 0
@@ -335,7 +333,6 @@ export function createServiceOverview(
         if (task.Service) serviceCount++
         else scriptCount++
         if (row.running) counts.running++
-        if (row.favorite) counts.favorite++
         if (row.issue) counts.issue++
         if (filter === 'all' || row[filter]) matchedRows.push(row)
       }
@@ -439,44 +436,11 @@ export function createServiceOverview(
     }
   })
 
-  // 判断当前卡片的构建与脚本区是否展开：有常驻服务时默认折叠，仅在无常驻服务、搜索、筛选命中、手动展开或存在运行/异常脚本时展开。
-  function scriptsExpanded(card: ServiceCardModel): boolean {
-    if (!card.serviceRows.length) return true
-    if (serviceQuery.value.trim()) return true
-    if ((serviceFilter.value === 'running' || serviceFilter.value === 'issue') && card.scriptRows.length > 0) return true
-    if (card.project.ID in expandedScripts.value) return !!expandedScripts.value[card.project.ID]
-    if (card.scriptRows.some(r => r.running || r.issue)) return true
-    return false
-  }
-
-  // 仅在多服务运行、卡片折叠、筛选隐藏或运行中脚本被折叠时在卡片头显示运行汇总与停止项目入口。
+  // 仅在多任务运行、卡片折叠或筛选隐藏时在卡片头显示运行汇总与停止项目入口。
   function showCardRunningHeader(card: ServiceCardModel): boolean {
     if (card.running <= 0) return false
     if (card.running > 1) return true
-    if (collapsedCards.value[card.project.ID] || card.rows.length < card.total) return true
-    return card.scriptRows.some(r => r.running) && !scriptsExpanded(card)
-  }
-
-  // 切换卡片内构建与脚本区的展开/折叠状态。
-  function toggleScripts(card: ServiceCardModel) {
-    expandedScripts.value[card.project.ID] = !scriptsExpanded(card)
-  }
-
-  const tableScriptsManual = ref<boolean | null>(null)
-  // 判断紧凑表格底部的构建与脚本汇总区是否展开，遵循与卡片视图一致的自动展开规则。
-  const tableScriptsExpanded = computed(() => {
-    const ov = serviceOverview.value
-    if (!ov.flatServiceRows.length) return true
-    if (serviceQuery.value.trim()) return true
-    if ((serviceFilter.value === 'running' || serviceFilter.value === 'issue') && ov.flatScriptRows.length > 0) return true
-    if (tableScriptsManual.value !== null) return tableScriptsManual.value
-    if (ov.flatScriptRows.some(item => item.row.running || item.row.issue)) return true
-    return false
-  })
-
-  // 切换紧凑表格底部构建与脚本汇总区的展开/折叠状态。
-  function toggleTableScripts() {
-    tableScriptsManual.value = !tableScriptsExpanded.value
+    return !!collapsedCards.value[card.project.ID] || card.rows.length < card.total
   }
 
   function toggleCardCollapse(projectID: string) {
@@ -607,16 +571,11 @@ export function createServiceOverview(
     overviewMode,
     collapsedGroups,
     collapsedCards,
-    expandedScripts,
     draggingProjectID,
     dragOverProjectID,
     canDragProjects,
     serviceOverview,
-    scriptsExpanded,
     showCardRunningHeader,
-    toggleScripts,
-    tableScriptsExpanded,
-    toggleTableScripts,
     toggleCardCollapse,
     toggleGroupCollapse,
     resetServiceFilters,

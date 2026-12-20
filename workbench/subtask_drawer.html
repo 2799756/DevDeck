@@ -1,0 +1,243 @@
+<!-- ========== 右侧分栏：交互式子线程抽屉 ========== -->
+<aside v-if="activeSubtask" class="subtaskDrawer" role="complementary" aria-label="协作子线程详情" @click.stop>
+  <header class="subtaskDrawerHead">
+    <div v-if="activeSubtasks.length > 1" class="subtaskTabBar" role="tablist" aria-label="切换子线程">
+      <button
+        v-for="sub in activeSubtasks"
+        :key="sub.ID"
+        type="button"
+        role="tab"
+        class="subtaskTab"
+        :class="{ active: sub.ID === activeSubtask.ID, waiting: sub.Status === '待确认', running: busy(sub) && sub.Status !== '待确认' }"
+        :aria-selected="sub.ID === activeSubtask.ID"
+        :title="sub.Lead + ' · ' + (sub.SubTask || sub.Title)"
+        @click="openSubtask(sub.ID)"
+      >
+        <span class="agentIcon xs" :data-agent="sub.Lead" v-html="agentIconSvg(sub.Lead)"></span>
+        <span class="subtaskTabName">{{ agentDisplayName(sub.Lead) }}</span>
+        <span v-if="sub.SubTask" class="subtaskTabTask">{{ sub.SubTask }}</span>
+        <i v-if="sub.Status === '待确认' || busy(sub)" class="subtaskLiveDot" :class="{ waiting: sub.Status === '待确认' }" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="subtaskHeadRow">
+      <div class="subtaskHeadIdentity">
+        <span class="agentIcon sm" :data-agent="activeSubtask.Lead" v-html="agentIconSvg(activeSubtask.Lead)"></span>
+        <strong class="subtaskHeadAgent">{{ agentDisplayName(activeSubtask.Lead) }}</strong>
+        <span class="subtaskStatusBadge" :class="activeSubtask.Status === '待确认' ? 'waiting' : busy(activeSubtask) ? 'running' : testsFailed(activeSubtask) || ['失败','超时'].includes(activeSubtask.Status) ? 'failed' : activeSubtask.Status === '已停止' ? 'stopped' : 'done'">
+          <i v-if="busy(activeSubtask)" class="subtaskLiveDot" aria-hidden="true"></i>
+          {{ activeSubtask.Status === '待确认' ? (activeSubtask.AwaitingInput ? '待回答' : '待确认') : busy(activeSubtask) ? '执行中' : testsFailed(activeSubtask) ? '测试失败' : activeSubtask.Status }}
+        </span>
+      </div>
+
+      <div class="subtaskHeadActions">
+        <button
+          type="button"
+          class="subtleBtn xs subtaskSyncBtn"
+          :disabled="!canSyncSubtask(activeSubtask)"
+          :title="canSyncSubtask(activeSubtask) ? '将本子线程最新结论写回主对话上下文' : (busy(activeSubtask) ? '子线程仍在执行中' : busy(active) ? '请等待主对话当前轮次结束' : '暂无可同步的已完成结论')"
+          @click="syncSubtask(activeSubtask)"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 8a5 5 0 0 1-8.5 3.5L3 10m0-2a5 5 0 0 1 8.5-3.5L13 6M3 13v-3h3M13 3v3h-3"/>
+          </svg>
+          <span>{{ syncingSubtaskId === activeSubtask.ID ? '同步中…' : '同步回主对话' }}</span>
+        </button>
+        <button type="button" class="iconBtn xs" title="收起子线程 (Esc)" aria-label="收起子线程" @click="closeSubtaskDrawer()">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="subtaskHeadSub" :title="(activeSubtask.SubTask || activeSubtask.Title) + (activeSubtask.Actual || activeSubtask.Model || activeSubtask.ClaudeModel || activeSubtask.AgyModel ? ' · ' + (activeSubtask.Actual || formatModelName(activeSubtask.Lead === 'Claude Code' ? activeSubtask.ClaudeModel : activeSubtask.Lead === 'Antigravity' ? activeSubtask.AgyModel : activeSubtask.Model, activeSubtask.Lead)) : '')">
+      <span class="subtaskHeadTaskText">{{ activeSubtask.SubTask || activeSubtask.Title }}</span>
+      <span v-if="activeSubtask.Actual || activeSubtask.Model || activeSubtask.ClaudeModel || activeSubtask.AgyModel" class="subtaskHeadModel">
+        · {{ activeSubtask.Actual || formatModelName(activeSubtask.Lead === 'Claude Code' ? activeSubtask.ClaudeModel : activeSubtask.Lead === 'Antigravity' ? activeSubtask.AgyModel : activeSubtask.Model, activeSubtask.Lead) }}
+      </span>
+    </div>
+  </header>
+
+  <div ref="subtaskBodyEl" class="subtaskDrawerBody" @click="onHistoryClick" @error.capture="onPreviewError">
+    <div v-if="subtaskHistoryLoading === activeSubtask.ID" class="subtaskEmptyState" role="status">正在加载子线程记录…</div>
+    <div v-else-if="subtaskHistoryError" class="subtaskEmptyState err" role="alert">
+      <span>{{ subtaskHistoryError }}</span>
+      <button type="button" class="subtleBtn xs" @click="loadSubtaskHistory(activeSubtask)">重试</button>
+    </div>
+    <template v-else>
+      <div v-if="!activeSubtask.Messages?.length && !busy(activeSubtask)" class="subtaskEmptyState">
+        子线程已就绪，可直接发送追问或查看结果。
+      </div>
+
+      <template v-for="(m, idx) in (activeSubtask.Messages || [])" :key="activeSubtask.ID + '-m-' + idx">
+        <div v-if="m.Role === 'switch'" class="msgSwitchDivider" role="separator" :aria-label="[m.Label, m.Body].filter(Boolean).join('：')">
+          <span class="msgSwitchPill">
+            <span v-if="m.Label" class="msgSwitchLabel">{{ m.Label }}</span>
+            <span v-if="m.Body" class="msgSwitchBody">{{ m.Body }}</span>
+          </span>
+        </div>
+
+        <article v-else-if="m.User" class="msgItem isUser subtaskMsg">
+          <div class="userBubble subtaskUserBubble">
+            <div class="userText">
+              <span v-if="idx === 0" class="subtaskOriginBadge">委派任务</span>{{ m.Body }}
+            </div>
+          </div>
+        </article>
+
+        <article v-else class="msgItem isAgent subtaskMsg">
+          <div class="agentHead">
+            <span class="agentIcon sm" :data-agent="m.Label.split(' · ')[0] || activeSubtask.Lead" v-html="agentIconSvg(m.Label.split(' · ')[0] || activeSubtask.Lead)"></span>
+            <span class="agentName">{{ agentDisplayName((m.Label || activeSubtask.Lead).replace(/ · 回答$/, '')) }}</span>
+            <small v-if="m.Millis" class="replyTime">{{ replyDuration(m.Millis) }}</small>
+          </div>
+          <div v-if="m.Activities?.length" class="workProcess subtaskWork">
+            <template v-for="group in workGroups(m.Activities)" :key="group.key">
+              <!-- include:work_steps.html -->
+            </template>
+          </div>
+          <template v-for="check in [m.Verification]">
+            <!-- include:verification.html -->
+          </template>
+          <template v-for="list in [{ tasks: m.Tasks, live: false }]" :key="'st-tasks-' + idx">
+            <!-- include:task_list.html -->
+          </template>
+          <div class="mdBody subtaskMdBody" v-html="renderMarkdown(m.Body, activeSubtask.ID)"></div>
+        </article>
+      </template>
+
+      <!-- 待确认发送气泡 -->
+      <article v-if="subtaskOutgoing" class="msgItem isUser subtaskMsg">
+        <div class="userBubble subtaskUserBubble">
+          <div class="userText">{{ subtaskOutgoing.text }}</div>
+        </div>
+      </article>
+
+      <!-- 子线程实时流式执行态 -->
+      <article v-if="busy(activeSubtask) || liveWorkGroups(activeSubtask).length" class="msgItem isAgent subtaskMsg">
+        <div class="agentHead">
+          <span class="agentIcon sm pulsing" :data-agent="activeSubtask.Lead" v-html="agentIconSvg(activeSubtask.Lead)"></span>
+          <span class="agentName">{{ agentDisplayName(activeSubtask.Lead) }}</span>
+          <span class="replyStatus" role="status">{{ activeSubtask.Progress || (activeSubtask.Status === '待确认' ? '待确认' : '执行中') }}</span>
+          <small v-if="activeSubtask.Status === '进行中' && activeSubtask.Started" class="replyTime live">
+            <component :is="RunTime" :started="activeSubtask.Started" />
+          </small>
+        </div>
+        <div v-if="liveWorkGroups(activeSubtask).length" class="workProcess subtaskWork">
+          <template v-for="group in liveWorkGroups(activeSubtask)" :key="group.key">
+            <!-- include:work_steps.html -->
+          </template>
+        </div>
+        <template v-for="check in [activeSubtask.Verification]">
+          <!-- include:verification.html -->
+        </template>
+        <template v-for="list in [{ tasks: activeSubtask.Tasks, live: busy(activeSubtask) }]" :key="'st-live-' + activeSubtask.ID">
+          <!-- include:task_list.html -->
+        </template>
+        <div v-if="activeSubtask.Partial && !activeSubtask.Activities?.some(a => a.Kind === 'commentary' && a.Status === 'running')" class="mdBody subtaskMdBody" v-html="subtaskPartialHTML"></div>
+      </article>
+
+      <!-- 子线程独立交互提问与权限审批卡 -->
+      <article v-if="subtaskQuestions.length" :key="'st-q-' + activeSubtask.ApprovalID" class="approvalCard subtaskApprovalCard">
+        <strong>{{ activeSubtask.Interaction?.Agent || activeSubtask.Lead }} 等待你的回答</strong>
+        <fieldset v-for="(q, qi) in subtaskQuestions" :key="q.ID" class="inputQuestion">
+          <legend>{{ q.Header ? q.Header + ' · ' : '' }}{{ q.Question }}{{ q.Multi ? '（可多选）' : '' }}</legend>
+          <label v-for="o in q.Options" :key="o.Label">
+            <input v-if="q.Multi" type="checkbox" :value="o.Label" v-model="subtaskCheckedReplies[qi]">
+            <input v-else type="radio" :name="'st-answer-' + qi" :value="o.Label" v-model="subtaskReplies[qi]">
+            <span>{{ o.Label }}<small v-if="o.Description">{{ o.Description }}</small></span>
+          </label>
+          <textarea v-if="q.IsOther || !q.Options?.length" class="textField" v-model="subtaskReplies[qi]" rows="2" maxlength="2000" :aria-label="q.Question" placeholder="输入回答，请勿填写密钥或密码"></textarea>
+        </fieldset>
+        <div class="approvalFoot">
+          <button type="button" class="subtleBtn sm" @click="command('decline', activeSubtask.ID, undefined, activeSubtask.ApprovalID)">跳过</button>
+          <button type="button" class="primaryBtn sm" :disabled="!subtaskAnswersComplete" @click="answerSubtaskQuestions">提交回答</button>
+        </div>
+      </article>
+
+      <article v-else-if="activeSubtask.Approval" :key="'st-a-' + activeSubtask.ApprovalID" class="approvalCard subtaskApprovalCard">
+        <div class="rowGap">
+          <span class="approvalBadge">{{ subtaskFileApproval ? '文件审批' : '越权审批' }}</span>
+          <strong>{{ activeSubtask.Lead }} {{ subtaskFileApproval ? '请求修改文件' : '请求额外权限' }}</strong>
+        </div>
+        <pre class="approvalDetail">{{ activeSubtask.Approval }}</pre>
+        <template v-if="subtaskFileApproval">
+          <p v-if="!subtaskFileApproval.Files?.length" class="diffWarning">没有可预览的差异。请先核实修改范围再允许。</p>
+          <template v-else>
+            <p v-if="subtaskFileApproval.Total > subtaskFileApproval.Files.length" class="diffWarning">另有 {{ subtaskFileApproval.Total - subtaskFileApproval.Files.length }} 个文件无法预览。允许后将应用整批修改。</p>
+            <template v-for="diff in [{ files: subtaskFileApproval.Files, approval: true }]">
+              <!-- include:file_diffs.html -->
+            </template>
+          </template>
+        </template>
+        <div class="approvalFoot">
+          <button type="button" class="subtleBtn sm" @click="command('decline', activeSubtask.ID, undefined, activeSubtask.ApprovalID)">拒绝</button>
+          <button type="button" class="primaryBtn sm" @click="command('accept', activeSubtask.ID, undefined, activeSubtask.ApprovalID)">{{ activeSubtask.Interaction?.TurnPermission ? '仅允许本轮' : '允许一次' }}</button>
+        </div>
+      </article>
+    </template>
+  </div>
+
+  <!-- 子线程专属输入区（与主对话草稿完全隔离） -->
+  <footer v-if="!activeSubtask.Detached && activeSubtask.Status !== '已归档'" class="subtaskDrawerFoot">
+    <div class="subtaskComposerCard">
+      <textarea
+        v-if="activeSubtaskDraft"
+        :key="'st-input-' + activeSubtask.ID"
+        ref="subtaskInputEl"
+        class="subtaskComposerInput"
+        v-model="activeSubtaskDraft.text"
+        maxlength="4000"
+        rows="2"
+        :aria-label="'继续与 ' + agentDisplayName(activeSubtask.Lead) + ' 子线程对话'"
+        :placeholder="busy(activeSubtask) ? '子线程正在执行，可点击右侧按钮停止…' : '继续追问 ' + agentDisplayName(activeSubtask.Lead) + '，Enter 发送，Shift+Enter 换行'"
+        @keydown="subtaskKeydown($event, activeSubtask)"
+      ></textarea>
+      <div class="subtaskComposerBar">
+        <div class="subtaskComposerLeft">
+          <label class="subtaskPermPick">
+            <select
+              class="selectCtrl subtaskPermSelect"
+              aria-label="子线程权限模式"
+              :disabled="busy(activeSubtask)"
+              :value="subtaskMode(activeSubtask)"
+              @change="setSubtaskMode(activeSubtask, $event.target.value)"
+            >
+              <option v-for="opt in subtaskPermissionOptions(activeSubtask)" :key="opt.id" :value="opt.id" :disabled="opt.disabled">
+                {{ opt.label }}
+              </option>
+            </select>
+          </label>
+          <span class="subtaskModeHint" :class="{ writable: subtaskMode(activeSubtask) !== 'read' }">
+            {{ subtaskMode(activeSubtask) === 'read' ? '只读 · 不改文件' : subtaskMode(activeSubtask) === 'review' ? '写入前询问' : '允许修改工作区' }}
+          </span>
+        </div>
+        <div class="subtaskComposerRight">
+          <button
+            v-if="busy(activeSubtask)"
+            type="button"
+            class="sendBtn subtaskStopBtn"
+            :disabled="activeSubtask.Progress === '正在停止' || pending.has(activeSubtask.ID)"
+            title="停止子线程任务"
+            aria-label="停止子线程任务"
+            @click="command('stop', activeSubtask.ID, undefined, undefined, activeSubtask.SendID)"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="sendBtn"
+            :disabled="!activeSubtaskDraft?.text.trim()"
+            title="发送到子线程 (Enter)"
+            aria-label="发送到子线程"
+            @click="sendSubtask(activeSubtask)"
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 12.8V3.5M4.2 7.2 8 3.4l3.8 3.8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </footer>
+</aside>

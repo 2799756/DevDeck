@@ -152,3 +152,36 @@ func TestCodexProbeDeadlineExceededLoginFallback(t *testing.T) {
 		t.Fatalf("普通连接错误兜底文案异常：%q", got)
 	}
 }
+
+// TestReadCodexHealthRevokedToken 验证额度接口返回 401 token_revoked 时立即上报认证错误且不保留旧窗口。
+func TestReadCodexHealthRevokedToken(t *testing.T) {
+	frames := strings.Join([]string{
+		`{"id":1,"result":{}}`,
+		`{"id":2,"result":{"account":{"type":"chatgpt","planType":"plus"}}}`,
+		`{"id":3,"error":{"message":"GET wham/usage failed: 401 Unauthorized token_revoked"}}`,
+	}, "\n") + "\n"
+	var out strings.Builder
+	h, err := readCodexHealth(strings.NewReader(frames), &out)
+	if err == nil || !quotaAuthHint(err.Error()) || len(h.Windows) != 0 || h.Quota != "" {
+		t.Fatalf("令牌撤销时应返回认证失败并清空额度窗口：h=%+v err=%v", h, err)
+	}
+	if hint := diagnoseCodexProbeFailure(t.TempDir(), err); !strings.Contains(hint, "重新登录") {
+		t.Fatalf("令牌撤销诊断应明确提示重新登录：%q", hint)
+	}
+}
+
+// TestAuthDiagnosisAndTimeoutBoundary 验证 CLI 登录提示正确映射为认证失败，且探测超时不被误判为认证失效。
+func TestAuthDiagnosisAndTimeoutBoundary(t *testing.T) {
+	if got := agentDiagnosis("", "Codex：调用未完成。请检测实例连接，打开会话查看具体错误。 · 请检查 CLI 登录状态"); !strings.Contains(got, "身份验证失败") || !strings.Contains(got, "重新登录") {
+		t.Fatalf("附带 CLI 登录提示的报错应归类为身份验证失败：%q", got)
+	}
+	if got := agentDiagnosis("", "unknown failure"); strings.Contains(got, "打开会话查看具体错误") {
+		t.Fatalf("默认诊断不应在会话内提示打开会话查看具体错误：%q", got)
+	}
+	if quotaAuthHint("连接超时，请检查网络/代理或重新登录") {
+		t.Fatal("探测超时文案不应误判为明确认证失效")
+	}
+	if !quotaAuthHint("Codex：调用未完成 · 请检查 CLI 登录状态") {
+		t.Fatal("附带请检查 CLI 登录状态的报错应识别为认证提示")
+	}
+}

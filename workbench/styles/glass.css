@@ -9,6 +9,7 @@
     .workspace, .composerFooter { background: transparent; }
     .sidebar { background: color-mix(in srgb, var(--side) 98%, transparent); }
     .mainTop { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+    .appStatusBar { background: color-mix(in srgb, var(--side) 96%, transparent); }
   }
 }
 
@@ -24,7 +25,7 @@
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
 /* 选择器与所有浮层菜单共用描边、顶高光和投影。深色浮层底更亮，危险操作复用高对比红令牌。 */
-.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory {
   --red: var(--popover-danger);
   background: var(--popover-bg);
   background-image: var(--sheen);
@@ -35,7 +36,7 @@
 /* 支持毛玻璃且未开启减少透明或高对比度时，所有浮层菜单与轻提示统一半透明模糊 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory, .toastBubble {
+    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory, .toastBubble {
       background: var(--popover-glass);
       background-image: var(--sheen);
       backdrop-filter: blur(20px) saturate(145%);

@@ -1,0 +1,29 @@
+<div v-if="subtaskList.length" class="subtaskStrip" role="list" aria-label="协作子线程">
+  <button
+    v-for="card in subtaskList"
+    :key="card.id"
+    type="button"
+    role="listitem"
+    class="subtaskCard"
+    :class="[card.statusKey, { open: card.active }]"
+    :aria-pressed="card.active"
+    :title="card.lead + ' · ' + card.subTask + ' · 点击打开子线程'"
+    @click="openSubtask(card.id)"
+  >
+    <div class="subtaskCardHead">
+      <span class="agentIcon sm" :data-agent="card.lead" v-html="agentIconSvg(card.lead)"></span>
+      <span class="subtaskCardAgent">{{ agentDisplayName(card.lead) }}</span>
+      <span class="subtaskStatusBadge" :class="card.statusKey">
+        <i v-if="card.statusKey === 'running' || card.statusKey === 'waiting'" class="subtaskLiveDot" aria-hidden="true"></i>
+        {{ card.statusLabel }}
+      </span>
+    </div>
+    <div class="subtaskCardTask">{{ card.subTask }}</div>
+    <div class="subtaskCardMeta">
+      <span v-if="card.busy && card.started" class="monoText"><component :is="RunTime" :started="card.started" /></span>
+      <span v-else-if="card.elapsed" class="monoText">{{ card.elapsed }}</span>
+      <span v-if="card.msgCount">{{ card.msgCount }} 条消息</span>
+      <span class="subtaskCardAction">{{ card.active ? '已展开' : '打开子线程' }} →</span>
+    </div>
+  </button>
+</div>

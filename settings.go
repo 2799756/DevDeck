@@ -41,6 +41,7 @@ type globalSettings struct {
 		TrayResident  bool   `json:"trayResident"`
 		CloseBehavior string `json:"closeBehavior"`
 		StartView     string `json:"startView"`
+		DefaultOpener string `json:"defaultOpener,omitempty"`
 	} `json:"general"`
 	Appearance struct {
 		Theme    string `json:"theme"`
@@ -66,6 +67,8 @@ type globalSettings struct {
 		DefaultLead    string              `json:"defaultLead"`
 		DefaultModels  map[string]string   `json:"defaultModels"`
 		DefaultEfforts map[string]string   `json:"defaultEfforts"`
+		DefaultFast    string              `json:"defaultFast,omitempty"`
+		SendKey        string              `json:"sendKey,omitempty"`
 		SteerByDefault bool                `json:"steerByDefault"`
 		DefaultFull    bool                `json:"defaultFull"`
 		DefaultWrite   bool                `json:"defaultWrite"`
@@ -100,10 +103,10 @@ type globalSettings struct {
 		FavoriteCommands []favCommand `json:"favoriteCommands"`
 	} `json:"terminal"`
 	Notifications struct {
-		OnApproval bool `json:"onApproval"`
-		OnComplete bool `json:"onComplete"`
-		OnFailure  bool `json:"onFailure"`
-
+		OnApproval   bool `json:"onApproval"`
+		OnComplete   bool `json:"onComplete"`
+		OnFailure    bool `json:"onFailure"`
+		FlashTaskbar bool `json:"flashTaskbar"`
 		SoundEnabled bool `json:"soundEnabled"`
 	} `json:"notifications"`
 	Shortcuts struct {
@@ -135,6 +138,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Agent.DefaultLead = "Codex"
 	s.Agent.DefaultModels = map[string]string{}
 	s.Agent.DefaultEfforts = map[string]string{}
+	s.Agent.SendKey = "enter"
 	s.Agent.SteerByDefault = true
 	s.Agent.ParallelLimit = 3
 	s.Agent.CustomPrompts = []customPrompt{}
@@ -156,9 +160,10 @@ func defaultGlobalSettings() globalSettings {
 	s.Notifications.OnApproval = true
 	s.Notifications.OnComplete = true
 	s.Notifications.OnFailure = true
+	s.Notifications.FlashTaskbar = true
 
 	s.Shortcuts.Enabled = true
-	s.Shortcuts.Bindings = map[string]string{"palette": "Ctrl+K", "tasks": "Ctrl+Shift+J", "dock": "Ctrl+L", "settings": "Ctrl+,", "newSession": "Ctrl+N", "files": "Ctrl+B"}
+	s.Shortcuts.Bindings = map[string]string{"palette": "Ctrl+K", "dock": "Ctrl+L", "settings": "Ctrl+,", "newSession": "Ctrl+N", "files": "Ctrl+B"}
 	s.Privacy.MaxSessions = 100
 	s.Privacy.HistoryRetentionDays = 0
 	s.Advanced.PollIntervalMs = 1200
@@ -186,6 +191,9 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if !slices.Contains([]string{"chat", "services"}, s.General.StartView) {
 		return d, fmt.Errorf("General.StartView 设置无效")
+	}
+	if !slices.Contains([]string{"", "folder", "fork", "code", "idea", "terminal"}, s.General.DefaultOpener) {
+		return d, fmt.Errorf("General.DefaultOpener 设置无效")
 	}
 	if s.Appearance.Theme == "" {
 		s.Appearance.Theme = d.Appearance.Theme
@@ -234,6 +242,15 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if s.Agent.DefaultEfforts == nil {
 		s.Agent.DefaultEfforts = d.Agent.DefaultEfforts
+	}
+	if !slices.Contains([]string{"", "standard", "fast"}, s.Agent.DefaultFast) {
+		return d, fmt.Errorf("Agent.DefaultFast 设置无效")
+	}
+	if s.Agent.SendKey == "" {
+		s.Agent.SendKey = d.Agent.SendKey
+	}
+	if !slices.Contains([]string{"enter", "ctrl+enter"}, s.Agent.SendKey) {
+		return d, fmt.Errorf("Agent.SendKey 设置无效")
 	}
 	if s.Agent.ParallelLimit == 0 {
 		s.Agent.ParallelLimit = d.Agent.ParallelLimit
@@ -353,6 +370,10 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	for action, key := range s.Shortcuts.Bindings {
 		if strings.TrimSpace(action) == "" {
 			return d, errors.New("快捷键操作不能为空")
+		}
+		// 兼容旧配置中已移除的任务中心快捷键，避免升级后冲突报错。
+		if action == "tasks" {
+			continue
 		}
 		bindings[action] = key
 	}
@@ -493,12 +514,20 @@ func buildDiagnosticReport(s globalSettings, projectCount, sessionCount int, mis
 			missing = append(missing, name)
 		}
 	}
-	report := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "projectCount": projectCount, "sessionCount": sessionCount, "missingCLI": missing, "parallelLimit": s.Agent.ParallelLimit, "pollIntervalMs": s.Advanced.PollIntervalMs, "trayResident": s.General.TrayResident, "shortcutsEnabled": s.Shortcuts.Enabled}
-	if s.Advanced.DiagnosticLevel == "verbose" {
-		report["maxSessions"] = s.Privacy.MaxSessions
-		report["rememberLayout"] = s.Workbench.RememberLayout
-		report["terminalHistoryLimit"] = s.Terminal.HistoryLimit
-		report["soundEnabled"] = s.Notifications.SoundEnabled
+	return map[string]any{
+		"os":                   runtime.GOOS,
+		"arch":                 runtime.GOARCH,
+		"projectCount":         projectCount,
+		"sessionCount":         sessionCount,
+		"missingCLI":           missing,
+		"parallelLimit":        s.Agent.ParallelLimit,
+		"pollIntervalMs":       s.Advanced.PollIntervalMs,
+		"trayResident":         s.General.TrayResident,
+		"shortcutsEnabled":     s.Shortcuts.Enabled,
+		"maxSessions":          s.Privacy.MaxSessions,
+		"rememberLayout":       s.Workbench.RememberLayout,
+		"terminalHistoryLimit": s.Terminal.HistoryLimit,
+		"soundEnabled":         s.Notifications.SoundEnabled,
+		"flashTaskbar":         s.Notifications.FlashTaskbar,
 	}
-	return report
 }

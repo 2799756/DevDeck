@@ -40,6 +40,8 @@ type dashboard struct {
 	history            *sql.DB
 	clients            map[chan []byte]bool
 	dirtyPending       atomic.Bool
+	browser            *browserBridge
+	browserMCP         *browserMCPServer
 }
 
 // startDashboard 将本地监听器与唯一的会话循环绑定到主进程生命周期。
@@ -50,8 +52,14 @@ func startDashboard() (func(), error) {
 	}
 	var secret [32]byte
 	rand.Read(secret[:])
+	var mcpSecret [32]byte
+	rand.Read(mcpSecret[:])
+	mcpToken := hex.EncodeToString(mcpSecret[:])
 	win := &workbenchWindow{make(chan chatCommand, 32), make(chan workspacePacket, 1), make(chan struct{})}
 	d := &dashboard{port: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), sessionToken: hex.EncodeToString(secret[:]), app: deck, window: win, shells: terminalSet{}, clients: map[chan []byte]bool{}}
+	d.browser = newBrowserBridge("http://"+ln.Addr().String()+"/", d.broadcastEvent)
+	d.browserMCP = newBrowserMCPServer(d.browser, mcpToken)
+	registerBrowserRuntime(d.browser, "http://"+ln.Addr().String()+"/api/browser-mcp", mcpToken, d.app)
 	d.app.SetDirtyCallback(d.notifyDirty)
 	dashboardURL = "http://" + ln.Addr().String() + "/?token=" + d.sessionToken
 	updates := make(chan workspaceState, 1)
@@ -86,6 +94,7 @@ func startDashboard() (func(), error) {
 		}
 	}()
 	return func() {
+		unregisterBrowserRuntime(d.browser)
 		srv.Close()
 		closeShellWindow()
 		d.app.SetDirtyCallback(nil)
@@ -124,6 +133,13 @@ func (d *dashboard) broadcastLocked(name string, v any) {
 			close(ch)
 		}
 	}
+}
+
+// broadcastEvent 持锁向所有在线 SSE 客户端广播自定义事件。
+func (d *dashboard) broadcastEvent(name string, v any) {
+	d.mu.Lock()
+	d.broadcastLocked(name, v)
+	d.mu.Unlock()
 }
 
 // notifyDirty 合并短时间内的进程状态变动，通过 /events 推送轻量 desktop-dirty 信号。
@@ -180,6 +196,9 @@ func (d *dashboard) events(out http.ResponseWriter, r *http.Request) {
 		return err == nil && ctrl.Flush() == nil
 	}
 	if !send(initial) || !send(eventBytes("desktop", d.app.snapshot(desktopRequest{}))) {
+		return
+	}
+	if d.browser != nil && !send(eventBytes("browser", d.browser.state())) {
 		return
 	}
 	tick := time.NewTicker(25 * time.Second)
@@ -435,6 +454,14 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Path
+	if path == "/api/browser-mcp" {
+		if d.browserMCP == nil {
+			fail(503, "内置浏览器 MCP 服务未就绪")
+			return
+		}
+		d.browserMCP.ServeHTTP(out, r)
+		return
+	}
 	if path == "/" && r.Method == "GET" && d.matches(r.URL.Query().Get("token")) {
 		http.SetCookie(out, &http.Cookie{Name: "devdeck_session", Value: d.sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		h.Del("Content-Type")
@@ -637,6 +664,11 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		switch r.URL.Path {
 		case "/api/chat/history":
 			return d.historyPage(r)
+		case "/api/browser/state":
+			if d.browser == nil {
+				return browserSnapshotState{Tabs: []browserTabState{}}, nil
+			}
+			return d.browser.state(), nil
 		case "/api/settings":
 			return settingsResponse(), nil
 		case "/api/diagnostic-report":
@@ -725,6 +757,8 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			return nil, fmt.Errorf("端口无效")
 		}
 		return ok, openURL(q.URL)
+	case "/api/browser/action":
+		return d.handleBrowserAction(r)
 	case "/api/dialog/instance":
 		var q struct {
 			Kind, Name string
@@ -763,6 +797,15 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
 		}
+	case "/api/settings/open-data-dir":
+		dir, err := filepath.Abs(filepath.Dir(d.app.file))
+		if err != nil {
+			return nil, fmt.Errorf("解析配置目录失败：%w", err)
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, fmt.Errorf("准备配置目录失败：%w", err)
+		}
+		return ok, openExplorer(dir)
 	case "/api/dialog/folders":
 		var q struct {
 			Title string
@@ -820,7 +863,8 @@ var shellOptions = sync.OnceValue(detectShellOptions)
 
 // settingsResponse 返回配置与本机能力。
 func settingsResponse() object {
-	return object{"settings": currentSettings(), "autostartSupported": true, "shells": shellOptions()}
+	list, _ := availableOpeners()
+	return object{"settings": currentSettings(), "autostartSupported": true, "shells": shellOptions(), "openers": list}
 }
 
 // saveSettings 串行保存配置，写盘失败时恢复原启动选项。

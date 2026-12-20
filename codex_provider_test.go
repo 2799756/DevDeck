@@ -319,15 +319,24 @@ func TestCodexProviderURLAndHTTPProbe(t *testing.T) {
 
 // TestCodexProbeThreeStatesAndConfigErrors 验证 readCodexHealth 三态、cli_diag 自定义提供方就绪及 config.toml 诊断。
 func TestCodexProbeThreeStatesAndConfigErrors(t *testing.T) {
-	// 1. 第三方中转站 API Key（大写 APIKEY 兼容）且剥离 URL 凭据与查询参数，不查 rateLimits。
+	// 1. 第三方中转站 API Key（大写 APIKEY 兼容）且剥离 URL 凭据与查询参数，同时读取默认模型、推理强度与速度模式，不查 rateLimits。
 	const relayReplies = `{"id":1,"result":{}}
 {"id":2,"result":{"account":{"type":"APIKEY"}}}
-{"id":21,"result":{"config":{"model_provider":"custom","model_providers":{"custom":{"name":"OpenRouter","base_url":"https://user:secret@openrouter.ai/api/v1?token=hide#top"}}}}}`
+{"id":21,"result":{"config":{"model":"gpt-5.4","model_reasoning_effort":"high","service_tier":"fast","model_provider":"custom","model_providers":{"custom":{"name":"OpenRouter","base_url":"https://user:secret@openrouter.ai/api/v1?token=hide#top"}}}}}`
 	var out strings.Builder
 	h, err := readCodexHealth(strings.NewReader(relayReplies), &out)
 	if err != nil || h.AuthMode != "apikey" || h.Login != "已登录（API 密钥）" || h.Quota != "" ||
-		h.Provider != "OpenRouter" || h.ServiceHost != "openrouter.ai" || h.BaseURL != "https://openrouter.ai/api/v1" {
+		h.Provider != "OpenRouter" || h.ServiceHost != "openrouter.ai" || h.BaseURL != "https://openrouter.ai/api/v1" ||
+		h.DefaultModel != "gpt-5.4" || h.DefaultEffort != "high" || !h.DefaultFast {
 		t.Fatalf("中转站 API Key 探测异常：%+v %v", h, err)
+	}
+	tomlHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tomlHome, "config.toml"), []byte("model = \"gpt-6.3-astra\"\nmodel_reasoning_effort = \"xhigh\"\nservice_tier = \"priority\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pub := readCodexConfigPublic(tomlHome)
+	if pub.DefaultModel != "gpt-6.3-astra" || pub.DefaultEffort != "xhigh" || !pub.DefaultFast {
+		t.Fatalf("config.toml 默认模型、强度或速度模式读取异常：%+v", pub)
 	}
 	if strings.Contains(out.String(), "account/rateLimits/read") {
 		t.Fatal("API Key 模式不应查询 account/rateLimits/read")

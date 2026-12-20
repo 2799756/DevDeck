@@ -19,21 +19,14 @@
                  @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
                  @keydown.esc.stop="if(!$event.isComposing){ agyName = selectedAgyAccount?.Label || ''; $event.target.blur() }"
                  @blur="saveAgyAccount()">
-          <small v-if="active?.Lead === 'Antigravity'" class="accountBadge current">当前会话</small>
-          <small v-else class="accountBadge activeLogin">当前登录</small>
-          <span class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
-          <span v-if="agySelectedCanSnapshot && selectedAgyAccount?.HasSnapshot" class="agySnapshotBadge saved">已保存快照</span>
-          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved">未保存快照</span>
+          <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
+          <span class="detailInlineStatus signedIn"><i class="inlineStatusDot" aria-hidden="true"></i>{{ agyChecking ? '正在检查…' : '已登录' }}</span>
+          <span v-if="agySelectedCanSnapshot && selectedAgyAccount?.HasSnapshot" class="agySnapshotBadge saved" :title="agySelectedSnapshotTime ? '快照更新于 ' + agySelectedSnapshotTime : '已保存凭据快照'">已保存快照</span>
+          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved" title="尚未保存凭据快照，点击右上角「保存此账号」即可一键切号">未保存快照</span>
         </div>
       </div>
 
-      <div class="detailStatusRow accountMeta">
-        <span class="signedIn">{{ agyChecking ? '正在检查…' : '已登录' }}</span>
-        <span v-if="agySelectedSnapshotTime" class="agySnapshotMeta">快照更新于 {{ agySelectedSnapshotTime }}</span>
-        <span v-else-if="agySelectedCanSnapshot" class="agySnapshotMeta unsaved">尚未保存凭据快照，点击右上角「保存此账号」即可一键切号</span>
-      </div>
-
-      <p class="agySharedHint">{{ agySelectedSourceInfo.hint }}</p>
+      <p v-if="agySelectedSourceInfo.kind !== 'google' && agySelectedSourceInfo.hint" class="agySharedHint">{{ agySelectedSourceInfo.hint }}</p>
 
       <div v-if="agyLimits.length" class="agyQuotaSection accountQuotaRow" aria-label="Antigravity 剩余额度">
         <div class="accountWindows">
@@ -65,18 +58,16 @@
                  @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
                  @keydown.esc.stop="if(!$event.isComposing){ agyInactiveName = selectedAgyAccount.Label || ''; $event.target.blur() }"
                  @blur="renameInactiveAgyAccount()">
-          <small class="accountBadge saved">已保存</small>
-          <span class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
+          <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
           <span v-if="selectedAgyAccount.HasSnapshot" class="agySnapshotBadge saved">可一键切换</span>
           <span v-else class="agySnapshotBadge missing">无可用快照</span>
         </div>
       </div>
 
-      <div class="detailStatusRow accountMeta">
-        <span v-if="selectedAgyAccount.HasSnapshot" class="agySnapshotMeta">
+      <div v-if="selectedAgyAccount.HasSnapshot" class="detailStatusRow accountMeta">
+        <span class="agySnapshotMeta">
           {{ agySelectedSnapshotTime ? '已保存快照 · ' + agySelectedSnapshotTime : '已保存快照' }}
         </span>
-        <span v-else class="agySnapshotMeta missing">无可用快照，需重新登录</span>
       </div>
 
       <div v-if="!selectedAgyAccount.HasSnapshot" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
@@ -94,8 +85,6 @@
           <span>请先等待当前 Antigravity 任务结束后，再切换为此账号。</span>
         </div>
       </div>
-
-      <p class="agySharedHint">切号只作用于本机 agy CLI，不影响桌面 App；同一时间运行 1 个 Google 账号。切号前会自动保鲜当前活跃账号的凭据快照。</p>
     </section>
 
     <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
@@ -105,13 +94,13 @@
   <template v-else>
     <div class="instanceBlank agyBlankCard">
       <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
-      <strong v-if="agyChecking" role="status">正在检查账号…</strong>
+      <strong v-if="agyChecking || (!agyNeedsLogin && !agyError && !cliBusy)" role="status">正在检查账号…</strong>
       <template v-else-if="agyError && !agyNeedsLogin">
         <strong>暂时无法连接 Antigravity</strong>
         <span v-if="agyError">{{ agyError }}</span>
         <div class="rowGap cliSetupActions">
-          <button type="button" class="ghostBtn sm" :disabled="!!cliBusy || hubLocked" @click="refreshAgy()">重试</button>
-          <button type="button" class="primaryBtn sm" :disabled="!!cliBusy || hubLocked" @click="manageCLI('Antigravity', 'openCLI')">重新登录</button>
+          <button type="button" class="primaryBtn sm" :disabled="!!cliBusy || hubLocked" @click="refreshAgy()">重试</button>
+          <button type="button" class="ghostBtn sm" :disabled="!!cliBusy || hubLocked" @click="manageCLI('Antigravity', 'openCLI')">重新登录</button>
         </div>
       </template>
       <template v-else-if="!cliBusy">

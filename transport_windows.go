@@ -44,7 +44,7 @@ func (e *agentExitError) Error() string {
 	return fmt.Sprintf("调用失败（退出码 %d）%s", e.code, e.summary)
 }
 
-// agentTransport 建立独立作业和双向管道，取消时回收整个进程树。
+// agentTransport 建立独立作业和双向管道，默认隔离到隐藏临时桌面防闪黑窗，取消时回收整个进程树。
 func agentTransport(ctx context.Context, args []string, dir string, server bool, exchange func(*os.File, *os.File) (string, error)) (string, error) {
 	exe, err := resolveAgentCLI(args[0])
 	if err != nil {
@@ -65,6 +65,9 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 			}
 			env = claudeEnv(env, pair.claude)
 		}
+	}
+	if extra, ok := ctx.Value(extraEnvContext{}).([]string); ok && len(extra) > 0 {
+		env = append(env, extra...)
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -95,6 +98,12 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	defer diag.Close()
 	defer diagnostics.Close()
 	desktop, _ := ctx.Value(usageDesktopKey{}).(*uint16)
+	if desktop == nil && ctx.Value(interactiveDesktopKey{}) == nil {
+		var release func()
+		ctx, release = queryDesktop(ctx)
+		defer release()
+		desktop, _ = ctx.Value(usageDesktopKey{}).(*uint16)
+	}
 	job, pi, err := launchManaged(args[0], windows.ComposeCommandLine(args), dir, desktop, env, in, out, diag)
 	if err != nil {
 		return "", fmt.Errorf("启动失败：%w", err)
@@ -183,6 +192,29 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	}
 	job.agy = q.usesAgy()
 	sessions[q.ID] = job
+	if q.createSubtasks != nil {
+		create := q.createSubtasks
+		q.spawnSubtasks = func(spawnCtx context.Context, specs []subtaskSpec) []int {
+			res := make(chan []int, 1)
+			dispatch(func() {
+				if sessions[q.ID] != job || job.stopping {
+					res <- nil
+					return
+				}
+				ids := create(specs)
+				res <- ids
+				if len(ids) > 0 {
+					publish(agentEvent{ID: q.ID, subtasks: ids})
+				}
+			})
+			select {
+			case ids := <-res:
+				return ids
+			case <-spawnCtx.Done():
+				return nil
+			}
+		}
+	}
 	go func() {
 		defer cancel()
 		q.idle = newAgentIdle(time.Duration(q.timeout)*time.Minute, cancelCause)
@@ -190,39 +222,41 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		var changes *roundChanges
 		var pendingHint string
 		emit := func(event agentEvent) {
-			if event.Done {
+			if event.Done && event.ID == q.ID {
 				q.idle.stop()
 			} else {
 				q.idle.observe(event)
 			}
 			// 过程说明结束后释放本段的界面标记，避免吞掉真正的最终回答。
-			if event.Agent == q.Lead && event.ActivityItem != nil && event.ActivityItem.Kind == "commentary" {
+			if event.ID == q.ID && event.Agent == q.Lead && event.ActivityItem != nil && event.ActivityItem.Kind == "commentary" {
 				pendingHint = ""
 			}
 			// 仅主模型的最终回复携带界面提示。
-			if event.Agent == q.Lead && event.Delta != "" && !q.Compact {
+			if event.ID == q.ID && event.Agent == q.Lead && event.Delta != "" && !q.Compact {
 				event.Delta = visibleDelta(&pendingHint, event.Delta)
 				if event.Delta == "" {
 					return
 				}
 			}
-			// 并行协作不混合展示两个提供方的增量文本，完整回复由编排层按角色交付。
-			if q.parallel && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
+			// 并行协作不混合展示两个提供方的增量文本，持久子线程事件独立路由到各自会话。
+			if q.parallel && event.ID == q.ID && event.Agent != q.Lead && (event.Delta != "" || event.Activity != "" && event.ActivityItem == nil) {
 				return
 			}
 			if context.Cause(ctx) == context.DeadlineExceeded && event.Done {
-				event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("连续 %d 分钟无活动，任务已停止", q.timeout), Done: true, Failed: true}
+				event = agentEvent{ID: event.ID, Agent: event.Agent, Stage: "超时", Body: fmt.Sprintf("连续 %d 分钟无活动，任务已停止", q.timeout), Done: true, Failed: true}
 			}
 			dispatch(func() {
 				if sessions[q.ID] != job || job.stopping && !event.Done && event.Stat == nil {
 					return
 				}
-				if event.Done {
+				if event.Done && event.ID == q.ID {
 					if job.stopping {
 						event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "已停止", Done: true}
 					}
 					event.changes = changes
 					delete(sessions, q.ID)
+				} else if event.Done && job.stopping {
+					event = agentEvent{ID: event.ID, Agent: event.Agent, Stage: "已停止", Done: true}
 				}
 				publish(event)
 			})
@@ -231,14 +265,19 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		assigned := false
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
-
+			childID := subtaskTarget(ctx)
+			childMode := childID > 0
+			targetID := q.ID
+			if childMode {
+				targetID = childID
+			}
 			stage := "回答"
 			if q.Compact {
 				stage = "压缩上下文"
 			}
 			if q.Helper != "" {
 				stage = "协作"
-				if name == q.Lead {
+				if !childMode && name == q.Lead {
 					stage = "汇总"
 					if !assigned {
 						stage = "分派"
@@ -246,16 +285,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}
 			}
-			stat := callStat{resumed: q.Thread != "", Agent: name, Model: q.choice(name), Stage: stage}
+			stat := callStat{resumed: !childMode && q.Thread != "", Agent: name, Model: q.choice(name), Stage: stage}
 			started := time.Now()
 			var ended time.Time
-			// 仅最终回答进入收尾，协作中的分派和子任务不改变会话状态。
+			// 仅最终回答和持久子线程进入收尾，分派和无子线程协作不改变主会话状态。
 			finish := func(body string, err error) (string, error) {
 				ended = time.Now()
-				if name == q.Lead && (stage == "回答" || stage == "汇总") && ctx.Err() == nil {
-					emit(agentEvent{ID: q.ID, Agent: name, finish: &turnFinish{
+				if (childMode || name == q.Lead && (stage == "回答" || stage == "汇总")) && ctx.Err() == nil {
+					emit(agentEvent{ID: targetID, Agent: name, finish: &turnFinish{
 						At: ended.UnixMilli(), Millis: ended.Sub(started).Milliseconds(),
-						Checking: name != "API" && q.canWrite(name, stage),
+						Checking: !childMode && name != "API" && q.canWrite(name, stage),
 					}})
 				}
 				return body, err
@@ -274,51 +313,72 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						stat.ContextUsed = meter.Last.Total
 					}
 					if meter.Total != nil {
-						if q.Thread == "" {
+						if childMode || q.Thread == "" {
 							stat.Tokens = meter.Total.difference(tokenCount{})
 						} else if q.baseline != nil {
 							stat.Tokens = meter.Total.difference(*q.baseline)
 						}
 					}
 				}
-				emit(agentEvent{ID: q.ID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
+				emit(agentEvent{ID: targetID, Agent: name, Stat: &stat, Meter: meter, Model: stat.Model})
 			}()
 			if name == "API" {
 				relay := q.relay
 				relay.idle = q.idle
 				return finish(relay.turn(ctx, prompt, &stat))
 			}
-			// 分派和协作阶段一律只读，只有主 Agent 的回答或汇总继承权限。
+			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
 			turn := q
-			turn.verifyTests = name == q.Lead && (stage == "回答" || stage == "汇总")
-			if turn.Helper != "" {
+			turn.ID = targetID
+			turn.verifyTests = !childMode && name == q.Lead && (stage == "回答" || stage == "汇总")
+			decisions := job.decisions
+			if childMode {
+				turn.Lead = name
+				turn.Helper = ""
+				turn.Second = ""
 				turn.Thread = ""
 				turn.steer = nil
-			}
-			turn.Write = q.canWrite(name, stage)
-			turn.Review = turn.Write && q.Review
-			if !turn.Write {
+				turn.Write = false
+				turn.Review = false
 				turn.Permission = ""
+				turn.Plan = false
+				decisions = nil
+			} else {
+				if turn.Helper != "" {
+					turn.Thread = ""
+					turn.steer = nil
+				}
+				turn.Write = q.canWrite(name, stage)
+				turn.Review = turn.Write && q.Review
+				if !turn.Write {
+					turn.Permission = ""
+				}
+				if turn.Write && !q.Compact && !q.Plan && name == q.Lead {
+					turn.browserMCP = currentBrowserMCP(q.Project)
+					if turn.browserMCP != nil {
+						defer setBrowserAgentOverlay(false, "")
+					}
+				}
 			}
 			args, err := sessionArgs(name, turn)
 			if err != nil {
 				return "", err
 			}
-			if q.Helper == "" && name != "Codex" {
+			if turn.Helper == "" && name != "Codex" {
 				defer func() {
 					if callErr != nil {
 						stat.USD = nil
 						return
 					}
-					if q.Thread != "" && q.Thread != stat.nativeID {
+					if turn.Thread != "" && turn.Thread != stat.nativeID {
 						stat.USD = nil
 						stat.Tokens = nil
 						answer = ""
-						callErr = fmt.Errorf("未能确认原会话，已停止，请新建会话或交接")
+						callErr = fmt.Errorf("未能确认原会话，已停止，请新建会话或切换到本地历史")
 						return
 					}
 					if nativeUUID.MatchString(stat.nativeID) || name == "Antigravity" && acpSessionID.MatchString(stat.nativeID) {
-						emit(agentEvent{ID: q.ID, Agent: name, Thread: stat.nativeID})
+						emit(agentEvent{ID: targetID, Agent: name, Thread: stat.nativeID})
 					}
 				}()
 			}
@@ -378,13 +438,22 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					defer cleanup()
 				}
 				return agyTransport(ctx, args, dir, func(r, w *os.File) (string, error) {
-					return finish(agyTurn(ctx, r, w, turn, dir, prompt, &stat, job.decisions, emit))
+					return finish(agyTurn(ctx, r, w, turn, dir, prompt, &stat, decisions, emit))
 				})
 			case "Claude Code":
 				args = append(args, "--setting-sources", "user")
+				if turn.browserMCP != nil {
+					if mcpFile, cleanup, err := writeClaudeBrowserMCPConfig(turn.browserMCP); err == nil && mcpFile != "" {
+						defer cleanup()
+						args = append(args, "--mcp-config", mcpFile)
+					}
+				}
 				role := q.claude.Role
-				if turn.Write && !q.Plan && name == q.Lead {
+				if turn.Write && !turn.Plan && name == turn.Lead {
 					role = strings.TrimSpace(role + "\n" + taskGuidance)
+					if hint := browserMCPInstruction(turn.browserMCP); hint != "" {
+						role = strings.TrimSpace(role + "\n" + hint)
+					}
 				}
 				// 只读任务也接收流式进度，避免长回复被当作空闲。
 				for i, arg := range args {
@@ -410,12 +479,23 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					return answer, <-sent
 				})
 			default:
-				return agentTransport(ctx, args, dir, true, func(r, w *os.File) (string, error) {
-					return finish(codexTurn(ctx, r, w, turn, dir, prompt, job.decisions, func(e agentEvent) {
+				turnCtx := ctx
+				if turn.browserMCP != nil {
+					mcpArgs, mcpEnv := codexBrowserMCPArgs(turn.browserMCP)
+					args = append(args, mcpArgs...)
+					if len(mcpEnv) > 0 {
+						turnCtx = withExtraEnv(ctx, mcpEnv)
+					}
+				}
+				return agentTransport(turnCtx, args, dir, true, func(r, w *os.File) (string, error) {
+					return finish(codexTurn(ctx, r, w, turn, dir, prompt, decisions, func(e agentEvent) {
 						if e.Meter != nil {
 							q.idle.observe(e)
 							meter = e.Meter
 							return
+						}
+						if len(e.limits) > 0 {
+							e.ID = q.ID
 						}
 						if e.Model != "" {
 							stat.Model = e.Model
@@ -443,7 +523,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	return nil
 }
 
-// agyTransport 先让 ACP 发出取消通知，管道阻塞时仍在有限时间内回收本次作业进程树。
+// agyTransport 取消时先发 ACP 取消通知再在有限时间内回收进程树，隐藏桌面由 agentTransport 统一隔离。
 func agyTransport(ctx context.Context, args []string, dir string, exchange func(*os.File, *os.File) (string, error)) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -459,8 +539,21 @@ func agyTransport(ctx context.Context, args []string, dir string, exchange func(
 	return body, err
 }
 
+type interactiveDesktopKey struct{}
+
+// withInteractiveDesktop 允许需要唤起默认浏览器的登录授权流程继续使用当前用户桌面。
+func withInteractiveDesktop(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveDesktopKey{}, true)
+}
+
 type instanceContext struct{}
 type instanceHomes struct{ codex, claude string }
+type extraEnvContext struct{}
+
+// withExtraEnv 仅向当前子进程注入临时环境变量（如本次内置浏览器 MCP 令牌）。
+func withExtraEnv(ctx context.Context, env []string) context.Context {
+	return context.WithValue(ctx, extraEnvContext{}, env)
+}
 
 // withInstances 将实例目录限定在独立进程树，避免并发任务串用。
 func withInstances(ctx context.Context, codex, claude string) context.Context {

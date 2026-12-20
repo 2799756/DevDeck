@@ -1,0 +1,590 @@
+/* ============ 右侧内置交互式浏览器面板 ============ */
+.browserPane {
+  position: relative;
+  flex: none;
+  width: clamp(320px, var(--browser-w, 540px), max(320px, min(52vw, calc(100vw - 560px), 1080px)));
+  min-width: 320px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+.layoutSplit:not(:has(.sidebar:not([style*="display: none"]))) .browserPane {
+  width: clamp(320px, var(--browser-w, 540px), max(320px, min(62vw, calc(100vw - 380px), 1080px)));
+}
+@media (max-width: 1120px) {
+  .layoutSplit:has(.browserPane) .sidebar {
+    max-width: 210px;
+  }
+  .browserPane {
+    width: clamp(310px, var(--browser-w, 460px), max(310px, calc(100vw - 540px)));
+    min-width: 310px;
+  }
+}
+.browserResize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 20;
+}
+.browserResize:hover,
+.browserResize:active {
+  background: color-mix(in srgb, var(--blue) 35%, transparent);
+}
+
+/* 顶栏 46px 与工作台主顶栏对齐；无边框桌面窗口右侧避让 144px 窗口三键 */
+.browserTabBar {
+  height: 46px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  user-select: none;
+}
+.framed .browserTabBar {
+  padding-right: 144px;
+}
+.browserTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.browserTabs::-webkit-scrollbar {
+  display: none;
+}
+.browserTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 176px;
+  min-width: 72px;
+  padding: 0 6px 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  flex: 0 1 auto;
+  transition: background-color .13s ease, color .13s ease, border-color .13s ease;
+}
+.browserTab:hover:not(.active) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.browserTab.active {
+  background: var(--bg);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-weight: 550;
+  box-shadow: var(--shadow-sm);
+}
+.browserTabDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  flex: none;
+}
+.browserTab.active .browserTabDot {
+  background: var(--green);
+}
+.browserTabDot.loading {
+  background: var(--blue);
+  animation: pulse 1s infinite;
+}
+.browserTabTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browserTabClose {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: none;
+  opacity: .72;
+}
+.browserTabClose svg {
+  width: 10px;
+  height: 10px;
+}
+.browserTabClose:hover {
+  opacity: 1;
+  background: var(--red-soft);
+  color: var(--red);
+}
+.browserNewTabBtn {
+  flex: none;
+}
+.browserTabEmptyLabel {
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  color: var(--ink-2);
+  padding: 0 4px 0 2px;
+  white-space: nowrap;
+}
+.browserTabActs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.browserAgentPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--blue-soft);
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+  color: var(--blue);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.browserAgentDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.1s infinite;
+}
+
+/* 导航栏与调试工具条 */
+.browserToolbar {
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-subtle);
+}
+.browserNavBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.browserToolBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.browserUrlForm {
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  box-shadow: var(--shadow-inset);
+  transition: border-color .13s ease, box-shadow .13s ease;
+}
+.browserUrlForm:focus-within {
+  border-color: var(--line-bright);
+  box-shadow: var(--focus-ring);
+}
+.browserUrlIcon {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  display: inline-flex;
+  flex: none;
+}
+.browserUrlIcon svg {
+  width: 13px;
+  height: 13px;
+}
+.browserUrlInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+.browserToolBtn.active {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.browserLogBtn {
+  position: relative;
+}
+.browserLogBtn.hasErr {
+  color: var(--red);
+}
+.browserErrCount {
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--red);
+  color: #fff;
+  box-shadow: 0 0 0 1.5px var(--bg-subtle);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.browserNotice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--fs-xs);
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-bottom: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
+}
+
+/* 视口占位区与空态 */
+.browserViewport {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.browserViewport.empty,
+.browserViewport.resizing {
+  align-items: center;
+  justify-content: center;
+}
+.browserEmpty {
+  width: min(360px, 90%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 20px 12px;
+}
+.browserEmptyIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--blue);
+  box-shadow: var(--shadow-sm);
+}
+.browserEmptyIcon svg {
+  width: 22px;
+  height: 22px;
+}
+.browserEmpty strong {
+  font-size: var(--fs-base);
+  color: var(--ink);
+}
+.browserEmpty p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.browserQuickGroup {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.browserQuickLabel {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-weight: 500;
+}
+.browserQuickChips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.browserQuickChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--ctrl-grad);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  box-shadow: var(--shadow-sm);
+}
+.browserQuickChip:hover {
+  border-color: var(--line-bright);
+  color: var(--ink);
+}
+.browserQuickChip.current {
+  border-color: color-mix(in srgb, var(--green) 36%, var(--line-strong));
+  background: var(--green-soft);
+  color: var(--ink);
+}
+.browserQuickForm {
+  width: 100%;
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.browserQuickForm button {
+  flex: none;
+  white-space: nowrap;
+}
+.browserOverlayHint {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+/* 非桌面壳（纯浏览器预览）时的兜底展示 */
+.browserWebFallback {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg-subtle);
+}
+.browserFallbackCard {
+  width: min(380px, 92%);
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.browserFallbackCard strong {
+  font-size: var(--fs-base);
+  color: var(--ink);
+  word-break: break-all;
+}
+.browserFallbackCard code {
+  font-size: var(--fs-xs);
+  color: var(--blue);
+  word-break: break-all;
+}
+.browserFallbackCard p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  color: var(--muted);
+}
+.browserFallbackFloat {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.browserFallbackPill {
+  background: rgba(15, 17, 21, .9);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+}
+.browserFallbackDots {
+  display: grid;
+  grid-template-columns: repeat(2, 5px);
+  gap: 3px;
+}
+.browserFallbackDots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  animation: pulse 1.1s infinite;
+}
+
+/* 底部 Console / Network 面板 */
+.browserLogsPane {
+  flex: none;
+  height: 196px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.browserLogsHead {
+  height: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.browserLogsTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.browserLogsTabs button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.browserLogsTabs button.active {
+  background: var(--selected);
+  color: var(--ink);
+  font-weight: 600;
+}
+.browserLogsTabs small {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.browserLogsActs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.browserErrFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  cursor: pointer;
+  margin-right: 2px;
+}
+.browserLogsBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.browserLogsEmpty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+}
+.browserLogRow {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.45;
+}
+.browserLogRow[data-level="error"] {
+  background: var(--red-soft);
+}
+.browserLogRow[data-level="warn"] {
+  background: var(--amber-soft);
+}
+.browserLogTag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.browserLogRow[data-level="error"] .browserLogTag {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red);
+}
+.browserLogRow[data-level="warn"] .browserLogTag {
+  background: color-mix(in srgb, var(--amber) 20%, transparent);
+  color: var(--amber);
+}
+.browserNetMethod {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.browserLogText {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  word-break: break-all;
+}
+.browserLogLoc {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* 顶部按钮活跃态的小红点（报错提示） */
+.topBtn.browserToggle {
+  position: relative;
+}
+.topBtn.browserToggle .browserBtnBadge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.topBtn.browserToggle .browserBtnBadge.err {
+  background: var(--red);
+}

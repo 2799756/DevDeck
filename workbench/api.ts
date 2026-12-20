@@ -25,7 +25,9 @@ export function serializeEnvRows(rows: EnvRow[]): string {
     .join('\n')
 }
 // 将 Token 数值格式化为顶栏紧凑文本（如 12.4K / 1.2M）。
+// 以紧凑单位格式化 Token 数量，支持 K / M / B。
 export function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(1).replace(/\.0$/, '') + 'B'
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M'
   if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, '') + 'K'
   return String(n)

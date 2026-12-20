@@ -163,19 +163,11 @@
         </div>
       </div>
 
-      <!-- 状态与运行摘要行 -->
-      <div v-if="(selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin) || (selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt') || selectedAccount.p.Role || selectedAccount.running || (!selectedAccount.windows.length && selectedAccount.quota) || selectedAccount.probeStatus || (instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id)"
+      <!-- 附加状态行：仅存在套餐、角色指令、连通性检测或纯文本额度说明时渲染，避免常规登录态单占一行 -->
+      <div v-if="(selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt') || selectedAccount.p.Role || selectedAccount.running || (!selectedAccount.windows.length && selectedAccount.quota) || selectedAccount.probeStatus || (instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id)"
            class="detailStatusRow accountMeta">
-        <span v-if="selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin"
-              :class="{ signedIn: selectedAccount.loggedIn && !selectedAccount.disabled && !selectedAccount.missing }"
-              :title="instances.health[selectedAccount.id]?.Checked ? '上次检测：' + instances.health[selectedAccount.id].Checked : ''">
-          {{ selectedAccount.info }}
-        </span>
         <span v-if="selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt'" class="quotaPlan">{{ selectedAccount.plan }}</span>
         <span v-if="selectedAccount.p.Role" class="accountBadge roleTag" title="已配置账号角色指令">角色指令</span>
-        <span v-if="selectedAccount.running" class="accountBadge running" :title="'当前运行任务 ' + selectedAccount.running + ' / 并发上限 ' + (selectedAccount.p.Limit || 3)">
-          运行中 {{ selectedAccount.running }}/{{ selectedAccount.p.Limit || 3 }}
-        </span>
         <span v-if="instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id" class="codexProbeBadge checking" role="status">检查连通中…</span>
         <span v-else-if="selectedAccount.probeStatus" class="codexProbeBadge" :class="selectedAccount.probeStatus.status" :title="selectedAccount.probeStatus.detail">
           {{ selectedAccount.probeStatus.label }}

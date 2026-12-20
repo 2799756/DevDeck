@@ -284,10 +284,6 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   box-shadow: var(--shadow-kbd);
   white-space: nowrap;
 }
-/* 可点击键帽（如命令面板 Esc 按钮）悬停提亮，强化触感反馈 */
-button.kbd:hover:not(:disabled) {
-  background: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
-}
 
 /* 细滚动条：平时隐匿，悬停时按中性灰度柔和浮现 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -417,6 +413,7 @@ button.kbd:hover:not(:disabled) {
   padding: 4px 11px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.45;
   font-weight: 500; color: var(--muted); white-space: nowrap;
 }
+:is(.segTabs, .usageSwitch) button:active:not(:disabled) { transform: none; }
 .segTabs button:enabled:hover, .usageSwitch button:enabled:hover { color: var(--ink); }
 :is(.segTabs, .usageSwitch) button:focus-visible { outline-offset: -1px; }
 .segTabs button[aria-pressed=true], .usageSwitch button[aria-pressed=true], .serviceFilters button[aria-pressed=true], .termTab.active {

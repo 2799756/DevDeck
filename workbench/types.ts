@@ -156,13 +156,15 @@ export type Model = {
   ServiceTiers?: { ID: string }[]
   AdditionalSpeedTiers?: string[]
   Model: string
+  DefaultReasoningEffort?: string
+  IsDefault?: boolean
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
 export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number; Limited?:boolean }
 export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
-export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Context?: boolean; Maintenance?: boolean; Steer?:boolean; Fallback?:string; Label: string; Body: string; User: boolean }
+export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Maintenance?: boolean; Steer?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
 // 优先使用结构化标记，旧消息兼容带文件名和清理标记的引导标签。
 export function isSteer(m?:Message) {
   return !!m?.User && (m.Steer === true || m.Label==='你 · 引导' || m.Label?.startsWith('你 · 引导 · ') || m.Label?.startsWith('你 · 引导（图片已清理）'))
@@ -187,7 +189,8 @@ export type Stat = {
     totalTokens: number
   }
 }
-export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number }
+export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number; WindowMins?: number }
+export type QuotaProviderStatus = { Checking?: boolean; UpdatedAt?: number; Error?: string }
 export type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
 export type Review = ReviewRound & {
   Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; Version?:string; CanCommit:boolean}
@@ -221,6 +224,9 @@ export type Session = {
   Tasks?: AgentTask[]
   Follows?: FollowItem[] | null
   ForkOf?: number
+  ParentID?: number
+  SubTask?: string
+  ActiveSubtasks?: number[]
   PlanID?: string
   Steps?: { Text: string; Done: boolean }[]
   ClaudeEffort?: string
@@ -259,12 +265,37 @@ export type Session = {
   HistoryKey?: string
   HistoryCount?: number
 }
+// 已保存 CLI 会话在发送前的待生效原位切换目标，发送前可无损撤销且不被 SSE 快照覆盖。
+export type PendingSwitch = {
+  lead: 'Codex' | 'Claude Code' | 'Antigravity'
+  profile?: string
+  claudeProfile?: string
+  agyProfile?: string
+}
+// 记录原位切换前的草稿模型与权限状态，取消或切回原账号时原样恢复。
+export type SwitchDraftBackup = {
+  model: string
+  effort: string
+  claude: string
+  ce: string
+  agy: string
+  ae: string
+  write: boolean
+  readOnly?: boolean
+  review?: boolean
+  acceptEdits?: boolean
+  fullFor?: string
+  fast?: boolean
+}
 export type Draft = {
   readOnly?: boolean
   acceptEdits?:boolean
   review?: boolean
   fullFor?: string
   plan?: boolean
+  pendingSwitch?: PendingSwitch
+  switchBackup?: SwitchDraftBackup
+  dismissedCollaborators?: string[]
   ce: string
   ae: string
   images: string[]
@@ -278,6 +309,11 @@ export type Draft = {
   model: string
   effort: string
   write: boolean
+}
+// 子线程右侧抽屉专用草稿与权限配置，与主对话草稿严格隔离。
+export type SubtaskDraft = {
+  text: string
+  mode: string
 }
 export type Profile = {
   Claude?:boolean
@@ -304,12 +340,15 @@ export type DialogResult = {
   Canceled: boolean
 }
 export type Health = {
-  Plan?: string; CheckedAt?: number; Windows?: { Label: string; Remaining: number; ResetsAt: number }[]
+  Plan?: string; CheckedAt?: number; Windows?: { Label: string; Remaining: number; ResetsAt: number; WindowMins?: number }[]
   Login: string; Quota: string; Checking: boolean; Authenticating?: boolean; Checked: string
   AuthMode?: 'chatgpt' | 'apikey' | 'custom' | ''
   Provider?: string
   ServiceHost?: string
   BaseURL?: string
+  DefaultModel?: string
+  DefaultEffort?: string
+  DefaultFast?: boolean
   Managed?: boolean
 }
 // Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
@@ -329,11 +368,12 @@ export type Packet = {
   AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string;AgyVaultError?:string
  RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
- Configs?:Profile[]; Health?:Record<string,Health>; Running?:Record<string,number>
+ Configs?:Profile[]; Health?:Record<string,Health>; CLIDefaults?:Record<string,{Model?:string; Effort?:string; Fast?:boolean}>; Running?:Record<string,number>
  Changed?:number; ChangeError?:string; ProfileError?:string; ClaudeError?:string
  CodexProviderBusy?:boolean; CodexProviderSeq?:number; CodexProviderNotice?:string; CodexProviderModels?:string[]
   DailyBuckets?: DailyBucket[] | null
   WeekTokens?: number[]
+  TotalTokens?: number
   CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
@@ -347,10 +387,11 @@ export type Packet = {
   MentionQuery?: string
   Review?: Review | null
   Stars?: string[]
-  AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
+  AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; DefaultModel?: string; DefaultEffort?: string; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
   AgyError?: string; AgyChecking?: boolean; AgyNeedsLogin?: boolean
   Limits?: Quota[]
   ProfileLimits?: Record<string,Quota[]>
+  QuotaStatus?: Record<string,QuotaProviderStatus>
   Rows?: Stat[]
   Checking?: boolean
   Limit?: number
@@ -469,6 +510,8 @@ export type WorkbenchCmd = {
   ForkID?: number
   PlanID?: string
   ID: number
+  AllowSwitch?: boolean
+  Text?: string
   Request?: object
   ApprovalID?: string
   Resolution?: {Stamp:string; Results:Record<string,string[]>}
@@ -477,11 +520,68 @@ export type WorkbenchCmd = {
   Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
 }
 
+export type BrowserTab = {
+  id: string
+  url: string
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+}
+
+export type BrowserConsoleEntry = {
+  level: string
+  text: string
+  url?: string
+  line?: number
+  at: number
+}
+
+export type BrowserNetworkEntry = {
+  id?: string
+  method: string
+  url: string
+  status: number
+  statusText?: string
+  mimeType?: string
+  durationMs?: number
+  errorText?: string
+  failed: boolean
+  at: number
+}
+
+export type BrowserPickedElement = {
+  url: string
+  tag: string
+  selector: string
+  role?: string
+  text?: string
+  html?: string
+  x: number
+  y: number
+  width: number
+  height: number
+  cancelled?: boolean
+}
+
+export type BrowserState = {
+  open: boolean
+  tabs: BrowserTab[]
+  activeTabId: string
+  agentBusy: boolean
+  agentLabel?: string
+  pickerActive: boolean
+  consoleErrors: number
+  networkErrors: number
+}
+
 declare global {
   interface Window {
     pauseDesktop(): void
     resumeDesktop(): void
     receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean, gen?: number): void
+    receiveBrowserState?: (s: BrowserState) => void
+    receiveBrowserPicked?: (el: BrowserPickedElement) => void
     receiveWindowState?: (maximized: boolean) => void
     chrome?: { webview?: { postMessage(msg: string): void } }
     workbenchCommand(cmd: WorkbenchCmd): Promise<void>
@@ -515,7 +615,8 @@ export interface ChatActions {
   select(s: Session): void
   create(id: string): void
   newSession(id: string): void
-  openContext(s: Session): void
+  canCompact(s: Session): boolean
+  compact(s: Session): void
   closeDraft(s: Session): void
   forkAt(index: number): Promise<void>
   togglePalette(): void
@@ -537,15 +638,15 @@ export type GitRemoteStatus = { Merging?:boolean; Branch: string; Upstream: stri
 export type PRCheck = { Name: string; State: string; Conclusion: string; URL: string }
 export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL: string; State: string; Draft: boolean; ChecksSummary: string; Checks: PRCheck[] | null; Error: string }
 export type GlobalSettings = {
-  general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string }
+  general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener?: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
-  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }
   terminal: { defaultShell: string; fontSize: number; historyLimit: number; persistHistory: boolean; favoriteCommands: FavCommand[] }
-  notifications: { onApproval: boolean; onComplete: boolean; onFailure: boolean; soundEnabled: boolean }
+  notifications: { onApproval: boolean; onComplete: boolean; onFailure: boolean; flashTaskbar: boolean; soundEnabled: boolean }
   shortcuts: { enabled: boolean; bindings: Record<string, string> }
   privacy: { maxSessions: number; historyRetentionDays: number }
   advanced: { pollIntervalMs: number; diagnosticLevel: string }

@@ -12,23 +12,27 @@ import (
 )
 
 type agentHealth struct {
-	Login       string
-	Quota       string
-	Plan        string
-	Windows     []accountQuota
-	CheckedAt   int64
-	AuthMode    string `json:",omitempty"`
-	Provider    string `json:",omitempty"`
-	ServiceHost string `json:",omitempty"`
-	BaseURL     string `json:",omitempty"`
-	Managed     bool   `json:",omitempty"`
+	Login         string
+	Quota         string
+	Plan          string
+	Windows       []accountQuota
+	CheckedAt     int64
+	AuthMode      string `json:",omitempty"`
+	Provider      string `json:",omitempty"`
+	ServiceHost   string `json:",omitempty"`
+	BaseURL       string `json:",omitempty"`
+	DefaultModel  string `json:",omitempty"`
+	DefaultEffort string `json:",omitempty"`
+	DefaultFast   bool   `json:",omitempty"`
+	Managed       bool   `json:",omitempty"`
 }
 
 // accountQuota 仅传递官方返回的有效额度窗口。
 type accountQuota struct {
-	Label     string
-	Remaining float64
-	ResetsAt  int64
+	Label      string
+	Remaining  float64
+	ResetsAt   int64
+	WindowMins int64 `json:",omitempty"`
 }
 
 // applyCodexConfigSummary 将配置摘要写入健康状态，官方 API 密钥默认端点展示为 api.openai.com。
@@ -36,6 +40,15 @@ func applyCodexConfigSummary(h *agentHealth, cfg codexConfigSummary) {
 	h.Provider = cfg.Provider
 	h.ServiceHost = cfg.ServiceHost
 	h.BaseURL = cfg.BaseURL
+	if cfg.DefaultModel != "" {
+		h.DefaultModel = cfg.DefaultModel
+	}
+	if cfg.DefaultEffort != "" {
+		h.DefaultEffort = cfg.DefaultEffort
+	}
+	if cfg.DefaultFast {
+		h.DefaultFast = true
+	}
 	if h.AuthMode == "apikey" && h.BaseURL == "" && (h.ServiceHost == "" || h.ServiceHost == "Codex 默认服务") {
 		h.ServiceHost = "api.openai.com"
 	}
@@ -61,6 +74,17 @@ func probeCodex(ctx context.Context, dir, home string) (agentHealth, error) {
 	health.Managed = managed
 	if health.Provider == "" && health.ServiceHost == "" && health.BaseURL == "" {
 		applyCodexConfigSummary(&health, readCodexConfigPublic(home))
+	} else if health.DefaultModel == "" || health.DefaultEffort == "" || !health.DefaultFast {
+		pub := readCodexConfigPublic(home)
+		if health.DefaultModel == "" {
+			health.DefaultModel = pub.DefaultModel
+		}
+		if health.DefaultEffort == "" {
+			health.DefaultEffort = pub.DefaultEffort
+		}
+		if !health.DefaultFast && pub.DefaultFast {
+			health.DefaultFast = true
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -70,7 +94,14 @@ func probeCodex(ctx context.Context, dir, home string) (agentHealth, error) {
 			return health, context.DeadlineExceeded
 		}
 		if hint := diagnoseCodexProbeFailure(home, err); hint != "" {
+			if health.AuthMode == "chatgpt" && (quotaAuthHint(hint) || quotaAuthHint(err.Error())) {
+				hint = "登录已失效或被撤销，请重新登录"
+			}
 			health.Login = hint
+			if quotaAuthHint(hint) || quotaAuthHint(err.Error()) {
+				health.Windows = nil
+				health.Quota = ""
+			}
 			return health, errors.New(hint)
 		}
 		return health, errors.New("无法查询 Codex 登录状态")
@@ -139,7 +170,12 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 						label = fmt.Sprintf("%d 分钟", mins)
 					}
 				}
-				h.Windows = append(h.Windows, accountQuota{label, 100 - *window.UsedPercent, window.ResetsAt})
+				h.Windows = append(h.Windows, accountQuota{
+					Label:      label,
+					Remaining:  100 - *window.UsedPercent,
+					ResetsAt:   window.ResetsAt,
+					WindowMins: window.WindowDurationMins,
+				})
 				part := fmt.Sprintf("%s剩余 %.4g%%", label, 100-*window.UsedPercent)
 				if window.ResetsAt > 0 {
 					part += "（" + time.Unix(window.ResetsAt, 0).Format("01-02 15:04") + " 重置）"
@@ -149,6 +185,10 @@ func readCodexHealth(r io.Reader, w io.Writer) (agentHealth, error) {
 			if len(parts) > 0 {
 				h.Quota = strings.Join(parts, " · ")
 			}
+		} else if quotaAuthHint(err.Error()) {
+			h.Windows = nil
+			h.Quota = ""
+			return h, err
 		}
 	}
 	applyCodexConfigSummary(&h, readCodexConfigSummary(c))

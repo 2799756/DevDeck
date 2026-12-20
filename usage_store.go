@@ -190,6 +190,16 @@ func (store *chatStore) weekTokens(now time.Time) [7]int64 {
 	return totals
 }
 
+// totalTokens 汇总全部历史记录中所有 Agent 与项目的累计 Token 总量。
+func (store *chatStore) totalTokens() int64 {
+	store.initUsage()
+	var total int64
+	for _, row := range store.usage.rows {
+		total += row.Total
+	}
+	return total
+}
+
 // dailyBuckets 复制汇总，避免广播期间与下一轮计数共享内存。
 func (store *chatStore) dailyBuckets() []dailyBucket {
 	store.initUsage()

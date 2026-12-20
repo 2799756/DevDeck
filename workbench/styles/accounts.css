@@ -1,17 +1,6 @@
 /* Agent 管理中心：Master-Detail 双栏大窗（左侧单账号分组树 + 右侧整页详情、可用模型收藏与极简版本页脚）。 */
 
-/* ============ 舒展大窗尺寸、无边框净空与 Master-Detail 主布局 ============ */
-.modalVeil:has(.agentPage) { padding: 16px; }
-.modalCard.agentPage {
-  width: min(1160px, calc(100vw - 32px));
-  height: min(840px, calc(100vh - 32px));
-  max-height: calc(100vh - 32px);
-}
-.framed .modalVeil:has(.agentPage) { padding: 48px 16px 16px; }
-.framed .modalCard.agentPage {
-  height: min(840px, calc(100vh - 64px));
-  max-height: calc(100vh - 64px);
-}
+/* ============ Master-Detail 主布局（大窗尺寸与无边框净空在 dialogs.css 统一维护） ============ */
 .modalCard.agentPage .hubLayout {
   --page-inset: 28px;
   grid-template-columns: 248px minmax(0, 1fr);
@@ -524,6 +513,14 @@
 }
 .accountMeta .signedIn, .detailStatusRow .signedIn { color: var(--green); font-weight: 500; }
 .accountMeta .needsLogin, .detailStatusRow .needsLogin { color: var(--amber); font-weight: 500; }
+.detailInlineStatus {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; flex: none;
+}
+.detailInlineStatus.signedIn { color: var(--green); font-weight: 500; }
+.inlineStatusDot {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none;
+}
 
 /* 清晰错误/未登录修复提示条（支持 warn / err 两态） */
 .detailAlertBanner {
@@ -932,7 +929,6 @@
 /* 非高对比度下以单层焦点光晕替代双轮廓，高对比度保留系统焦点框 */
 @media (forced-colors: none) {
   .railSearch input[type=search]:is(:focus, :focus-visible),
-  .modelCatalogSearch input[type=search]:is(:focus, :focus-visible),
   .agentPage .detailIdentity input.accountLabel[type=text]:is(:focus, :focus-visible),
   .agentPage input.accountLabel.detailTitleInput[type=text]:is(:focus, :focus-visible),
   .instancePane :is(select, input:not([type=checkbox]), textarea):is(:focus, :focus-visible),
@@ -947,27 +943,7 @@
 }
 .instancePick select:disabled { appearance: none; opacity: 1; color: var(--muted); }
 .composerLeft .instancePick select:enabled:hover { background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); }
-.pickerAccounts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
-.pickerAccounts:empty { display: none; }
-.pickerAccounts .instancePick { padding: 0; }
-.pickerAccounts .instancePick label { gap: 5px; color: var(--muted); font-size: var(--fs-sm); }
-.pickerAccounts :is(.instancePick, .relayChoice) select {
-  max-width: 132px; background-color: var(--surface); background-image: var(--ctrl-grad);
-  box-shadow: var(--shadow-sm); border-radius: var(--radius-sm);
-}
-.pickerAccounts select:enabled:hover { background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); }
-.accountHint { max-width: 88px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted); }
 .accountFallback { color: var(--amber); font-size: var(--fs-sm); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-
-.pickerManageBtn {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  width: 100%; flex: none; padding: 7px 11px;
-  border-top: 1px solid var(--line); background: transparent;
-  color: var(--muted); font-size: var(--fs-sm); font-weight: 500; text-align: left;
-}
-.pickerList + .pickerManageBtn { margin-top: auto; }
-.pickerManageBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
-.pickerManageBtn svg { width: 13px; height: 13px; opacity: .75; }
 
 /* ============ API 账号整页详情：状态胶囊、直展表单、模型浮层与高级区 ============ */
 .detailSectionCard.newRelay {
@@ -1171,88 +1147,66 @@
 .modelCatalogHint { font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
 .modelCatalogTools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 
-.modelCatalogSearch {
-  position: relative; display: flex; align-items: center;
-  width: 196px; max-width: 100%; min-width: 140px;
-}
-.modelCatalogSearch > svg {
-  position: absolute; left: 9px; width: 13.5px; height: 13.5px;
-  color: var(--muted); pointer-events: none;
-}
-.modelCatalogSearch input[type=search] {
-  width: 100%; height: 30px; min-height: 30px; min-width: 0; padding: 0 10px 0 29px;
-  border-radius: var(--radius-pill); border: 1px solid var(--line-strong);
-  background: var(--input-bg); color: var(--ink); box-shadow: var(--shadow-inset);
-  font-size: var(--fs-sm);
-  transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
-}
-.modelCatalogSearch input[type=search]::placeholder { color: var(--muted); opacity: .82; }
-.modelCatalogSearch input[type=search]:hover:not(:disabled) { border-color: var(--line-bright); }
-.modelCatalogSearch input[type=search]:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
-
 .modelFavFilterBtn {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 30px; padding: 0 10px; border-radius: var(--radius-pill);
-  font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
-  color: var(--ink-2); background: var(--ctrl-grad);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 30px; height: 30px; padding: 0; border-radius: var(--radius-pill);
+  color: var(--muted); background: var(--ctrl-grad);
   border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
 }
-.modelFavFilterBtn svg { width: 13px; height: 13px; color: var(--muted); }
+.modelFavFilterBtn svg { width: 14px; height: 14px; color: currentColor; }
 .modelFavFilterBtn:hover:enabled {
-  background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright);
+  background: var(--ctrl-grad-hover); color: var(--star); border-color: var(--line-bright);
 }
 .modelFavFilterBtn[aria-pressed=true] {
-  background: var(--amber-soft); color: var(--amber);
+  background: var(--amber-soft); color: var(--star);
   border-color: color-mix(in srgb, var(--amber) 34%, transparent);
-  box-shadow: var(--shadow-rim); font-weight: 600;
+  box-shadow: var(--shadow-rim);
 }
 .modelFavFilterBtn[aria-pressed=true] svg { color: var(--star); fill: currentColor; }
 
 .modelCatalogGrid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 8px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
 }
 .modelCatalogRow {
-  display: flex; align-items: center; gap: 8px;
-  min-width: 0; min-height: 48px; padding: 7px 10px 7px 6px;
-  border-radius: var(--radius-row); background: var(--bg-subtle); border: 1px solid var(--line);
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0; min-height: 38px; padding: 5px 12px 5px 6px;
+  border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--line);
   cursor: pointer; user-select: none;
   transition: background-color .13s ease, border-color .13s ease, box-shadow .13s ease;
 }
 .modelCatalogRow:hover { background: var(--surface-hover); border-color: var(--line-strong); }
 .modelCatalogRow.starred {
-  background: color-mix(in srgb, var(--amber-soft) 55%, var(--surface));
+  background: color-mix(in srgb, var(--amber-soft) 28%, var(--surface));
   border-color: color-mix(in srgb, var(--amber) 34%, var(--line));
-  box-shadow: var(--shadow-rim);
 }
 .modelCatalogRow.starred:hover {
-  background: color-mix(in srgb, var(--amber-soft) 72%, var(--surface));
+  background: color-mix(in srgb, var(--amber-soft) 42%, var(--surface));
   border-color: color-mix(in srgb, var(--amber) 48%, var(--line-strong));
 }
 
 .modelStarBtn {
-  width: 30px; height: 30px; flex: none;
+  width: 26px; height: 26px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-pill); color: var(--muted);
   background: transparent; border: 0; box-shadow: none;
 }
-.modelStarBtn svg { width: 15px; height: 15px; transition: transform .12s ease, color .12s ease; }
+.modelStarBtn svg { width: 14px; height: 14px; transition: transform .12s ease, color .12s ease; }
 .modelCatalogRow:hover .modelStarBtn,
 .modelStarBtn:hover:enabled { background: var(--amber-soft); color: var(--star); }
 .modelStarBtn:is(.starred, [aria-pressed=true]) { color: var(--star); }
 .modelStarBtn:is(.starred, [aria-pressed=true]) svg { fill: currentColor; }
 .modelStarBtn:active:not(:disabled) svg { transform: scale(.88); }
 
-.modelCatalogInfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .modelCatalogName {
+  flex: 1; min-width: 0;
   font-size: var(--fs-control); font-weight: 550; line-height: 1.35; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.modelCatalogId {
-  font-family: var(--font-mono); font-size: calc(var(--fs-xs) - 1px); line-height: 1.3; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.modelCatalogCtx {
+  flex: none; font-size: var(--fs-xs); color: var(--muted); opacity: .78;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.modelCatalogCaps { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 
 .modelCatalogEmpty {
   padding: 22px 14px; text-align: center;
@@ -1316,7 +1270,7 @@
 :root[data-density=compact] .detailAlertBanner:is(.agyVaultAlert, .agyNoSnapshotBanner, .agyBusyBanner) { padding: 9px 12px; gap: 8px 10px; }
 :root[data-density=compact] .agyRestoreRow { padding: 8px 10px; }
 :root[data-density=compact] .railAccountItem { min-height: 36px; padding: 5px 8px; }
-:root[data-density=compact] .modelCatalogRow { min-height: 42px; padding: 5px 8px 5px 5px; }
+:root[data-density=compact] .modelCatalogRow { min-height: 34px; padding: 4px 10px 4px 5px; }
 :root[data-density=compact] .cliFooterWrap { margin-top: 2px; padding-top: 9px; }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1342,8 +1296,7 @@
   .addModeGrid, .addModeGrid.threeCol, .modelCatalogGrid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .modelCatalogTools { width: 100%; margin-left: 0; }
-  .modelCatalogSearch { flex: 1; width: auto; }
+  .modelCatalogTools { margin-left: auto; }
   .relayActions { flex-wrap: wrap; gap: 6px; }
   .relayActions > span:not(:empty), .relayFormStatus:not(:empty) { order: -1; flex-basis: 100%; }
 }

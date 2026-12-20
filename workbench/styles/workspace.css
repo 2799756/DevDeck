@@ -4,8 +4,9 @@
 
 /* 单层极简顶栏（46px，与左侧栏头及窗口按钮精准对齐） */
 .framed .mainTop, .framed .overlayHead { padding-right: 144px; }
-.framed .layoutSplit:has(.fileDrawer) .mainTop { padding-right: 14px; }
+.framed .layoutSplit:is(:has(.fileDrawer), :has(.browserPane)) .mainTop { padding-right: 14px; }
 .framed .fileDrawerHead { padding-right: 140px; }
+.framed .layoutSplit:has(.browserPane) .fileDrawerHead { padding-right: 10px; }
 .framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead { user-select: none; }
 
 .windowTopResize {
@@ -61,6 +62,7 @@
 
 /* 项目服务运行胶囊与顶栏一体工具组齐高（28px 内控 + 1px 外气口 = 30px） */
 .runSplitPill {
+  position: relative;
   height: 28px; display: inline-flex; align-items: center;
   border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: var(--ctrl-grad);
   box-shadow: var(--shadow-sm);
@@ -78,6 +80,59 @@
 }
 .runSplitDrop svg { width: 11px; height: 11px; }
 .runSplitDrop:hover { color: var(--ink); background: var(--surface-hover); }
+.runSplitName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runSplitCaret { width: 11px; height: 11px; flex: none; color: var(--muted); }
+
+/* 统一任务下拉菜单：未运行整行直达启动，运行中行尾提供重启/停止 */
+.taskMenuPopover {
+  min-width: 176px; max-width: min(280px, 86vw); max-height: min(320px, 55vh);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.taskMenuRow {
+  display: flex; align-items: center; gap: 2px; padding: 1px 2px;
+  border-radius: var(--radius-sm); transition: background-color .12s ease;
+}
+.taskMenuRow:hover, .taskMenuRow:focus-within { background: var(--surface-hover); }
+.taskMenuRow.checked { background: var(--selected); }
+.taskMenuRow.checked:hover { background: var(--surface-hover); }
+.taskMenuSelect {
+  flex: 1; min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 7px;
+  padding: 0 8px; border-radius: var(--radius-sm); text-align: left;
+  font-size: var(--fs-control); color: var(--ink);
+}
+.taskMenuRow.checked .taskMenuSelect { font-weight: 600; }
+.taskMenuIcon {
+  width: 14px; height: 14px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.taskMenuIcon.play { color: var(--green); }
+.taskMenuIcon.play svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.taskMenuDot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--line-strong);
+}
+.taskMenuDot.running { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
+.taskMenuDot.failed { background: var(--red); }
+.taskMenuLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskMenuTag {
+  flex: none; max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-xs); color: var(--muted); font-weight: 400;
+}
+.taskMenuErr { flex: none; font-size: var(--fs-xs); color: var(--red); font-weight: 500; }
+.taskMenuActs { flex: none; display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; }
+.taskMenuAct.tinyBtn { width: 22px; min-width: 22px; height: 22px; padding: 0; border-radius: var(--radius-pill); color: var(--muted); }
+.taskMenuAct.tinyBtn svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.taskMenuAct.tinyBtn.taskMenuRestart svg,
+.taskMenuAct.tinyBtn.taskMenuLog svg {
+  width: 13px; height: 13px; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.taskMenuAct.tinyBtn.taskMenuRestart:hover:not(:disabled),
+.taskMenuAct.tinyBtn.taskMenuLog:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); }
+.taskMenuAct.tinyBtn.stop { background: transparent; color: var(--muted); }
+.taskMenuAct.tinyBtn.stop:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.taskMenuLog { opacity: 0; margin-right: 2px; transition: opacity .12s ease; }
+.taskMenuRow:hover .taskMenuLog, .taskMenuRow:focus-within .taskMenuLog { opacity: 1; }
+.taskMenuEmpty { padding: 8px 10px; font-size: var(--fs-xs); color: var(--muted); text-align: center; }
 
 .portTag {
   display: inline-flex; align-items: center; white-space: nowrap; flex: none;

@@ -33,6 +33,8 @@ type codexModel struct {
 	ServiceTiers                          []struct{ ID string }
 
 	Model                     string
+	DefaultReasoningEffort    string `json:"defaultReasoningEffort,omitempty"`
+	IsDefault                 bool   `json:"isDefault,omitempty"`
 	SupportedReasoningEfforts []struct{ ReasoningEffort string }
 }
 
@@ -182,6 +184,9 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	role := q.codex.Role
 	if !q.Plan && !q.Compact && q.Lead == "Codex" {
 		role = strings.TrimSpace(role + "\n" + taskGuidance + " 使用 update_plan。")
+		if hint := browserMCPInstruction(q.browserMCP); hint != "" {
+			role = strings.TrimSpace(role + "\n" + hint)
+		}
 	}
 	if role != "" {
 		params["developerInstructions"] = role
@@ -325,7 +330,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 			ItemID, ThreadID, TurnID, Delta string
 			TokenUsage                      *codexTokens
 			WillRetry                       *bool
-			Error                           *struct{ Message string }
+			Error                           *struct{ Message, CodexErrorInfo string }
 			Item                            struct {
 				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query string
 				ExitCode                                                                           *int
@@ -378,7 +383,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 				continue
 			}
 			if p.WillRetry == nil || !*p.WillRetry {
-				return "", fmt.Errorf("Codex：%s", agentDiagnosis("", p.Error.Message))
+				return "", fmt.Errorf("Codex：%s", agentDiagnosis("", p.Error.Message+" "+p.Error.CodexErrorInfo))
 			}
 			emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "连接异常，Codex 正在重试"})
 		case "thread/tokenUsage/updated":
@@ -604,9 +609,15 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			ThreadID, TurnID string
 			Turn             struct {
 				ID, Status string
-				Error      *struct{ Message string }
+				Error      *struct {
+					Message        string `json:"message"`
+					CodexErrorInfo string `json:"codexErrorInfo"`
+				}
 			}
-			Error      *struct{ Message string }
+			Error *struct {
+				Message        string `json:"message"`
+				CodexErrorInfo string `json:"codexErrorInfo"`
+			}
 			WillRetry  bool
 			TokenUsage *codexTokens
 		}
@@ -620,7 +631,7 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 			}
 		case "error":
 			if !p.WillRetry && p.Error != nil && turn != "" && p.TurnID == turn {
-				return "", fmt.Errorf("Codex 压缩失败：%s", agentDiagnosis("", p.Error.Message))
+				return "", fmt.Errorf("Codex 压缩失败：%s", agentDiagnosis("", p.Error.Message+" "+p.Error.CodexErrorInfo))
 			}
 		case "thread/tokenUsage/updated":
 			if p.TokenUsage != nil && turn != "" && p.TurnID == turn {

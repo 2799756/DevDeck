@@ -158,8 +158,11 @@ func (store *chatStore) finishParallel(s *chatSession, dirs map[string]string, s
 	return store.applyParallel(s, dirs, stamp, nil, nil)
 }
 
-// applyParallel 复用手动与自动应用的分支、版本和冲突检查。
+// applyParallel 复用手动与自动应用的分支、版本和冲突检查，子线程不得直接应用工作树。
 func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion, resolution *treeResolution) error {
+	if s.ParentID > 0 {
+		return fmt.Errorf("子线程不支持应用工作树，请在主会话操作")
+	}
 	automatic := completion != nil
 	t := s.Parallel
 	root := dirs[s.Project]
@@ -167,7 +170,7 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 		return fmt.Errorf("会话归属已变化或仍有待发送消息")
 	}
 	for _, other := range store.items {
-		if other != s && strings.EqualFold(other.Dir, t.Path) {
+		if other != s && other.ParentID != s.ID && strings.EqualFold(other.Dir, t.Path) {
 			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动检查")
 		}
 		if (strings.EqualFold(other.Dir, root) || strings.EqualFold(other.Dir, t.Path)) && (other.interrupted() || store.jobs[other.ID] != nil) {
@@ -236,11 +239,11 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 		return fmt.Errorf("已应用，工作树保留：%w", err)
 	}
 	s.TreeApplied = p.source != p.initial
-	return releaseParallel(ctx, s, root, automatic)
+	return store.releaseParallel(ctx, s, root, automatic)
 }
 
-// releaseParallel 工作树移除后解除会话绑定，自动模式保留对话。
-func releaseParallel(ctx context.Context, s *chatSession, root string, automatic bool) error {
+// releaseParallel 工作树移除后解除主会话及其子线程绑定，自动模式保留对话。
+func (store *chatStore) releaseParallel(ctx context.Context, s *chatSession, root string, automatic bool) error {
 	t := s.Parallel
 	if !automatic {
 		s.Status, s.Previous = "已归档", s.Status
@@ -249,6 +252,14 @@ func releaseParallel(ctx context.Context, s *chatSession, root string, automatic
 	s.verifiedTree = ""
 	s.Dir, s.ProjectRoot, s.WorktreeDir, s.Thread, s.Parallel = root, "", "", "", nil
 	s.Baseline = nil
+	for _, c := range store.childSessions(s.ID) {
+		if !automatic && c.Status != "已归档" {
+			c.Status, c.Previous = "已归档", c.Status
+		}
+		c.Dir, c.ProjectRoot, c.WorktreeDir, c.Thread = root, "", "", ""
+		c.Baseline, c.ClaudeCost = nil, nil
+		c.saved = false
+	}
 	if _, err := runGit(ctx, root, "branch", "-d", "--", t.Branch); err != nil {
 		return fmt.Errorf("已应用并移除工作树，临时分支 %s 仍保留：%w", t.Branch, err)
 	}

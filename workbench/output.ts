@@ -2,7 +2,6 @@ import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import {
   compileLogSearch,
   createAnsiState,
-  errorSignature,
   formatJsonLogPretty,
   highlightCode,
   parseJsonLogLine,
@@ -16,9 +15,7 @@ import {
 } from './format'
 import type { LogAppendEvent, LogEntry, LogResetEvent, LogSnapshotEvent } from './types'
 
-export type OutputLevel = 'all' | 'err' | 'warn' | 'warnOnly' | 'info'
-export type OutputStreamFilter = 'all' | 'stdout' | 'stderr'
-export type OutputSearchMode = 'filter' | 'find'
+export type OutputLevel = 'all' | 'err' | 'warn'
 
 export type StructuredLogRow = {
   id: number
@@ -92,19 +89,14 @@ export function createOutputPane(id: 1 | 2 | 3) {
   const hasPrev = ref(false)
 
   const query = ref('')
-  const exclude = ref('')
   const caseSensitive = ref(false)
   const regex = ref(false)
-  const filterMode = ref<OutputSearchMode>('filter')
   const level = ref<OutputLevel>('all')
-  const streamFilter = ref<OutputStreamFilter>('all')
-  const since = ref(0)
   const fold = ref(false)
   const wrap = ref(true)
   const showTime = ref(false)
   const projectDir = ref('')
   const searchOpen = ref(false)
-  const excludeEditorOpen = ref(false)
 
   const paused = ref(false)
   const truncated = ref(false)
@@ -113,11 +105,9 @@ export function createOutputPane(id: 1 | 2 | 3) {
   const errCursor = ref(0)
   const activeRowId = ref(0)
   const limit = ref(pageSize)
-  const clock = ref(Date.now())
 
   const box = shallowRef<HTMLElement>()
   const search = shallowRef<HTMLInputElement>()
-  const excludeInput = shallowRef<HTMLInputElement>()
   const pending = shallowRef<{ text: string; truncated: boolean }>()
   const pendingCount = ref(0)
   const pendingErrors = ref(0)
@@ -181,11 +171,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
   const filtered = computed(
     () =>
       !!query.value.trim() ||
-      !!exclude.value.trim() ||
       level.value !== 'all' ||
-      streamFilter.value !== 'all' ||
-      !!since.value ||
-      fold.value ||
       !!soloTask.value ||
       mutedTasks.value.size > 0,
   )
@@ -194,7 +180,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     compileLogSearch(query.value, {
       caseSensitive: caseSensitive.value,
       regex: regex.value,
-      exclude: exclude.value,
     }),
   )
 
@@ -209,7 +194,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
         matchIndices: [] as number[],
         errorCount: 0,
         warnCount: 0,
-        errorGroups: [] as ErrorGroup[],
         services: [] as { taskId: string; taskName: string; tone: number; count: number; errors: number }[],
         rulerMarks: [] as OverviewRulerMark[],
         plainLines: [] as string[],
@@ -218,10 +202,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
     const list = entries.value
     const m = matcher.value
     const lvlFilter = level.value
-    const stFilter = streamFilter.value
     const foldDup = fold.value
-    const mode = filterMode.value
-    const cutoffMs = since.value > 0 ? clock.value - since.value * 60_000 : 0
     const muted = mutedTasks.value
     const solo = soloTask.value
 
@@ -229,7 +210,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     const errorIndices: number[] = []
     const matchIndices: number[] = []
     const plainLines: string[] = []
-    const groupMap = new Map<string, ErrorGroup>()
     const serviceMap = new Map<string, { taskId: string; taskName: string; tone: number; count: number; errors: number }>()
     let errorCount = 0
     let warnCount = 0
@@ -237,7 +217,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
 
     for (let i = 0; i < list.length; i++) {
       const e = list[i]
-      if (cutoffMs && e.atMs > 0 && e.atMs < cutoffMs) continue
       const parsed = getParsed(e)
       const clean = parsed.clean
       const lvl: '' | 'err' | 'warn' = e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : ''
@@ -255,25 +234,18 @@ export function createOutputPane(id: 1 | 2 | 3) {
 
       if (lvl === 'err' && !cont) {
         errorCount++
-        const sig = errorSignature(clean) || clean.slice(0, 80)
-        const hit = groupMap.get(sig)
-        if (hit) hit.count++
-        else if (groupMap.size < 32) groupMap.set(sig, { signature: sig, count: 1, sample: clean.slice(0, 180) })
       } else if (lvl === 'warn' && !cont) {
         warnCount++
       }
 
       if (solo && e.taskId && e.taskId !== solo) continue
       if (!solo && e.taskId && muted.has(e.taskId)) continue
-      if (stFilter !== 'all' && e.stream !== stFilter) continue
       if (m.excluded(clean)) continue
       if (lvlFilter === 'err' && lvl !== 'err') continue
       if (lvlFilter === 'warn' && lvl !== 'warn' && lvl !== 'err') continue
-      if (lvlFilter === 'warnOnly' && lvl !== 'warn') continue
-      if (lvlFilter === 'info' && (lvl === 'err' || lvl === 'warn')) continue
 
       const isHit = m.active ? m.test(clean) : false
-      if (mode === 'filter' && m.active && !isHit) continue
+      if (m.active && !isHit) continue
 
       if (foldDup && rows.length > 0 && clean.trim() !== '') {
         const prev = rows[rows.length - 1]
@@ -339,9 +311,8 @@ export function createOutputPane(id: 1 | 2 | 3) {
       rulerMarks.push(...bucketed.values())
     }
 
-    const errorGroups = [...groupMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
     const services = [...serviceMap.values()].sort((a, b) => b.errors - a.errors || a.taskName.localeCompare(b.taskName))
-    return { rows, errorIndices, matchIndices, errorCount, warnCount, errorGroups, services, rulerMarks, plainLines }
+    return { rows, errorIndices, matchIndices, errorCount, warnCount, services, rulerMarks, plainLines }
   })
 
   // 仅对当前视口附近窗口渲染 HTML，避免 10,000 行全量重建 DOM。
@@ -390,22 +361,30 @@ export function createOutputPane(id: 1 | 2 | 3) {
         visible: meta.rows.length,
         errorCount: meta.errorCount,
         warnCount: meta.warnCount,
-        errorGroups: meta.errorGroups,
+        errorGroups: [] as ErrorGroup[],
         regexError: regexError.value || undefined,
       }
     }
     return renderAnsiLogs(rawText.value, query.value, false, limit.value, {
       levelFilter: level.value,
-      sinceMinutes: since.value,
       foldDuplicates: fold.value,
       linkFiles: true,
-      nowMs: since.value ? clock.value : undefined,
       caseSensitive: caseSensitive.value,
       regex: regex.value,
-      exclude: exclude.value,
-      filterMode: filterMode.value,
       projectDir: projectDir.value,
     })
+  })
+
+  // 搜索条收起时仅当存在非顶栏「仅看错误」按钮可见的筛选条件，才展示轻量筛选提示条。
+  const hasHiddenFilter = computed(() => {
+    if (!filtered.value) return false
+    const soloErrorsToggle =
+      level.value === 'err' &&
+      !query.value.trim() &&
+      !soloTask.value &&
+      mutedTasks.value.size === 0 &&
+      rendered.value.errorCount > 0
+    return !soloErrorsToggle
   })
 
   const plain = computed(() => rendered.value.plain)
@@ -459,10 +438,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
   function bindSearch(el: HTMLInputElement | null) {
     search.value = el || undefined
   }
-  // 绑定紧凑模式下的排除词输入框引用，便于菜单一键聚焦。
-  function bindExclude(el: HTMLInputElement | null) {
-    excludeInput.value = el || undefined
-  }
 
   watch(
     box,
@@ -490,15 +465,14 @@ export function createOutputPane(id: 1 | 2 | 3) {
   }
 
   watch(
-    [query, exclude, caseSensitive, regex, filterMode, level, streamFilter, since, fold, soloTask, mutedTasks],
+    [query, caseSensitive, regex, level, fold, soloTask, mutedTasks],
     () => {
       clearCursor()
       limit.value = pageSize
-      clock.value = Date.now()
     },
     { flush: 'sync' },
   )
-  watch([rawText, entries, query, exclude, level, streamFilter, since, fold, wrap, showTime, clock], follow, { flush: 'post' })
+  watch([rawText, entries, query, level, fold, wrap, showTime], follow, { flush: 'post' })
   // 虚拟窗口更新并渲染真实折行后，自动跟随态下对齐真实 scrollHeight 防止假暂停。
   watch(
     virtualWindow,
@@ -540,7 +514,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
       pendingCount.value = 0
       pendingErrors.value = 0
     }
-    if (since.value) clock.value = Date.now()
     limit.value = pageSize
     nextTick(follow)
   }
@@ -559,8 +532,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
 
   // 兼容旧版全量快照接收（用于终端输出与 Mock 测试）。
   function receive(value: string | null | undefined, version?: number, cut = false) {
-    const updateTime = since.value && !paused.value && Date.now() - clock.value >= 15000
-    if (updateTime && !selectedRange()) clock.value = Date.now()
     if (value == null || (version && version <= seq.value)) return
     structured.value = false
     seq.value = version || 0
@@ -596,15 +567,12 @@ export function createOutputPane(id: 1 | 2 | 3) {
     pending.value = undefined
     truncated.value = !!snap.truncated
     entries.value = list.length > MAX_STRUCTURED_ENTRIES ? list.slice(list.length - MAX_STRUCTURED_ENTRIES) : list
-    if (since.value) clock.value = Date.now()
     nextTick(follow)
   }
 
   // 接收结构化 SSE 增量帧（log-append），暂停期间只计数与暂存，不打扰当前阅读。
   function receiveAppend(ev: LogAppendEvent) {
     structured.value = true
-    const updateTime = since.value && !paused.value && Date.now() - clock.value >= 15000
-    if (updateTime && !selectedRange()) clock.value = Date.now()
     const rawList = Array.isArray(ev.entries) ? ev.entries : []
     if (!rawList.length) return
     const incoming = rawList.filter(e => e.id > lastId.value)
@@ -710,7 +678,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
     })
   }
 
-  // 在匹配搜索行之间循环定位，支持查找模式（保留上下文）与过滤模式。
+  // 在匹配搜索行之间循环定位。
   function jump(step: number) {
     const el = box.value
     if (!el || !query.value.trim()) return
@@ -723,8 +691,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
       jumpToRow(hits[index])
       return
     }
-    const allRows = Array.from(el.querySelectorAll<HTMLElement>('.logLine'))
-    const rows = filterMode.value === 'find' ? allRows.filter(row => !!row.querySelector('.logHit')) : allRows
+    const rows = Array.from(el.querySelectorAll<HTMLElement>('.logLine'))
     if (!rows.length) return
     const from = cursor.value ? cursor.value - 1 : step > 0 ? -1 : 0
     clearCursor()
@@ -821,15 +788,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     onFile(e)
   }
 
-  // 点击错误聚合条时筛选并定位到该错误，便于快速排查。
-  function focusErrorGroup(group: ErrorGroup) {
-    searchOpen.value = true
-    filterMode.value = 'find'
-    regex.value = false
-    query.value = group.sample.slice(0, 60).trim()
-    nextTick(() => jump(1))
-  }
-
   // 按页展开更早的匹配行并保留当前阅读位置（兼容旧模式）。
   function showEarlier() {
     const el = box.value
@@ -846,14 +804,9 @@ export function createOutputPane(id: 1 | 2 | 3) {
   // 重置本栏所有筛选与服务静音状态，恢复最新输出。
   function resetFilters() {
     query.value = ''
-    exclude.value = ''
     caseSensitive.value = false
     regex.value = false
-    filterMode.value = 'filter'
     level.value = 'all'
-    streamFilter.value = 'all'
-    since.value = 0
-    fold.value = false
     soloTask.value = ''
     mutedTasks.value = new Set()
     latest()
@@ -873,24 +826,13 @@ export function createOutputPane(id: 1 | 2 | 3) {
     truncated.value = false
     rawText.value = ''
     searchOpen.value = false
-    excludeEditorOpen.value = false
     expandedJson.value = new Set()
     parseCache.clear()
     jsonHtmlCache.clear()
     resetFilters()
   }
 
-  // 窄栏筛选菜单触发的排除词编辑入口，展开查找栏并聚焦排除词输入框。
-  function openExcludeEditor() {
-    searchOpen.value = true
-    excludeEditorOpen.value = true
-    nextTick(() => {
-      excludeInput.value?.focus()
-      excludeInput.value?.select()
-    })
-  }
-
-  // 打开查找时选中旧关键词；关闭查找仅清理关键词与查找暂停，保留等级/时间/折叠筛选。
+  // 打开查找时选中旧关键词；关闭查找仅清理关键词与查找暂停，保留等级与显示偏好。
   function find(open = true) {
     searchOpen.value = open
     if (open) {
@@ -899,9 +841,7 @@ export function createOutputPane(id: 1 | 2 | 3) {
         search.value?.select()
       })
     } else {
-      excludeEditorOpen.value = false
       query.value = ''
-      exclude.value = ''
       clearCursor()
       latest()
       box.value?.focus({ preventScroll: true })
@@ -931,22 +871,18 @@ export function createOutputPane(id: 1 | 2 | 3) {
     hasPrev,
     seq,
     query,
-    exclude,
     caseSensitive,
     regex,
     regexError,
-    filterMode,
     level,
-    streamFilter,
     errorsOnly,
-    since,
     fold,
     wrap,
     showTime,
     projectDir,
     searchOpen,
-    excludeEditorOpen,
     filtered,
+    hasHiddenFilter,
     paused,
     pending,
     pendingCount,
@@ -969,8 +905,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     box,
     bindBox,
     bindSearch,
-    bindExclude,
-    openExcludeEditor,
     receive,
     receiveSnapshot,
     receiveAppend,
@@ -985,7 +919,6 @@ export function createOutputPane(id: 1 | 2 | 3) {
     toggleJsonRow,
     jsonPrettyHtml,
     handleCanvasClick,
-    focusErrorGroup,
     showEarlier,
     resetFilters,
     reset,

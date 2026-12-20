@@ -154,7 +154,18 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 		return s, fmt.Errorf("ACP 工作目录无效")
 	}
 	method := "session/new"
-	params := rpcFields{"cwd": dir, "mcpServers": []any{}}
+	mcpServers := []any{}
+	if q.browserMCP != nil && q.browserMCP.URL != "" && c.caps.MCPCapabilities.HTTP {
+		mcpServers = append(mcpServers, rpcFields{
+			"type": "http",
+			"name": "devdeck_browser",
+			"url":  q.browserMCP.URL,
+			"headers": []rpcFields{
+				{"name": "Authorization", "value": "Bearer " + q.browserMCP.Token},
+			},
+		})
+	}
+	params := rpcFields{"cwd": dir, "mcpServers": mcpServers}
 	if q.Helper == "" && q.Thread != "" {
 		if !acpSessionID.MatchString(q.Thread) {
 			return s, fmt.Errorf("Antigravity 原会话编号无效")

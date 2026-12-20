@@ -94,7 +94,7 @@ test('侧栏收尾和应用期间优先显示单个状态，结束后恢复测�
   }
 })
 
-test('Codex 测试失败在折叠回复、侧栏、任务中心和暂停队列中可见', async () => {
+test('Codex 测试失败在折叠回复、侧栏和暂停队列中可见', async () => {
   const {vm,push,actions}=panel()
   const Verification={Status:'failed',Command:'node --test sum.test.cjs',ExitCode:1,Hint:'请检查沙箱配置'}
   const msg={Label:'Codex',Body:'已回复',Verification,Context:true}
@@ -105,8 +105,6 @@ test('Codex 测试失败在折叠回复、侧栏、任务中心和暂停队列�
   assert.match(html,/class="testResult".*测试失败.*node --test sum\.test\.cjs.*退出码 1.*请检查沙箱配置.*已回复/s)
   assert.match(html,/测试失败，已暂停.*继续发送/s)
   assert.doesNotMatch(html,/class="sessionDone"/)
-  vm.taskCenterTab='failed'
-  assert.equal(vm.filteredTaskCards[0]?.statusLabel,'测试失败')
   vm.filter='失败'
   assert.equal(vm.visible('p')[0]?.ID,s.ID)
   vm.filter='已完成'
@@ -120,7 +118,9 @@ test('Codex 测试失败在折叠回复、侧栏、任务中心和暂停队列�
     {...msg,Verification:{...unknown,Command:'go test .'}},
     {...msg,Verification:passed},
   ]}])
-  assert.equal(vm.filteredTaskCards.length,0)
+  vm.filter='失败'
+  assert.equal(vm.visible('p').length,0)
+  vm.filter='全部'
   assert.doesNotMatch(await renderPanel(vm),/class="testResult"/)
 })
 
@@ -332,7 +332,47 @@ test('反复打开用量中心只读取快照，进入账号额度自动刷新',
   vm.usageTab = '账号额度'
   await vue.nextTick()
   assert.equal(actions.filter(a => a.Action === 'refreshUsage').length, 2)
-  assert.match(readFileSync(require.resolve('./panel.html'), 'utf8'), /@click="command\('refreshUsage'\)"/)
+  assert.match(readFileSync(require.resolve('./panel.html'), 'utf8'), /@click="refreshQuotaAll\(\)"/)
+  vm.refreshQuotaAll()
+  assert.equal(actions.at(-1).Action, 'refreshUsage')
+})
+
+test('用量中心与设置弹框统一采用双栏大窗布局，切换用量分页保持外框与样式稳定', async () => {
+  const {vm} = panel()
+  vm.limits = [{Agent:'Codex', Name:'5 小时', Remaining:20, Reset:Date.now() + 60_000}]
+  vm.showUsage(true)
+  const overview = await renderPanel(vm)
+  assert.match(overview, /<section class="modalCard usageModal"[^>]*>\s*<div class="usageLayout">\s*<aside class="modalSide">/)
+  assert.match(overview, /class="settingsNav usageNav"/)
+  assert.match(overview, /aria-current="page"[^>]*>[\s\S]*?<span>概览<\/span>/)
+  assert.match(overview, /class="settingsCount low"[^>]*>余 20%<\/span>/)
+  assert.match(overview, /<header class="modalPageHead"><h4>概览<\/h4>/)
+  assert.match(overview, /class="filterBar"/)
+  assert.match(overview, /class="usageEmpty"/)
+  assert.doesNotMatch(overview, /class="usageTabs"|class="headIcon"/)
+
+  vm.usageTab = '账号额度'
+  const quota = await renderPanel(vm)
+  assert.match(quota, /aria-current="page"[^>]*>[\s\S]*?<span>账号额度<\/span>/)
+  assert.match(quota, /<header class="modalPageHead"><h4>账号额度<\/h4><div class="modalPageActions"><button[^>]*refreshAccounts[^>]*>[\s\S]*?刷新额度/)
+  assert.doesNotMatch(quota, /class="filterBar"/)
+  assert.match(quota, /class="usageAccount"/)
+
+  vm.usageTab = '调用记录'
+  const history = await renderPanel(vm)
+  assert.match(history, /aria-current="page"[^>]*>[\s\S]*?<span>调用记录<\/span>/)
+  assert.match(history, /<header class="modalPageHead"><h4>调用记录<\/h4>/)
+  assert.match(history, /class="filterBar"/)
+  assert.match(history, /class="usageEmpty"/)
+
+  const dialogsCSS = readFileSync(require.resolve('./styles/dialogs.css'), 'utf8')
+  const settingsCSS = readFileSync(require.resolve('./styles/settings.css'), 'utf8')
+  const accountsCSS = readFileSync(require.resolve('./styles/accounts.css'), 'utf8')
+  assert.match(dialogsCSS, /\.modalCard:is\(\.agentPage,\s*\.globalSettingsModal,\s*\.settingsModal,\s*\.usageModal\)\s*\{[\s\S]*?width:\s*min\(1160px,[\s\S]*?height:\s*min\(840px,/)
+  assert.match(dialogsCSS, /\.settingsLayout,\s*\.globalSettingsLayout,\s*\.hubLayout,\s*\.usageLayout\s*\{/)
+  assert.doesNotMatch(dialogsCSS, /\.usageTabs\b|\.settingsModal\s*\{[^}]*840px/)
+  assert.doesNotMatch(settingsCSS, /\.globalSettingsModal\s*\{/)
+  assert.doesNotMatch(accountsCSS, /\.modalCard\.agentPage\s*\{/)
 })
 
 test('归档续聊直接发送，拒绝时保留草稿，确认后留在原会话', () => {
@@ -605,29 +645,53 @@ test('趋势补齐自然日，区分没有调用与未上报',()=>{
  assert.equal(vm.trend.at(-1).label,'—')
 })
 
-test('交接只复制有效消息到只读草稿，不覆盖原文或自动发送',()=>{
-  const {vm,push,actions}=panel()
-  const a={...vm.active,Native:true,Messages:[
+test('斜杠 /compact 一步压缩，底栏确认后压缩，右键仅在支持时显示压缩项',async()=>{
+  const {vm,push,actions,window}=panel()
+  let allowConfirm=false
+  const prompts=[]
+  window.confirm=msg=>{prompts.push(msg);return allowConfirm}
+  const a={...vm.active,Native:true,Stats:[{Agent:'Codex',ContextSize:100000,ContextUsed:86000}],Messages:[
     {User:true,Body:'目标',Context:true},
-    {User:false,Body:'失败详情',Context:false},
     {User:false,Body:'保留结果',Context:true}
   ]}
   push([a])
-  vm.draft.text='未发送'
-  vm.draft.write=true
-  vm.openContext(vm.active)
-  assert.match(vm.transfer,/目标/)
-  assert.match(vm.transfer,/保留结果/)
-  assert.doesNotMatch(vm.transfer,/失败详情|未发送/)
-  vm.destination='Claude Code'
-  vm.transfer='审核后的内容'
-  vm.transferDraft(vm.active)
-  assert.equal(vm.active.Lead,'Claude Code')
-  assert.equal(vm.draft.text,'审核后的内容')
-  assert.equal(vm.draft.write,false)
-  assert.equal(actions.filter(a=>a.Action==='send').length,0)
-  vm.select(a)
-  assert.equal(vm.draft.text,'未发送')
+  // 移除 /context 与 /handoff，/compact 保留且模糊输入先补全再执行。
+  assert.equal('/context' in vm.commandHints,false)
+  assert.equal('/handoff' in vm.commandHints,false)
+  assert.equal('/compact' in vm.commandHints,true)
+  vm.draft.text='/comp'
+  vm.send(vm.active)
+  assert.equal(vm.draft.text,'/compact')
+  assert.equal(actions.some(x=>x.Request?.Compact),false)
+
+  // 底栏点击压缩取消确认不发送，同意后发起压缩。
+  await vm.confirmCompact(vm.active)
+  assert.equal(prompts.length,1)
+  assert.match(prompts[0],/86%.*86,000 \/ 100,000/)
+  assert.equal(actions.some(x=>x.Request?.Compact),false)
+  allowConfirm=true
+  await vm.confirmCompact(vm.active)
+  assert.equal(actions.at(-1).Request.Compact,true)
+  assert.equal(actions.at(-1).Request.Write,false)
+
+  // 确认完成回执后，精确 /compact 直接一步执行，无需弹窗。
+  push([{...a,SendID:actions.at(-1).SendID}],actions.at(-1).SendID)
+  const beforeDirect=actions.length
+  vm.draft.text='/compact'
+  vm.send(vm.active)
+  assert.equal(actions.length,beforeDirect+1)
+  assert.equal(actions.at(-1).Request.Compact,true)
+
+  // 右键菜单在支持原生压缩时展示直接压缩项，不支持原生压缩的会话不展示。
+  push([{...a,SendID:actions.at(-1).SendID}],actions.at(-1).SendID)
+  vm.openMessageContextMenu({clientX:20,clientY:20})
+  assert.ok(vm.ctxMenu.items.some(i=>i.label==='压缩原生上下文'))
+  push([{...a,Lead:'Claude Code',Native:true}])
+  vm.openMessageContextMenu({clientX:20,clientY:20})
+  assert.ok(!vm.ctxMenu.items.some(i=>i.label==='压缩原生上下文'))
+  vm.draft.text='/compact'
+  vm.send(vm.active)
+  assert.match(vm.notice,/不支持原生上下文压缩/)
 })
 
 test('压缩只发送控制请求，切换模型不会提前发送',()=>{
@@ -637,7 +701,6 @@ test('压缩只发送控制请求，切换模型不会提前发送',()=>{
   vm.draft.text='私人草稿'
   vm.draft.model='m2'
   assert.equal(vm.modelChanged,true)
-  vm.openContext(vm.active)
   vm.compact(vm.active)
   const cmd=actions.at(-1)
   assert.equal(cmd.Request.Compact,true)
@@ -647,7 +710,7 @@ test('压缩只发送控制请求，切换模型不会提前发送',()=>{
   assert.equal(vm.draft.text,'私人草稿')
 })
 
-test('切换模型重置写入和推理强度，项目失联清空交接预览',()=>{
+test('切换模型重置写入和推理强度，项目失联后禁止压缩和切换本地历史',()=>{
   const {vm,push}=panel()
   const a={...vm.active,Native:true,Messages:[{User:true,Body:'内部记录',Context:true}]}
   push([a])
@@ -655,10 +718,11 @@ test('切换模型重置写入和推理强度，项目失联清空交接预览',
   vm.changeModel('Codex')
   assert.equal(vm.draft.write,false)
   assert.equal(vm.draft.effort,'')
-  vm.openContext(vm.active)
+  assert.equal(vm.canCompact(vm.active),true)
+  assert.equal(vm.canSwitchLocalHistory(vm.active),true)
   push([{...a,Detached:true,Project:''}])
-  assert.equal(vm.contextOpen,false)
-  assert.equal(vm.transfer,'')
+  assert.equal(vm.canCompact(vm.active),false)
+  assert.equal(vm.canSwitchLocalHistory(vm.active),false)
 })
 
 test('斜杠模板、未知命令和路径引用不会隐式调用 Agent',()=>{
@@ -936,7 +1000,6 @@ test('Antigravity 自动编辑需要对应能力，压缩保留草稿与当前�
   assert.equal(vm.draft.text,'保留我的草稿')
   catalog.AcceptEdits=true
   push()
-  vm.openContext(vm.active)
   vm.compact(vm.active)
   const cmd=actions.at(-1)
   assert.equal(cmd.Request.Compact,true)
@@ -958,8 +1021,8 @@ test('Antigravity 新会话跟随当前账号偏好，切号不发送原会话�
   assert.equal(vm.agyName,'工作')
   vm.openAgentHub()
   const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0]
-  assert.match(hub,/保存此账号[\s\S]*账号名称[\s\S]*工作[\s\S]*当前会话[\s\S]*Google 共享[\s\S]*未保存快照[\s\S]*可用模型/)
-  assert.doesNotMatch(hub,/全部账号|hubNav|官方终端登录|更多设置|agyConfigPanel|<details|<dialog|保存当前账号|默认模型与收藏|全局默认模型|用此账号新建会话|agy-swap/)
+  assert.match(hub,/保存此账号[\s\S]*账号名称[\s\S]*工作[\s\S]*已登录[\s\S]*未保存快照[\s\S]*可用模型/)
+  assert.doesNotMatch(hub,/Google 共享|当前会话|全部账号|hubNav|官方终端登录|更多设置|agyConfigPanel|<details|<dialog|保存当前账号|默认模型与收藏|全局默认模型|用此账号新建会话|agy-swap/)
   vm.agentHubOpen=false
   vm.agyName='工作2'
   await vm.saveAgyAccount()
@@ -1105,13 +1168,16 @@ test('运行中修改权限按新排队消息生效',async()=>{
     vm.chooseMode(mode)
     assert.equal(vm.selectedPermission.id,mode)
     if(mode==='full'){
-      vm.agentPopover=true
+      vm.togglePermissionPopover()
       const html=await renderPanel(vm)
-      const badge=html.match(/class="permissionBadge full"[^]*?<\/span>/)?.[0] || ''
-      assert.match(badge,/<svg[^>]+aria-hidden="true"[^]*?<\/svg>\s*完全访问/)
-      const picker=html.match(/class="pickerPermissions"[^]*?<\/div>/)?.[0] || ''
-      assert.match(picker,/<span>权限<\/span>.*完全访问/s)
-      assert.doesNotMatch(picker,/disabled/)
+      const trigger=html.match(/class="chipBtn permissionTrigger[^]*?<\/button>/)?.[0] || ''
+      assert.match(trigger,/permissionTrigger open full/)
+      assert.match(trigger,/<svg[^>]+aria-hidden="true"[^]*?<\/svg>\s*<span>完全访问<\/span>/)
+      const pop=html.match(/class="permissionPopover"[^]*?<\/section>/)?.[0] || ''
+      assert.match(pop,/permissionOptionRow active full[\s\S]*完全访问[\s\S]*permissionBusyHint[\s\S]*仅影响后续新任务/)
+      assert.doesNotMatch(pop,/disabled/)
+      assert.doesNotMatch(html,/class="pickerPermissions"|class="permissionBadge/)
+      vm.closePopovers()
     }
     vm.draft.text='下一轮'
     await vm.enqueueFollow(vm.active)
@@ -1371,7 +1437,10 @@ test('自定义右键菜单按项目、任务、全局场景生成动作，支�
   window.innerWidth = 800
   window.innerHeight = 600
   const Tasks = {
-    p: [{ ID: 'dev', Name: '启动前端', Service: true, Favorite: true, HasLog: true, Info: { pid: 123, ports: [5173], cpu: 1, memory: 20, seconds: 10 } }],
+    p: [
+      { ID: 'dev', Name: '启动前端', Service: true, Favorite: true, HasLog: true, Info: { pid: 123, ports: [5173], cpu: 1, memory: 20, seconds: 10 } },
+      { ID: 'build', Name: '编译', Service: false, HasLog: false, Info: {} },
+    ],
   }
   window.receiveDesktop({ Tasks })
   // 项目右键在右下角边缘应自动回弹不溢出视口。
@@ -1380,11 +1449,16 @@ test('自定义右键菜单按项目、任务、全局场景生成动作，支�
   assert.ok(vm.ctxMenu.x <= 800 - 228)
   assert.ok(vm.ctxMenu.y <= 600 - 40)
   assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '停止 启动前端'))
-  // 任务右键应包含端口打开与第二分栏对比。
+  // 任务右键仅保留低频上下文操作（不重复行内启停、重启与左键查看日志），多任务时包含分栏对比。
   vm.openTaskContextMenu({ clientX: 120, clientY: 120 }, 'p', Tasks.p[0])
-  const splitItem = vm.ctxMenu.items.find(i => !i.divider && i.label === '在第二分栏对比日志')
+  const taskLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)
+  for (const dup of ['停止任务', '重启任务', '在主日志栏查看']) {
+    assert.ok(!taskLabels.includes(dup), `任务右键不应重复行内明显操作：${dup}`)
+  }
+  const splitItem = vm.ctxMenu.items.find(i => !i.divider && i.label === '分栏对比日志')
   assert.ok(splitItem)
   assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '在浏览器打开 :5173'))
+  assert.ok(vm.ctxMenu.items.some(i => !i.divider && i.label === '清空日志'))
   vm.runContextItem(splitItem)
   assert.equal(vm.ctxMenu.open, false)
   assert.equal(vm.logSplit, true)
@@ -1401,55 +1475,137 @@ test('自定义右键菜单按项目、任务、全局场景生成动作，支�
   assert.ok(actions.length > 0)
 })
 
-test('侧栏隐藏今日用量和趋势，保留账号额度和运行数',async()=>{
+test('侧栏底部去除用量和重复运行胶囊，统一展示 Agent 管理与设置入口',async()=>{
   const {vm,window}=panel()
-  window.receiveWorkspace({State:{Projects:[{ID:'p'}]},Selected:1,Chats:[{...vm.active,ID:1,Lead:'Codex',Project:'p',Status:'进行中'}],
+  window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'示例项目'}]},Selected:1,Chats:[{...vm.active,ID:1,Lead:'Codex',Project:'p',Status:'进行中'}],
     WeekTokens:[0,100,0,0,0,4000,2000],Limits:[
       {Agent:'Codex',Name:'每周',Remaining:80},{Agent:'Codex',Name:'5 小时',Remaining:1}
     ]})
+  window.receiveDesktop({Tasks:{p:[{ID:'t1',Name:'dev',Info:{pid:1234,cpu:12.4,memory:256,ports:[8080]}}]}})
   vm.current=1
   assert.equal(vm.topUsage.tokens,2000)
   assert.equal(vm.runningAgents,1)
   assert.equal(vm.agentUsage.quota.remaining,1)
   assert.match(vm.agentUsage.quota.title,/每周 80%/)
   const html=await renderPanel(vm)
-  assert.doesNotMatch(html.match(/class="sideFooter"[^]*?<\/aside>/)[0],/今日|sideTrend|weekBars/)
-  assert.match(html,/sideQuota low/)
-  assert.match(html,/sideRunning/)
+  const footer=html.match(/class="sideFooter"[^]*?<\/aside>/)[0]
+  assert.doesNotMatch(footer,/今日|sideTrend|weekBars|sideUsage|sideQuota|sideRunning|agentEntry|settingsRow/)
+  assert.match(footer,/class="navItem"[^>]*aria-label="Agent 管理"[^>]*>[\s\S]*?>\s*Agent 管理\s*</)
+  assert.match(footer,/class="navItem"[^>]*aria-label="设置"[^>]*>[\s\S]*?>\s*设置\s*<[\s\S]*?class="sideFooterKbd"/)
+  assert.doesNotMatch(html,/class="sideBottom"/)
+  assert.match(html,/class="liveList"[\s\S]*?class="sideMetrics"[^>]*>12% · 256M</)
+  vm.openAgentHub()
+  assert.match((await renderPanel(vm)).match(/class="sideFooter"[^]*?<\/aside>/)[0],/class="navItem active"[^>]*aria-label="Agent 管理"/)
+  vm.agentHubOpen=false
+  vm.openGlobalSettings()
+  assert.match((await renderPanel(vm)).match(/class="sideFooter"[^]*?<\/aside>/)[0],/class="navItem active"[^>]*aria-label="设置"/)
   vm.active.RelayID='relay'
   assert.equal(vm.agentUsage.quota,null)
   vm.saved[0].Status='待确认'
   assert.equal(vm.runningAgents,0)
-  assert.doesNotMatch(await renderPanel(vm),/sideRunning|sideQuota|sideUsage/)
 })
 
-test('输入框用量按主 Agent 和账号隔离，显示上下文、剩余额度与重置时间',async()=>{
-  const {vm}=panel()
+test('底部状态栏用量按主 Agent 和账号隔离，仅展示倒计时并支持独立额度入口与次账号刷新',async()=>{
+  const {vm,window,actions}=panel()
+  const now=Date.now()
+  window.receiveWorkspace({
+    State:{Projects:[{ID:'p',Name:'示例项目'}]},Selected:1,
+    Chats:[{...vm.active,ID:1,Lead:'Codex',Project:'p',Profile:'primary'}],
+    WeekTokens:[0,0,0,0,0,0,1600000],
+    TotalTokens:48200000,
+    Configs:[
+      {Name:'primary',Label:'主账号',Home:'C:/codex1'},
+      {Name:'second',Label:'次账号',Home:'C:/codex2'},
+    ],
+  })
+  vm.current=1
   vm.instances.profiles=['primary','second']
-  vm.active.Profile='primary'
+  vm.gitQuickStatus={IsRepo:true,Branch:'feat/sidebar-footer',Dirty:3,Staged:1,Ahead:2,Behind:0}
   vm.active.Stats=[
     {Agent:'Codex',ContextSize:100,ContextUsed:85},
     {Agent:'Claude Code',Tokens:{totalTokens:480}}
   ]
   vm.limits=[
-    {Agent:'Codex',Name:'5 小时',Remaining:12,Reset:new Date(2030,5,1,14,30).getTime()},
-    {Agent:'Antigravity',Name:'daily',Remaining:56,Reset:0}
+    {Agent:'Codex',Name:'5 小时',Remaining:4,Reset:now+45*60_000-5000},
+    {Agent:'Codex',Name:'每周',Remaining:97,Reset:now+(3*1440+50)*60_000-5000},
+    {Agent:'Antigravity',Name:'Gemini Pro',Remaining:92,Reset:now+2*3600_000},
+    {Agent:'Antigravity',Name:'Claude',Remaining:14,Reset:now+3600_000},
+    {Agent:'Antigravity',Name:'Flash',Remaining:56,Reset:0}
   ]
+  assert.equal(vm.topUsage.totalTokens,48200000)
+  assert.equal(vm.topUsage.todayCompact,'今日 1.6M')
+  assert.equal(vm.topUsage.totalLabel,'历史 48.2M')
+  assert.equal(vm.agentUsage.windows[0].countdown,'45分钟后')
+  assert.equal(vm.agentUsage.windows[0].critical,true)
+  assert.equal(vm.agentUsage.windows[1].countdown,'3天50分后')
+  assert.equal(vm.agentUsage.windows[1].critical,false)
+  assert.match(vm.agentUsage.windows[0].title,/45分钟后重置（/)
   const html=await renderPanel(vm)
-  assert.match(html,/composerUsage[^]*?ctxBarFill tier85[^]*?85%[^]*?余 12%[^]*?14:30 重置/)
-  assert.equal(vm.agentUsage.windows.length,1)
+  assert.doesNotMatch(html,/class="composerUsage"/)
+  const bar=html.split('class="appStatusBar"')[1].split('</footer>')[0]
+  assert.match(bar,/class="statusGitBranch">feat\/sidebar-footer<[^]*?\+4[^]*?↑2[^]*?ctxBarFill tier85[^]*?85%/)
+  const usageBtn=bar.split('class="usageDetails"')[1].split('</button>')[0]
+  assert.match(usageBtn.replace(/<[^>]*>/g,''),/今日 1\.6M\s*历史 48\.2M\s*Token/)
+  const quotaBtn=bar.split('class="quotaSummary"')[1].split('</button>')[0]
+  assert.match(quotaBtn,/quotaRing low critical[^]*?class="quotaName">5 小时<[^]*?class="low critical">余 4%<[^]*?class="quotaTime">45分钟后<[^]*?class="quotaName">每周<[^]*?余 97%[^]*?class="quotaTime">3天50分后</)
+  // 状态栏仅保留相对倒计时，不再渲染绝对日期时间和冗长“重置”后缀（绝对时间收在 title 中）。
+  assert.doesNotMatch(quotaBtn,/quotaExact|quotaCountdown/)
+  assert.equal(vm.agentUsage.windows.length,2)
+  assert.equal(vm.canRefreshQuota,true)
+
+  // 切换到次账号：隔离额度、到期窗口取消低额告警且不显示旧百分比，并支持点击刷新探测次账号。
   vm.active.Profile='second'
   assert.equal(vm.agentUsage.windows.length,0)
-  vm.profileLimits={second:[{Agent:'Codex',Name:'每周',Remaining:70,Reset:0}]}
+  assert.equal(vm.canRefreshQuota,true)
+  vm.profileLimits={second:[
+    {Agent:'Codex',Name:'每周',Remaining:70,Reset:now+(6*1440+22*60)*60_000-5000},
+    {Agent:'Codex',Name:'已过期',Remaining:10,Reset:now-60_000},
+  ]}
   assert.equal(vm.agentUsage.windows[0].remaining,70)
+  assert.equal(vm.agentUsage.windows[0].countdown,'6天22小时后')
+  assert.equal(vm.agentUsage.windows[1].countdown,'已重置')
+  assert.equal(vm.agentUsage.windows[1].expired,true)
+  assert.equal(vm.agentUsage.windows[1].low,false)
+  assert.equal(vm.agentUsage.quota.remaining,70)
+  const secondBar=(await renderPanel(vm)).split('class="quotaSummary"')[1].split('</button>')[0]
+  assert.match(secondBar,/class="usageWindow expired"[^]*?class="quotaExpired">已重置</)
+  assert.doesNotMatch(secondBar,/余 10%/)
+  actions.length=0
+  vm.refreshActiveQuota()
+  assert.equal(actions.at(-1)?.Action,'probeProfile')
+  assert.equal(actions.at(-1)?.Request?.Profile,'second')
+
+  // Antigravity 超过 2 个周期时优先展示余量最低的 2 项并附加 +N 徽标。
   vm.active.Lead='Antigravity'
-  assert.equal(vm.agentUsage.windows[0].remaining,56)
-  assert.equal(vm.agentUsage.windows[0].time,'')
+  assert.equal(vm.agentUsage.windows.length,3)
+  assert.deepEqual(Array.from(vm.agentUsage.visibleWindows,w=>w.name),['Claude','Flash'])
+  assert.equal(vm.agentUsage.hiddenWindowsCount,1)
+  assert.equal(vm.agentUsage.windows[2].remaining,56)
+  assert.equal(vm.agentUsage.windows[2].time,'')
+  assert.equal(vm.agentUsage.windows[2].countdown,'')
+  const agyBar=(await renderPanel(vm)).split('class="quotaSummary"')[1].split('</button>')[0]
+  assert.match(agyBar,/class="quotaMore">\+1</)
+
+  // Claude Code 无官方额度窗口时展示本会话消耗，未上报上下文用量时隐藏底栏上下文胶囊与多余分隔线。
   vm.active.Lead='Claude Code'
   assert.equal(vm.contextMeter.size,0)
   assert.equal(vm.agentUsage.windows.length,0)
-  const usage = (await renderPanel(vm)).split('class="usageDetails"')[1].split('</button>')[0]
-  assert.match(usage.replace(/<[^>]*>/g,''),/本会话 480\s*· 今日 /)
+  assert.equal(vm.canRefreshQuota,false)
+  const claudeBar=(await renderPanel(vm)).split('class="appStatusBar"')[1].split('</footer>')[0]
+  assert.doesNotMatch(claudeBar,/ctxMiniChip/)
+  const leftBar=claudeBar.split('class="statusBarRight"')[0]
+  assert.doesNotMatch(leftBar,/statusSep/)
+  const usage=claudeBar.split('class="usageDetails"')[1].split('</button>')[0]
+  assert.match(usage.replace(/<[^>]*>/g,''),/本会话 480\s*今日 1\.6M\s*历史 48\.2M\s*Token/)
+
+  // 切换至服务总览时隐藏单会话分支、上下文与账号额度，保留全机今日与历史总量入口。
+  vm.active.Lead='Codex'
+  vm.active.Profile='primary'
+  vm.servicesOpen=true
+  const svcBar=(await renderPanel(vm)).split('class="appStatusBar"')[1].split('</footer>')[0]
+  assert.doesNotMatch(svcBar,/statusGit|ctxMiniChip|quotaSummary|usageWindow|quotaRefresh/)
+  assert.match(svcBar,/class="usageToday">今日 1\.6M</)
+  assert.match(svcBar,/class="usageTotal">历史 48\.2M</)
 })
 
 test('顶栏实时用量摘要聚合今日 Token、上下文占比与额度告警', () => {
@@ -1574,16 +1730,6 @@ test('同项目多终端隔离命令与迟到的快照',()=>{
  assert.equal(vm.shellInput[vm.shellKey],'保留')
 })
 
-test('任务中心优先列出审批且查看不会批准任务',()=>{
- const {vm,actions,push}=panel()
- const a={...vm.active,Status:'进行中'}
- push([a,{...a,ID:a.ID+1,Status:'待确认'}])
- assert.equal(vm.filteredTaskCards[0].statusKey,'approval')
- vm.jumpToTaskSession(vm.filteredTaskCards[0].id)
- assert.equal(vm.active.Status,'待确认')
- assert.ok(!actions.some(a=>a.Action==='approve'||a.Action==='send'))
-})
-
 test('顶栏使用每日累计，不重复累加最后一次调用',()=>{
  const {vm,push}=panel()
  const Today={Start:new Date().setHours(0,0,0,0),Calls:300,Known:295,Tokens:42000,HasUSD:false}
@@ -1668,7 +1814,7 @@ test('诊断由用户触发，重复请求被锁定，快照返回后解锁', ()
   assert.equal(vm.diagnosing,false)
 })
 
-test('编译后的共享输入框、历史消息与任务中心均可渲染',async()=>{
+test('编译后的共享输入框与历史消息均可渲染',async()=>{
  const {vm,push}=panel()
  const template = require('./template.cjs')()
  const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
@@ -1678,11 +1824,9 @@ test('编译后的共享输入框、历史消息与任务中心均可渲染',asy
  const render=()=>require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
  assert.match(await render(),/消息输入框/)
  push([{...vm.active,Messages:[{Body:'用户',User:true,Label:'提问'},{Body:'收到',Label:'Codex'}]}])
- assert.match(await render(),/编辑重发/)
- vm.center=true
- const centerHTML = await render()
- assert.match(centerHTML,/任务与通知中心/)
- assert.doesNotMatch(centerHTML,/Windows 托盘提醒/)
+ const html = await render()
+ assert.match(html,/编辑重发/)
+ assert.doesNotMatch(html,/任务与通知中心|Windows 托盘提醒/)
 })
 
 test('日志脱敏失败保留原草稿，成功时前缀与正文共不超过 4000 字符',async()=>{
@@ -1805,7 +1949,6 @@ test('字体下拉支持正文和代码预设、自定义及恢复默认',async(
   const html=await renderPanel(vm)
   assert.match(html,/id="fontSans"[^>]*>[\s\S]*?微软雅黑/)
   assert.match(html,/id="fontMono"[^>]*>[\s\S]*?Consolas/)
-  assert.match(html,/class="fontPreview"[\s\S]*?<code>const id/)
   vm.selectFont('fontSans','微软雅黑')
   vm.selectFont('fontMono','Consolas')
   vm.selectFont('fontMono','custom')
@@ -1820,9 +1963,10 @@ test('全局设置独立预览外观，取消恢复系统主题并清除字体�
   const {vm,sandbox}=panel(()=>assert.fail('模拟宿主不应访问网络'))
   const css=new Map(),dataset={}
   sandbox.document={documentElement:{dataset,style:{setProperty:(k,v)=>css.set(k,v),removeProperty:k=>css.delete(k)}}}
-  assert.equal(vm.settingsCategories.length,12)
+  assert.equal(vm.settingsCategories.length,6)
   assert.equal(Object.keys(vm.globalSettings).length,12)
   vm.openGlobalSettings('appearance')
+  assert.equal(vm.globalTab,'general')
   Object.assign(vm.globalDraft.appearance,{theme:'dark',fontSize:'lg',density:'compact',fontSans:' Example Sans ',fontMono:'Cascadia Mono'})
   await vue.nextTick()
   assert.deepEqual(dataset,{theme:'dark',fontSize:'lg',density:'compact'})
@@ -1963,12 +2107,13 @@ test('回形针不查询项目，上传文件夹与项目引用分开发送',asy
   assert.equal(request.UploadedFiles[0].Text,'本地文本')
 })
 
-// 验证靠右打开菜单时保留边距，并将选中的推理强度滚入视野。
+// 验证方向始终锁定在触发按钮上方、靠右保留边距，并将选中的推理强度滚入视野。
 test('模型菜单根据实际宽度定位并显示当前强度',async()=>{
   const {vm,window}=panel()
   window.innerWidth=800
-  window.innerHeight=600
-  vm.pickerTrigger={getBoundingClientRect:()=>({left:720,top:500,bottom:528})}
+  window.innerHeight=800
+  // 即使按钮处于上半屏（下方剩余空间大于上方），方向依然锁定向上展开，不跳到下方。
+  vm.pickerTrigger={getBoundingClientRect:()=>({left:720,top:260,bottom:288})}
   let visible=false
   vm.pickerRoot={offsetWidth:480,querySelector:selector=>selector==='.pickerEffort [aria-pressed=true]'?{
     scrollIntoView:()=>{visible=true}
@@ -1976,26 +2121,178 @@ test('模型菜单根据实际宽度定位并显示当前强度',async()=>{
   vm.toggleAgentPopover()
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(vm.pickerStyle.left,'312px')
+  assert.equal(vm.pickerStyle.top,'auto')
+  assert.equal(vm.pickerStyle.bottom,'546px')
+  assert.equal(vm.pickerStyle.maxHeight,'246px')
   assert.equal(visible,true)
 })
 
-test('模型菜单跨提供商搜索，浏览不修改主 Agent，确认后切换',async()=>{
-  const {vm}=panel()
+test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇总全部 Agent 收藏模型，无搜索框并支持刷新与滑块',async()=>{
+  const {vm,window,actions}=panel()
+  window.receiveWorkspace({
+    InstanceReady:true,
+    Configs:[
+      {Name:'Codex',Label:'工作 Codex',Home:'D:/c1'},
+      {Name:'Claude',Label:'审阅 Claude',Claude:true,Home:'D:/cl1'},
+    ],
+    Health:{Codex:{Login:'已登录'},Claude:{Login:'已登录'}},
+    State:{Projects:[{ID:'p',Name:'项目'}]},
+    Chats:[],
+    Models:[{Model:'gpt-5',ContextWindow:200000},{Model:'gpt-5-mini',ContextWindow:128000}],
+    AgyCurrent:'g1',
+    AgyCatalog:{Models:['gemini-pro']},
+    Stars:[],
+  })
   vm.toggleAgentPopover()
-  vm.browseModels('Claude Code')
+  assert.equal(vm.pickerFavoritesOnly,false)
+  assert.equal(vm.pickerRows[0].id,'gpt-5')
+  assert.ok(vm.pickerRows.every(r=>r.agent==='Codex' && r.id!==''))
+  // 普通视图下 pickModel 不跨提供商切换主 Agent。
+  vm.pickModel('Claude Code','sonnet')
   assert.equal(vm.active.Lead,'Codex')
-  vm.pickerQuery='sonnet'
-  assert.equal(vm.pickerRows[0].agent,'Claude Code')
+  assert.equal(vm.draft.claude,'')
   const html=await renderPanel(vm)
-  assert.match(html,/pickerEffort/)
-  assert.doesNotMatch(html,/class="pickerRail"/)
+  assert.match(html,/class="pickerAccountRail"[\s\S]*pickerFavTile[\s\S]*class="accountSwitchManageBtn"[\s\S]*class="pickerActiveMeta"[\s\S]*pickerRefreshBtn[\s\S]*pickerEffort/)
+  assert.doesNotMatch(html,/class="pickerRail"|class="pickerPermissions"|class="pickerAccounts"|class="pickerManageBtn"|class="pickerSearch"|搜索模型|自动（Codex 默认）/)
+
+  // 左侧顶部独立收藏视图汇总 Agent 管理中全部提供商已收藏的模型；空收藏提供直达 Agent 管理引导。
+  vm.openPickerFavorites()
+  assert.equal(vm.pickerFavoritesOnly,true)
+  assert.equal(vm.pickerRows.length,0)
+  assert.match(await renderPanel(vm),/暂无收藏模型[\s\S]*前往 Agent 管理收藏…/)
+  window.receiveWorkspace({
+    InstanceReady:true,
+    Configs:[
+      {Name:'Codex',Label:'工作 Codex',Home:'D:/c1'},
+      {Name:'Claude',Label:'审阅 Claude',Claude:true,Home:'D:/cl1'},
+    ],
+    Health:{Codex:{Login:'已登录'},Claude:{Login:'已登录'}},
+    State:{Projects:[{ID:'p',Name:'项目'}]},
+    Chats:[],
+    Models:[{Model:'gpt-5',ContextWindow:200000},{Model:'gpt-5-mini',ContextWindow:128000}],
+    AgyCurrent:'g1',
+    AgyCatalog:{Models:['gemini-pro']},
+    Stars:['Codex|gpt-5','Claude Code|sonnet','Antigravity|gemini-pro'],
+  })
+  assert.deepEqual(Array.from(vm.pickerRows,r=>r.agent+'|'+r.id),['Codex|gpt-5','Claude Code|sonnet','Antigravity|gemini-pro'])
+  const favHtml=await renderPanel(vm)
+  assert.match(favHtml,/收藏模型[\s\S]*pickerRowAgent[\s\S]*GPT-5[\s\S]*Claude Sonnet[\s\S]*Gemini Pro/)
+  assert.doesNotMatch(favHtml,/个已收藏/)
+
+  // 收藏视图中点击其他 Agent 的已收藏模型会自动切至该 Agent 并应用模型，保留面板以便调节滑块。
   vm.pickModel('Claude Code','sonnet')
   assert.equal(vm.active.Lead,'Claude Code')
   assert.equal(vm.draft.claude,'sonnet')
   assert.equal(vm.agentPopover,true)
+
+  // 收藏视图刷新同时触发 Codex 与 Antigravity；有收藏模型时重开浮层默认进入收藏视图，点当前账号再切回完整列表；打开 Agent Hub 自动收起浮层。
+  const beforeFavRefresh=actions.length
+  vm.refreshPickerModels()
+  assert.ok(actions.slice(beforeFavRefresh).some(a=>a.Action==='models'))
+  assert.ok(actions.slice(beforeFavRefresh).some(a=>a.Action==='agyModels'))
+  vm.selectLead(vm.active,'Codex')
+  vm.openAgentHub()
+  assert.equal(vm.agentPopover,false)
+  vm.agentHubOpen=false
+  vm.toggleAgentPopover()
+  assert.equal(vm.pickerFavoritesOnly,true)
+  assert.deepEqual(Array.from(vm.pickerRows,r=>r.agent+'|'+r.id),['Codex|gpt-5','Claude Code|sonnet','Antigravity|gemini-pro'])
+  vm.selectComposerAccount('Codex','Codex')
+  assert.equal(vm.pickerFavoritesOnly,false)
+  assert.ok(vm.pickerRows.some(r=>r.id==='gpt-5-mini'))
+
+  // 直接读取并应用本地 CLI 配置的默认模型与推理强度，列表与设置均不再单独展示伪默认项。
+  window.receiveWorkspace({
+    InstanceReady:true,
+    Configs:[
+      {Name:'Codex',Label:'工作 Codex',Home:'D:/c1'},
+      {Name:'Claude',Label:'审阅 Claude',Claude:true,Home:'D:/cl1'},
+    ],
+    Health:{Codex:{Login:'已登录',DefaultModel:'gpt-5',DefaultEffort:'high'},Claude:{Login:'已登录',DefaultModel:'opus',DefaultEffort:'high'}},
+    CLIDefaults:{Codex:{Model:'gpt-5',Effort:'high'},Claude:{Model:'opus',Effort:'high'}},
+    State:{Projects:[{ID:'p',Name:'项目'}]},
+    Chats:[],
+    Models:[
+      {Model:'gpt-5',IsDefault:true,DefaultReasoningEffort:'medium',SupportedReasoningEfforts:[{ReasoningEffort:'low'},{ReasoningEffort:'medium'},{ReasoningEffort:'high'},{ReasoningEffort:'xhigh'}]},
+      {Model:'gpt-5-mini',SupportedReasoningEfforts:[]},
+    ],
+    Stars:['Codex|gpt-5','Claude Code|sonnet'],
+  })
+  vm.draft.model=''
+  vm.draft.effort=''
+  assert.equal(vm.agentPopover,true)
+  assert.equal(vm.effectiveModel('Codex'),'gpt-5')
+  assert.equal(vm.effectiveEffort('Codex'),'high')
+  assert.deepEqual([...vm.pickerEffortLevels],['low','medium','high','xhigh'])
+  assert.equal(vm.pickerEffortIndex,2)
+  assert.equal(vm.pickerEffortTier,'high')
+  vm.setEffort('xhigh')
+  assert.equal(vm.draft.model,'gpt-5')
+  assert.equal(vm.draft.effort,'xhigh')
+  assert.deepEqual(Array.from(vm.effortOptions('Codex','custom-codex')),['low','medium','high','xhigh'])
+
+  // 切换主 Agent 到 Claude Code 后，一体化分段滑块直接读取 CLI 默认（opus / high），支持拖拽、切换保留档位与设置页默认配置。
+  vm.draft.claude=''
+  vm.draft.ce=''
+  vm.selectLead(vm.active,'Claude Code')
+  assert.equal(vm.pickerRows[0].agent,'Claude Code')
+  assert.equal(vm.effectiveModel('Claude Code'),'opus')
+  assert.equal(vm.effectiveEffort('Claude Code'),'high')
+  vm.pickModel('Claude Code','sonnet')
+  assert.equal(vm.active.Lead,'Claude Code')
+  assert.equal(vm.draft.claude,'sonnet')
+  assert.equal(vm.agentPopover,true)
+  assert.deepEqual([...vm.pickerEffortLevels],['low','medium','high','xhigh','max'])
+  assert.equal(vm.pickerEffortIndex,2)
+  assert.equal(vm.pickerEffortTier,'high')
+  const track={getBoundingClientRect:()=>({left:0,width:250}),setPointerCapture(){}}
+  vm.onEffortPointerDown({button:0,pointerId:1,clientX:10,currentTarget:track})
+  vm.onEffortPointerMove({pointerId:1,clientX:75,currentTarget:track})
+  vm.onEffortPointerUp({pointerId:1})
+  assert.equal(vm.draft.ce,'medium')
+  assert.equal(vm.pickerEffortIndex,1)
+  assert.equal(vm.pickerEffortTier,'mid')
+  assert.equal(vm.agentPopover,true)
+  // 切换同提供商另一支持 medium 的模型时保留当前滑块档位。
+  vm.pickModel('Claude Code','opus')
+  assert.equal(vm.draft.claude,'opus')
+  assert.equal(vm.draft.ce,'medium')
+  assert.equal(vm.pickerEffortIndex,1)
+  const sliderHtml=await renderPanel(vm)
+  assert.match(sliderHtml,/class="pickerEffort"[^>]*data-tier="mid"[\s\S]*class="effortSegmented"[\s\S]*class="effortSegmentThumb"[\s\S]*class="effortSegmentBtn"[\s\S]*Max/)
+  assert.doesNotMatch(sliderHtml,/默认 · 跟随模型|自动（Claude 默认）/)
+  vm.setEffort('max')
+  assert.equal(vm.pickerEffortIndex,4)
+  assert.equal(vm.pickerEffortTier,'max')
+  assert.equal(vm.agentPopover,true)
   vm.pickEffort('high')
   assert.equal(vm.draft.ce,'high')
   assert.equal(vm.agentPopover,false)
+
+  // 全局设置 Agent 页直接读取并展示 CLI 默认模型与推理强度，不额外显示「跟随 CLI 默认 / 跟随模型默认」伪项；新建会话自动生效。
+  vm.openGlobalSettings('agent')
+  assert.equal(vm.settingsDefaultModelValue,'gpt-5')
+  assert.equal(vm.settingsDefaultEffortValue,'high')
+  const settingsHtml=await renderPanel(vm)
+  assert.match(settingsHtml,/默认模型[\s\S]*默认推理强度/)
+  assert.doesNotMatch(settingsHtml,/自动（跟随 CLI 默认）|跟随模型默认/)
+  // 未修改全局覆盖时，新建会话直接应用本地 CLI 默认模型与推理强度。
+  vm.globalSettingsOpen=false
+  vm.create('p')
+  assert.equal(vm.draft.model,'gpt-5')
+  assert.equal(vm.draft.effort,'high')
+  // 在设置中仅调整默认推理强度时，自动同步绑定当前生效模型并覆盖新会话默认值。
+  vm.openGlobalSettings('agent')
+  vm.setDraftDefaultEffort('Codex','xhigh',vm.settingsDefaultModelValue)
+  assert.equal(vm.globalDraft.agent.defaultModels.Codex,'gpt-5')
+  assert.equal(vm.globalDraft.agent.defaultEfforts.Codex,'xhigh')
+  vm.globalSettings.agent.defaultModels={Codex:'gpt-5'}
+  vm.globalSettings.agent.defaultEfforts={Codex:'xhigh'}
+  vm.globalSettingsOpen=false
+  vm.create('p')
+  assert.equal(vm.draft.model,'gpt-5')
+  assert.equal(vm.draft.effort,'xhigh')
+  assert.ok(actions.length>=0)
 })
 
 test('模型选中后可继续选强度，Fast 在模型按钮旁显示当前模式',async()=>{
@@ -2012,10 +2309,25 @@ test('模型选中后可继续选强度，Fast 在模型按钮旁显示当前模
   assert.equal(vm.agentPopover,false)
   vm.draft.fast=true
   assert.match(await renderPanel(vm),/class="chipBtn speedPick"[^>]*aria-pressed="true"[^>]*切换到标准模式[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>[^]*?<\/svg>\s*<span>Fast<\/span>/)
+  // 在对话栏点击切换 Fast/标准 自动持久化为默认速度模式，新建会话与跨轮发送持续保留，且与设置页同步。
+  vm.draft.fast=undefined
+  vm.toggleFast()
+  assert.equal(vm.effectiveFast,true)
+  assert.equal(vm.globalSettings.agent.defaultFast,'fast')
+  vm.create('p')
+  assert.equal(vm.effectiveFast,true)
+  vm.openGlobalSettings('agent')
+  assert.equal(vm.settingsDefaultFastValue,'fast')
+  const fastSettingsHtml = await renderPanel(vm)
+  assert.match(fastSettingsHtml,/Codex 速度模式/)
+  vm.setDraftDefaultFast('standard')
+  assert.equal(vm.settingsDefaultFastValue,'standard')
+  vm.globalSettingsOpen=false
 })
 
 test('选完模型后点击输入框收起菜单并保留选择',()=>{
   const {vm}=panel()
+  vm.selectLead(vm.active,'Claude Code')
   vm.toggleAgentPopover()
   vm.pickModel('Claude Code','sonnet')
   const press=cls=>vm.dismissComposerMenus({target:{closest:selector=>selector.split(', ').includes(cls)?{}:null}})
@@ -2028,30 +2340,23 @@ test('选完模型后点击输入框收起菜单并保留选择',()=>{
   assert.equal(vm.draft.claude,'sonnet')
 })
 
-test('模型搜索支持方向键、回车选择和 Esc 收起',async()=>{
+test('模型列表支持方向键循环导航与 Esc 收起',async()=>{
   const {vm}=panel()
-  let focused,clicked=false
-  const option={focus(){focused=option},click(){clicked=true},classList:{contains(){return false}}}
-  const input={tagName:'INPUT',focus(){focused=input}}
-  const box={closest(){return box},querySelectorAll(){return [option]},querySelector(s){return s==='input'?input:option}}
-  const event={currentTarget:box,target:input,preventDefault(){}}
-  await vue.nextTick()
-  vm.pickerInput=input
+  let focused
+  const optA={focus(){focused=optA},closest:()=>null}
+  const optB={focus(){focused=optB},closest:()=>null}
+  const box={querySelectorAll(){return [optA,optB]},querySelector(){return optA}}
+  vm.pickerRoot=box
   vm.toggleAgentPopover()
-  await vue.nextTick()
-  assert.equal(focused,input)
-  vm.pickerQuery='gpt54'
-  const key=k=>vm.modelKeysDown({...event,key:k,target:focused})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(focused,optA)
+  const key=k=>vm.modelKeysDown({currentTarget:box,target:focused,key:k,preventDefault(){}})
   key('ArrowDown')
-  assert.equal(focused,option)
+  assert.equal(focused,optB)
   key('ArrowUp')
-  assert.equal(focused,input)
-  key('Enter')
-  assert.ok(clicked)
+  assert.equal(focused,optA)
   key('Escape')
   assert.equal(vm.agentPopover,false)
-  vm.toggleAgentPopover()
-  assert.equal(vm.pickerQuery,'')
 })
 
 test('新会话优先采用项目模型与等级，清空后继承全局偏好',async()=>{
@@ -2069,10 +2374,9 @@ test('新会话优先采用项目模型与等级，清空后继承全局偏好',
   assert.equal(vm.draft.ce,'medium')
 })
 
-test('上下文阈值按原始占比判断，压缩节省和规则展示独立于用量',async()=>{
+test('上下文阈值按原始占比判断，压缩节省计入当前会话用量',async()=>{
   const {vm,push}=panel()
-  push([{...vm.active,Stats:[{ContextSize:1000,ContextUsed:699}],Compactions:[{At:1,Before:99,After:44,Saved:55}]}])
-  vm.openContext(vm.active)
+  push([{...vm.active,Native:true,Stats:[{ContextSize:1000,ContextUsed:699}],Compactions:[{At:1,Before:99,After:44,Saved:55}]}])
   assert.equal(vm.contextMeter.warning,'')
   for(const [used,label] of [[700,'关注'],[850,'建议压缩'],[950,'临近上限']]){
     vm.lastCall.ContextUsed=used
@@ -2081,11 +2385,12 @@ test('上下文阈值按原始占比判断，压缩节省和规则展示独立�
   vm.globalSettings.context.warn95=96
   assert.equal(vm.contextMeter.tier,'tier85')
   assert.equal(vm.contextMeter.remaining,50)
-  assert.equal(vm.compactSaved,55)
-  vm.rules=[{name:'AGENTS.md',path:'AGENTS.md',nativeCLI:['Codex']}]
+  vm.scope='current'
+  vm.range='全部'
+  assert.equal(vm.totals.compactSaved,55)
   const html=await renderPanel(vm)
-  assert.match(html,/AGENTS.md/)
-  assert.match(html,/99 → 44/)
+  assert.match(html,/class="ctxMiniChip tier85"/)
+  assert.match(html,/95%/)
 })
 
 test('压缩节省受筛选影响，全局预警不受影响，缺少官方重置时间不预测',()=>{
@@ -2116,26 +2421,32 @@ async function renderPanel(vm){
   return require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
 }
 
-test('设置搜索仅展示匹配项，筛选非默认后可单页撤销且保留模型偏好',async()=>{
+test('设置搜索仅展示匹配项，筛选非默认后可单页撤销且保留外部管理偏好',async()=>{
   const {vm}=panel()
   vm.globalSettings.shortcuts.bindings=Object.fromEntries(Object.entries(vm.globalSettings.shortcuts.bindings).reverse())
-  vm.globalSettings.agent.defaultModels.Codex='existing'
+  vm.globalSettings.agent.cliPaths={Codex:'D:/bin/codex.exe'}
+  vm.globalSettings.agent.recentModels={Codex:['gpt-5']}
   vm.openGlobalSettings()
   vm.settingsQuery='终端 字号'
-  assert.equal(vm.globalTab,'terminal')
+  assert.equal(vm.globalTab,'git')
   const html=await renderPanel(vm)
   assert.match(html,/终端字号/)
-  assert.doesNotMatch(html,/命令历史保留条数/)
+  assert.doesNotMatch(html,/默认 Shell/)
   vm.globalDraft.terminal.fontSize=15
   vm.globalDraft.appearance.theme='dark'
+  vm.globalDraft.agent.defaultFast='fast'
   vm.settingsQuery=''
   vm.modifiedOnly=true
-  assert.deepEqual(Array.from(vm.settingsCategories,t=>t.key),['appearance','terminal'])
+  assert.deepEqual(Array.from(vm.settingsCategories,t=>t.key),['general','agent','git'])
+  vm.globalTab='git'
   vm.restoreSettings(false,true)
   assert.equal(vm.globalDraft.terminal.fontSize,12)
   assert.equal(vm.globalDraft.appearance.theme,'dark')
+  assert.equal(vm.globalDraft.agent.defaultFast,'fast')
   vm.resetGlobalSettingsToDefault()
-  assert.equal(vm.globalDraft.agent.defaultModels.Codex,'existing')
+  assert.equal(vm.globalDraft.agent.cliPaths.Codex,'D:/bin/codex.exe')
+  assert.deepEqual([...vm.globalDraft.agent.recentModels.Codex],['gpt-5'])
+  assert.equal(vm.globalDraft.agent.defaultFast,'')
   assert.equal(vm.settingsDirty,false)
   assert.match(await renderPanel(vm),/所有设置均为默认值/)
 })
@@ -2150,7 +2461,7 @@ test('设置跨页保存定位无效数值，修正后保存，Esc 优先清除�
   vm.globalDraft.privacy.maxSessions=''
   vm.settingsQuery='字号'
   await vm.saveGlobalSettings()
-  assert.equal(vm.globalTab,'privacy')
+  assert.equal(vm.globalTab,'system')
   assert.ok(vm.settingsIssue)
   assert.equal(vm.globalSettings.privacy.maxSessions,100)
   vm.globalDraft.privacy.maxSessions=35
@@ -2162,15 +2473,15 @@ test('设置跨页保存定位无效数值，修正后保存，Esc 优先清除�
 test('设置按关键词定位分类，切换时保留草稿并标记改动', async () => {
   const {vm} = panel()
   vm.openGlobalSettings()
-  assert.doesNotMatch(await renderPanel(vm), /窗口行为|最小化到任务栏/)
+  assert.doesNotMatch(await renderPanel(vm), /窗口行为|最小化到任务栏|调节深浅主题/)
   vm.globalDraft.general.startView = 'services'
   vm.settingsQuery = 'shell 字号'
-  assert.equal(vm.globalTab, 'terminal')
+  assert.equal(vm.globalTab, 'git')
   assert.equal(vm.settingsCategories.length, 1)
   vm.settingsQuery = '不存在的分类'
   assert.match(await renderPanel(vm), /没有匹配的设置分类/)
   vm.settingsQuery = ''
-  assert.equal(vm.settingsCategories.length, 12)
+  assert.equal(vm.settingsCategories.length, 6)
   assert.ok(vm.changedTabs.has('general'))
   assert.equal(vm.globalDraft.general.startView, 'services')
   vm.globalDraft.general.startView = 'chat'
@@ -2198,7 +2509,7 @@ test('管理中心与设置模板可在真实 Vue 渲染器中展开',async()=>{
   vm.openGlobalSettings('shortcuts')
   const html=await renderPanel(vm)
   assert.match(html,/Agent 管理/)
-  assert.match(html,/恢复默认快捷键/)
+  assert.match(html,/本页恢复默认/)
   assert.match(html,/Ctrl\+,/)
 })
 
@@ -2279,24 +2590,57 @@ test('设置接口直接提交配置，隐私清理确认后才调用，导出�
   assert.equal(copied,JSON.stringify({os:'windows',projectCount:3},null,2))
 })
 
-test('规则读取按项目编码，旧请求晚到时不覆盖新项目，关闭检测不发请求',async()=>{
-  const {createUsage}=loadModule('./usage.ts')
-  const globalSettings=vue.ref(loadModule('./settings.ts').defaultGlobalSettings())
-  const pending=new Map()
-  const usage=createUsage({},{
-    apiRequest:path=>new Promise(resolve=>pending.set(path,resolve)),
-  },{globalSettings})
-  const first=usage.loadRules('project A')
-  const second=usage.loadRules('project B')
-  pending.get('/api/projects/project%20B/rules')([{name:'CLAUDE.md'}])
-  await second
-  pending.get('/api/projects/project%20A/rules')([{name:'AGENTS.md'}])
-  await first
-  assert.equal(usage.rules.value[0].name,'CLAUDE.md')
-  globalSettings.value.context.detectRuleFiles=false
-  await usage.loadRules('project C')
-  assert.equal(pending.size,2)
-  assert.equal(usage.rules.value.length,0)
+test('设置支持发送快捷键切换、后台闪烁提醒、重置布局、浏览工作树与打开数据目录',async()=>{
+  const {vm,actions}=panel()
+  actions.length=0
+  vm.draft.text='多行提问测试'
+  vm.globalSettings.agent.sendKey='ctrl+enter'
+  assert.equal(vm.composerAction.title,'发送 (Ctrl+Enter)')
+  let prevented=false
+  vm.keydown({key:'Enter',shiftKey:false,ctrlKey:false,isComposing:false,preventDefault(){prevented=true}})
+  assert.equal(prevented,false)
+  assert.equal(actions.some(a=>a.Action==='send'),false)
+  vm.keydown({key:'Enter',shiftKey:false,ctrlKey:true,isComposing:false,preventDefault(){prevented=true}})
+  assert.equal(prevented,true)
+  assert.equal(actions.some(a=>a.Action==='send'),true)
+
+  const frameOps=[]
+  const calls=[]
+  const {createSettings}=loadModule('./settings.ts',{document:mockDialog(()=>true)})
+  const settings=createSettings({isBrowser:true,sidebarOpen:vue.ref(false),shortcuts:vue.ref(true),darkTheme:vue.ref(false),openers:vue.ref([])},{
+    showToast(){},copyPlainText(){},
+    async apiRequest(path,method='GET',body){
+      calls.push({path,method,body})
+      if(path==='/api/dialog/folders') return {dirs:['D:/worktrees']}
+      if(path==='/api/settings/open-data-dir') return {ok:true}
+      return {settings:body||settings.globalSettings.value,autostartSupported:true,shells:[{Key:'cmd',Label:'CMD',Available:true}],openers:[{key:'code',label:'VS Code'}]}
+    },
+  })
+  const dockRightSize=vue.ref(520)
+  let placement='right'
+  await settings.initSettings({dock:vue.ref(true),dockSize:vue.ref(340),dockRightSize,setDockPlacement(m){placement=m},servicesOpen:vue.ref(false),clearCommands(){},frameAction(op){frameOps.push(op)}})
+  settings.notifyTaskEvent('approval')
+  assert.ok(frameOps.includes('flash'))
+  frameOps.length=0
+  settings.globalSettings.value.notifications.onApproval=false
+  settings.notifyTaskEvent('approval')
+  assert.equal(frameOps.includes('flash'),false)
+  settings.globalSettings.value.notifications.flashTaskbar=false
+  settings.notifyTaskEvent('complete')
+  assert.equal(frameOps.includes('flash'),false)
+
+  settings.openGlobalSettings('git')
+  settings.globalDraft.value.appearance.theme='dark'
+  await settings.resetWorkbenchLayout()
+  assert.equal(settings.globalSettings.value.workbench.sidebarOpen,true)
+  assert.equal(settings.globalSettings.value.workbench.sidebarWidth,256)
+  assert.equal(placement,'bottom')
+  assert.equal(dockRightSize.value,460)
+  assert.equal(settings.globalDraft.value.appearance.theme,'dark')
+  await settings.browseWorktreeDir()
+  assert.equal(settings.globalDraft.value.git.worktreeDir,'D:/worktrees')
+  await settings.openDataDir()
+  assert.ok(calls.some(c=>c.path==='/api/settings/open-data-dir'))
 })
 
 // 为前端接口测试生成真实 JSON 响应。
@@ -2343,36 +2687,19 @@ test('服务总览按项目、命令和端口组合搜索，区分进程失败�
   ]}})
   vm.servicesOpen=true
   const ids=()=>Array.from(vm.serviceOverview.cards.flatMap(c=>c.rows),r=>r.task.ID)
-  assert.deepEqual(Array.from(vm.serviceOverview.filters,f=>[f.key,f.count]),[['all',3],['running',1],['favorite',1],['issue',2]])
-  assert.equal(vm.serviceOverview.startable,0)
+  assert.deepEqual(Array.from(vm.serviceOverview.filters,f=>[f.key,f.count]),[['all',3],['running',1],['issue',2]])
   assert.equal(vm.serviceOverview.cards.length,2)
   const html=await renderPanel(vm)
-  assert.doesNotMatch(html,/topUsagePill/)
+  assert.doesNotMatch(html,/topUsagePill|serviceSearch|startFavorites|spcStar|spcSubHead|构建与脚本 \(/)
   assert.match(html,/配置命令/)
   assert.match(html,/停止 · 前端/)
-  // 有常驻服务时构建与脚本默认折叠，手动展开后才渲染脚本执行按钮。
-  assert.match(html,/构建与脚本 \(1\)/)
-  assert.doesNotMatch(html,/执行 · 构建/)
-  vm.toggleScripts(vm.serviceOverview.cards[0])
-  assert.match(await renderPanel(vm),/执行 · 构建/)
-  vm.toggleScripts(vm.serviceOverview.cards[0])
-  assert.equal((html.match(/class="spcStar"/g)||[]).length,2)
-  // 无待启动常用服务时隐藏顶栏「启动常用服务」按钮，避免常驻禁用占位。
-  assert.doesNotMatch(html,/class="subtleBtn sm startFavorites"/)
+  // 所有服务与构建脚本直接平铺展示，不渲染分组小标题栏。
+  assert.match(html,/执行 · 构建/)
   vm.serviceFilter='issue'
   assert.deepEqual(ids(),['web','api'])
   assert.deepEqual(Array.from(vm.serviceOverview.cards[0].rows,r=>r.label),['运行中','失败'])
-  vm.serviceQuery='  WEB   前端 :8888 '
-  assert.deepEqual(ids(),['web'])
-  vm.serviceQuery='8080'
-  assert.deepEqual(ids(),['api'])
-  assert.match(await renderPanel(vm),/显示 1\/3/)
   vm.serviceFilter='running'
-  assert.deepEqual(ids(),[])
-  assert.match(await renderPanel(vm),/没有匹配的项目或命令/)
-  vm.resetServiceFilters()
-  vm.serviceQuery='空项目'
-  assert.deepEqual(Array.from(vm.serviceOverview.cards,c=>c.project.ID),['q'])
+  assert.deepEqual(ids(),['web'])
   vm.resetServiceFilters()
   assert.deepEqual(ids(),['web','api','build'])
 })
@@ -2402,61 +2729,51 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
   vm.projectGitStatuses={p:{IsRepo:true,Branch:'feat/agent-workbench-review',Dirty:82}}
   vm.servicesOpen=true
 
-  // 1. 空闲态顶栏不渲染今日 Token、零值指标、禁用停止按钮与重复布局按钮。
+  // 1. 空闲态顶栏与卡片不渲染三个点按钮、重复日志图标按钮、独立第二行元数据；默认停靠底部。
+  assert.equal(vm.effectiveDockPlacement, 'bottom')
   const idleHtml=await renderPanel(vm)
   const overviewStart=idleHtml.indexOf('<section class="servicesPage"')
   assert.ok(overviewStart>=0)
   const idleOverview=idleHtml.slice(overviewStart)
-  assert.doesNotMatch(idleOverview,/topUsagePill|dockLayoutToggle|serviceIssuePill|spcProjectIcon|runtimeChip/)
+  assert.doesNotMatch(idleOverview,/topUsagePill|dockLayoutToggle|serviceIssuePill|spcProjectIcon|runtimeChip|overviewMoreBtn|spcMoreBtn|spcRowMoreBtn|spcLogBtn|spcProjectMeta|serviceSearch|startFavorites|spcStar|spcSubHead|构建与脚本 \(|data-filter="favorite"/)
   assert.match(idleOverview,/>2 个项目</)
   assert.doesNotMatch(idleOverview,/0 运行中|CPU 0\.0%|内存 0 MB/)
   assert.doesNotMatch(idleOverview,/startFavorites|stopServices/)
-  assert.match(idleOverview,/overviewMoreBtn/)
-  // 工具栏「全部」不显示数字，仅显示常驻/脚本数量 tooltip；「运行中」零值不渲染数字；「异常」有计数时显示。
+  assert.match(idleOverview,/aria-label="同步所有脚本"/)
+  assert.match(idleOverview,/class="iconBtn sm overviewDockBtn"[^>]*aria-label="切换输出面板"/)
+  assert.match(idleOverview,/class="iconBtn sm spcHeadTool spcSettingsBtn"[^>]*aria-label="项目设置 · Web-App"/)
+  // 工具栏仅保留 3 档筛选：全部 / 运行中 / 异常（无常用与搜索框）。
   assert.match(idleOverview,/data-filter="all"[^>]*title="全部任务（2 个常驻服务，3 条构建与脚本）"[^>]*>全部(?:<!--v-if-->)?<\/button>/)
   assert.match(idleOverview,/data-filter="running"[^>]*>运行中(?:<!--v-if-->)?<\/button>/)
   assert.match(idleOverview,/data-filter="issue"[^>]*>异常<span class="nonzero">1<\/span><\/button>/)
-  // Git 分支拆分为可截断分支名与独立不截断脏数，失败行有 lastErrorLine 时不再重复渲染失败徽标。
+  // Git 分支并入卡片标题单行，保留可截断分支名与独立不截断脏数；失败行有 lastErrorLine 时不再重复渲染失败徽标。
   assert.match(idleOverview,/class="gitBranchName">feat\/agent-workbench-review<\/span><b class="gitDirty">\+82<\/b>/)
   assert.doesNotMatch(idleOverview,/class="spcState[^"]*">未启动<\/span>/)
   assert.doesNotMatch(idleOverview,/class="spcState[^"]*failed"/)
   assert.match(idleOverview,/class="spcErrorLine"/)
-  // 渐进日志图标按钮：空闲无错的「开发」默认不常驻（无 pinned），报错的「接口」常驻带 danger 与错误数。
-  assert.match(idleOverview,/class="iconBtn xs spcLogBtn"[^>]*aria-label="查看日志 · 开发"/)
-  assert.match(idleOverview,/class="iconBtn xs spcLogBtn pinned danger"[^>]*aria-label="查看日志 · 接口"[\s\S]*?<b class="spcErrCount">3<\/b>/)
-  // 默认隐藏命令行，仅搜索命中命令文本而未命中名称时显示。
+  // 异常任务的错误数直接在行内以紧凑红徽章提示，不堆叠重复的 ≡ 日志图标按钮。
+  assert.match(idleOverview,/class="spcErrBadge"[^>]*>3 错误<\/span>/)
+  // 默认隐藏命令行。
   assert.doesNotMatch(idleOverview,/class="spcCmdLine"/)
-  // 构建脚本默认折叠（有常驻服务的 p 折叠；仅脚本的 q 自动展开）。
-  const cardP=vm.serviceOverview.cards.find(c=>c.project.ID==='p')
-  const cardQ=vm.serviceOverview.cards.find(c=>c.project.ID==='q')
-  assert.equal(vm.scriptsExpanded(cardP),false)
-  assert.equal(vm.scriptsExpanded(cardQ),true)
-  assert.doesNotMatch(idleOverview,/执行 · 构建/)
+  // 服务与构建脚本直接平铺展示，不渲染分组小标题栏。
+  assert.match(idleOverview,/执行 · 构建/)
   assert.match(idleOverview,/执行 · 校验/)
 
-  // 2. 顶栏「更多」菜单锚定到按钮下沿，空闲态禁用重启，切换输出面板后文案同步更新。
-  vm.openOverviewMoreMenu({type:'click',clientX:500,clientY:36,currentTarget:{getBoundingClientRect:()=>({right:520,bottom:40})}})
-  assert.equal(vm.ctxMenu.open,true)
-  assert.equal(vm.ctxMenu.x,300)
-  assert.equal(vm.ctxMenu.y,44)
-  const moreItem=label=>vm.ctxMenu.items.find(i=>!i.divider && i.label===label)
-  assert.ok(moreItem('聚合日志') && !moreItem('聚合日志').disabled)
-  assert.ok(moreItem('重启运行中')?.disabled)
-  assert.ok(moreItem('同步所有脚本') && !moreItem('同步所有脚本').disabled)
-  assert.ok(moreItem('打开输出面板'))
-  vm.runContextItem(moreItem('打开输出面板'))
+  // 2. 顶栏输出面板按钮一键切换底部观测区显隐，整张项目卡片（卡片头与任务行）共享完全一致的右键菜单。
+  vm.toggleDock()
   assert.equal(vm.dockVisible,true)
-  vm.openOverviewMoreMenu({clientX:100,clientY:40})
-  assert.ok(moreItem('隐藏输出面板'))
+  assert.equal(vm.effectiveDockPlacement,'bottom')
+  const openOverview=(await renderPanel(vm)).slice(overviewStart)
+  assert.match(openOverview,/class="iconBtn sm overviewDockBtn active"/)
+  vm.openServiceCardContextMenu({clientX:80,clientY:80}, vm.projects[0])
+  const cardMenuA = Array.from(vm.ctxMenu.items.filter(i=>!i.divider), i=>i.label)
+  vm.openServiceCardContextMenu({clientX:80,clientY:120}, vm.projects[0], vm.taskMap.p[0])
+  const cardMenuB = Array.from(vm.ctxMenu.items.filter(i=>!i.divider), i=>i.label)
+  assert.deepEqual(cardMenuA, cardMenuB)
+  assert.deepEqual(cardMenuA, ['打开项目目录', '用默认编辑器打开', '打开外部终端', '同步项目脚本', '项目设置…'])
   vm.closePopovers()
 
-  // 3. 搜索命中命令本身时显示命令行并自动展开匹配脚本。
-  vm.serviceQuery='npm run lint'
-  const cmdHtml=await renderPanel(vm)
-  assert.match(cmdHtml,/class="spcCmdLine"[^>]*><code>npm run lint<\/code>/)
-  vm.serviceQuery=''
-
-  // 4. 运行态顶栏显示运行数与资源，脚本运行时自动展开，更多菜单启用重启运行中。
+  // 3. 运行态顶栏显示运行数与资源，运行行单行展示端口与轻量指标，无重复日志按钮。
   window.receiveDesktop({Tasks:{
     p:[
       {ID:'dev',Name:'开发',Command:'npm run dev',Service:true,Favorite:false,Info:{pid:99,cpu:2.5,memory:64,ports:[5173]}},
@@ -2471,15 +2788,12 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
   assert.match(liveHtml,/class="serviceLiveCount active">2 运行中<\/span>/)
   assert.match(liveHtml,/CPU <b>3\.5%<\/b> · <b>96 MB<\/b>/)
   assert.match(liveHtml,/class="subtleBtn sm stopServices"/)
-  assert.match(liveHtml,/class="iconBtn xs spcLogBtn pinned active"[^>]*aria-label="查看日志 · 开发"/)
-  assert.match(liveHtml,/class="iconBtn xs spcLogBtn pinned"[^>]*aria-label="查看日志 · 构建"/)
-  assert.equal(vm.scriptsExpanded(vm.serviceOverview.cards.find(c=>c.project.ID==='p')),true)
+  assert.match(liveHtml,/class="spcRow selected"/)
+  assert.match(liveHtml,/class="spcMeta spcInlineMeta"/)
+  assert.doesNotMatch(liveHtml,/spcLogBtn|spcRowMoreBtn|spcMoreBtn|spcStar|spcSubHead/)
   assert.match(liveHtml,/停止 · 构建/)
-  vm.openOverviewMoreMenu({clientX:100,clientY:40})
-  assert.equal(moreItem('重启运行中')?.disabled,false)
-  vm.closePopovers()
 
-  // 5. 紧凑表格视图默认折叠脚本汇总行且不渲染每行 Git 胶囊，点击汇总行后可展开。
+  // 4. 紧凑表格视图直接平铺服务与脚本，不渲染每行 Git 胶囊或分组汇总行。
   window.receiveDesktop({Tasks:{
     p:[
       {ID:'dev',Name:'开发',Command:'npm run dev',Service:true,Favorite:false,Info:{}},
@@ -2490,53 +2804,35 @@ test('服务总览极简顶栏、脚本默认折叠、渐进日志按钮、更�
     ],
   }})
   vm.overviewMode='table'
-  assert.equal(vm.tableScriptsExpanded,false)
-  const tblCollapsedHtml=await renderPanel(vm)
-  assert.match(tblCollapsedHtml,/构建与脚本 \(2\)/)
-  assert.doesNotMatch(tblCollapsedHtml,/gitChip/)
-  assert.doesNotMatch(tblCollapsedHtml,/执行 · 构建/)
-  vm.toggleTableScripts()
-  assert.equal(vm.tableScriptsExpanded,true)
-  assert.match(await renderPanel(vm),/执行 · 构建/)
+  const tblHtml=await renderPanel(vm)
+  assert.doesNotMatch(tblHtml,/构建与脚本 \(|svcTblScriptGroupRow|gitChip|spcStar/)
+  assert.match(tblHtml,/执行 · 构建/)
 
-  // 6. 全局设置「用量」页保留轻量「打开用量中心」入口，并在勾选仅看已修改或搜索时自动隐藏。
-  vm.globalSettingsOpen=true
-  vm.globalTab='usage'
-  assert.match(await renderPanel(vm),/打开用量中心/)
-  vm.modifiedOnly=true
-  assert.doesNotMatch(await renderPanel(vm),/打开用量中心/)
-  vm.modifiedOnly=false
-  vm.settingsQuery='预警'
-  assert.doesNotMatch(await renderPanel(vm),/打开用量中心/)
-  vm.settingsQuery=''
+  // 6. 全局设置「通知与用量」页已精简掉重复的「打开用量中心」跳转卡，仅保留核心预警项。
+  const settingsModalHtml = async () => (await renderPanel(vm)).split('class="modalCard globalSettingsModal"')[1] || ''
+  vm.openGlobalSettings('usage')
+  assert.equal(vm.globalTab,'notifications')
+  assert.match(await settingsModalHtml(),/每日 Token 预警/)
+  assert.doesNotMatch(await settingsModalHtml(),/打开用量中心/)
 })
 
-test('服务总览按完整项目启动常用服务，隐藏目标与批量停止需确认且防止连点',async()=>{
+test('服务总览批量停止需确认且不展示常用启动按钮',async()=>{
   const {vm,window,actions}=panel()
   window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'前端'},{ID:'q',Name:'后端'}]}})
   const Tasks={
-    p:[{ID:'web',Name:'开发',Service:true,Favorite:true,Info:{}},{ID:'build',Name:'编译',Favorite:true,Service:false,Info:{pid:12}}],
-    q:[{ID:'api',Name:'接口',Service:true,Favorite:true,Info:{}}],
+    p:[{ID:'web',Name:'开发',Service:true,Info:{pid:11}},{ID:'build',Name:'编译',Service:false,Info:{pid:12}}],
+    q:[{ID:'api',Name:'接口',Service:true,Info:{}}],
   }
   window.receiveDesktop({Tasks})
   vm.servicesOpen=true
-  vm.serviceQuery='开发'
-  assert.equal(vm.serviceOverview.startable,2)
   const card=(await renderPanel(vm)).match(/<article[^>]*class="serviceProjectCard"[^>]*>[\s\S]*?<\/article>/)?.[0]
-  assert.match(card,/启动常用/)
+  assert.doesNotMatch(card,/启动常用/)
   assert.match(card,/停止项目/)
   const messages=[]
   window.confirm=message=>{messages.push(message);return false}
-  await vm.runServiceBatch('startAll')
   await vm.runServiceBatch('stopAll')
-  assert.match(messages[0],/2 个常用服务.*筛选/)
-  assert.match(messages[1],/1 个任务/)
+  assert.match(messages[0],/2 个任务/)
   assert.ok(!actions.some(a=>a.Desktop?.Op.endsWith('All')))
-  await vm.runServiceBatch('startAll',vm.projects[0])
-  await vm.runServiceBatch('startAll',vm.projects[0])
-  assert.equal(actions.filter(a=>a.Desktop?.Op==='startAll').length,1)
-  assert.equal(actions.at(-1).Desktop.Project,'p')
-  window.receiveDesktop({Tasks})
   window.confirm=()=>true
   await vm.runServiceBatch('stopAll')
   assert.equal(actions.at(-1).Desktop.Op,'stopAll')
@@ -2619,23 +2915,18 @@ test('跨视图统一保留双栏对比与跨项目日志标签，运行时端�
   assert.ok(vm.logTabItems.some(t => t.id === 'test') && vm.logTabItems.some(t => t.id === 'api'))
 })
 
-test('服务总览查找和退出快捷键只处理当前页面，空项目可直接添加',async()=>{
+test('服务总览退出快捷键只处理当前页面，空项目可直接添加',async()=>{
   const {vm,window}=panel()
   vm.servicesOpen=true
   vm.query='保留会话筛选'
   vm.serviceFilter='running'
-  vm.serviceQuery='测试'
-  let focused=false, selected=false
-  vm.serviceSearch={focus(){focused=true},select(){selected=true}}
-  vm.paletteKey({key:'f',ctrlKey:true,preventDefault(){}})
-  assert.ok(focused && selected)
-  vm.paletteKey({key:'Escape'})
-  assert.equal(vm.serviceQuery,'')
-  assert.equal(vm.serviceFilter,'running')
   vm.paletteKey({key:'Escape'})
   assert.equal(vm.serviceFilter,'all')
   assert.equal(vm.servicesOpen,true)
   assert.equal(vm.query,'保留会话筛选')
+  vm.paletteKey({key:'Escape'})
+  assert.equal(vm.servicesOpen,false)
+  vm.servicesOpen=true
   window.receiveWorkspace({Chats:[],State:{Projects:[]}})
   const html=await renderPanel(vm)
   assert.match(html,/选择项目文件夹/)
@@ -2656,7 +2947,7 @@ test('服务卡片展示依赖、就绪、重启和端口冲突，轮询受全�
   vm.servicesOpen=true
   const html=await renderPanel(vm)
   // 诊断徽标区仅保留依赖、实际重启（琥珀色）、端口冲突与健康异常明细；就绪时长与健康正常详情收入 tooltip。
-  const devRow=html.split('<div class="spcRow">').find(part=>part.includes('查看日志 · 服务')) || ''
+  const devRow=html.split('<div class="spcRow">').find(part=>part.includes('停止 · 服务')) || ''
   assert.ok(devRow, '应渲染带诊断徽标的常驻服务行')
   const badgeRow=devRow.match(/<div class="svcBadgeRow">([\s\S]*?)<\/div>/)?.[1] || ''
   for(const text of ['依赖 数据库','已重启 2 次','端口 :8080 冲突 (PID 42)']) assert.ok(badgeRow.includes(text), `徽标区应包含 ${text}`)
@@ -2665,7 +2956,7 @@ test('服务卡片展示依赖、就绪、重启和端口冲突，轮询受全�
   assert.ok(!badgeRow.includes('TCP 可连接'), '健康正常详情不应常驻徽标行')
   assert.match(devRow,/class="svcPhaseDot"[^>]*title="[^"]*就绪 1\.2s[^"]*"/)
   assert.match(devRow,/class="svcPhaseDot"[^>]*title="[^"]*127\.0\.0\.1:8080 TCP 可连接[^"]*"/)
-  assert.match(devRow,/class="spcMeta"[^>]*title="[^"]*就绪 1\.2s[^"]*"/)
+  assert.match(devRow,/class="spcMeta spcInlineMeta"[^>]*title="[^"]*就绪 1\.2s[^"]*"/)
   // 正常健康服务（即使开启 AutoRestart 且带 readySeconds/healthDetail）徽标为空，彻底消除第 3 行噪声。
   const healthyTask=vm.taskMap.p.find(t=>t.ID==='web')
   assert.deepEqual(Array.from(vm.serviceBadges('p',healthyTask)),[])
@@ -2702,7 +2993,7 @@ test('运行态单服务卡片极简收敛、多服务或折叠恢复卡片头�
   assert.doesNotMatch(card,/class="live"[^>]*>1 运行中|停止项目|spcResInfo|spcHealthPill|svcBadgeRow|spcHoverMetaBtn/)
   assert.doesNotMatch(card,/class="spcState[^"]*">运行中<\/span>/)
   assert.match(card,/class="svcPhaseDot"[^>]*title="运行中 · 127\.0\.0\.1:80 TCP 可连接 · 就绪 2s"/)
-  assert.match(card,/class="spcMeta"[^>]*title="进程 PID 10 · 就绪 2s · 127\.0\.0\.1:80 TCP 可连接"/)
+  assert.match(card,/class="spcMeta spcInlineMeta"[^>]*title="进程 PID 10 · 就绪 2s · 127\.0\.0\.1:80 TCP 可连接"/)
 
   // 2. 折叠卡片时恢复卡片头汇总与停止项目入口。
   vm.toggleCardCollapse('p')
@@ -2744,7 +3035,7 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   vm.servicesOpen=true
   vm.setDockPlacement('right')
 
-  // 1. 空终端：右侧分栏单栏将 .paneTools 独立于 .dockBar 外，不渲染禁用态清空/交给Agent及已收纳图标，有输出后渐进显示。
+  // 1. 空终端：右侧分栏单栏将 .paneTools 独立于 .dockBar 外，无三个点更多按钮，直接平铺查找/外部终端/最大化，不渲染空态清空与交给 Agent。
   vm.inspectProject('p','','console')
   const emptyTermHtml=await renderPanel(vm)
   const dockStart=emptyTermHtml.indexOf('<section class="dockPanel')
@@ -2753,11 +3044,11 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   assert.ok(barBlock)
   assert.match(barBlock,/class="dockModeSwitch"/)
   assert.doesNotMatch(barBlock,/class="paneTools"/)
-  assert.doesNotMatch(barBlock,/切换双栏日志|最大化/)
+  assert.match(barBlock,/class="iconBtn xs dockMaxBtn"[^>]*title="最大化面板"/)
   assert.match(dockHtml,/<div class="paneTools">/)
-  assert.doesNotMatch(dockHtml,/panePause|paneTime|paneCopy|paneExport|paneExternal|paneClear|paneAgent/)
+  assert.doesNotMatch(dockHtml,/panePause|paneTime|paneCopy|paneExport|paneClear|paneAgent|dockDots|更多操作/)
   assert.match(dockHtml,/aria-label="查找终端输出"/)
-  assert.match(dockHtml,/aria-label="终端输出更多操作"/)
+  assert.match(dockHtml,/class="iconBtn xs paneExternal"[^>]*title="打开外部终端"/)
 
   vm.shellPane.receive('hello world\n',1,false)
   const liveTermHtml=(await renderPanel(vm)).slice(emptyTermHtml.indexOf('<section class="dockPanel'))
@@ -2777,10 +3068,17 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   vm.expanded=false
   vm.setDockPlacement('right')
 
-  // 3. 单日志标签隐藏 .logTabStrip 且主栏保留任务下拉；多标签展开 .logTabStrip 且主栏隐藏重复下拉、双栏第二栏保留对比下拉。
+  // 3. 单日志标签渲染单个统一胶囊且不渲染 .dockTaskPills / .logTabStrip（单任务隐藏下拉箭头）；多标签在 .dockTaskPills 内平铺多个同款胶囊，双栏第二栏保留对比下拉。
+  vm.inspectProject('q','go')
+  const singleTaskDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.doesNotMatch(singleTaskDock,/aria-label="当前任务"/)
+  assert.match(singleTaskDock,/class="runSplitPill dockRunPill active running single"[\s\S]*class="runSplitName">服务<\/span>/)
+  if(vm.logTabItems[0]) vm.closeLogTab(vm.logTabItems[0].id)
+
   vm.inspectProject('p','web')
   const oneTabDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
   assert.doesNotMatch(oneTabDock,/class="logTabStrip"/)
+  assert.doesNotMatch(oneTabDock,/class="dockTaskPills"/)
   assert.match(oneTabDock,/aria-label="当前任务"/)
   assert.match(oneTabDock,/class="iconBtn xs paneRestart"/)
   // 正常运行稳态不渲染重复的「运行中」状态文字。
@@ -2788,8 +3086,10 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
 
   vm.openLogTab('q','go')
   const twoTabDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
-  assert.match(twoTabDock,/class="logTabStrip"/)
-  assert.doesNotMatch(twoTabDock,/aria-label="当前任务"/)
+  assert.doesNotMatch(twoTabDock,/class="logTabStrip"/)
+  assert.match(twoTabDock,/class="dockTaskPills"/)
+  assert.equal((twoTabDock.match(/class="runSplitPill dockRunPill/g) || []).length, 2)
+  assert.match(twoTabDock,/aria-label="当前任务"/)
 
   vm.toggleLogSplit()
   const splitDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
@@ -2797,20 +3097,58 @@ test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志�
   assert.match(splitDock,/aria-label="对比任务"/)
   vm.toggleLogSplit()
 
-  // 4. openOutputMenu 收纳时间戳、聚合流、双栏对比、日志+终端并排与最大化项。
-  vm.mainLog.receiveSnapshot({entries:[{id:1,atMs:Date.now(),stream:'stdout',level:'',raw:'started'}],hasPrev:false,truncated:false,lastId:1})
-  vm.openOutputMenu({clientX:24,clientY:24},vm.mainLog)
-  const menuLabels=vm.ctxMenu.items.filter(i=>!i.divider).map(i=>i.label)
-  for(const label of ['显示时间戳','全部服务聚合日志','双栏日志对比','日志+终端并排','最大化面板']){
-    assert.ok(menuLabels.includes(label),`输出更多菜单应包含：${label}`)
+  // 4. 精简右键菜单：不重复顶栏明显按钮（交给 Agent/清空/外部终端）与快捷键，收纳折叠重复行等低频偏好，空态无禁用占位项。
+  vm.mainLog.receiveSnapshot({entries:[],hasPrev:false,truncated:false,lastId:0})
+  vm.openOutputMenu({type:'contextmenu',clientX:24,clientY:24},vm.mainLog)
+  const emptyItems=vm.ctxMenu.items.filter(i=>!i.divider)
+  const emptyLabels=emptyItems.map(i=>i.label)
+  for(const label of ['显示时间戳','折叠重复行','全部服务聚合日志','日志+终端并排']){
+    assert.ok(emptyLabels.includes(label),`空态右键菜单应包含：${label}`)
+  }
+  for(const removed of ['查找与筛选','最大化面板','自动换行','暂停跟随','仅看错误','复制全部输出','清空日志','交给 Agent 排查','加入待排查片段','双栏日志对比']){
+    assert.ok(!emptyLabels.includes(removed),`空态右键菜单不应堆叠：${removed}`)
+  }
+  assert.ok(emptyItems.every(i=>!i.disabled),'空态右键菜单不应渲染禁用占位项')
+
+  vm.mainLog.receiveSnapshot({entries:[{id:1,atMs:Date.now(),stream:'stdout',level:'error',raw:'ERROR boom'}],hasPrev:false,truncated:false,lastId:1})
+  // 单处错误不渲染多余的上下跳转箭头；点击错误数仅切换仅看错误，不强行弹出筛选栏且不堆叠重复筛选提示条。
+  const singleErrDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.match(singleErrDock,/class="logErrorCount"[^>]*>1 错误<\/button>/)
+  assert.doesNotMatch(singleErrDock,/class="iconBtn xs logErrJump"/)
+  vm.mainLog.errorsOnly=true
+  assert.equal(vm.mainLog.searchOpen,false)
+  assert.equal(vm.mainLog.hasHiddenFilter,false)
+  const soloErrDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.doesNotMatch(soloErrDock,/class="logActiveFilterStrip"/)
+  vm.mainLog.errorsOnly=false
+
+  // 打开查找条后仅渲染单行搜索框（Aa/.*）与 3 档等级下拉，无独立排除词框、stdout/stderr、时间下拉与第三层红色错误聚合条。
+  vm.mainLog.find(true)
+  const searchDock=(await renderPanel(vm)).match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.match(searchDock,/class="logSearchBar"/)
+  assert.doesNotMatch(searchDock,/logExcludeField|logErrBanner|logSnippetBar|compactFilters|全部输出|全部时间|仅警告|普通日志/)
+  vm.mainLog.find(false)
+
+  vm.openOutputMenu({type:'contextmenu',clientX:24,clientY:24},vm.mainLog)
+  const liveLabels=vm.ctxMenu.items.filter(i=>!i.divider).map(i=>i.label)
+  for(const label of ['复制全部输出','显示时间戳','折叠重复行','全部服务聚合日志','日志+终端并排']){
+    assert.ok(liveLabels.includes(label),`有输出时右键菜单应包含：${label}`)
+  }
+  for(const removed of ['交给 Agent 排查','加入待排查片段','清空日志','双栏日志对比','查找与筛选','最大化面板','自动换行','暂停跟随','仅看错误']){
+    assert.ok(!liveLabels.includes(removed),`右键菜单不应重复顶栏按钮或混入冗余项：${removed}`)
   }
   const timeItem=vm.ctxMenu.items.find(i=>i.label==='显示时间戳')
   assert.equal(timeItem.checked,false)
   vm.runContextItem(timeItem)
   assert.equal(vm.mainLog.showTime,true)
+  const foldItem=vm.ctxMenu.items.find(i=>i.label==='折叠重复行')
+  assert.equal(foldItem.checked,false)
+  vm.runContextItem(foldItem)
+  assert.equal(vm.mainLog.fold,true)
+  assert.equal(vm.mainLog.filtered,false)
 })
 
-test('日志按等级和时间筛选，合并片段仅使用脱敏结果并关联只读会话',async()=>{
+test('日志按等级与排除词筛选，交给 Agent 仅使用脱敏结果并关联只读会话',async()=>{
   const requests=[]
   const {vm,window,actions}=panel(async(path,opt)=>{
     requests.push([path,JSON.parse(opt.body)])
@@ -2818,25 +3156,25 @@ test('日志按等级和时间筛选，合并片段仅使用脱敏结果并关�
   })
   window.receiveDesktop({Tasks:{p:[{ID:'dev',Name:'开发',Service:true,Info:{}}]}})
   vm.inspectProject('p','dev')
-  const now=new Date().toTimeString().slice(0,8)
-  window.receiveDesktop({Watch:'dev',Log:'2000-01-01 10:00:00 ERROR old\n'+now+' ERROR boom\nERROR boom\nINFO ok'})
-  vm.logSinceMinutes=5
+  window.receiveDesktop({Watch:'dev',Log:'WARN slow query\nERROR healthcheck noise\nERROR boom token=secret\nINFO ok'})
+  // 主搜索框直接支持 -排除词，与等级筛选叠加生效。
+  vm.logQuery='-healthcheck'
   vm.logLevel='err'
   assert.equal(vm.errorsOnly,true)
-  assert.equal(vm.renderedLog1.errorGroups[0].count,2)
-  assert.doesNotMatch(vm.logText,/old|INFO/)
-  vm.logLevel='info'
-  assert.equal(vm.logText,'INFO ok')
+  assert.match(vm.logText,/ERROR boom/)
+  assert.doesNotMatch(vm.logText,/healthcheck|WARN|INFO/)
+  vm.logLevel='warn'
+  assert.match(vm.logText,/WARN slow query/)
+  assert.match(vm.logText,/ERROR boom/)
+  assert.doesNotMatch(vm.logText,/INFO ok/)
   vm.errorsOnly=true
   assert.equal(vm.logLevel,'err')
-  for(let i=0;i<7;i++) vm.collectLogSnippet('token='+i)
-  assert.equal(vm.collectedLogs.length,6)
-  await vm.explainSnippets()
+  await vm.explainLog(1,'new')
   assert.equal(requests[0][0],'/api/desktop')
   assert.equal(requests[0][1].Op,'redact')
-  assert.match(requests[0][1].Text,/token=0[\s\S]*token=5/)
+  assert.match(requests[0][1].Text,/ERROR boom token=secret/)
   assert.match(vm.draft.text,/已脱敏/)
-  assert.doesNotMatch(vm.draft.text,/token/)
+  assert.doesNotMatch(vm.draft.text,/token=secret/)
   assert.equal(vm.draft.write,false)
   assert.equal(vm.logFixLinks.dev,vm.current)
   assert.match(await renderPanel(vm),/logFixBadge/)
@@ -3140,16 +3478,16 @@ test('终端按上限持久化，关闭持久化及清空命令会删除存储',
   assert.equal(storage.size,0)
 })
 
-test('合并日志脱敏失败保留选段和当前草稿，不建立关联',async()=>{
+test('日志脱敏失败保留当前草稿，不建立排查会话关联',async()=>{
   const {vm,window}=panel(async()=>({ok:false,status:500,text:async()=>''}))
   window.receiveDesktop({Tasks:{p:[{ID:'svc',Name:'服务',Info:{}}]}})
-  vm.collectLogSnippet('token=hidden')
+  vm.inspectProject('p','svc')
+  window.receiveDesktop({Watch:'svc',Log:'token=hidden'})
   vm.draft.text='保留'
   const id=vm.current
-  await vm.explainSnippets()
+  await vm.explainLog(1,'append')
   assert.equal(vm.current,id)
   assert.equal(vm.draft.text,'保留')
-  assert.equal(vm.collectedLogs.length,1)
   assert.equal(vm.logFixLinks.svc,undefined)
 })
 
@@ -3346,31 +3684,7 @@ test('Worktree 会话默认审核，发送与追加均保留工作目录', async
   assert.equal(actions.at(-1).Request.WorktreeDir, Path)
 })
 
-test('任务中心分类、统计和审批跳转不触发授权', () => {
-  const {vm, push, actions} = panel()
-  const statuses = ['已完成','失败','超时','等待中','进行中','待确认','已停止','已归档']
-  push(statuses.map((Status,i) => ({...vm.active, ID:i+1, Status, Stats:[
-    {Millis:12000, Tokens:{totalTokens:1000}}, {Millis:400, Tokens:{totalTokens:500}},
-  ]})))
-  vm.taskMap = {p:[{ID:'dev', Info:{pid:42}}, {ID:'off', Info:{pid:0}}]}
-  assert.deepEqual(Array.from(vm.taskCenterTabs,t=>[t.key,t.count]), [
-    ['all',7],['approval',1],['running',1],['queued',1],['done',1],['failed',2],['stopped',1],['services',1],
-  ])
-  assert.deepEqual(Array.from(vm.filteredTaskCards.slice(0,3), c=>c.id), [6,5,4])
-  assert.equal(vm.filteredTaskCards[0].duration, '12.4s')
-  assert.equal(vm.filteredTaskCards[0].tokens, '1.5K')
-  vm.taskCenterTab = 'failed'
-  assert.equal(vm.filteredTaskCards.length, 2)
-  vm.center = true
-  actions.length = 0
-  vm.jumpToTaskSession(6)
-  assert.equal(vm.current, 6)
-  assert.equal(vm.center, false)
-  assert.equal(vm.active.Status, '待确认')
-  assert.ok(!actions.some(a=>/approv|allow/i.test(a.Action)))
-})
-
-test('待审批只在会话上提示，任务入口不重复提醒', async () => {
+test('待审批只在会话上提示，侧栏不保留任务中心入口', async () => {
   const {vm,push} = panel()
   push([{...vm.active,Status:'进行中'}])
   push([{...vm.active,Status:'待确认',Title:'检查依赖'}])
@@ -3380,14 +3694,16 @@ test('待审批只在会话上提示，任务入口不重复提醒', async () =>
   const tools = html.match(/class="sideTools"([\s\S]*?)<\/div>/)[1]
   assert.equal(tools.match(/<button/g).length, 2)
   assert.match(tools,/搜索历史对话.*收起侧边栏/s)
-  assert.match(html,/class="sideQuickNav".*新建对话.*服务总览.*任务中心/s)
+  assert.match(html,/class="sideQuickNav".*新建对话.*服务总览/s)
+  assert.doesNotMatch(html,/任务中心|taskCenterModal/)
   vm.filterMenuOpen = true
   const menus = await renderPanel(vm)
   const footer = html.split('class="sideFooter"')[1].split('class="sideResize"')[0]
-  assert.doesNotMatch(footer,/connDot/)
+  assert.doesNotMatch(footer,/connDot|sideUsage|sideQuota|sideRunning/)
   assert.match(footer,/aria-label="Agent 管理".*aria-label="设置"/s)
   assert.match(footer,/>\s*Agent 管理\s*</)
-  assert.doesNotMatch(footer,/>\s*(用量中心|设置|已连接)\s*</)
+  assert.match(footer,/>\s*设置\s*</)
+  assert.doesNotMatch(footer,/>\s*(用量中心|已连接)\s*</)
   assert.doesNotMatch(footer,/更多工具|并发上限|同步全部项目脚本|切换[浅深]色主题/)
   assert.doesNotMatch(html,/>\s*本地引擎\s*</)
   assert.match(menus,/filterPopover.*已归档/s)
@@ -3489,21 +3805,21 @@ test('连续审批默认隐藏并保留原始消息定位', async () => {
 
 test('Escape 优先关闭文件预览', () => {
   const {vm} = panel()
-  vm.filePreviewOpen = vm.center = true
+  vm.filePreviewOpen = vm.globalSettingsOpen = true
   vm.paletteKey({key:'Escape'})
   assert.equal(vm.filePreviewOpen, false)
-  assert.equal(vm.center, true)
+  assert.equal(vm.globalSettingsOpen, true)
 })
 
-test('六个生产片段完整展开并通过真实 Vue SSR 渲染', async () => {
+test('五个生产片段完整展开并通过真实 Vue SSR 渲染', async () => {
   const {vm} = panel()
   const template = require('./template.cjs')
   const full = template()
-  for (const name of ['composer','agent_hub','settings_modal','file_drawer','review_overlay','task_center']) {
+  for (const name of ['composer','agent_hub','settings_modal','file_drawer','review_overlay']) {
     assert.ok(full.includes(template(name+'.html')), name)
   }
   assert.doesNotMatch(full,/<!--\s*(include:|shared-composer)/)
-  vm.agentHubOpen = vm.globalSettingsOpen = vm.fileDrawerOpen = vm.center = true
+  vm.agentHubOpen = vm.globalSettingsOpen = vm.fileDrawerOpen = true
   vm.review = {Session:vm.current,Project:'p',Mode:'work',Git:{Branch:'main',Branches:[]}}
   vm.active.WorktreeDir = 'D:/trees/demo'
   // 切换工作树会同步清空上个目录的状态。
@@ -3512,7 +3828,7 @@ test('六个生产片段完整展开并通过真实 Vue SSR 渲染', async () =>
   assert.doesNotMatch(html.split('class="modalCard reviewModal"')[0], /<button[^>]*topBranchPill/)
   assert.match(html, /class="modalHead reviewHead"[^]*?topBranchPill[^]*?关闭 Git 弹窗/)
   assert.match(html, /class="topRightActs"[^]*?项目文件[^]*?运行日志[^]*?terminalToggle[^]*?gitToggle[^]*?badgeDot warn[^]*?<\/header>/)
-  for (const text of ['消息输入框','Agent 管理','全局设置','fileDrawer','变更与 Git 工作流','taskCenterModal','badgeDot warn','sessionWorktree','origin/main · 领先 2 · 落后 1']) {
+  for (const text of ['消息输入框','Agent 管理','全局设置','fileDrawer','变更与 Git 工作流','badgeDot warn','sessionWorktree','origin/main · 领先 2 · 落后 1']) {
     assert.ok(html.includes(text), text)
   }
 })
@@ -3628,6 +3944,9 @@ test('历史搜索方向键同步当前选项和搜索框指向', async () => {
   const id='historyHit-'+vm.hits[1].id
   assert.ok(html.includes('aria-activedescendant="'+id+'"'))
   assert.ok(html.includes('id="'+id+'" role="option" aria-selected="true"'))
+  const paletteHtml = html.split('class="paletteCard"')[1].split('</section>')[0]
+  assert.match(paletteHtml, /class="iconBtn sm"[^>]*aria-label="关闭历史搜索"[^>]*title="关闭 \(Esc\)"/)
+  assert.equal((paletteHtml.match(/>Esc</g) || []).length, 1)
 })
 
 test('历史对话高亮重复和重叠关键词，保留大小写并转义标题', async () => {
@@ -3738,7 +4057,7 @@ test('斜杠 clear 不复用原会话管理的临时工作树',()=>{
 test('斜杠帮助列出可用操作，模型选择与刷新分开，状态直达额度',()=>{
   const {vm,actions}=panel()
   vm.choose('/help')
-  for (const name of ['/clear','/resume','/model','/permissions','/status','/settings','/fork','/tasks','/agents','/search','/rename','/shortcuts']) {
+  for (const name of ['/clear','/resume','/model','/permissions','/status','/settings','/fork','/agents','/search','/rename','/shortcuts']) {
     assert.ok(vm.options.includes(name),name)
   }
   vm.draft.text='/model'
@@ -3841,16 +4160,22 @@ test('交互问题支持多题选项与自由输入，切换编号清空旧答�
  assert.equal(vm.replies.length,0)
 })
 
-test('切换本地历史绑定当前轮次，保留草稿且不自动发送', async()=>{
- const {vm,push,actions}=panel()
- const s={...vm.active,ID:33,SendID:41,Status:'失败',Native:true,Messages:[{User:true,Body:'问题',Context:false}]}
+test('切换本地历史从报错条直达、二次确认绑定当前轮次，保留草稿且不自动发送', async()=>{
+ const {vm,push,actions,window}=panel()
+ let allowConfirm=false
+ window.confirm=()=>allowConfirm
+ const s={...vm.active,ID:33,SendID:41,Status:'失败',Diagnosis:'无法恢复原生线程。检查绑定的实例，或切换到本地历史继续对话。',Native:true,Messages:[{User:true,Body:'问题',Context:false}]}
  push([s])
  vm.select(s)
  vm.draft.text='继续'
  vm.draft.write=vm.draft.fast=true
- vm.openContext(vm.active)
- assert.match(await renderPanel(vm),/确认切换到本地历史/)
- vm.localHistory(vm.active)
+ const html=await renderPanel(vm)
+ assert.match(html,/class="diagnosisBar"[\s\S]*切换到本地历史/)
+ assert.doesNotMatch(html,/上下文管理/)
+ await vm.localHistory(vm.active)
+ assert.equal(actions.some(a=>a.Action==='localHistory'),false)
+ allowConfirm=true
+ await vm.localHistory(vm.active)
  assert.equal(actions.at(-1).Action,'localHistory')
  assert.equal(actions.at(-1).SendID,41)
  assert.equal(vm.draft.text,'继续')
@@ -4273,7 +4598,7 @@ test('Agent 管理 Master-Detail 左栏逐账号、右侧平铺详情与模型�
   await vue.nextTick()
   vm.openAgentHub()
   const hub=(await renderPanel(vm)).split('class="hubLayout"').at(-1).split('</main>')[0].replace(/<!--[\s\S]*?-->/g,'')
-  assert.match(hub,/railAddBtn[\s\S]*railAccountItem[\s\S]*测试[\s\S]*刷新[\s\S]*移除[\s\S]*账号名称 · 测试[\s\S]*modelCatalogCard[\s\S]*可用模型[\s\S]*仅看已收藏 \(1\)[\s\S]*cliFooterBar[\s\S]*Codex[\s\S]*检查更新/)
+  assert.match(hub,/railAddBtn[\s\S]*railAccountItem[\s\S]*测试[\s\S]*刷新[\s\S]*移除[\s\S]*账号名称 · 测试[\s\S]*modelCatalogCard[\s\S]*可用模型[\s\S]*modelFavFilterBtn[\s\S]*cliFooterBar[\s\S]*Codex[\s\S]*检查更新/)
   assert.doesNotMatch(hub,/全局默认模型|项目默认模型|生效顺序|管理收藏模型|accountMoreBtn|accountMoreMenu|relayMoreMenu|accountConfigCard|configAdvanced|cliEnvCard|cliEnvAdvice|cliFooterToggle|cliHostPill|cliCustomBadge|程序位置|选择本地 \.exe|<dialog|用此账号新建会话|>使用此账号</)
   assert.equal(vm.instances.catalogs.One.Models.length,2)
 })
@@ -4444,7 +4769,7 @@ test('Agent 管理常用按钮直接平铺无三点菜单，异常提供重试�
  assert.doesNotMatch(warn,/C:\/codex\.exe|程序位置|cliEnvCard|cliFooterToggle/)
 })
 
-test('提供商管理区分当前账号与默认值，外置切换已发送会话时隔离历史',async()=>{
+test('提供商管理区分当前账号与默认值，空闲 CLI 会话外置切换走原位暂存且不改动历史快照',async()=>{
  const {vm,window}=panel()
  const Configs=[{Name:'Blue',Home:'D:/blue'},{Name:'Red',Disabled:true},{Name:'Review',Claude:true,Model:'sonnet'}]
  const packet={InstanceReady:true,Configs,Chats:[],Models:[],State:{Projects:[{ID:'p',Name:'项目'}]}}
@@ -4453,7 +4778,7 @@ test('提供商管理区分当前账号与默认值，外置切换已发送会�
  vm.openAgentHub()
  assert.equal(vm.codexAccounts.find(a=>a.current).id,'Blue')
  const list=await renderPanel(vm)
- assert.match(list,/class="accountBadge current">当前会话<\/small>[\s\S]*class="accountBadge default"[^>]*>默认<\/small>/)
+ assert.doesNotMatch(list,/class="accountBadge current">当前会话<\/small>|class="accountBadge default"[^>]*>默认<\/small>/)
  assert.doesNotMatch(list,/用此账号新建会话|>使用此账号</)
  vm.agentHubOpen=false
  vm.selectComposerAccount('Codex','Red')
@@ -4465,10 +4790,14 @@ test('提供商管理区分当前账号与默认值，外置切换已发送会�
  const saved={...vm.active,Status:'已完成',Messages:[{User:true,Body:'hello'}]}
  window.receiveWorkspace({...packet,Chats:[saved],Selected:saved.ID})
  vm.selectComposerAccount('Codex','Blue')
- assert.notEqual(vm.active.ID,saved.ID)
- assert.equal(vm.active.Lead,'Codex')
- assert.equal(vm.active.Profile,'Blue')
+ assert.equal(vm.active.ID,saved.ID)
+ assert.equal(vm.activeLead,'Codex')
+ assert.equal(vm.instances.selected,'Blue')
+ assert.deepEqual({...vm.pendingSwitch},{lead:'Codex',profile:'Blue'})
  assert.equal(saved.Lead,'Claude Code')
+ vm.cancelPendingSwitch()
+ assert.equal(vm.pendingSwitch,undefined)
+ assert.equal(vm.activeLead,'Claude Code')
 })
 
 test('供应商首次使用从对话直接登录，授权期间不发送或清空原稿',async()=>{
@@ -4921,7 +5250,7 @@ test('项目内置顶会话优先，菜单操作使用目标会话编号', () =>
   assert.equal(actions.at(-1).Request.Prompt,'新标题')
 })
 
-test('输入框 Codex 按钮只显示账号自定义名称或 Codex', async () => {
+test('输入框 Codex 模型按钮显示模型名或默认模型，回复标题保留账号名称', async () => {
   const {vm}=panel()
   vm.active.Lead='Codex'
   vm.active.Profile='Codex3'
@@ -4932,9 +5261,23 @@ test('输入框 Codex 按钮只显示账号自定义名称或 Codex', async () =
     const html=await renderPanel(vm)
     assert.equal(html.match(/class="agentName">([^<]+)/)[1],expected)
     const button=html.match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
-    assert.equal(button.match(/class="modelTriggerName">([^<]+)/)[1],expected)
-    assert.doesNotMatch(button,/accountHint|>Codex3</)
+    assert.equal(button.match(/class="accountSwitchLabel">([^<]+)/)[1],Label.trim()||'Codex3')
+    assert.equal(button.match(/class="modelTriggerName">([^<]+)/)[1],'GPT-5')
+    assert.doesNotMatch(button,/permissionBadge|miniNum/)
   }
+  vm.draft.model=''
+  const defaultBtn=(await renderPanel(vm)).match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
+  assert.equal(defaultBtn.match(/class="modelTriggerName">([^<]+)/)[1],'默认模型')
+  assert.doesNotMatch(defaultBtn,/permissionBadge|miniNum/)
+  vm.active.Lead='Claude Code'
+  const claudeBtn=(await renderPanel(vm)).match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
+  assert.equal(claudeBtn.match(/class="modelTriggerName">([^<]+)/)[1],'Claude Sonnet')
+  assert.match(claudeBtn,/agentIcon sm/)
+  vm.active.Lead='Antigravity'
+  const agyBtn=(await renderPanel(vm)).match(/class="chipBtn modelTrigger[^]*?<\/button>/)[0]
+  assert.equal(agyBtn.match(/class="modelTriggerName">([^<]+)/)[1],'默认模型')
+  assert.match(agyBtn,/agentIcon sm/)
+  vm.active.Lead='Codex'
   vm.active.Messages=[{Body:'开始',Label:'你',User:true}]
   vm.active.Status='进行中'
   vm.instances.configs=[{Name:'Codex3',Label:'工作号'}]
@@ -5392,7 +5735,7 @@ test('Agent 管理壳层分组导航状态圆点、全局提示上提、交叉�
   assert.equal(vm.agentHubOpen, false)
   assert.equal(vm.relay.key, '')
 
-  // 设置中心与模型浮层交叉入口均能直达 Agent 管理。
+  // 设置中心与统一账号/模型选择器交叉入口均能直达 Agent 管理。
   vm.openGlobalSettings('agent')
   assert.match(await renderPanel(vm), /打开 Agent 管理/)
   await vm.openAgentHubFromSettings()
@@ -5400,9 +5743,10 @@ test('Agent 管理壳层分组导航状态圆点、全局提示上提、交叉�
   assert.equal(vm.agentHubOpen, true)
   vm.agentHubOpen = false
   vm.toggleAgentPopover()
-  assert.match(await renderPanel(vm), /class="pickerManageBtn"[\s\S]*管理 Agent 与账号/)
+  assert.match(await renderPanel(vm), /class="accountSwitchManageBtn"[\s\S]*管理账号与模型…/)
   vm.openAgentHubFromPicker()
   assert.equal(vm.agentPopover, false)
+  assert.equal(vm.permissionPopoverOpen, false)
   assert.equal(vm.agentHubOpen, true)
 })
 
@@ -5567,11 +5911,14 @@ test('Antigravity 整页详情展示来源胶囊、官方额度、模型列表�
   }
   window.receiveWorkspace(packet)
   vm.openAgentHub()
+  const agyActionsBefore = actions.length
   vm.chooseProvider('Antigravity')
+  // 已登录且已有模型目录时，从 Codex 切到 Google 不重复触发 agyModels 探测。
+  assert.equal(actions.slice(agyActionsBefore).some(a => a.Action === 'agyModels'), false)
 
   const html = await renderPanel(vm)
-  assert.match(html, /历史号[\s\S]*保存此账号[\s\S]*Google 共享[\s\S]*未保存快照[\s\S]*切号只作用于本机 agy CLI[\s\S]*每日额度[\s\S]*剩余 18%[\s\S]*modelCatalogCard[\s\S]*gemini-pro/)
-  assert.doesNotMatch(html, /全局默认模型|项目默认模型|默认推理强度|用此账号新建会话|agy-swap/)
+  assert.match(html, /历史号[\s\S]*保存此账号[\s\S]*已登录[\s\S]*未保存快照[\s\S]*每日额度[\s\S]*剩余 18%[\s\S]*modelCatalogCard[\s\S]*gemini-pro/)
+  assert.doesNotMatch(html, /Google 共享|accountBadge current|切号只作用于本机 agy CLI|全局默认模型|项目默认模型|默认推理强度|用此账号新建会话|agy-swap/)
   await vm.refreshAgy()
   assert.deepEqual(actions.slice(-2).map(a => a.Action), ['refreshAgyModels', 'refreshUsage'])
 
@@ -5611,9 +5958,12 @@ test('Agent 管理彻底移除全局与项目默认模型，仅保留平铺模�
   vm.create('p')
   vm.openAgentHub()
 
-  // 直接展示模型列表、能力胶囊与星标置顶，不含任何全局/项目默认模型 UI。
+  // 直接展示精简单行模型列表、星标置顶与上下文长度，不堆砌重复的「图片 / Fast」彩色徽标或全局/项目默认模型 UI。
   const html = await renderPanel(vm)
-  assert.match(html, /class="modelCatalogCard"[\s\S]*可用模型[\s\S]*点亮星标收藏，外面对话栏优先显示[\s\S]*仅看已收藏 \(1\)[\s\S]*200K[\s\S]*图片[\s\S]*Fast/)
+  assert.match(html, /class="modelCatalogCard"[\s\S]*可用模型[\s\S]*class="modelFavFilterBtn"[^>]*仅看已收藏（1）[\s\S]*modelCatalogCtx">200K/)
+  assert.doesNotMatch(html, /<span>仅看已收藏|modelCatalogSearch|筛选模型/)
+  assert.doesNotMatch(html, /class="modelCatalogCaps"|class="capBadge img"|class="capBadge fast"|class="modelCatalogId"/)
+  assert.doesNotMatch(html, /点亮星标收藏，外面对话栏优先显示/)
   assert.doesNotMatch(html, /全局默认模型|项目默认模型|生效顺序：|管理收藏模型|modelPrefsCard/)
   assert.equal(vm.activeAccountModels[0].id, 'gpt-5.4-mini')
   assert.equal(vm.activeAccountModels[0].starred, true)
@@ -5744,9 +6094,10 @@ test('Agent 管理按分组 + 与空组引导进入三选一添加页，Esc 优�
   window.receiveWorkspace({InstanceReady:true, Configs:[], Chats:[], State:{Projects:[{ID:'p',Name:'项目'}]}})
   vm.openAgentHub()
 
-  // Codex 0 账号默认落入添加页，直接展示 3 张大卡片（无底部导入模板链接），左栏显示 + 与空组引导。
+  // Codex 0 账号默认落入添加页，直接展示 3 张大卡片（无底部导入模板链接），左栏通过分组 + 添加，不再重复堆叠「+ 添加第一个账号」虚线框。
   const codexEmpty = await renderPanel(vm)
-  assert.match(codexEmpty, /class="railAddBtn"[^>]*aria-label="添加 Codex 账号"[\s\S]*添加第一个账号/)
+  assert.match(codexEmpty, /class="railAddBtn"[^>]*aria-label="添加 Codex 账号"/)
+  assert.doesNotMatch(codexEmpty, /railEmptyBtn|添加第一个账号/)
   assert.match(codexEmpty, /class="addModeGrid threeCol"[\s\S]*登录官方账号[\s\S]*填 API Key \/ 中转站[\s\S]*导入电脑里已有的 \.codex 目录/)
   assert.doesNotMatch(codexEmpty, /导入账号配置|导入 JSON 模板|addFooterLink/)
 
@@ -6074,7 +6425,7 @@ test('空闲态停止桌面轮询实现 0 RPS 节能，失焦降频且 desktop-d
   assert.ok(actions.length >= 0)
 })
 
-test('日志交给 Agent 支持新建与追加双模式并保持观测区开启，片段使用可读项目名', async () => {
+test('日志交给 Agent 支持新建与追加双模式并保持观测区开启', async () => {
   const redacted = []
   const { vm, window } = panel(async (path, opt) => {
     redacted.push([path, JSON.parse(opt.body)])
@@ -6084,11 +6435,8 @@ test('日志交给 Agent 支持新建与追加双模式并保持观测区开启�
   window.receiveDesktop({ Tasks: { 'proj-1': [{ ID: 'api', Name: '订单服务', Service: true, Info: {} }] } })
   vm.inspectProject('proj-1', 'api')
   window.receiveDesktop({ Watch: 'api', Log: 'ERROR db timeout', LogSeq: 1 })
-  // 收集片段携带可读项目名而非原始项目 ID。
-  vm.collectLogSnippet('ERROR db timeout', 1)
-  assert.equal(vm.collectedLogs[0].projectName, '电商后台')
-  await vm.explainSnippets('new')
-  assert.match(redacted[0][1].Text, /\[电商后台 · 订单服务\]/)
+  await vm.explainLog(1, 'new')
+  assert.match(redacted[0][1].Text, /ERROR db timeout/)
   assert.equal(vm.dock, true)
   assert.equal(vm.draft.write, false)
   // 追加模式直接拼接到同项目当前草稿末尾，保留原有提问且不新开会话。
@@ -6439,25 +6787,29 @@ test('全部日志聚合流隔离单任务回退，右键菜单不暴露无关�
     entries: [{ id: 1, atMs: Date.now(), stream: 'stderr', level: 'error', raw: 'ERROR q-db-fail', taskId: 'api', projectId: 'q', taskName: '订单接口' }],
     hasPrev: false, truncated: false, lastId: 1,
   })
+  // 激活项目 q 的当前草稿，在聚合流来自 q/api 的日志行上右键应提供「附加到当前对话」并归属项目 q。
+  vm.create('q')
+  vm.draft.text = '先看看后端报错'
+  const qSessionID = vm.current
   const rowTarget = {
     closest(sel) {
       if (sel.includes('data-project-id')) return { dataset: { projectId: 'q', entryId: '1' } }
       return null
     },
   }
-  vm.openOutputMenu({ clientX: 24, clientY: 24, target: rowTarget }, vm.mainLog)
+  vm.openOutputMenu({ type: 'contextmenu', clientX: 24, clientY: 24, target: rowTarget }, vm.mainLog)
   const labels = Array.from(vm.ctxMenu.items.filter(i => !i.divider), i => i.label)
   assert.equal(vm.ctxMenu.title, '日志 · 全部服务聚合')
-  for (const forbidden of ['重启任务', '清空日志', '查看上次运行日志', '插入分隔行', '导出日志 (.log)']) {
-    assert.ok(!labels.includes(forbidden), `聚合流不应暴露单任务菜单项：${forbidden}`)
+  for (const forbidden of ['重启任务', '清空日志', '查看上次运行日志', '插入分隔行', '导出日志 (.log)', '加入待排查片段', '交给 Agent 排查']) {
+    assert.ok(!labels.includes(forbidden), `聚合流不应暴露单任务或重复菜单项：${forbidden}`)
   }
-  // 右键「加入待排查片段」归属到行所属项目 q 而非无关的 dockProject p。
-  const collectItem = vm.ctxMenu.items.find(i => i.label === '加入待排查片段')
-  assert.ok(collectItem && !collectItem.disabled)
-  collectItem.run()
-  assert.equal(vm.collectedLogs[0].projectID, 'q')
-  assert.equal(vm.collectedLogs[0].projectName, '后端')
-  assert.equal(vm.collectedLogs[0].taskName, '订单接口')
+  const appendItem = vm.ctxMenu.items.find(i => i.label === '附加到当前对话')
+  assert.ok(appendItem && !appendItem.disabled)
+  appendItem.run()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(vm.current, qSessionID)
+  assert.equal(redacted[0][1].Op, 'redact')
+  assert.match(vm.draft.text, /先看看后端报错[\s\S]*---[\s\S]*\[聚合脱敏\]/)
 })
 
 test('Agent 管理支持左栏空组引导、editingProfileDirty 切号确认、relay.formDirty Esc 分层还原与状态绿灯同步', async () => {
@@ -6497,9 +6849,10 @@ test('Agent 管理支持左栏空组引导、editingProfileDirty 切号确认、
   assert.equal(vm.editingProvider, null)
   await vm.chooseProvider('API')
 
-  // 3. API 0 账号时左栏显示 + 添加第一个账号，右侧直接展示添加 API 账号表单。
+  // 3. API 0 账号时左栏仅保留分组 + 号（不再重复展示「+ 添加第一个账号」），右侧直接展示添加 API 账号表单。
   const emptyApiHtml = await renderPanel(vm)
-  assert.match(emptyApiHtml, /railEmptyBtn[\s\S]*添加第一个账号[\s\S]*添加 API 账号/)
+  assert.match(emptyApiHtml, /class="railAddBtn"[^>]*aria-label="添加 API 账号 账号"[\s\S]*添加 API 账号/)
+  assert.doesNotMatch(emptyApiHtml, /railEmptyBtn|添加第一个账号/)
 
   // 4. relay.formDirty 时在弹窗内按 Esc（hubKey）优先确认还原脏表单并清空密钥，再按 Esc 才关闭整个 Agent 管理弹窗。
   const r1 = { ID: 'r1', Name: '中转', Base: 'https://example.invalid/v1', Protocol: 'chat', Model: 'm1' }
@@ -6552,66 +6905,92 @@ test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登
   assert.equal(vm.currentAccount.color, '#365bce')
   assert.equal(vm.currentAccount.warn, false)
 
-  // 2. 打开选单与模型选择器互斥，4 组平铺且过滤禁用项，标记未登录项走 hub 直达。
+  // 2. 打开统一选择器，左栏纯图标 4 组分隔、过滤禁用项，同提供方多账号展示颜色与短角标，单账号不显示多余文字标题。
   vm.toggleAgentPopover()
   assert.equal(vm.agentPopover, true)
-  vm.toggleAccountSwitch()
-  assert.equal(vm.accountSwitchOpen, true)
-  assert.equal(vm.agentPopover, false)
   assert.deepEqual(Array.from(vm.accountSwitchGroups, g => g.provider), ['Codex', 'Claude Code', 'Antigravity', 'API'])
   const codexItems = vm.accountSwitchGroups[0].items
   assert.deepEqual(Array.from(codexItems, i => i.id), ['Codex', 'Codex2'])
+  assert.deepEqual(Array.from(codexItems, i => [i.accent, i.badge]), [['#365bce', '工'], ['#0f7b55', '未']])
+  assert.equal(vm.accountSwitchGroups[1].items[0].badge, '')
   assert.equal(codexItems[1].statusLabel, '未登录')
   assert.equal(codexItems[1].action, 'hub')
 
   const popHtml = await renderPanel(vm)
-  assert.match(popHtml, /class="accountSwitchPopover"[\s\S]*工作 Codex[\s\S]*未登录号[\s\S]*未登录[\s\S]*审阅 Claude[\s\S]*DeepSeek 主力[\s\S]*管理账号与模型…[\s\S]*class="chipBtn accountSwitchBtn[\s\S]*工作 Codex/)
-  assert.doesNotMatch(popHtml, /class="relayChoice"/)
+  assert.match(popHtml, /class="agentPopover modelPicker"[\s\S]*class="pickerAccountRail"[\s\S]*accountTileBadge[^>]*>工<[\s\S]*accountTileBadge[^>]*>未<[\s\S]*accountTileStatus warn[\s\S]*title="管理账号与模型…"[\s\S]*class="pickerActiveMeta"[\s\S]*工作 Codex[\s\S]*class="chipBtn modelTrigger[\s\S]*工作 Codex/)
+  assert.doesNotMatch(popHtml, /class="relayChoice"|class="accountSwitchPopover"|class="chipBtn accountSwitchBtn|class="accountSwitchGroupHead"/)
 
   // 3. 点击未登录项通过 openHubAccount 精准打开 Agent 管理并定位至 Codex2。
   vm.openHubAccount('Codex', 'Codex2')
   assert.equal(vm.agentHubOpen, true)
-  assert.equal(vm.accountSwitchOpen, false)
+  assert.equal(vm.agentPopover, false)
   assert.deepEqual({ ...vm.hubView }, { kind: 'profile', provider: 'Codex', id: 'Codex2' })
   vm.agentHubOpen = false
 
-  // 4. 空闲草稿跨提供商切换保留草稿正文（Codex → Claude → Antigravity → API）。
+  // 4. 在统一浮层打开时，左栏切号保持浮层展开并立即联动右栏模型（Codex → Claude → Antigravity）；切换至固定模型的 API 自动收起。
   vm.draft.text = '待发送草稿'
   const draftId = vm.current
+  vm.toggleAgentPopover()
+  assert.equal(vm.agentPopover, true)
   vm.selectComposerAccount('Claude Code', 'Claude')
   assert.equal(vm.current, draftId)
   assert.equal(vm.active.Lead, 'Claude Code')
   assert.equal(vm.currentAccount.name, '审阅 Claude')
   assert.equal(vm.draft.text, '待发送草稿')
+  assert.equal(vm.agentPopover, true)
+  assert.ok(vm.pickerRows.every(r => r.agent === 'Claude Code'))
 
   vm.selectComposerAccount('Antigravity', 'google-1')
   assert.equal(vm.current, draftId)
   assert.equal(vm.active.Lead, 'Antigravity')
   assert.equal(vm.currentAccount.name, 'Google 账号')
   assert.equal(vm.draft.text, '待发送草稿')
+  assert.equal(vm.agentPopover, true)
+  assert.ok(vm.pickerRows.every(r => r.agent === 'Antigravity'))
 
   vm.selectComposerAccount('API', 'r1')
   assert.equal(vm.current, draftId)
   assert.equal(vm.active.Lead, 'API')
   assert.equal(vm.currentAccount.name, 'DeepSeek 主力')
   assert.equal(vm.currentAccount.modelHint, 'deepseek-chat')
+  assert.equal(vm.agentPopover, false)
   assert.doesNotMatch(await renderPanel(vm), /class="relayChoice"/)
 
-  // 5. 已发送会话切换账号安全新建草稿，绝不破坏历史线程绑定。
+  // 5. API 会话下即使已收藏 CLI 模型，点击统一按钮或执行 /model 仍默认展示 API 说明面板（左栏可切收藏视图）。
+  window.receiveWorkspace({ ...packet, Stars: ['Codex|gpt-5'] })
+  vm.toggleAgentPopover()
+  assert.equal(vm.agentPopover, true)
+  assert.equal(vm.pickerFavoritesOnly, false)
+  assert.match(await renderPanel(vm), /class="pickerBody pickerApiPane"[\s\S]*DeepSeek 主力[\s\S]*deepseek-chat[\s\S]*在 Agent 管理中修改…/)
+  vm.closePopovers()
+
+  // 6. 已发送会话在统一浮层打开时切号：安全新建草稿保留历史绑定，同时保持浮层展开并联动右栏模型。
   const sent = { ...vm.active, ID: 99, Status: '已完成', Messages: [{ User: true, Body: '历史消息' }] }
   window.receiveWorkspace({ ...packet, Chats: [sent], Selected: 99 })
+  vm.select(vm.saved.find(s => s.ID === 99))
+  assert.equal(vm.active.ID, 99)
+  vm.toggleAgentPopover()
+  assert.equal(vm.agentPopover, true)
   vm.selectComposerAccount('Codex', 'Codex')
   assert.notEqual(vm.active.ID, 99)
   assert.equal(vm.active.Lead, 'Codex')
   assert.equal(vm.active.Profile, 'Codex')
+  assert.equal(vm.agentPopover, true)
+  assert.ok(vm.pickerRows.every(r => r.agent === 'Codex'))
   assert.equal(vm.saved[0].Lead, 'API')
   assert.equal(vm.saved[0].RelayID, 'r1')
 
-  // 6. Esc 收起弹层并还原焦点；未安装提供商通过 openHubAccount 落入 setup 引导页。
-  vm.toggleAccountSwitch()
-  assert.equal(vm.accountSwitchOpen, true)
-  vm.accountSwitchKeysDown({ key: 'Escape', preventDefault() {} })
-  assert.equal(vm.accountSwitchOpen, false)
+  // 7. 左栏上下方向键循环移动焦点，Esc 收起弹层并还原焦点；未安装提供商通过 openHubAccount 落入 setup 引导页。
+  let focused = null
+  const railRowA = { focus() { focused = railRowA }, closest: sel => sel === '.pickerAccountRail' ? {} : null }
+  const railRowB = { focus() { focused = railRowB }, closest: sel => sel === '.pickerAccountRail' ? {} : null }
+  const railBox = { querySelectorAll: () => [railRowA, railRowB] }
+  vm.modelKeysDown({ key: 'ArrowDown', currentTarget: railBox, target: railRowA, preventDefault() {} })
+  assert.equal(focused, railRowB)
+  vm.modelKeysDown({ key: 'ArrowUp', currentTarget: railBox, target: railRowA, preventDefault() {} })
+  assert.equal(focused, railRowB)
+  vm.modelKeysDown({ key: 'Escape', preventDefault() {} })
+  assert.equal(vm.agentPopover, false)
   window.receiveWorkspace({ ...packet, MissingCLI: ['Codex'] })
   vm.openHubAccount('Codex', 'Codex')
   assert.deepEqual({ ...vm.hubView }, { kind: 'setup', provider: 'Codex' })
@@ -6817,15 +7196,15 @@ test('外置账户切换胶囊 Antigravity 多账号静默切号、运行中任�
   window.receiveWorkspace(basePacket)
   vm.create('p')
 
-  // 1. 外置账户切换胶囊展开 Antigravity 当前登录 + 其他 HasSnapshot 账号（不含无快照账号）。
-  vm.toggleAccountSwitch()
+  // 1. 统一选择器左栏展开 Antigravity 当前登录 + 其他 HasSnapshot 账号（不含无快照账号）。
+  vm.toggleAgentPopover()
   const agyItems = vm.accountSwitchGroups.find(g => g.provider === 'Antigravity').items
   assert.deepEqual(Array.from(agyItems, i => [i.id, i.name, i.statusLabel, !!i.isSnapshot]), [
     [accAId, '工作主号', '当前登录', false],
     [accBId, '个人小号', '', true],
   ])
   const popHtml = await renderPanel(vm)
-  assert.match(popHtml, /accountSwitchRow snapshot[\s\S]*个人小号[\s\S]*已保存 · 点击切换/)
+  assert.match(popHtml, /accountSwitchRow snapshot[^>]*个人小号[\s\S]*accountTileBadge[^>]*>个</)
   assert.doesNotMatch(popHtml, /无快照号/)
 
   // 2. 有运行中的 Antigravity 任务（主 Agent 或协作者）时，点击其他 Antigravity 账号拦截并 toast 提示。
@@ -6839,24 +7218,25 @@ test('外置账户切换胶囊 Antigravity 多账号静默切号、运行中任�
   window.receiveWorkspace({ ...basePacket, Chats: [runningHelper] })
   assert.equal(vm.agyBusy, true)
 
-  // 3. 空闲草稿点击其他 Antigravity 账号：先发 switchAgyAccount，切号中不提前切走会话；失败保留原会话与草稿并 toast 提示。
+  // 3. 空闲草稿点击其他 Antigravity 账号：先发 switchAgyAccount，切号中保持统一选择器展开展示「切换中…」；失败保留原会话与草稿并 toast 提示。
   window.receiveWorkspace(basePacket)
   vm.create('p')
   const draftId = vm.current
   vm.draft.text = '保留我的草稿'
   assert.equal(vm.active.Lead, 'Codex')
+  vm.toggleAgentPopover()
   vm.selectComposerAccount('Antigravity', accBId)
   const failSw = actions.at(-1)
   assert.equal(failSw.Action, 'switchAgyAccount')
   assert.equal(failSw.AgyAccount.ID, accBId)
   assert.equal(vm.active.Lead, 'Codex')
+  assert.equal(vm.agentPopover, true)
   window.receiveWorkspace({
     ...basePacket,
     CLIBusy: 'switchAgyAccount', CLIAgent: 'Antigravity', CLISeq: failSw.SendID, CLIMessage: '',
   })
-  vm.toggleAccountSwitch()
   const switchingHtml = await renderPanel(vm)
-  assert.match(switchingHtml, /accountSwitchRow[^"]*switching[\s\S]*切换中…[\s\S]*accountSwitchBtn[^"]*busy/)
+  assert.match(switchingHtml, /accountSwitchRow[^"]*switching[\s\S]*accountTileStatus busy[\s\S]*modelTrigger[^"]*busy/)
   window.receiveWorkspace({
     ...basePacket, AgyCurrent: accAId,
     CLIBusy: '', CLIAgent: 'Antigravity', CLISeq: failSw.SendID, CLIMessage: '目标凭据快照验真失败，已回滚原登录',
@@ -6866,7 +7246,7 @@ test('外置账户切换胶囊 Antigravity 多账号静默切号、运行中任�
   assert.equal(vm.draft.text, '保留我的草稿')
   assert.match(vm.toast, /验真失败，已回滚原登录/)
 
-  // 4. 空闲草稿静默切号成功：收到后端成功回执后再原地切至 Antigravity，保留草稿并加载新账号默认模型。
+  // 4. 空闲草稿静默切号成功：收到后端成功回执后再原地切至 Antigravity，保留草稿并加载新账号默认模型，同时保持浮层展开联动模型列表。
   vm.selectComposerAccount('Antigravity', accBId)
   const okSw = actions.at(-1)
   assert.equal(okSw.Action, 'switchAgyAccount')
@@ -6878,31 +7258,35 @@ test('外置账户切换胶囊 Antigravity 多账号静默切号、运行中任�
   assert.equal(vm.active.Lead, 'Antigravity')
   assert.equal(vm.draft.text, '保留我的草稿')
   assert.equal(vm.draft.agy, 'gemini-flash')
+  assert.equal(vm.agentPopover, true)
   assert.match(vm.toast, /已切换至 个人小号/)
 
-  // 5. 已发送历史会话点击其他 Antigravity 账号：后端成功切号后自动新建草稿，绝不覆盖原会话的 AgyProfile 绑定。
+  // 5. 已发送空闲历史会话点击其他 Antigravity 账号：后端成功切号后原位暂存切换，不直接改写后端快照；取消后回到失配态。
   const oldSess = { ID: 200, Project: 'p', Title: '历史会话', Lead: 'Antigravity', Status: '已完成', AgyProfile: accBId, SendID: 7, Messages: [{ User: true, Body: '旧消息' }] }
   window.receiveWorkspace({ ...basePacket, AgyCurrent: accBId, Chats: [oldSess], Selected: 200 })
   vm.select(vm.saved.find(s => s.ID === 200))
   assert.equal(vm.active.ID, 200)
   vm.selectComposerAccount('Antigravity', accAId)
-  const newDraftSw = actions.at(-1)
-  assert.equal(newDraftSw.Action, 'switchAgyAccount')
-  assert.equal(newDraftSw.AgyAccount.ID, accAId)
+  const inPlaceSw = actions.at(-1)
+  assert.equal(inPlaceSw.Action, 'switchAgyAccount')
+  assert.equal(inPlaceSw.AgyAccount.ID, accAId)
   window.receiveWorkspace({
     ...basePacket, AgyCurrent: accAId, Chats: [oldSess], Selected: 200,
-    CLIBusy: '', CLIAgent: 'Antigravity', CLISeq: newDraftSw.SendID, CLIMessage: '',
+    CLIBusy: '', CLIAgent: 'Antigravity', CLISeq: inPlaceSw.SendID, CLIMessage: '',
   })
-  assert.notEqual(vm.active.ID, 200)
-  assert.equal(vm.active.Lead, 'Antigravity')
+  assert.equal(vm.active.ID, 200)
+  assert.equal(vm.activeLead, 'Antigravity')
+  assert.deepEqual({ ...vm.pendingSwitch }, { lead: 'Antigravity', agyProfile: accAId })
+  assert.equal(vm.accountIssue, undefined)
   assert.equal(vm.saved.find(s => s.ID === 200).AgyProfile, accBId)
 
-  // 6. 切回历史失配会话（AgyProfile !== AgyCurrent）：输入栏告警条提供「一键切回 个人小号」按钮，点击直接切回原账号解除失配。
-  vm.select(vm.saved.find(s => s.ID === 200))
+  // 6. 取消原位切换回到历史失配会话（AgyProfile !== AgyCurrent）：告警条同时提供「一键切回 个人小号」与「用当前账号接手」。
+  vm.cancelPendingSwitch()
   assert.equal(vm.accountIssue.switchAgyId, accBId)
   assert.equal(vm.accountIssue.switchAgyLabel, '个人小号')
+  assert.equal(vm.accountIssue.adoptAgyId, accAId)
   const mismatchHtml = await renderPanel(vm)
-  assert.match(mismatchHtml, /composerNote info accountIssueNote[\s\S]*请切回 Antigravity 的个人小号[\s\S]*composerQuickSwitchBtn[\s\S]*一键切回 个人小号[\s\S]*管理账号/)
+  assert.match(mismatchHtml, /composerNote info accountIssueNote[\s\S]*请切回 Antigravity 的个人小号[\s\S]*composerQuickSwitchBtn[\s\S]*一键切回 个人小号[\s\S]*用当前账号接手[\s\S]*管理账号/)
   assert.equal(await vm.switchAgyAccount(vm.accountIssue.switchAgyId), true)
   const quickSw = actions.at(-1)
   assert.equal(quickSw.Action, 'switchAgyAccount')
@@ -6914,12 +7298,1379 @@ test('外置账户切换胶囊 Antigravity 多账号静默切号、运行中任�
   assert.equal(vm.accountIssue, undefined)
   assert.equal(vm.active.ID, 200)
 
-  // 7. 未登录态打开绑定有快照账号的历史会话也支持「一键切回」恢复；绑定无快照账号时不提供一键切回按钮。
+  // 7. 未登录态打开绑定有快照账号的历史会话支持「一键切回」；绑定无快照账号时仍可通过「用当前账号接手」解除阻塞并带 AllowSwitch 发送。
   window.receiveWorkspace({ ...basePacket, AgyCurrent: '', AgyNeedsLogin: true, Chats: [oldSess], Selected: 200 })
   assert.equal(vm.accountIssue.switchAgyId, accBId)
+  assert.equal(vm.accountIssue.adoptAgyId, undefined)
   const noSnapSess = { ID: 201, Project: 'p', Title: '无快照历史', Lead: 'Antigravity', Status: '已完成', AgyProfile: accNoSnapId, SendID: 8, Messages: [{ User: true, Body: '旧' }] }
   window.receiveWorkspace({ ...basePacket, AgyCurrent: accAId, Chats: [noSnapSess], Selected: 201 })
   vm.select(vm.saved.find(s => s.ID === 201))
   assert.equal(vm.accountIssue.switchAgyId, undefined)
+  assert.equal(vm.accountIssue.adoptAgyId, accAId)
   assert.match(vm.accountIssue.message, /无快照号/)
+  const noSnapHtml = await renderPanel(vm)
+  assert.match(noSnapHtml, /composerNote info accountIssueNote[\s\S]*用当前账号接手[\s\S]*管理账号/)
+  vm.adoptCurrentAgyAccount()
+  assert.equal(vm.accountIssue, undefined)
+  assert.deepEqual({ ...vm.pendingSwitch }, { lead: 'Antigravity', agyProfile: accAId })
+  vm.draft.text = '继续用当前账号处理'
+  vm.send(vm.active)
+  const adoptSend = actions.at(-1)
+  assert.equal(adoptSend.Action, 'send')
+  assert.equal(adoptSend.ID, 201)
+  assert.equal(adoptSend.AllowSwitch, true)
+  assert.equal(adoptSend.Request.Lead, 'Antigravity')
+})
+
+test('下拉框在插入 DOM 前挂载 selectedcontent 按钮且幂等，避免 base-select 重复文本', () => {
+  const full = require('./template.cjs')()
+  assert.match(full, /<select @vue:before-mount="mountSelectLabel\(\$event\.el\)"/)
+  assert.doesNotMatch(full, /@vue:mounted="mountSelectLabel/)
+  const created = []
+  const doc = {
+    createElement(tag) {
+      const node = { tagName: tag.toUpperCase(), children: [], append(...els) { this.children.push(...els) } }
+      created.push(node)
+      return node
+    },
+  }
+  const { vm } = panel(undefined, { HTMLSelectedContentElement: function () {}, document: doc })
+  const children = []
+  const fakeSelect = {
+    multiple: false,
+    size: 1,
+    ownerDocument: doc,
+    get firstElementChild() { return children[0] || null },
+    prepend(el) { children.unshift(el) },
+  }
+  vm.mountSelectLabel(fakeSelect)
+  vm.mountSelectLabel(fakeSelect)
+  assert.equal(children.length, 1)
+  assert.equal(children[0].tagName, 'BUTTON')
+  assert.equal(children[0].children[0].tagName, 'SELECTEDCONTENT')
+})
+
+test('输入栏独立权限胶囊支持定位、键盘导航、互斥收起与 /permissions、/model 命令分流', async () => {
+  const { vm, window } = panel()
+  window.innerWidth = 800
+  window.innerHeight = 600
+  let focused = null
+  const triggerEl = { getBoundingClientRect: () => ({ left: 620, top: 500, bottom: 528 }), focus() { focused = triggerEl } }
+  const rowA = { focus() { focused = rowA } }
+  const rowB = { focus() { focused = rowB } }
+  const popEl = {
+    offsetWidth: 296,
+    querySelector: sel => sel.includes('.active') ? rowA : rowA,
+    querySelectorAll: () => [rowA, rowB],
+  }
+  vm.permissionTrigger = triggerEl
+  vm.permissionPopoverRoot = popEl
+
+  // 1. 打开权限弹层智能定位并与其他浮层互斥，方向键循环、Esc 还原焦点，选择后立即生效并收起。
+  vm.toggleAgentPopover()
+  assert.equal(vm.agentPopover, true)
+  vm.togglePermissionPopover()
+  assert.equal(vm.permissionPopoverOpen, true)
+  assert.equal(vm.agentPopover, false)
+  await new Promise(r => setImmediate(r))
+  assert.equal(vm.permissionPopoverStyle.left, '496px')
+  assert.equal(vm.permissionPopoverStyle.bottom, '106px')
+  assert.equal(focused, rowA)
+
+  vm.permissionKeysDown({ key: 'ArrowDown', currentTarget: popEl, target: rowA, preventDefault() {} })
+  assert.equal(focused, rowB)
+  vm.permissionKeysDown({ key: 'ArrowUp', currentTarget: popEl, target: rowB, preventDefault() {} })
+  assert.equal(focused, rowA)
+  vm.permissionKeysDown({ key: 'Escape', currentTarget: popEl, target: rowA, preventDefault() {} })
+  assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(focused, triggerEl)
+
+  vm.togglePermissionPopover()
+  vm.pickPermission('full')
+  assert.equal(vm.selectedPermission.id, 'full')
+  assert.equal(vm.permissionPopoverOpen, false)
+
+  // 2. 与统一账号/模型选择器、外部点击、全局 Esc 及 closePopovers 保持互斥与自动收起。
+  vm.togglePermissionPopover()
+  vm.toggleAgentPopover()
+  assert.equal(vm.agentPopover, true)
+  assert.equal(vm.permissionPopoverOpen, false)
+
+  vm.togglePermissionPopover()
+  assert.equal(vm.permissionPopoverOpen, true)
+  assert.equal(vm.agentPopover, false)
+  const press = cls => vm.dismissComposerMenus({ target: { closest: sel => sel.split(', ').includes(cls) ? {} : null } })
+  press('.permissionPopover')
+  assert.equal(vm.permissionPopoverOpen, true)
+  press('.permissionTrigger')
+  assert.equal(vm.permissionPopoverOpen, true)
+  press('.composerInput')
+  assert.equal(vm.permissionPopoverOpen, false)
+
+  vm.togglePermissionPopover()
+  vm.paletteKey({ key: 'Escape' })
+  assert.equal(vm.permissionPopoverOpen, false)
+
+  vm.togglePermissionPopover()
+  vm.openAgentHubFromPicker()
+  assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentHubOpen, true)
+  vm.agentHubOpen = false
+
+  // 3. /permissions 直达独立权限弹层；只读计划模式隐藏权限胶囊并给出清晰提示；API 会话保留统一账号/模型按钮，/model 打开统一浮层，/permissions 提示不支持工具权限。
+  vm.choose('/permissions')
+  assert.equal(vm.permissionPopoverOpen, true)
+  assert.equal(vm.agentPopover, false)
+  vm.choose('/model')
+  assert.equal(vm.agentPopover, true)
+  assert.equal(vm.permissionPopoverOpen, false)
+  vm.closePopovers()
+
+  vm.draft.plan = true
+  const planHtml = await renderPanel(vm)
+  assert.match(planHtml, /<span>只读计划<\/span>/)
+  assert.doesNotMatch(planHtml, /class="chipBtn permissionTrigger/)
+  vm.choose('/permissions')
+  assert.equal(vm.permissionPopoverOpen, false)
+  assert.match(vm.notice, /只读计划模式/)
+  vm.draft.plan = false
+
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+    Chats: [],
+    Relays: [{ ID: 'r1', Name: 'API 1', Base: 'https://api.example.com/v1', Model: 'gpt-4o', Protocol: 'chat' }],
+  })
+  vm.selectComposerAccount('API', 'r1')
+  const apiHtml = await renderPanel(vm)
+  assert.doesNotMatch(apiHtml, /class="chipBtn permissionTrigger/)
+  assert.match(apiHtml, /class="chipBtn modelTrigger[\s\S]*API 1[\s\S]*gpt-4o/)
+  vm.choose('/model')
+  assert.equal(vm.agentPopover, true)
+  vm.closePopovers()
+  vm.notice = ''
+  vm.choose('/permissions')
+  assert.doesNotMatch(vm.notice, /API 账号栏/)
+  assert.match(vm.notice, /不支持工具权限/)
+})
+
+test('协作者账号选择器内联至只读协作者条，且已发送会话切换协作者账号时保留原主 Agent 与非默认账号', async () => {
+  const { vm, window } = panel()
+  const packet = {
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1', Model: 'gpt-5' },
+      { Name: 'Codex2', Label: '副号 Codex', Home: 'D:/c2', Model: 'gpt-5-mini' },
+      { Name: 'Claude', Label: '审阅 Claude', Home: 'D:/cl1', Claude: true, Model: 'sonnet' },
+      { Name: 'Claude2', Label: '备用 Claude', Home: 'D:/cl2', Claude: true, Model: 'opus' },
+    ],
+    Health: {
+      Codex: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' },
+      Codex2: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' },
+      Claude: { Login: '已登录' },
+      Claude2: { Login: '已登录' },
+    },
+    Chats: [],
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  }
+  window.receiveWorkspace(packet)
+  vm.create('p')
+  const draftId = vm.current
+
+  // 1. 点名多账号协作者时，协作者条内联展示可关闭子线程胶囊与协作者账号下拉框；模型按钮与模型弹层不重复渲染。
+  vm.draft.text = '@Claude Code 协助审查一下'
+  vm.toggleAgentPopover()
+  const html = await renderPanel(vm)
+  assert.match(html, /class="composerNote info collaboratorNote"[\s\S]*将启动子线程：[\s\S]*class="collaboratorPill"[\s\S]*Claude Code[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="Claude Code 协作者账号"[\s\S]*审阅 Claude[\s\S]*备用 Claude/)
+  assert.doesNotMatch(html, /class="pickerAccounts"|class="miniNum"/)
+  vm.closePopovers()
+
+  // 2. 未发送草稿切换协作者账号：就地更新 ClaudeProfile，保留 Codex 主 Agent 与原草稿。
+  vm.switchAccount('Claude2', 'Claude Code')
+  assert.equal(vm.current, draftId)
+  assert.equal(vm.active.Lead, 'Codex')
+  assert.equal(vm.active.ClaudeProfile, 'Claude2')
+  assert.equal(vm.draft.claude, 'opus')
+
+  // 3. 已发送会话使用非默认 Codex2 时切换协作者账号：新建草稿同时保留原主 Agent（Codex）与 Codex2 绑定，绝不回退默认号或覆盖 Lead。
+  const sent = {
+    ID: 301, Project: 'p', Title: '已发送会话', Lead: 'Codex', Profile: 'Codex2', ClaudeProfile: 'Claude',
+    Status: '已完成', SendID: 3, Messages: [{ User: true, Body: '开始' }],
+  }
+  window.receiveWorkspace({ ...packet, Chats: [sent], Selected: 301 })
+  vm.select(vm.saved.find(s => s.ID === 301))
+  vm.draft.text = '@Claude Code 再看一眼'
+  vm.switchAccount('Claude2', 'Claude Code')
+  assert.notEqual(vm.active.ID, 301)
+  assert.equal(vm.active.Lead, 'Codex')
+  assert.equal(vm.active.Profile, 'Codex2')
+  assert.equal(vm.draft.model, 'gpt-5-mini')
+  assert.equal(vm.active.ClaudeProfile, 'Claude2')
+  assert.equal(vm.draft.claude, 'opus')
+  assert.equal(vm.saved.find(s => s.ID === 301).Lead, 'Codex')
+  assert.equal(vm.saved.find(s => s.ID === 301).Profile, 'Codex2')
+  assert.equal(vm.saved.find(s => s.ID === 301).ClaudeProfile, 'Claude')
+})
+
+test('统一分裂运行胶囊：观测区与顶栏下拉均支持切换日志与行内一键启停', async () => {
+  const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
+  window.receiveDesktop({
+    Tasks: {
+      p: [
+        { ID: 'web', Name: '开发', Service: true, HasLog: true, Info: { pid: 10 } },
+        { ID: 'build', Name: '编译（生产环境）', Service: false, HasLog: false, Info: {} },
+        { ID: 'preview', Name: 'preview', Service: false, HasLog: true, Info: {} },
+      ],
+      q: [
+        { ID: 'go', Name: '服务', Service: true, Info: { pid: 20 } },
+      ],
+    },
+  })
+
+  // 1. 单标签主栏渲染统一分裂胶囊，展开菜单后未运行行左侧直达启动、仅在 HasLog 时显示日志入口、无服务/脚本冗余标签。
+  vm.inspectProject('p', 'web')
+  let html = await renderPanel(vm)
+  let dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.match(dockHtml, /class="runSplitPill dockRunPill active running"/)
+  assert.match(dockHtml, /class="runSplitName">开发<\/span>/)
+  assert.match(dockHtml, /aria-label="当前任务"/)
+  assert.doesNotMatch(dockHtml, /<select[^>]*aria-label="当前任务"/)
+
+  vm.toggleDockTaskPicker(1)
+  assert.equal(vm.dockPickerPane, 1)
+  html = await renderPanel(vm)
+  dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.match(dockHtml, /class="menuPopover taskMenuPopover dockTaskMenu"/)
+  assert.doesNotMatch(dockHtml, /class="taskMenuTag"/)
+  assert.match(dockHtml, /class="taskMenuDot running"/)
+  assert.match(dockHtml, /class="taskMenuIcon play"/)
+  assert.match(dockHtml, /aria-label="重启 开发"/)
+  assert.match(dockHtml, /aria-label="停止 开发"/)
+  assert.doesNotMatch(dockHtml, /aria-label="仅查看 编译（生产环境） 日志"/)
+  assert.match(dockHtml, /class="tinyBtn taskMenuAct taskMenuLog"[^>]*aria-label="仅查看 preview 日志"/)
+
+  // 2. 菜单行内启动一步完成切日志与启动并关闭菜单；重启会退出历史快照并重置日志缓冲。
+  vm.triggerTaskFromMenu('p', 'build', 'start')
+  assert.equal(vm.dockPickerPane, 0)
+  assert.equal(vm.currentTask?.ID, 'build')
+  assert.equal(actions.at(-1).Desktop.Op, 'start')
+  assert.equal(actions.at(-1).Desktop.Task, 'build')
+
+  vm.inspectProject('p', 'web')
+  vm.logPrevMode = { ...vm.logPrevMode, 1: true }
+  vm.mainLog.receiveSnapshot({
+    entries: [{ id: 1, atMs: Date.now(), stream: 'stdout', level: '', raw: 'old log' }],
+    hasPrev: true, truncated: false, lastId: 1,
+  })
+  vm.triggerTaskFromMenu('p', 'web', 'restart')
+  assert.equal(vm.logPrevMode[1], false)
+  assert.equal(vm.mainLog.text, '')
+  assert.equal(actions.at(-1).Desktop.Op, 'restart')
+  assert.equal(actions.at(-1).Desktop.Task, 'web')
+
+  // 3. 对比双栏菜单列出 allTasks，跨项目显示轻量项目名，行内重启一步切换 secondTaskID 且仅发送一次 Desktop 请求。
+  vm.toggleLogSplit()
+  vm.toggleDockTaskPicker(2)
+  assert.equal(vm.dockPickerPane, 2)
+  html = await renderPanel(vm)
+  dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.match(dockHtml, /aria-label="对比任务"/)
+  assert.match(dockHtml, /class="taskMenuTag">后端<\/small>/)
+  assert.match(dockHtml, /aria-label="重启 服务"/)
+  const beforeLen = actions.length
+  vm.triggerSecondTask('q', 'go', 'restart')
+  assert.equal(vm.dockPickerPane, 0)
+  assert.equal(vm.secondTaskID, 'go')
+  assert.equal(actions.length - beforeLen, 1)
+  assert.equal(actions.at(-1).Desktop.Op, 'restart')
+  assert.equal(actions.at(-1).Desktop.Task, 'go')
+  vm.toggleLogSplit()
+
+  // 4. 对话顶栏菜单与观测区菜单互斥，渲染统一任务行（无服务/脚本标签）且不含重复「重启当前服务」，Escape 可关闭。
+  vm.toggleDockTaskPicker(1)
+  assert.equal(vm.dockPickerPane, 1)
+  vm.toggleSvcPicker()
+  assert.equal(vm.dockPickerPane, 0)
+  assert.equal(vm.svcPickerOpen, true)
+  html = await renderPanel(vm)
+  const topHtml = html.match(/<header class="mainTop[\s\S]*?<\/header>/)?.[0] || ''
+  assert.match(topHtml, /class="menuPopover taskMenuPopover"/)
+  assert.doesNotMatch(topHtml, /class="taskMenuTag"/)
+  assert.match(topHtml, /class="taskMenuIcon play"/)
+  assert.match(topHtml, /aria-label="重启 开发"/)
+  assert.match(topHtml, /class="tinyBtn taskMenuAct taskMenuLog"[^>]*aria-label="仅查看 preview 日志"/)
+  assert.doesNotMatch(topHtml, /aria-label="仅查看 编译（生产环境） 日志"/)
+  assert.doesNotMatch(topHtml, /重启当前服务/)
+
+  vm.toggleDockTaskPicker(1)
+  assert.equal(vm.svcPickerOpen, false)
+  assert.equal(vm.dockPickerPane, 1)
+  vm.paletteKey({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  assert.equal(vm.dockPickerPane, 0)
+})
+
+test('多任务统一胶囊：空占位启动真实任务不残留，多任务并排显示同款胶囊并支持各自切输出与启停', async () => {
+  const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }] } })
+  const tasks = (webPid, previewPid) => ({
+    Tasks: {
+      p: [
+        { ID: 'build', Name: '编译（生产环境）', Service: false, HasLog: false, Info: {} },
+        { ID: 'web', Name: '启动前端1', Service: true, HasLog: !!webPid, Info: webPid ? { pid: webPid } : {} },
+        { ID: 'preview', Name: '启动前端2', Service: true, HasLog: !!previewPid, Info: previewPid ? { pid: previewPid } : {} },
+      ],
+    },
+  })
+  const flush = (webPid, previewPid) => {
+    const snap = tasks(webPid, previewPid)
+    for (let i = 0; i < 4; i++) window.receiveDesktop(snap)
+  }
+  window.receiveDesktop(tasks(0, 0))
+  vm.inspectProject('p', 'build')
+  vm.triggerTaskFromMenu('p', 'web', 'start')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['web'])
+  assert.equal(actions.at(-1).Desktop.Op, 'start')
+  assert.equal(actions.at(-1).Desktop.Task, 'web')
+
+  flush(10, 0)
+  vm.triggerTaskFromMenu('p', 'preview', 'start')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['web', 'preview'])
+  flush(10, 20)
+  const html = await renderPanel(vm)
+  const dockHtml = html.match(/<section class="dockPanel[\s\S]*?<\/section>/)?.[0] || ''
+  assert.doesNotMatch(dockHtml, /class="logTabStrip"/)
+  assert.match(dockHtml, /class="dockTaskPills"/)
+  assert.equal((dockHtml.match(/class="runSplitPill dockRunPill/g) || []).length, 2)
+  assert.match(dockHtml, /aria-label="停止 启动前端1"/)
+  assert.match(dockHtml, /aria-label="停止 启动前端2"/)
+
+  // 点击各自名称切换到各自输出。
+  vm.selectLogTab('web')
+  assert.equal(vm.activeLogTabId, 'web')
+  vm.selectLogTab('preview')
+  assert.equal(vm.activeLogTabId, 'preview')
+  flush(10, 20)
+
+  // 点击运行中胶囊左侧开关就地停止，不切走当前输出。
+  vm.toggleLogTabTask(vm.logTabItems.find(t => t.id === 'web'))
+  assert.equal(vm.activeLogTabId, 'preview')
+  assert.equal(actions.at(-1).Desktop.Op, 'stop')
+  assert.equal(actions.at(-1).Desktop.Task, 'web')
+
+  // 点击未运行胶囊左侧开关直接切换并启动。
+  flush(0, 20)
+  const before = actions.length
+  vm.toggleLogTabTask(vm.logTabItems.find(t => t.id === 'web'))
+  assert.equal(vm.activeLogTabId, 'web')
+  assert.equal(actions.length - before, 1)
+  assert.equal(actions.at(-1).Desktop.Op, 'start')
+  assert.equal(actions.at(-1).Desktop.Task, 'web')
+})
+
+test('首次点击启动再点编译不会覆盖启动胶囊（兼容记忆布局展开与快照回传前连点）', async () => {
+  // 1. 记忆布局展开抽屉（logTabs 为空）时直接点底部单胶囊启动，不等快照返回紧接点编译应并排保留两个胶囊。
+  const { vm, window } = panel(undefined, { innerWidth: 1440 })
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }] } })
+  window.receiveDesktop({
+    Tasks: {
+      p: [
+        { ID: 'run', Name: '启动', Service: true, HasLog: false, Info: {} },
+        { ID: 'build', Name: '编译', Service: false, HasLog: false, Info: {} },
+      ],
+    },
+  })
+  vm.dock = true
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), [])
+  vm.paneAction(vm.mainLog, 'start')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['run'])
+  // 后端尚未返回 pid/HasLog 时紧接点击编译，不应把「启动」当空占位覆盖。
+  vm.triggerTaskFromMenu('p', 'build', 'start')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['run', 'build'])
+  assert.equal(vm.activeLogTabId, 'build')
+
+  // 2. 对话顶栏启动后尚未回传快照时连点另一个任务，同样保留先启动的任务胶囊。
+  const { vm: vm2, window: win2 } = panel(undefined, { innerWidth: 1440 })
+  win2.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }] } })
+  win2.receiveDesktop({
+    Tasks: {
+      p: [
+        { ID: 'run', Name: '启动', Service: true, HasLog: false, Info: {} },
+        { ID: 'build', Name: '编译', Service: false, HasLog: false, Info: {} },
+      ],
+    },
+  })
+  vm2.inspectProject('p', 'run', 'start')
+  vm2.triggerTaskFromMenu('p', 'build', 'start')
+  assert.deepEqual(Array.from(vm2.logTabItems, t => t.id), ['run', 'build'])
+  assert.equal(vm2.activeLogTabId, 'build')
+})
+
+test('服务总览启动或重启脚本默认打开日志框，停止保持原面板状态且不残留跨项目空占位', async () => {
+  // 1. 卡片与表格视图的任务启停和重启按钮均通过 runServiceTask 统一处理，不再绕过日志面板直接调用 desktop。
+  const tpl = readFileSync(require.resolve('./service_overview.html'), 'utf8')
+  assert.doesNotMatch(tpl, /desktop\((?:'restart'|row\.running|item\.row\.running)/)
+  assert.equal((tpl.match(/runServiceTask\(/g) || []).length, 9)
+
+  const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
+  const makeTasks = (devPid = 0, buildPid = 0, apiPid = 0) => ({
+    Tasks: {
+      p: [
+        { ID: 'dev', Name: '开发', Service: true, HasLog: !!devPid, Info: devPid ? { pid: devPid } : {} },
+        { ID: 'build', Name: '编译', Service: false, HasLog: !!buildPid, Info: buildPid ? { pid: buildPid } : {} },
+      ],
+      q: [
+        { ID: 'api', Name: '接口', Service: true, HasLog: !!apiPid, Info: apiPid ? { pid: apiPid } : {} },
+      ],
+    },
+  })
+  window.receiveDesktop(makeTasks(0, 0, 0))
+  vm.servicesOpen = true
+  await vue.nextTick()
+  assert.equal(vm.dockVisible, false)
+
+  // 2. 面板关闭时启动脚本，默认打开日志框并定位到该脚本输出，且留在服务总览视图。
+  vm.runServiceTask('p', 'build', 'start')
+  assert.equal(vm.servicesOpen, true)
+  assert.equal(vm.dockVisible, true)
+  assert.equal(vm.dockMode, 'log')
+  assert.equal(vm.focusedProjectID, 'p')
+  assert.equal(vm.dockProject?.ID, 'p')
+  assert.equal(vm.activeLogTabId, 'build')
+  assert.equal(vm.currentTask?.ID, 'build')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['build'])
+  assert.equal(actions.at(-1).Desktop.Op, 'start')
+  assert.equal(actions.at(-1).Desktop.Project, 'p')
+  assert.equal(actions.at(-1).Desktop.Task, 'build')
+  assert.equal(actions.at(-1).Desktop.Watch, 'build')
+
+  // 3. 连续启动另一个项目的服务时，并排保留刚启动的脚本标签并切到新服务日志。
+  vm.runServiceTask('q', 'api', 'start')
+  assert.deepEqual(Array.from(vm.logTabItems, t => t.id), ['build', 'api'])
+  assert.equal(vm.activeLogTabId, 'api')
+  assert.equal(vm.focusedProjectID, 'q')
+  assert.equal(actions.at(-1).Desktop.Op, 'start')
+  assert.equal(actions.at(-1).Desktop.Task, 'api')
+
+  // 4. 在终端模式或历史日志模式下重启任务，自动切回当前日志流并清空旧输出。
+  for (let i = 0; i < 4; i++) window.receiveDesktop(makeTasks(10, 0, 20))
+  vm.inspectProject('q', '', 'console')
+  assert.equal(vm.dockMode, 'terminal')
+  vm.logPrevMode = { ...vm.logPrevMode, 1: true }
+  vm.mainLog.receiveSnapshot({
+    entries: [{ id: 1, atMs: Date.now(), stream: 'stdout', level: '', raw: 'stale log' }],
+    hasPrev: true, truncated: false, lastId: 1,
+  })
+  vm.runServiceTask('q', 'api', 'restart')
+  assert.equal(vm.dockVisible, true)
+  assert.equal(vm.dockMode, 'log')
+  assert.equal(vm.activeLogTabId, 'api')
+  assert.equal(vm.logPrevMode[1], false)
+  assert.equal(vm.mainLog.text, '')
+  assert.equal(actions.at(-1).Desktop.Op, 'restart')
+  assert.equal(actions.at(-1).Desktop.Task, 'api')
+
+  // 5. 停止运行中任务不打断当前查看的日志，也不在面板收起时强行撑开日志框。
+  for (let i = 0; i < 4; i++) window.receiveDesktop(makeTasks(10, 0, 20))
+  vm.runServiceTask('p', 'dev', 'stop')
+  assert.equal(vm.activeLogTabId, 'api')
+  assert.equal(actions.at(-1).Desktop.Op, 'stop')
+  assert.equal(actions.at(-1).Desktop.Task, 'dev')
+
+  for (let i = 0; i < 4; i++) window.receiveDesktop(makeTasks(0, 0, 20))
+  vm.toggleDock()
+  assert.equal(vm.dockVisible, false)
+  vm.runServiceTask('q', 'api', 'stop')
+  assert.equal(vm.dockVisible, false)
+  assert.equal(actions.at(-1).Desktop.Op, 'stop')
+  assert.equal(actions.at(-1).Desktop.Task, 'api')
+
+  // 6. 空闲打开面板生成单项目空占位后，跨项目启动真实脚本不残留空占位标签。
+  const { vm: vm2, window: win2 } = panel(undefined, { innerWidth: 1440 })
+  win2.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: '前端' }, { ID: 'q', Name: '后端' }] } })
+  win2.receiveDesktop(makeTasks(0, 0, 0))
+  vm2.servicesOpen = true
+  vm2.toggleDock()
+  assert.deepEqual(Array.from(vm2.logTabItems, t => t.id), ['dev'])
+  vm2.toggleDock()
+  vm2.runServiceTask('q', 'api', 'start')
+  assert.equal(vm2.dockVisible, true)
+  assert.deepEqual(Array.from(vm2.logTabItems, t => t.id), ['api'])
+  assert.equal(vm2.activeLogTabId, 'api')
+})
+
+test('侧栏项目行移除重复启动和三个点按钮，保留顶栏与服务总览启停及项目右键菜单', async () => {
+  const { vm, window } = panel(undefined, { innerWidth: 1440 })
+  window.receiveWorkspace({ Chats: [], State: { Projects: [{ ID: 'p', Name: 'RuoYi-Vue3' }] } })
+  vm.create('p')
+  window.receiveDesktop({
+    Tasks: {
+      p: [
+        { ID: 'dev', Name: '启动前端', Service: true, Favorite: true, Info: {} },
+      ],
+    },
+  })
+
+  const chatHtml = await renderPanel(vm)
+  const projRow = chatHtml.match(/<div class="projRow[^]*?<\/div>/)?.[0] || ''
+  assert.ok(projRow, '应渲染侧栏项目行')
+  assert.match(projRow, /class="tinyBtn projectNewChat"/)
+  assert.doesNotMatch(projRow, /projHoverTools|projectMore|更多项目操作|启动 启动前端/)
+  assert.match(chatHtml, /class="runSplitPill"[\s\S]*?title="启动 启动前端"/)
+
+  vm.openProjectContextMenu({ clientX: 60, clientY: 80 }, { ID: 'p', Name: 'RuoYi-Vue3' })
+  const menuLabels = vm.ctxMenu.items.filter(i => !i.divider).map(i => i.label)
+  assert.ok(menuLabels.includes('启动 启动前端') && menuLabels.includes('项目设置…'))
+
+  vm.servicesOpen = true
+  const overviewHtml = await renderPanel(vm)
+  assert.match(overviewHtml, /class="tinyBtn spcRun play"[^>]*aria-label="启动 · 启动前端"/)
+})
+
+test('账号额度页支持人性化倒计时、多账号展示、消耗节奏参考线、过期与缓存降级提示', async () => {
+  const { vm, window, actions } = panel(undefined, { innerWidth: 1440 })
+  const now = Date.now()
+  const today = new Date(now)
+  const todayStr = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-')
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p1', Name: 'DevDeck' }], Select: 'p1' },
+    Selected: 0,
+    Chats: [],
+    InstanceReady: true,
+    Configs: [
+      { Name: 'CodexMain', Home: 'C:/c1', Label: '主力 Plus', Color: '#365bce', Role: '', Model: '', Effort: '', Disabled: false, Limit: 3, Timeout: 3 },
+      { Name: 'CodexWork', Home: 'C:/c2', Label: '备用 Pro', Color: '#0e6e4d', Role: '', Model: '', Effort: '', Disabled: false, Limit: 3, Timeout: 3 },
+      { Name: 'CodexApi', Home: 'C:/c3', Label: '中转站', Color: '#bf6342', Role: '', Model: '', Effort: '', Disabled: false, Limit: 3, Timeout: 3 },
+      { Name: 'Claude1', Home: 'C:/cl', Label: 'Claude', Color: '#d97757', Role: '', Model: '', Effort: '', Disabled: false, Limit: 3, Timeout: 3, Claude: true },
+    ],
+    Health: {
+      CodexMain: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt', Plan: 'plus', CheckedAt: Math.floor(now / 1000) - 30, Quota: '', Checking: false, Checked: '12:20' },
+      CodexWork: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt', Plan: 'pro', CheckedAt: Math.floor(now / 1000) - 60, Quota: '', Checking: false, Checked: '12:19' },
+      CodexApi: { Login: '已登录（API 密钥）', AuthMode: 'apikey', ServiceHost: 'relay.example.com', CheckedAt: Math.floor(now / 1000) - 60, Quota: '', Checking: false, Checked: '12:19' },
+      Claude1: { Login: '已登录', CheckedAt: Math.floor(now / 1000) - 60, Quota: 'CLI 未提供剩余额度', Checking: false, Checked: '12:19' },
+    },
+    Limits: [
+      { Agent: 'Codex', Name: '5 小时', Remaining: 63, Reset: now + 52 * 60_000, WindowMins: 300 },
+      { Agent: 'Codex', Name: '每周', Remaining: 94, Reset: now + 9832 * 60_000, WindowMins: 10080 },
+      { Agent: 'Antigravity', Name: 'Gemini Pro 5h', Remaining: 4, Reset: now + 3 * 3600_000, WindowMins: 300 },
+    ],
+    ProfileLimits: {
+      CodexWork: [
+        { Agent: 'Codex', Name: '5 小时', Remaining: 18, Reset: now + 2 * 3600_000, WindowMins: 300 },
+        { Agent: 'Codex', Name: '每周', Remaining: 0, Reset: now - 5 * 60_000, WindowMins: 10080 },
+      ],
+    },
+    QuotaStatus: {
+      Codex: { Checking: false, UpdatedAt: now - 20_000, Error: '' },
+      Antigravity: { Checking: false, UpdatedAt: now - 40_000, Error: '查询超时，请检查网络或稍后重试' },
+    },
+    AgyCurrent: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    AgyAccounts: [
+      { ID: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', Label: '工作 Google', Model: '', Effort: '', HasSnapshot: true },
+      { ID: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210', Label: '个人 Google', Model: '', Effort: '', HasSnapshot: true },
+    ],
+    DailyBuckets: [
+      { Date: todayStr, Project: 'p1', Agent: 'Codex', Model: 'gpt-5.4', Calls: 2, Known: 2, Input: 1000, Output: 500, Cache: 0, Thinking: 0, Total: 1500, USD: 0, Costs: 0, Millis: 2000, Failed: 0, CompactSaved: 0 },
+      { Date: todayStr, Project: 'p1', Agent: 'Claude Code', Model: 'sonnet', Calls: 3, Known: 3, Input: 8000, Output: 2000, Cache: 0, Thinking: 0, Total: 10000, USD: 0.45, Costs: 3, Millis: 5000, Failed: 0, CompactSaved: 0 },
+    ],
+    Models: [],
+    ProcessedSend: 0,
+    Notice: '',
+    ModelError: '',
+  })
+
+  // 1. quotaForecast 改为人性化天/小时/分钟倒计时，不再出现 9832 分钟。
+  assert.doesNotMatch(vm.quotaForecast, /9832\s*分钟/)
+  assert.match(vm.quotaForecast, /52分钟后重置/)
+  assert.match(vm.quotaForecast, /6天19小时后重置/)
+
+  // 2. 侧栏最低余量排除已过期的 0% 窗口，保留有效危急窗口 4%。
+  assert.equal(vm.topUsage.minQuota, 4)
+
+  vm.showUsage(true)
+  vm.usageTab = '账号额度'
+  await vue.nextTick()
+  const html = await renderPanel(vm)
+
+  // 3. 顶部摘要提示最紧张的危急窗口，侧栏徽标带 critical 类，不出现纯分钟数。
+  assert.doesNotMatch(html, /9832\s*分钟/)
+  assert.match(html, /class="settingsCount low critical"[^>]*>余 4%<\/span>/)
+  assert.match(html, /class="quotaSummaryStrip danger"[\s\S]*?最紧张：Antigravity · Gemini Pro 5h 余 4%/)
+
+  // 4. Codex 多账号卡片展示主力 Plus、备用 Pro、API 密钥三块，包含节奏充裕/消耗偏快/已到期状态与参考线。
+  assert.match(html, /3 个账号/)
+  assert.match(html, /主力 Plus[\s\S]*?ChatGPT · Plus[\s\S]*?节奏充裕[\s\S]*?余 63%[\s\S]*?52分钟后重置[\s\S]*?6天19小时后重置/)
+  assert.match(html, /备用 Pro[\s\S]*?ChatGPT · Pro[\s\S]*?消耗偏快[\s\S]*?余 18%[\s\S]*?已到重置时间[\s\S]*?立即刷新/)
+  assert.match(html, /中转站[\s\S]*?API 密钥 · relay\.example\.com[\s\S]*?API 密钥模式无订阅额度窗口/)
+  assert.match(html, /class="quotaPaceTick"/)
+
+  // 5. Antigravity 刷新失败保留缓存窗口并展示内联缓存降级告警，附带已保存快照切号提示。
+  assert.match(html, /工作 Google[\s\S]*?刷新失败：查询超时，请检查网络或稍后重试（当前显示上次缓存）[\s\S]*?余 4%[\s\S]*?另有 1 个已保存凭据快照账号/)
+
+  // 6. Claude Code 不再显示冷冰冰的「暂无数据」，展示明确说明、本机调用摘要与官网直达链接。
+  assert.match(html, /CLI 暂不提供剩余额度[\s\S]*?本机记录：今日 3 次 · 10K Token[\s\S]*?https:\/\/claude\.ai\/settings\/usage/)
+  assert.doesNotMatch(html, />暂无数据</)
+
+  // 7. 定向刷新与全量刷新：单点 Codex/Antigravity/次账号分别发对应命令，全量刷新兼顾次账号探测。
+  actions.length = 0
+  vm.refreshQuotaAccount('Codex', 'CodexMain')
+  assert.equal(actions.at(-1).Action, 'refreshUsage')
+  assert.equal(actions.at(-1).Request.Lead, 'Codex')
+
+  vm.refreshQuotaAccount('Codex', 'CodexWork')
+  assert.equal(actions.at(-1).Action, 'probeProfile')
+  assert.equal(actions.at(-1).Request.Profile, 'CodexWork')
+
+  vm.refreshQuotaAccount('Antigravity')
+  assert.equal(actions.at(-1).Action, 'refreshUsage')
+  assert.equal(actions.at(-1).Request.Lead, 'Antigravity')
+
+  actions.length = 0
+  vm.refreshQuotaAll()
+  assert.ok(actions.some(a => a.Action === 'probeProfile' && a.Request?.Profile === 'CodexWork'))
+  assert.ok(!actions.some(a => a.Action === 'probeProfile' && a.Request?.Profile === 'CodexApi'))
+  assert.equal(actions.at(-1).Action, 'refreshUsage')
+
+  // 8. 快捷操作：查看消耗概览切到概览并筛选对应 Agent。
+  vm.runQuotaAction({ label: '查看消耗概览', kind: 'overview', agent: 'Claude Code' })
+  assert.equal(vm.usageTab, '概览')
+  assert.equal(vm.provider, 'Claude Code')
+})
+
+test('同会话原位切换 CLI Agent 与账号：能力自适应、SSE 抗覆盖、AllowSwitch 发送与失败保稿撤销', async () => {
+  const { vm, window, actions } = panel()
+  const agyId = 'd'.repeat(64)
+  const codexModels = [
+    { Model: 'gpt-5', InputModalities: ['text', 'image'], ServiceTiers: [{ ID: 'fast' }], SupportedReasoningEfforts: [{ ReasoningEffort: 'high' }] },
+    { Model: 'gpt-5-mini', InputModalities: ['text'], SupportedReasoningEfforts: [{ ReasoningEffort: 'medium' }] },
+  ]
+  const packet = {
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '主力 Codex', Home: 'D:/c1', Model: 'gpt-5', Effort: 'high' },
+      { Name: 'Codex2', Label: '副号 Codex', Home: 'D:/c2', Model: 'gpt-5-mini', Effort: 'medium' },
+      { Name: 'Claude', Label: 'work', Home: 'D:/cl1', Claude: true, Model: 'sonnet', Effort: 'high' },
+    ],
+    Relays: [{ ID: 'r1', Name: 'API 账号', Base: 'https://api.example.com/v1', Protocol: 'chat', Model: 'm1' }],
+    Health: {
+      Codex: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' },
+      Codex2: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' },
+      Claude: { Login: '已登录' },
+    },
+    Models: codexModels,
+    Catalogs: { Codex: { Models: codexModels }, Codex2: { Models: codexModels } },
+    AgyCurrent: agyId,
+    AgyAccounts: [{ ID: agyId, Label: 'Agy 主号', Model: 'gemini-pro', Effort: 'medium', HasSnapshot: true }],
+    AgyCatalog: { Models: ['gemini-pro'], AcceptEdits: true, Auto: true, Image: true, Efforts: { 'gemini-pro': ['medium', 'high'] } },
+    Chats: [{
+      ID: 401, Project: 'p', Title: '长对话', Lead: 'Codex', Profile: 'Codex', ClaudeProfile: 'Claude',
+      Model: 'gpt-5', Effort: 'high', ClaudeModel: 'sonnet', AgyModel: 'gemini-pro',
+      Status: '已完成', Native: true, SendID: 10,
+      Messages: [
+        { User: true, Label: '你', Body: '先定位问题', Context: true },
+        { User: false, Label: 'Codex', Body: '已定位到入口', Context: true },
+      ],
+    }],
+    Selected: 401,
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  }
+  window.receiveWorkspace(packet)
+  vm.select(vm.saved.find(s => s.ID === 401))
+  assert.equal(vm.active.ID, 401)
+
+  // 1. 空闲 CLI 会话的账户胶囊提示区分原位切换与 API 新建草稿。
+  const claudeItem = vm.accountSwitchGroups.find(g => g.provider === 'Claude Code').items[0]
+  const agyItem = vm.accountSwitchGroups.find(g => g.provider === 'Antigravity').items[0]
+  const apiItem = vm.accountSwitchGroups.find(g => g.provider === 'API').items[0]
+  assert.match(claudeItem.title, /在当前对话切换并自动衔接上下文/)
+  assert.match(agyItem.title, /在当前对话切换并自动衔接上下文/)
+  assert.match(apiItem.title, /切换将新建草稿会话/)
+
+  // 2. 切换至 Claude Code：留在同会话 ID、权限 review→read、清空 Fast 并支持撤销恢复、冲突 @Claude Code 去重、附图预警、禁用 /compact。
+  vm.chooseMode('review')
+  vm.draft.fast = true
+  vm.selectComposerAccount('Claude Code', 'Claude')
+  assert.equal(vm.draft.fast, false)
+  assert.equal(vm.selectedPermission.id, 'read')
+  vm.cancelPendingSwitch()
+  assert.equal(vm.draft.fast, true)
+  assert.equal(vm.selectedPermission.id, 'review')
+
+  vm.draft.images = ['data:image/png;base64,AAAA']
+  vm.draft.text = '@Claude Code 请继续修复'
+  vm.selectComposerAccount('Claude Code', 'Claude')
+  assert.equal(vm.active.ID, 401)
+  assert.equal(vm.active.Lead, 'Codex')
+  assert.equal(vm.activeLead, 'Claude Code')
+  assert.equal(vm.currentAccount.provider, 'Claude Code')
+  assert.equal(vm.currentAccount.name, 'work')
+  assert.equal(vm.selectedPermission.id, 'read')
+  assert.equal(vm.draft.fast, false)
+  assert.deepEqual([...vm.team], ['Claude Code'])
+  assert.match(vm.notice, /Claude Code 暂不支持图片附件/)
+  assert.equal(vm.modelChanged, false)
+  assert.equal(vm.pickerRows.every(r => r.agent === 'Claude Code'), true)
+  vm.pickModel('Claude Code', 'opus')
+  assert.equal(vm.draft.claude, 'opus')
+
+  const stagedHtml = await renderPanel(vm)
+  assert.match(stagedHtml, /pendingSwitchNote[\s\S]*将切换至[\s\S]*Claude Code \(work\)[\s\S]*发送后自动衔接前文上下文[\s\S]*取消/)
+
+  // 有图片附件时阻止发送到 Claude Code；/compact 在原位切换暂存期间不可发起，底栏胶囊同步禁用。
+  const beforeBlocked = actions.length
+  vm.send(vm.active)
+  assert.equal(actions.length, beforeBlocked)
+  assert.match(vm.notice, /Claude Code 暂不支持图片附件/)
+  vm.draft.text = '/compact'
+  vm.send(vm.active)
+  assert.match(vm.notice, /取消切换或发送后再压缩原生上下文/)
+  vm.active.Stats = [{ Agent: 'Codex', ContextSize: 100000, ContextUsed: 45000 }]
+  const ctxHtml = await renderPanel(vm)
+  assert.match(ctxHtml, /class="ctxMiniChip"[^>]*\bdisabled\b[^>]*title="[^"]*取消待生效原位切换后再压缩原生上下文"/)
+  vm.compact(vm.active)
+  assert.equal(actions.some(a => a.Action === 'send' && a.Request?.Compact), false)
+
+  // 3. 常规 SSE Chats 推送绝不覆盖草稿中的 pendingSwitch 与修改后的目标模型。
+  window.receiveWorkspace({ ...packet, Chats: [{ ...packet.Chats[0] }] })
+  assert.equal(vm.active.ID, 401)
+  assert.deepEqual({ ...vm.pendingSwitch }, { lead: 'Claude Code', claudeProfile: 'Claude' })
+  assert.equal(vm.draft.claude, 'opus')
+
+  // 4. 切换 Antigravity 开启 accept-edits 后再切换 Codex2：accept-edits→auto；切回原 Codex 主号自动无损还原备份。
+  vm.draft.images = []
+  vm.selectComposerAccount('Antigravity', agyId)
+  assert.equal(vm.activeLead, 'Antigravity')
+  vm.chooseMode('accept-edits')
+  assert.equal(vm.selectedPermission.id, 'accept-edits')
+  vm.selectComposerAccount('Codex', 'Codex2')
+  assert.equal(vm.active.ID, 401)
+  assert.equal(vm.activeLead, 'Codex')
+  assert.equal(vm.instances.selected, 'Codex2')
+  assert.equal(vm.draft.model, 'gpt-5-mini')
+  assert.equal(vm.selectedPermission.id, 'auto')
+  vm.selectComposerAccount('Codex', 'Codex')
+  assert.equal(vm.pendingSwitch, undefined)
+  assert.equal(vm.activeLead, 'Codex')
+  assert.equal(vm.draft.model, 'gpt-5')
+  assert.equal(vm.selectedPermission.id, 'review')
+
+  // 5. 再次暂存切换 Claude Code 并发送：携带顶层 AllowSwitch: true；后端拒绝保留切换目标，后端接受后清理。
+  vm.selectComposerAccount('Claude Code', 'Claude')
+  vm.draft.text = '继续推进'
+  vm.send(vm.active)
+  const firstSend = actions.at(-1)
+  assert.equal(firstSend.Action, 'send')
+  assert.equal(firstSend.ID, 401)
+  assert.equal(firstSend.AllowSwitch, true)
+  assert.equal(firstSend.Request.Lead, 'Claude Code')
+  assert.equal(firstSend.Request.ClaudeProfile, 'Claude')
+  assert.equal(firstSend.Request.ClaudeModel, 'sonnet')
+  assert.equal(firstSend.Request.Write, false)
+  // 模拟拒绝（ProcessedSend 已前进但会话 SendID 未更新）：正文与 pendingSwitch 均保留。
+  window.receiveWorkspace({ ...packet, ProcessedSend: firstSend.SendID })
+  assert.equal(vm.draft.text, '继续推进')
+  assert.deepEqual({ ...vm.pendingSwitch }, { lead: 'Claude Code', claudeProfile: 'Claude' })
+
+  // 重发并模拟后端接受更新快照：pendingSwitch 清理且会话更新为 Claude Code。
+  vm.send(vm.active)
+  const okSend = actions.at(-1)
+  assert.equal(okSend.AllowSwitch, true)
+  window.receiveWorkspace({
+    ...packet,
+    ProcessedSend: okSend.SendID,
+    Chats: [{
+      ...packet.Chats[0],
+      Lead: 'Claude Code', ClaudeProfile: 'Claude', SendID: okSend.SendID, Status: '进行中',
+    }],
+  })
+  assert.equal(vm.pendingSwitch, undefined)
+  assert.equal(vm.active.Lead, 'Claude Code')
+  assert.equal(vm.activeLead, 'Claude Code')
+})
+
+test('原位切换边界隔离：API/忙碌/归档/失联/含待发队列会话仍新建草稿', async () => {
+  const { vm, window } = panel()
+  const base = {
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1', Model: 'gpt-5' },
+      { Name: 'Claude', Label: '审阅 Claude', Home: 'D:/cl1', Claude: true, Model: 'sonnet' },
+    ],
+    Relays: [{ ID: 'r1', Name: '中转', Base: 'https://api.example.com/v1', Protocol: 'chat', Model: 'm1' }],
+    Health: { Codex: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' }, Claude: { Login: '已登录' } },
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  }
+  const cases = [
+    { ID: 501, Lead: 'Codex', Status: '进行中', desc: 'busy' },
+    { ID: 502, Lead: 'Codex', Status: '已归档', desc: 'archived' },
+    { ID: 503, Lead: 'Codex', Status: '已完成', Detached: true, desc: 'detached' },
+    { ID: 504, Lead: 'Codex', Status: '已完成', Follows: [{ ID: 9, Prompt: '排队项', Paused: true }], desc: 'follows' },
+    { ID: 505, Lead: 'API', RelayID: 'r1', Status: '已完成', desc: 'fromAPI' },
+  ].map(c => ({ Project: 'p', Title: c.desc, Profile: 'Codex', Messages: [{ User: true, Body: 'hi' }], ...c }))
+
+  window.receiveWorkspace({ ...base, Chats: cases, Selected: 501 })
+  for (const c of cases) {
+    vm.select(vm.saved.find(s => s.ID === c.ID))
+    const claudeItem = vm.accountSwitchGroups.find(g => g.provider === 'Claude Code').items[0]
+    assert.match(claudeItem.title, /切换将新建草稿会话/, c.desc)
+    vm.selectComposerAccount('Claude Code', 'Claude')
+    assert.notEqual(vm.active.ID, c.ID, c.desc + ' 应新建草稿')
+    assert.equal(vm.active.Lead, 'Claude Code', c.desc)
+  }
+
+  // CLI 切往 API 依然新建草稿。
+  const idleCli = {
+    ID: 506, Project: 'p', Title: '空闲 CLI', Lead: 'Codex', Profile: 'Codex', Status: '已完成',
+    WorktreeDir: 'D:/wt-manual',
+    Messages: [{ User: true, Body: '原任务', Context: true }],
+  }
+  const autoTreeCli = {
+    ID: 507, Project: 'p', Title: '并行 CLI', Lead: 'Codex', Profile: 'Codex', Status: '已完成',
+    WorktreeDir: 'D:/wt-auto', Parallel: { Auto: true, Path: 'D:/wt-auto', Branch: 'b1', Base: 'main', Start: 'abc' },
+    Messages: [{ User: true, Body: '并行任务', Context: true }],
+  }
+  window.receiveWorkspace({ ...base, Chats: [idleCli, autoTreeCli], Selected: 506 })
+  vm.selectComposerAccount('API', 'r1')
+  assert.notEqual(vm.active.ID, 506)
+  assert.equal(vm.active.Lead, 'API')
+})
+
+test('时间线切换标记 Role=switch 渲染紧凑居中分隔胶囊、不计工作耗时并重置后续回复身份标题', async () => {
+  const { vm, window } = panel()
+  window.receiveWorkspace({
+    InstanceReady: true,
+    Configs: [{ Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1' }],
+    Chats: [{
+      ID: 601, Project: 'p', Title: '含切换记录', Lead: 'Codex', Profile: 'Codex', Status: '已完成',
+      Messages: [
+        { User: true, Label: '你', Body: '第一轮问题', Context: true, At: 1766100000000 },
+        { User: false, Label: 'Codex', Body: '第一轮回答', Context: true, Millis: 1200, At: 1766100002000 },
+        { User: false, Role: 'switch', Label: '切换账号', Body: 'Codex (主号) → Codex (副号)', Context: false, Done: true, At: 1766100005000 },
+        { User: true, Label: '你', Body: '第二轮问题', Context: true, At: 1766100006000 },
+        { User: false, Label: 'Codex', Body: '第二轮回答', Context: true, Millis: 1500, At: 1766100008000 },
+      ],
+    }],
+    Selected: 601,
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  })
+  vm.select(vm.saved.find(s => s.ID === 601))
+  const switchRow = vm.replyRows.find(r => r.m.Role === 'switch')
+  assert.ok(switchRow)
+  assert.equal(switchRow.time, '')
+  assert.equal(switchRow.showHead, false)
+  // 切换标记后即使同为 Codex，也应重新展示 agentHead 标明身份。
+  const secondReply = vm.replyRows.at(-1)
+  assert.equal(secondReply.m.Body, '第二轮回答')
+  assert.equal(secondReply.showHead, true)
+
+  const html = await renderPanel(vm)
+  assert.match(html, /class="msgSwitchDivider" role="separator" aria-label="切换账号：Codex \(主号\) → Codex \(副号\)"/)
+  assert.match(html, /class="msgSwitchPill"[\s\S]*class="msgSwitchLabel">切换账号<\/span>[\s\S]*class="msgSwitchBody">Codex \(主号\) → Codex \(副号\)<\/span>/)
+  // 当最新消息是切换标记时，流式头部需要重新展示新 Agent 身份。
+  window.receiveWorkspace({
+    InstanceReady: true,
+    Configs: [{ Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1' }],
+    Chats: [{
+      ID: 601, Project: 'p', Title: '含切换记录', Lead: 'Claude Code', Status: '进行中',
+      Messages: [
+        { User: false, Label: 'Codex', Body: '前文回答', Context: true },
+        { User: false, Role: 'switch', Label: '切换 Agent', Body: 'Codex → Claude Code', Context: false, Done: true },
+      ],
+    }],
+    Selected: 601,
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  })
+  assert.equal(vm.showLiveHead, true)
+})
+
+test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、否定防护、代码块隔离与胶囊一键关闭', async () => {
+  const { vm, window } = panel()
+  window.receiveWorkspace({
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1' },
+      { Name: 'Claude', Label: '审阅 Claude', Home: 'D:/cl1', Claude: true },
+    ],
+    AgyCurrent: 'google-1',
+    AgyAccounts: [{ ID: 'google-1', Label: 'Agy' }],
+    Chats: [],
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  })
+  vm.create('p')
+  assert.equal(vm.active.Lead, 'Codex')
+
+  const positiveCases = [
+    ['@agy 顺便看一下前端样式', ['Codex', 'Antigravity']],
+    ['让 Claude 帮忙审查一下边界条件', ['Codex', 'Claude Code']],
+    ['找 Antigravity 同步调研一下实现方案', ['Codex', 'Antigravity']],
+    ['派 Claude 和 Antigravity 分别检查前端和后端', ['Codex', 'Claude Code', 'Antigravity']],
+    ['和 Antigravity 一起排查这个问题', ['Codex', 'Antigravity']],
+    ['与 Claude 并行协作完成评测', ['Codex', 'Claude Code']],
+    ['ask claude to review this diff', ['Codex', 'Claude Code']],
+    ['delegate to antigravity', ['Codex', 'Antigravity']],
+    ['let claude code audit the lock', ['Codex', 'Claude Code']],
+  ]
+  for (const [text, expected] of positiveCases) {
+    vm.draft.text = text
+    assert.deepEqual([...vm.team], expected, '正向识别失败: ' + text)
+  }
+
+  const negativeCases = [
+    '不要让 Claude 修改这里的实现',
+    '别 @Antigravity，先只看本地日志',
+    "don't ask claude to touch this file",
+    '请分析 `ask claude to run` 与 strategy 字段的差异',
+    '```\n@Claude Code 审查这段示例代码\n```',
+    '检查 @"src/claude.ts" 里的导出函数',
+    '单纯对比一下 Claude Code 和 Codex 的上下文窗口',
+  ]
+  for (const text of negativeCases) {
+    vm.draft.text = text
+    assert.deepEqual([...vm.team], ['Codex'], '否定/隔离防护失败: ' + text)
+  }
+
+  // 胶囊 × 一键取消派生协作者，不改写用户草稿，清空草稿后自动复位。
+  vm.draft.text = '让 Claude 和 Antigravity 分别检查前端和后端'
+  assert.deepEqual([...vm.team], ['Codex', 'Claude Code', 'Antigravity'])
+  const pillsHtml = await renderPanel(vm)
+  assert.match(pillsHtml, /将启动子线程：[\s\S]*aria-label="取消派生 Claude Code 子线程"[\s\S]*aria-label="取消派生 Antigravity 子线程"/)
+  vm.dismissCollaborator('Claude Code')
+  assert.deepEqual([...vm.team], ['Codex', 'Antigravity'])
+  assert.equal(vm.draft.text, '让 Claude 和 Antigravity 分别检查前端和后端')
+  vm.draft.text = ''
+  vm.draft.text = '让 Claude 帮忙审查一下边界条件'
+  assert.deepEqual([...vm.team], ['Codex', 'Claude Code'])
+})
+
+test('侧栏过滤子线程、父会话徽标与顶栏一键直达右侧子线程抽屉', async () => {
+  const { vm, window } = panel()
+  const parent = {
+    ID: 700, Project: 'p', Title: '主对话 · 重构调度器', Lead: 'Codex', Profile: 'Codex',
+    Status: '进行中', Started: Date.now() - 5000, ActiveSubtasks: [701, 702],
+    Messages: [{ User: true, Label: '你', Body: '并行检查调度器', Context: true }],
+  }
+  const child1 = {
+    ID: 701, ParentID: 700, SubTask: '审查后端锁逻辑', Project: 'p', Title: '审查后端锁逻辑',
+    Lead: 'Claude Code', ClaudeProfile: 'Claude', Status: '进行中', Started: Date.now() - 3000,
+    Messages: [{ User: true, Label: '委派', Body: '检查锁', Context: true }],
+  }
+  const child2 = {
+    ID: 702, ParentID: 700, SubTask: '检查前端交互', Project: 'p', Title: '检查前端交互',
+    Lead: 'Antigravity', Status: '待确认', ApprovalID: 'ap-702', Approval: '执行 npm test',
+    Messages: [{ User: true, Label: '委派', Body: '检查交互', Context: true }],
+  }
+  const archivedChild = {
+    ID: 703, ParentID: 700, SubTask: '已归档子任务', Project: 'p', Title: '已归档子任务',
+    Lead: 'Claude Code', Status: '已归档', Messages: [],
+  }
+  window.receiveWorkspace({
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1' },
+      { Name: 'Claude', Label: '审阅 Claude', Home: 'D:/cl1', Claude: true },
+    ],
+    Chats: [parent, child1, child2, archivedChild],
+    Selected: 700,
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  })
+  vm.select(vm.saved.find(s => s.ID === 700))
+
+  // 1. 左侧边栏和 Ctrl+K 仅展示顶层主会话，子线程不污染侧栏与归档计数。
+  assert.equal(vm.visible('p').some(s => !!s.ParentID), false)
+  assert.equal(vm.visible('p').some(s => s.ID === 700), true)
+  assert.equal(vm.archiveCount, 0)
+  assert.deepEqual(Array.from(vm.hits, h => h.id), [700])
+
+  // 2. 父会话侧栏显示独立子线程徽标（不占用 sessionSubTag），顶栏展示子线程切换入口。
+  const stats = vm.parentSubtaskStats(700)
+  assert.equal(stats.count, 3)
+  assert.equal(stats.activeCount, 2)
+  assert.equal(stats.waitingCount, 1)
+  const html = await renderPanel(vm)
+  assert.match(html, /class="sessionSubtasksBadge live waiting" aria-label="3 个子线程（1 个待确认）" title="3 个子线程（1 个待确认）"[\s\S]*<span>3<\/span>/)
+  assert.doesNotMatch(html, /class="sessionSubtasksBadge[^"]*"[^>]*>[\s\S]*?3 个子线程<\/span>/)
+  assert.match(html, /class="topBtn subtaskTopBtn waiting"[\s\S]*子线程 \(3\)/)
+  assert.doesNotMatch(html, /class="sessionTitle"[^>]*>审查后端锁逻辑/)
+
+  // 3. 顶栏一键展开右侧子线程抽屉优先定位待确认子线程 702，并支持直接切换至其他子线程。
+  vm.toggleSubtaskDrawer()
+  assert.equal(vm.active.ID, 700)
+  assert.equal(vm.openSubtaskId, 702)
+  assert.equal(vm.activeSubtask.ID, 702)
+  vm.openSubtask(701)
+  assert.equal(vm.openSubtaskId, 701)
+  assert.equal(vm.activeSubtask.ID, 701)
+  vm.toggleSubtaskDrawer()
+  assert.equal(vm.openSubtaskId, 0)
+  assert.equal(vm.activeSubtask, undefined)
+})
+
+test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关闭及一键同步回主对话', async () => {
+  const { vm, window, actions } = panel()
+  const parentIdle = {
+    ID: 800, Project: 'p', Title: '多模型协作主对话', Lead: 'Codex', Profile: 'Codex',
+    Status: '已完成', SendID: 12,
+    Messages: [
+      { User: true, Label: '你', Body: '请联合排查', Context: true },
+      { User: false, Label: 'Codex', Body: '已汇总各子线程结论', Context: true, Subtasks: [801, 802] },
+    ],
+  }
+  const childClaude = {
+    ID: 801, ParentID: 800, SubTask: '分析后端锁', Project: 'p', Title: '分析后端锁',
+    Lead: 'Claude Code', ClaudeProfile: 'Claude', ClaudeModel: 'sonnet', Status: '待确认',
+    ApprovalID: 'ap-801', Approval: '允许执行 go test ./...',
+    Messages: [
+      { User: true, Label: '委派', Body: '请审查并发锁', Context: true },
+      { User: false, Label: 'Claude Code', Body: '发现一处潜在死锁', Context: true, Millis: 2100 },
+    ],
+  }
+  const childAgy = {
+    ID: 802, ParentID: 800, SubTask: '验证前端布局', Project: 'p', Title: '验证前端布局',
+    Lead: 'Antigravity', AgyModel: 'gemini-pro', Status: '已完成', SendID: 5,
+    Messages: [
+      { User: true, Label: '委派', Body: '请检查响应式抽屉', Context: true },
+      { User: false, Label: 'Antigravity', Body: '宽屏分栏与窄屏滑覆正常', Context: true, Millis: 1400 },
+    ],
+  }
+  const basePacket = {
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex', Label: '工作 Codex', Home: 'D:/c1' },
+      { Name: 'Claude', Label: '审阅 Claude', Home: 'D:/cl1', Claude: true, Model: 'sonnet' },
+    ],
+    AgyCurrent: 'google-1',
+    AgyAccounts: [{ ID: 'google-1', Label: 'Agy' }],
+    AgyCatalog: { Models: ['gemini-pro'], AcceptEdits: true, Auto: true },
+    Chats: [parentIdle, childClaude, childAgy],
+    Selected: 800,
+    State: { Projects: [{ ID: 'p', Name: '项目' }] },
+  }
+  window.receiveWorkspace(basePacket)
+  vm.select(vm.saved.find(s => s.ID === 800))
+
+  // 1. 历史消息内渲染持久化子线程卡片；点击卡片在右侧分栏打开子线程抽屉，头栏对齐且独立副标题行支持省略号。
+  const mainHtml = await renderPanel(vm)
+  assert.match(mainHtml, /class="subtaskStrip"[\s\S]*分析后端锁[\s\S]*验证前端布局/)
+  vm.openSubtask(802)
+  assert.equal(vm.activeSubtask.ID, 802)
+  assert.equal(vm.canSyncSubtask(vm.activeSubtask), true)
+  const drawerHtml = await renderPanel(vm)
+  assert.match(drawerHtml, /class="subtaskDrawer"[\s\S]*class="subtaskTabBar"[\s\S]*class="subtaskHeadRow"[\s\S]*class="subtaskHeadAgent">Antigravity<\/strong><span class="subtaskStatusBadge done"[\s\S]*class="subtaskHeadActions"[\s\S]*同步回主对话[\s\S]*class="subtaskHeadSub"[\s\S]*验证前端布局[\s\S]*宽屏分栏与窄屏滑覆正常/)
+
+  // 2. 子线程权限列表按目标 Agent 能力收窄（Claude Code 不含 review，Antigravity 含 accept-edits/auto）。
+  assert.equal(vm.subtaskPermissionOptions(vm.saved.find(s => s.ID === 801)).some(o => o.id === 'review'), false)
+  assert.equal(vm.subtaskPermissionOptions(vm.saved.find(s => s.ID === 802)).some(o => o.id === 'accept-edits'), true)
+
+  // 3. 在右侧抽屉直接向子线程 802 发送续聊（Action: 'send', ID: 802），严格隔离主对话草稿；拒绝恢复原文，接受后保持清空。
+  vm.draft.text = '主对话草稿保持原样'
+  vm.activeSubtaskDraft.text = '请补充 980px 断点验证'
+  vm.setSubtaskMode(vm.activeSubtask, 'auto')
+  vm.sendSubtask()
+  const childSend = actions.at(-1)
+  assert.equal(childSend.Action, 'send')
+  assert.equal(childSend.ID, 802)
+  assert.equal(childSend.Request.Lead, 'Antigravity')
+  assert.equal(childSend.Request.Prompt, '请补充 980px 断点验证')
+  assert.equal(childSend.Request.Write, true)
+  assert.equal(childSend.Request.Permission, 'auto')
+  assert.equal(childSend.Request.Helper, '')
+  assert.equal(vm.draft.text, '主对话草稿保持原样')
+  assert.equal(vm.activeSubtaskDraft.text, '')
+  assert.equal(vm.subtaskDraft(802).text, '')
+  // 模拟拒绝（例如并发写入拦截）：自动恢复子线程原文。
+  window.receiveWorkspace({ ...basePacket, ProcessedSend: childSend.SendID })
+  assert.equal(vm.activeSubtaskDraft.text, '请补充 980px 断点验证')
+  // 重新发送并收到后端接受回执（含 SendID 匹配）：子线程输入框与响应式草稿彻底清空。
+  vm.sendSubtask()
+  const okChildSend = actions.at(-1)
+  assert.equal(vm.activeSubtaskDraft.text, '')
+  window.receiveWorkspace({
+    ...basePacket,
+    ProcessedSend: okChildSend.SendID,
+    Chats: [
+      parentIdle,
+      childClaude,
+      {
+        ...childAgy,
+        SendID: okChildSend.SendID,
+        Status: '已完成',
+        Messages: [
+          ...childAgy.Messages,
+          { User: true, Label: '你', Body: '请补充 980px 断点验证', Context: true },
+          { User: false, Label: 'Antigravity', Body: '980px 断点下抽屉滑覆正常', Context: true },
+        ],
+      },
+    ],
+  })
+  assert.equal(vm.activeSubtaskDraft.text, '')
+  assert.equal(vm.subtaskDraft(802).text, '')
+  const afterSendHtml = await renderPanel(vm)
+  assert.match(afterSendHtml, /class="subtaskComposerInput"[^>]*><\/textarea>/)
+  // 即使预览/兼容快照未同步回写 child.SendID、但已落盘该用户消息，也不误触发 rejectSend 恢复旧文本。
+  vm.activeSubtaskDraft.text = '二次追问'
+  vm.sendSubtask()
+  const compatSend = actions.at(-1)
+  window.receiveWorkspace({
+    ...basePacket,
+    ProcessedSend: compatSend.SendID,
+    Chats: [
+      parentIdle,
+      childClaude,
+      {
+        ...childAgy,
+        SendID: okChildSend.SendID,
+        Status: '已完成',
+        Messages: [
+          ...childAgy.Messages,
+          { User: true, Label: '你', Body: '请补充 980px 断点验证', Context: true },
+          { User: false, Label: 'Antigravity', Body: '980px 断点下抽屉滑覆正常', Context: true },
+          { User: true, Label: '你', Body: '二次追问', Context: true },
+        ],
+      },
+    ],
+  })
+  assert.equal(vm.activeSubtaskDraft.text, '')
+
+  // 4. 切换到子线程 801 展示独立审批卡，并可直接触发 accept/decline。
+  vm.openSubtask(801)
+  const apHtml = await renderPanel(vm)
+  assert.match(apHtml, /class="approvalCard subtaskApprovalCard"[\s\S]*允许执行 go test/)
+
+  // 5. 切回已完成子线程 802 一键「同步回主对话」，下发 Action: 'syncSubtask'；主对话时间线渲染 Role: 'subtask-sync' 卡片。
+  vm.openSubtask(802)
+  await vm.syncSubtask()
+  const syncCmd = actions.at(-1)
+  assert.deepEqual({ ...syncCmd }, { Action: 'syncSubtask', ID: 802 })
+  assert.match(vm.toast, /已同步子线程结论到主对话/)
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [
+      {
+        ...parentIdle,
+        Messages: [
+          ...parentIdle.Messages,
+          { User: false, Role: 'subtask-sync', Label: '子线程同步 · Antigravity', Body: '已确认 980px 窄屏滑覆无遮挡', Context: true, Done: true, Subtasks: [802] },
+          { User: false, Label: 'Codex', Body: '收到子线程结论，继续收尾', Context: true, Millis: 900 },
+        ],
+      },
+      childClaude,
+      childAgy,
+    ],
+  })
+  const syncRow = vm.replyRows.find(r => r.m.Role === 'subtask-sync')
+  assert.ok(syncRow)
+  assert.equal(syncRow.time, '')
+  assert.equal(vm.replyRows.at(-1).showHead, true)
+  const syncedHtml = await renderPanel(vm)
+  assert.match(syncedHtml, /class="subtaskSyncCard"[\s\S]*子线程同步 · Antigravity[\s\S]*查看子线程[\s\S]*已确认 980px 窄屏滑覆无遮挡/)
+
+  // 6. 进行中的多模型协作主对话通过 ActiveSubtasks 渲染实时脉冲子线程卡片；Esc 关闭子线程抽屉。
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [{ ...parentIdle, Status: '进行中', ActiveSubtasks: [801] }, { ...childClaude, Status: '进行中', Started: Date.now() - 1000 }, childAgy],
+  })
+  const liveHtml = await renderPanel(vm)
+  assert.match(liveHtml, /class="subtaskCard running"[\s\S]*执行中[\s\S]*分析后端锁/)
+  vm.paletteKey({ key: 'Escape', isComposing: false, repeat: false, preventDefault() {} })
+  assert.equal(vm.openSubtaskId, 0)
+  assert.equal(vm.activeSubtask, undefined)
+})
+
+test('右侧内置浏览器面板支持顶栏切换、Agent 状态自动展开、元素拾取入稿与报错一键发给 Agent', async () => {
+  const { vm, window } = panel()
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
+    Chats: [],
+    InstanceReady: true,
+    Configs: [{ Name: 'Codex1', Home: 'D:/c1' }],
+    Health: { Codex1: { Login: '已登录' } },
+  })
+  window.receiveDesktop({
+    Projects: { p1: { Dir: 'D:/demo' } },
+    Tasks: { p1: [{ ID: 't1', Name: 'web', Service: true, Info: { pid: 1234, ports: [5173] } }] },
+    Shells: [],
+  })
+  vm.create('p1')
+  await vue.nextTick()
+
+  // 1. 顶栏点击打开后展示空态与运行中本地服务快捷入口。
+  vm.toggleBrowser()
+  await vue.nextTick()
+  assert.equal(vm.browserOpen, true)
+  const emptyHtml = await renderPanel(vm)
+  assert.match(emptyHtml, /class="browserPane"[\s\S]*内置调试浏览器[\s\S]*web :5173/)
+
+  // 2. Agent 通过 MCP 打开网页并设置 Thinking 状态时自动更新标签与徽标。
+  await vm.closeBrowser()
+  assert.equal(vm.browserOpen, false)
+  window.receiveBrowserState({
+    open: true,
+    activeTabId: 'tab-1',
+    tabs: [{ id: 'tab-1', url: 'http://localhost:5173/', title: 'Demo App', loading: false, canGoBack: true, canGoForward: false }],
+    agentBusy: true,
+    agentLabel: 'Thinking...',
+    pickerActive: false,
+    consoleErrors: 2,
+    networkErrors: 1,
+  })
+  await vue.nextTick()
+  assert.equal(vm.browserOpen, true)
+  assert.equal(vm.browserErrorTotal, 3)
+  assert.equal(vm.browserUrlInput, 'http://localhost:5173/')
+  const liveHtml = await renderPanel(vm)
+  assert.match(liveHtml, /class="browserTab active"[\s\S]*Demo App[\s\S]*Thinking\.\.\.[\s\S]*browserErrCount">3</)
+
+  // 3. 点选元素回传后直接插入当前草稿输入框；控制台错误可一键填入输入框。
+  window.receiveBrowserPicked({
+    url: 'http://localhost:5173/',
+    tag: 'button',
+    selector: '#submit-btn',
+    text: '提交订单',
+    html: '<button id="submit-btn">提交订单</button>',
+    x: 120,
+    y: 260,
+    width: 96,
+    height: 32,
+  })
+  assert.match(vm.draft.text, /#submit-btn[\s\S]*提交订单/)
+
+  vm.browserConsoleLogs = [{ level: 'error', text: 'TypeError: boom', url: 'app.js', line: 12, at: Date.now() }]
+  vm.browserNetworkLogs = [{ method: 'POST', url: 'http://localhost:5173/api/save', status: 500, failed: true, at: Date.now() }]
+  vm.sendBrowserErrorsToChat()
+  assert.match(vm.draft.text, /TypeError: boom[\s\S]*POST http:\/\/localhost:5173\/api\/save → 500/)
+})
+
+test('Codex 账号认证失效（401/令牌撤销）时隐藏过期额度条，避免同时显示连接异常与旧剩余额度', async () => {
+  const { vm, window } = panel()
+  const reset = Date.now() + 3 * 3600 * 1000
+  window.receiveWorkspace({
+    State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
+    Chats: [],
+    InstanceReady: true,
+    Configs: [{ Name: 'Codex3', Home: 'D:/codex3' }],
+    Profiles: ['Codex3'],
+    Limits: [{ Agent: 'Codex', Name: '5 小时', Remaining: 100, Reset: reset }],
+    ProfileLimits: { Codex3: [{ Agent: 'Codex', Name: '5 小时', Remaining: 100, Reset: reset }] },
+    Health: {
+      Codex3: {
+        Login: 'API 密钥无效或身份验证失败，请检查配置',
+        AuthMode: 'chatgpt',
+        Windows: [{ Label: '5 小时', Remaining: 100, ResetsAt: Math.floor(reset / 1000) }],
+      },
+    },
+  })
+  await vue.nextTick()
+  assert.equal(vm.instances.quotaWindows({ Name: 'Codex3', Home: 'D:/codex3' }).length, 0)
+  const codexCard = vm.quotaOverview.cards.find(c => c.agent === 'Codex')
+  assert.ok(codexCard)
+  assert.equal(codexCard.accounts[0].windows.length, 0)
+})
+
+test('对话内账号认证失效时展示清晰重登或改配置提示，不显示无效的切换到本地历史红条，且超时不误阻断', async () => {
+  const { vm, window, actions } = panel()
+  const reset = Date.now() + 3 * 3600 * 1000
+  const failedChat = {
+    ID: 91,
+    Project: 'p1',
+    Title: '失效测试',
+    Lead: 'Codex',
+    Profile: 'Codex3',
+    Native: true,
+    Status: '失败',
+    FailedAgent: 'Codex',
+    Diagnosis: '调用未完成。请检测实例连接，打开会话查看具体错误。',
+    Messages: [
+      { User: true, Label: '你', Body: '测一下', Context: false },
+      { User: false, Label: 'Codex', Body: 'Codex: 调用未完成。请检测实例连接，打开会话查看具体错误。 · 请检查 CLI 登录状态', Context: false },
+    ],
+  }
+  const basePacket = {
+    State: { Projects: [{ ID: 'p1', Name: 'Demo', Dir: 'D:/demo' }] },
+    Chats: [failedChat],
+    Selected: 91,
+    InstanceReady: true,
+    Configs: [
+      { Name: 'Codex3', Home: 'D:/codex3' },
+      { Name: 'CodexAPI', Label: '中转站', Home: 'D:/codex-api' },
+    ],
+    Profiles: ['Codex3', 'CodexAPI'],
+  }
+
+  // 1. OAuth 账号认证失效：展示红色 accountIssue（含重试检测与重新登录），隐藏旧 diagnosisBar，且一键重新登录直接触发 loginProfile。
+  window.receiveWorkspace({
+    ...basePacket,
+    Health: {
+      Codex3: { Login: '登录已失效或被撤销，请重新登录', AuthMode: 'chatgpt' },
+      CodexAPI: { Login: 'API 密钥无效或身份验证失败，请检查配置', AuthMode: 'apikey', Managed: true },
+    },
+  })
+  vm.select(vm.saved[0])
+  vm.draft.text = '继续'
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.tone, 'err')
+  assert.equal(vm.accountIssue?.relogin, true)
+  assert.equal(vm.accountIssue?.login, 'Codex3')
+  assert.equal(vm.composerAction.disabled, true)
+  assert.equal(vm.diagnosisNotice, null)
+  const oauthHtml = await renderPanel(vm)
+  assert.match(oauthHtml, /composerNote err accountIssueNote[\s\S]*Codex3 登录已失效或被撤销，请重新登录[\s\S]*重试检测[\s\S]*重新登录/)
+  assert.doesNotMatch(oauthHtml, /class="diagnosisBar"/)
+  assert.doesNotMatch(oauthHtml, /切换到本地历史/)
+  await vm.connectFromChat('Codex', 'Codex3')
+  assert.equal(actions.filter(a => a.Action === 'loginProfile' && a.Request?.Profile === 'Codex3').length, 1)
+
+  // 2. 托管 API Key 账号认证失效：提示更新配置并提供「修改配置」入口，不走 OAuth 登录。
+  vm.agentHubOpen = false
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [{ ...failedChat, Profile: 'CodexAPI' }],
+    Health: {
+      Codex3: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' },
+      CodexAPI: { Login: 'API 密钥无效或身份验证失败，请检查配置', AuthMode: 'apikey', Managed: true },
+    },
+  })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue?.manageId, 'CodexAPI')
+  assert.equal(vm.accountIssue?.relogin, undefined)
+  const apiHtml = await renderPanel(vm)
+  assert.match(apiHtml, /中转站 认证失败或密钥无效，请更新配置[\s\S]*重试检测[\s\S]*修改配置/)
+
+  // 3. 历史旧失败会话尚无健康状态时，自动将「请检查 CLI 登录状态」升级为清晰认证提示与「重新登录」按钮，不显示「切换到本地历史」。
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [failedChat],
+    Health: {},
+  })
+  await vue.nextTick()
+  assert.equal(vm.accountIssue, undefined)
+  assert.ok(vm.diagnosisNotice)
+  assert.match(vm.diagnosisNotice.message, /身份验证失败/)
+  assert.equal(vm.diagnosisNotice.action?.kind, 'relogin')
+  const legacyHtml = await renderPanel(vm)
+  assert.match(legacyHtml, /class="diagnosisBar"[\s\S]*身份验证失败[\s\S]*重新登录/)
+  assert.doesNotMatch(legacyHtml, /切换到本地历史/)
+
+  // 4. 探测超时文案（含「重新登录」字样）不应误判为认证失效，既保留额度也不阻断发送；重新登录恢复健康后旧认证失败条自动消失。
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [failedChat],
+    Limits: [{ Agent: 'Codex', Name: '5 小时', Remaining: 80, Reset: reset }],
+    ProfileLimits: { Codex3: [{ Agent: 'Codex', Name: '5 小时', Remaining: 80, Reset: reset }] },
+    Health: {
+      Codex3: { Login: '连接超时，请检查网络/代理或重新登录', AuthMode: 'chatgpt' },
+    },
+  })
+  await vue.nextTick()
+  assert.equal(vm.instances.isAuthInvalidHealth(vm.instances.health.Codex3), false)
+  assert.equal(vm.accountIssue, undefined)
+  assert.equal(vm.composerAction.disabled, false)
+  assert.equal(vm.instances.quotaWindows({ Name: 'Codex3', Home: 'D:/codex3' }).length, 1)
+
+  window.receiveWorkspace({
+    ...basePacket,
+    Chats: [failedChat],
+    Health: { Codex3: { Login: '已登录（ChatGPT）', AuthMode: 'chatgpt' } },
+  })
+  await vue.nextTick()
+  assert.equal(vm.diagnosisNotice, null)
 })

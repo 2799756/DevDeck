@@ -33,6 +33,26 @@ func TestClaudeProfileModel(t *testing.T) {
 	}
 }
 
+// TestClaudeConfigDefaults 验证从 Claude settings.json 与 settings.local.json 读取默认模型与推理强度。
+func TestClaudeConfigDefaults(t *testing.T) {
+	dir := t.TempDir()
+	if m, e := readClaudeConfigDefaults(dir); m != "" || e != "" {
+		t.Fatalf("空目录应返回空默认值：%q %q", m, e)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"model":"opus","effortLevel":"high"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m, e := readClaudeConfigDefaults(dir); m != "opus" || e != "high" {
+		t.Fatalf("读取 settings.json 默认值失败：%q %q", m, e)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte(`{"effortLevel":"max"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m, e := readClaudeConfigDefaults(dir); m != "opus" || e != "max" {
+		t.Fatalf("settings.local.json 覆盖异常：%q %q", m, e)
+	}
+}
+
 // TestClaudeProfileLifecycle 验证两类实例的独立存储、并发占用和历史归属。
 func TestClaudeProfileLifecycle(t *testing.T) {
 	dir := t.TempDir()

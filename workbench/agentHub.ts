@@ -318,7 +318,7 @@ export function createAgentHub(
     if (id === 'custom') {
       return { kind: 'custom', label: '自定义提供方', shortLabel: '自定义', shared: false, hint: '使用自定义 Antigravity 模型提供方配置，不保存本地凭据快照。' }
     }
-    return { kind: 'google', label: 'Google 共享', shortLabel: 'Google 共享', shared: true, hint: '切号只作用于本机 agy CLI，不影响桌面 App；同一时间运行 1 个 Google 账号。' }
+    return { kind: 'google', label: 'Google', shortLabel: 'Google', shared: true, hint: '' }
   }
   // 将后端秒级快照时间戳格式化为简短本地时间（MM-DD HH:mm）。
   function formatAgySnapshotTime(ts?: number) {
@@ -444,7 +444,6 @@ export function createAgentHub(
 
   // 将单个本地 CLI Profile 构造为完整的详情与导航视图对象。
   function buildLocalAccount(p: Profile, providerName: LocalProvider, preferredId: string, boundId: string, missing: boolean): Account {
-    const active = state.active.value
     const status = instances.health[p.Name]
     const login = status?.Checking && !status.Authenticating ? '检测中…' : (status?.Login || '')
     const loggedIn = !status?.Checking && instances.isReadyHealth(status)
@@ -462,7 +461,7 @@ export function createAgentHub(
       key: providerName + ':' + p.Name,
       name: p.Label || p.Name,
       disabled: !!p.Disabled,
-      current: active?.Lead === providerName && boundId === p.Name,
+      current: chat.activeLead.value === providerName && boundId === p.Name,
       preferred: p.Name === preferredId,
       plan: status?.Plan,
       missing,
@@ -644,7 +643,7 @@ export function createAgentHub(
             tag: isGoogle ? '未保存' : '当前',
             tagClass: isGoogle ? 'unsaved' : 'active',
             disabled: false,
-            current: state.active.value?.Lead === 'Antigravity',
+            current: chat.activeLead.value === 'Antigravity',
             title: 'Antigravity · ' + src.label + (isGoogle ? '（尚未保存凭据快照）' : ''),
           },
           extra: [src.label, '当前登录', isGoogle ? '未保存' : ''].join(' '),
@@ -667,7 +666,7 @@ export function createAgentHub(
         const sub = isCurrent
           ? (chat.agyChecking.value
             ? '检测中…'
-            : (isGoogle && !acc.HasSnapshot ? '当前登录 · 未保存' : '当前登录 · ' + src.shortLabel))
+            : (isGoogle ? (acc.HasSnapshot ? '当前登录' : '当前登录 · 未保存') : '当前登录 · ' + src.shortLabel))
           : isSwitchingThis
             ? '切换中…'
             : acc.HasSnapshot
@@ -692,7 +691,7 @@ export function createAgentHub(
             tag,
             tagClass,
             disabled: false,
-            current: state.active.value?.Lead === 'Antigravity' && isCurrent,
+            current: chat.activeLead.value === 'Antigravity' && isCurrent,
             title: ['Antigravity', acc.Label || chat.agyDefaultLabel(acc.ID), sub, src.label].filter(Boolean).join(' · '),
           },
           extra: [src.label, acc.HasSnapshot ? '已保存快照' : '无快照', isCurrent ? '当前登录' : ''].join(' '),
@@ -817,7 +816,7 @@ export function createAgentHub(
     if (v.kind === 'relay' && selectedRelay.value) {
       return { kind: selectedRelay.value.Protocol, text: relay.protocolShort(selectedRelay.value.Protocol) }
     }
-    if (v.kind === 'agy' && (agySelectedIsCurrent.value || selectedAgyAccount.value)) {
+    if (v.kind === 'agy' && (agySelectedIsCurrent.value || selectedAgyAccount.value) && agySelectedSourceInfo.value.kind !== 'google') {
       return { kind: agySelectedSourceInfo.value.kind, text: agySelectedSourceInfo.value.label }
     }
     return null
@@ -1061,7 +1060,9 @@ export function createAgentHub(
         triggerProfileAutoChecks(p)
       }
     } else if (target.kind === 'agy') {
-      if (hubCard.value?.installed !== false) void state.command('agyModels')
+      if (hubCard.value?.installed !== false && (!chat.agyCurrent.value || !state.agy.value.length || !!state.agyError.value)) {
+        void state.command('agyModels')
+      }
     } else if (target.kind === 'relay') {
       const acc = relay.accounts.find(a => a.ID === target.id)
       if (acc) relay.edit(acc)
@@ -1106,6 +1107,9 @@ export function createAgentHub(
       if (latest && !latest.Disabled && !isUninstalled(prov) && !h?.Checking && !h?.Authenticating) {
         await instances.probe(latest.Name, true)
       }
+    }
+    if (!state.mockHost && state.isBrowser && !isUninstalled('Antigravity') && !chat.agyCurrent.value && !chat.agyChecking.value && !chat.agyNeedsLogin.value && !state.agyError.value) {
+      void state.command('agyModels')
     }
   }
 
@@ -1163,14 +1167,15 @@ export function createAgentHub(
     return { kind: 'add', provider: prov, mode: 'choose' }
   }
 
-  // 根据当前活动对话正在使用的具体账号计算打开 Agent 管理时的精准默认视图。
+  // 根据当前活动对话生效的具体账号（含待生效原位切换目标）计算打开 Agent 管理时的精准默认视图。
   function resolveActiveHubView(): HubView {
     const s = state.active.value
-    const lead = s?.Lead || 'Codex'
+    const sw = chat.pendingSwitch.value
+    const lead = chat.activeLead.value || 'Codex'
     if (lead === 'API') return resolveProviderView('API', s?.RelayID || '')
-    if (lead === 'Antigravity') return resolveProviderView('Antigravity', s?.AgyProfile || '')
-    if (lead === 'Claude Code') return resolveProviderView('Claude Code', s?.ClaudeProfile || '')
-    return resolveProviderView('Codex', s?.Profile || '')
+    if (lead === 'Antigravity') return resolveProviderView('Antigravity', (sw?.lead === 'Antigravity' ? sw.agyProfile : s?.AgyProfile) || '')
+    if (lead === 'Claude Code') return resolveProviderView('Claude Code', instances.accountFor('Claude Code'))
+    return resolveProviderView('Codex', instances.accountFor('Codex'))
   }
 
   // 点击左侧具体账户行，右侧整页切换到该账号详情（不自动触发切号或改变当前对话）。
@@ -1242,7 +1247,7 @@ export function createAgentHub(
 
   // 供外部（如主对话栏外置账户切换弹层）一键打开 Agent 管理并精准定位到某个具体账号。
   function openHubAccount(providerName: string, id = '') {
-    state.agentPopover.value = false
+    chat.closePopovers()
     const target = resolveProviderView(providerName, id)
     if (agentHubOpen.value) {
       void navigateToView(target)
@@ -1520,13 +1525,16 @@ export function createAgentHub(
     usage.openAgentHub()
     if (hubLocked.value || hubViewProvider.value !== name) return
     const selected = id || instances.accountFor(name)
-    origin.value = { session: s.ID, lead: s.Lead, name, id: name === 'Antigravity' ? (s.AgyProfile || '') : selected }
+    const lead = chat.activeLead.value
+    const agyBound = chat.pendingSwitch.value?.lead === 'Antigravity' ? (chat.pendingSwitch.value.agyProfile || '') : (s.AgyProfile || '')
+    origin.value = { session: s.ID, lead, name, id: name === 'Antigravity' ? agyBound : selected }
     if (hubCard.value?.installed === false || !id) {
       await connectProvider()
       return
     }
     const a = [...codexAccounts.value, ...claudeAccounts.value].find(item => item.id === id)
-    if (a?.needsLogin && !a.queued && !a.running && !a.authenticating) {
+    const canRelogin = !!a && (a.needsLogin || (instances.isAuthInvalidHealth(instances.health[id]) && a.authMode !== 'apikey' && a.authMode !== 'custom'))
+    if (canRelogin && !a.queued && !a.running && !a.authenticating) {
       await state.command('loginProfile', 0, { Profile: id })
     }
   }
@@ -1536,7 +1544,7 @@ export function createAgentHub(
     const source = origin.value
     const s = state.active.value
     if (!source) return
-    if (s?.ID !== source.session || s.Lead !== source.lead || !chat.team.value.includes(source.name)) return 'cancel'
+    if (s?.ID !== source.session || chat.activeLead.value !== source.lead || !chat.team.value.includes(source.name)) return 'cancel'
     if (installRequest.value || chat.cliBusy.value || instances.saving || hubCard.value?.installed === false) return
     if (source.name === 'Antigravity') {
       if (chat.agyChecking.value || !chat.agyCurrent.value || state.agyError.value) return
@@ -1983,9 +1991,9 @@ export function createAgentHub(
     if (!settings.globalSettingsOpen.value) usage.openAgentHub()
   }
 
-  // 从输入框模型/账户浮层快捷跳转至 Agent 管理（自动定位当前会话账户）。
+  // 从输入框账户浮层快捷跳转至 Agent 管理（自动定位当前会话账户并收起全部输入栏浮层）。
   function openAgentHubFromPicker() {
-    state.agentPopover.value = false
+    chat.closePopovers()
     usage.openAgentHub()
   }
 
@@ -2009,7 +2017,7 @@ export function createAgentHub(
       return
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      const search = hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search], .modelCatalogSearch input[type=search]')
+      const search = hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search]')
       if (search) {
         e.preventDefault()
         search.focus()

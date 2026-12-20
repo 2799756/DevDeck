@@ -45,6 +45,14 @@
     </button>
   </template>
 
+  <button v-if="selectedAccount.authenticating"
+          type="button" class="ghostBtn sm"
+          :disabled="hubLocked"
+          :title="selectedAccount.info === '正在退出…' ? '取消当前退出流程' : '取消等待浏览器登录'"
+          @click="command('cancelLogin', 0, { Profile: selectedAccount.id })">
+    {{ selectedAccount.info === '正在退出…' ? '取消退出' : '取消登录' }}
+  </button>
+
   <button type="button" class="removeAccount"
           :aria-label="'移除账号 · ' + selectedAccount.name"
           :disabled="!canRemoveAccount(selectedAccount)"
