@@ -161,9 +161,8 @@ func (store *chatStore) createSubtasks(parentID int, q agentRequest, specs []sub
 	for i, spec := range specs {
 		childID := store.nextSubtaskID()
 		status, progress := "等待中", "等待前序子线程"
-		var started int64
 		if q.parallel || i == 0 {
-			status, progress, started = "进行中", "正在启动", now
+			status, progress = "进行中", "正在启动"
 		}
 		child := &chatSession{
 			ID:           childID,
@@ -177,7 +176,6 @@ func (store *chatStore) createSubtasks(parentID int, q agentRequest, specs []sub
 			Lead:         spec.Agent,
 			Status:       status,
 			Progress:     progress,
-			Started:      started,
 			Model:        q.Model,
 			Effort:       q.Effort,
 			ClaudeModel:  q.ClaudeModel,

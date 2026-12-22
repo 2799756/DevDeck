@@ -145,30 +145,34 @@ const workIcons = {
   thinking:'M12 5a3 3 0 0 0-6 0Q2 6 4 11q-4 5 1 7a3.5 3.5 0 0 0 7 0V5a3 3 0 0 1 6 0q4 1 2 6 4 5-1 7a3.5 3.5 0 0 1-7 0 M4 11q4 0 4 3 M20 11q-4 0-4 3',
 }
 
-// 连续命令折叠为一组，已完成的读取和搜索单独合并。
-function workGroups(items?:Activity[]){
-  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean}[]=[]
+// 组标题优先提示失败和待确认，不让已结束的首行遮住后续进度。
+const workPriority = { done: 0, running: 1, waiting: 2, failed: 3 }
+
+// 从第一条就按操作类型分组，进度回执只更新对应行，不重排或拆分列表。
+function workGroups(items?:Activity[],live=false){
+  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean,tree?:boolean,open?:boolean,status?:Activity['Status']}[]=[]
   let batch:typeof groups[number] | undefined
   for(const a of items||[]){
-    const compact=a.Status==='done' && (a.Kind==='read'||a.Kind==='search')
+    const lookup=a.Kind==='read'||a.Kind==='search'
     const thinking=a.Kind==='stage' && a.Title==='模型推理处理'
     if(a.Kind==='reply'||(thinking && (!a.Status || a.Status==='done')))continue
     const command=a.Kind==='command'
-    if(!compact && !command || command !== (batch?.steps[0].Kind==='command')) batch=undefined
+    if((!lookup && !command) || command !== (batch?.steps[0].Kind==='command')) batch=undefined
     if(a.Kind==='commentary'){
       if(a.Detail) groups.push({key:a.ID,note:a.Detail,steps:[]})
       continue
     }
     if(batch){
       batch.steps.push(a)
-      batch.expandable=true
+      if(!batch.status || workPriority[a.Status]>workPriority[batch.status]) batch.status=a.Status
       if(a.Kind==='search') batch.icon=workIcons.search
       continue
     }
     const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
-    const group={key:a.ID,steps:[a],icon,expandable:command || !!a.Detail || !!a.Files?.length}
+    const tree=lookup || command
+    const group={key:a.ID,steps:[a],icon,tree,status:a.Status,open:live && lookup,expandable:tree || !!a.Detail || !!a.Files?.length}
     groups.push(group)
-    if(compact || command) batch=group
+    if(tree) batch=group
   }
   return groups
 }
@@ -195,14 +199,14 @@ function toggleFileDiffs(event:MouseEvent){
   rows.forEach(row => row.open = open)
 }
 
-// 在操作标题显示文件数或命令数。
+// 搜索和读取从第一条开始显示次数，标题始终位于明细上方。
 function workLabel(steps:Activity[]){
   if(steps[0].Files?.length) return steps[0].Detail || '已变更 '+steps[0].Files.length+' 个文件'
   if(steps[0].Kind==='command') {
     if(steps.every(a=>a.Status==='done')) return '已运行 '+steps.length+' 条命令'
     return steps.length===1?'执行命令':'执行命令 · '+steps.length+' 条'
   }
-  if(steps.length===1) return steps[0].Title
+  if(steps[0].Kind!=='search' && steps[0].Kind!=='read') return steps[0].Title
   const searches=steps.filter(a=>a.Kind==='search').length
   const reads=steps.length-searches
   return [searches && '搜索 '+searches+' 次', reads && '读取 '+reads+' 次'].filter(Boolean).join('，')
@@ -242,13 +246,15 @@ function setup() {
   }
   const timeline = computed(() => {
     const session = state.active.value
+    // 回执前隐藏上轮的计时与执行过程。
+    if (state.outgoing.value) return { before: new Map<number, Activity[]>(), live: [] as Activity[], started: 0, continued: false }
     return splitTimeline(session?.HistoryCount || session?.Messages?.length || 0, session?.Activities)
   })
   // 流式进展直接填入原位置，完成后由同一条活动的完整说明接替。
   const liveNote = computed(() => timeline.value.live.find(a => a.Kind === 'commentary' && a.Status === 'running'))
   const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
     !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
-    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a)))
+    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a), true))
   // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
   const liveExpanded = ref(true)
   // 整轮开关同时控制引导前后的执行过程，不改变单组命令的默认折叠方式。
@@ -261,6 +267,7 @@ function setup() {
   const liveStatus = computed(() => {
     const s = state.active.value
     if (!s || !state.busy(s)) return ''
+    if (state.outgoing.value) return '工作中'
     if (s.Progress === '正在停止') return s.Progress
     if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
     if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return s.AwaitingInput || s.Interaction?.Questions?.length ? '待回答' : '待确认'
@@ -270,7 +277,7 @@ function setup() {
     if (timeline.value.live.some(a => a.Title === '模型推理处理' && a.Status === 'running')) return '推理中'
     const progress = s.Progress?.replace(s.Lead + ' · ', '')
     if (progress === '正在启动' && !chat.controls.showLiveHead.value) return '正在启动 ' + s.Lead
-    return progress === '回答' ? '正在工作中' : progress || '正在提交'
+    return !progress || progress === '回答' || progress === '正在工作中' ? '工作中' : progress
   })
   // 执行中展示流光推进轨道，待确认或待回答时暂停，其余状态恢复静态线。
   const liveTrack = computed<'running' | 'waiting' | ''>(() => {
@@ -413,6 +420,7 @@ function setup() {
       s.Activities
         .filter(a => !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
         .map(a => a === note ? { ...a, Detail: s.Partial || '' } : a),
+      true,
     )
   }
   const expandedPrompts = ref(new Set<number>())

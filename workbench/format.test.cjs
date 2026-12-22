@@ -125,6 +125,20 @@ test('聊天文件名和绝对路径显示链接，命令、网址和代码块�
   assert.doesNotMatch(renderMarkdown('https://example.com/a.md `go run main.go` ../secret.md\n```\nmain.go\n```'), /projectLink/)
 })
 
+test('聊天正文和行内代码识别行列号，打开与复制只使用文件路径',()=>{
+  const {renderMarkdown}=loadFormat()
+  for (const path of ['D:/src/a.ts:42:3','/D:/src/a.ts:42','file:///D:/src/a.ts#L607-L614','D:\\src\\a.ts:42-51']) {
+    for (const ref of [path, '`'+path+'`']) {
+      const html=renderMarkdown('查看 '+ref+'。')
+      assert.match(html,/data-local-file="D:\/src\/a.ts"/)
+      assert.ok(html.includes('>a.ts'+path.split('a.ts')[1]+'</button>'))
+    }
+  }
+  assert.match(renderMarkdown('src/a.ts#L42'),/data-project-file="src\/a.ts"[^>]*>src\/a.ts#L42</)
+  assert.match(renderMarkdown('[`a.ts`](file:///D:/src/a.ts#L42)'),/data-local-file="D:\/src\/a.ts"[^>]*>a.ts</)
+  assert.doesNotMatch(renderMarkdown('https://example.com/a.ts:42 ../a.ts:2 file://server/share/a.ts#L1 src/a.ts:0'),/projectLink/)
+})
+
 test('项目链接保留可读名称并拒绝越界路径',()=>{
  const {renderMarkdown}=loadFormat()
  const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')

@@ -308,13 +308,28 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			resumed := !childMode && (q.Thread != "" || stage == "汇总" && q.summaryThread != "")
 			stat := callStat{resumed: resumed, Agent: name, Model: q.choice(name), Stage: stage}
 			started := time.Now()
+			// 每个并行调用单独记录协议起点，避免把进程启动和握手计入工作耗时。
+			forward := emit
+			emit := func(e agentEvent) {
+				if !e.workStart.IsZero() {
+					started = e.workStart
+				}
+				forward(e)
+			}
 			var ended time.Time
+			// 启动失败时没有模型工作时间，收尾与用量采用同一个截止点。
+			workMillis := func() int64 {
+				if started.IsZero() {
+					return 0
+				}
+				return ended.Sub(started).Milliseconds()
+			}
 			// 仅最终回答和持久子线程进入收尾，分派和无子线程协作不改变主会话状态。
 			finish := func(body string, err error) (string, error) {
 				ended = time.Now()
 				if (childMode || name == q.Lead && (stage == "回答" || stage == "汇总")) && ctx.Err() == nil {
 					emit(agentEvent{ID: targetID, Agent: name, finish: &turnFinish{
-						At: ended.UnixMilli(), Millis: ended.Sub(started).Milliseconds(),
+						At: ended.UnixMilli(), Millis: workMillis(),
 						Checking: !childMode && name != "API" && q.canWrite(name, stage),
 					}})
 				}
@@ -326,7 +341,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					ended = time.Now()
 				}
 				stat.At = ended.UnixMilli()
-				stat.Millis = ended.Sub(started).Milliseconds()
+				stat.Millis = workMillis()
 				stat.Failed = callErr != nil
 				if meter != nil {
 					stat.ContextSize = meter.ModelContextWindow
@@ -409,12 +424,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			}
 			if turn.Write {
 				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
+				snapshotStart := time.Now()
 				before := boundedTree(ctx, dir)
 				var base string
 				if q.autoStart != "" {
 					base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
 				}
 				reports, record := changeReports(dir)
+				logSlowAgentStep(targetID, "准备项目快照", snapshotStart)
 				turn.report = record
 				if ctx.Err() != nil {
 					return "", ctx.Err()
@@ -433,6 +450,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				}()
 			}
 			keep := turn.Helper == "" && !turn.Compact
+			if keep {
+				started = time.Time{}
+			}
 			if turn.Compact {
 				forgetAgent(turn.ID)
 			}
@@ -551,9 +571,14 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				})
 			}
 		}
-		// 官方登录由本机共享，启动时再次核对，不能把排队的旧请求发给新账号。
-		if job.agy {
+		// 直接追问可沿用已绑定的 ACP 连接，仅在重建进程时重新查询登录。
+		// 排队、协作和首次发送仍在分派前核对本机共享登录。
+		if q.canReuseAgyLogin() {
+			q.checkAgyOnStart = currentAgyAccount
+		} else if job.agy {
+			start := time.Now()
 			current, err := currentAgyAccount(ctx, dir)
+			logSlowAgentStep(q.ID, "Antigravity 登录检查", start)
 			if err == nil {
 				err = matchAgyAccount(q.agyProfile, current)
 			}

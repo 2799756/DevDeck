@@ -735,13 +735,13 @@ test('斜杠 /compact 一步压缩，底栏确认后压缩，右键仅在支持�
   assert.match(vm.notice,/不支持原生上下文压缩/)
 })
 
-test('压缩只发送控制请求，切换模型不会提前发送',()=>{
+test('压缩只发送控制请求，切换模型不会提前发送',async ()=>{
   const {vm,push,actions}=panel()
   const a={...vm.active,Native:true,Messages:[]}
   push([a])
   vm.draft.text='私人草稿'
   vm.draft.model='m2'
-  assert.equal(vm.modelChanged,true)
+  assert.doesNotMatch(await renderPanel(vm),/下次发送将切换模型/)
   vm.compact(vm.active)
   const cmd=actions.at(-1)
   assert.equal(cmd.Request.Compact,true)
@@ -948,7 +948,8 @@ test('多次引导按段计时，审批不重置耗时，完成后保留各段�
   for(const live of [true,false]){
     if(!live) push([{...s,Status:'已完成',Messages:[...messages,{At:start+63500,Millis:63500,Label:'Codex',Body:'完成'}]}])
     const html=await renderPanel(vm)
-    assert.match(html,/开始.*>工作了 00:10.*第一次.*>继续工作了 00:20.*第二次.*>继续工作了 00:33/s)
+    assert.match(html,/开始.*>工作了 00:10.*第一次.*>继续工作了 00:20.*第二次/s)
+    assert.match(html,live ? /第二次.*class="replyTime live" title="本次补充后的耗时">00:33</s : /第二次.*>继续工作了 00:33</s)
   }
 })
 
@@ -3807,6 +3808,27 @@ test('待审批只在会话上提示，侧栏不保留任务中心入口', async
   assert.doesNotMatch(tools,/badgeDot err|待审批/)
 })
 
+test('续聊立即反馈，排队和启动期间不计时，协议就绪后按后端时间计时',async()=>{
+  const {vm,actions,push}=panel()
+  const s={...vm.active,Status:'已完成',Started:Date.now()-60000,Messages:[{Label:'Codex',Body:'上轮'}]}
+  push([s])
+  vm.draft.text='继续'
+  vm.send(vm.active)
+  const SendID=actions.at(-1).SendID
+  assert.equal(vm.liveStatus,'工作中')
+  assert.equal(vm.timeline.started,0)
+  assert.doesNotMatch(await renderPanel(vm),/class="replyTime live"/)
+  const running={...s,SendID,Started:0,Status:'进行中',Progress:'Codex · 正在启动'}
+  push([{...running,Status:'等待中'}],SendID)
+  assert.equal(vm.liveStatus,'排队中')
+  push([running],SendID)
+  assert.doesNotMatch(await renderPanel(vm),/class="replyTime live"/)
+  const start=Date.now()
+  push([{...running,Started:start,Progress:'Codex · 正在工作中'}],SendID)
+  assert.equal(vm.timeline.started,start)
+  assert.match(await renderPanel(vm),/class="replyStatus"[^>]*>工作中<\/span>\s*<small class="replyTime live"[^>]*>\d+:\d\d<\/small>/)
+})
+
 test('回复标题区分启动和工作，正文出现后仅保留必要提醒',()=>{
   for (const Lead of ['Codex','Antigravity']) {
     const {vm,push}=panel()
@@ -3815,7 +3837,7 @@ test('回复标题区分启动和工作，正文出现后仅保留必要提醒',
     assert.equal(vm.liveStatus,'正在启动 '+Lead)
     for (const stage of ['回答','正在工作中']) {
       push([{...s,Progress:Lead+' · '+stage}])
-      assert.equal(vm.liveStatus,'正在工作中')
+      assert.equal(vm.liveStatus,'工作中')
     }
     push([{...s,Partial:'正文',Approval:'允许操作？'}])
     assert.equal(vm.liveStatus,'待确认')
@@ -4375,6 +4397,32 @@ test('过程说明隔开工具组，单条命令也折叠，普通回复不显�
  assert.doesNotMatch(collapsed,/workProcess|先核对配置|已运行 1 条命令/)
  vm.toggleProcess(0)
  assert.match(await renderPanel(vm),/先核对配置.*已运行 1 条命令.*接着读取结果.*完成正文/s)
+})
+
+test('搜索和读取从第一条开始分组，乱序完成与失败只更新原行',async()=>{
+ const {vm,push}=panel()
+ for(const Kind of ['search','read']){
+  const label=Kind==='search'?'搜索':'读取'
+  const items=[]
+  for(let i=1;i<=4;i++){
+   items.push({ID:String(i),Kind,Title:'条目'+i,Status:'running'})
+   push([{...vm.active,Status:'进行中',Activities:items.slice()}])
+   const groups=vm.liveGroups
+   assert.equal(groups.length,1)
+   assert.equal(groups[0].key,'1')
+   assert.equal(groups[0].open,true)
+   assert.equal(vm.workLabel(groups[0].steps),label+' '+i+' 次')
+   const html=await renderPanel(vm)
+   assert.ok(html.indexOf(label+' '+i+' 次')<html.indexOf('条目1'))
+   assert.equal((html.match(/class="workStep"/g)||[]).length,i)
+  }
+  const updated=items.map((a,i)=>({...a,Status:['done','running','failed','done'][i]}))
+  push([{...vm.active,Activities:updated}])
+  assert.match(await renderPanel(vm),/条目1.*条目2.*执行中.*条目3.*失败.*条目4/s)
+  assert.equal(vm.liveGroups.length,1)
+  assert.equal(vm.liveWorkGroups(vm.active)[0].open,true)
+  assert.equal(vm.workGroups(updated)[0].open,false)
+ }
 })
 
 test('连续读取搜索合并，修改、命令、异常和授权独立显示',async()=>{
@@ -5444,7 +5492,7 @@ test('侧栏显示运行时长，进展与命令在同一回复标题下', async
   push([s]);vm.select(s)
   const html=await renderPanel(vm)
   assert.ok(/class="sessionSubTag" data-status="进行中"[^>]*>进行中 01:23/.test(html))
-  assert.match(html,/class="replyTime live"[^>]*>工作了 01:23<\/small>/)
+  assert.match(html,/class="replyTime live"[^>]*>01:23<\/small>/)
   assert.ok(/class="agentHead"[\s\S]*?先检查目录结构[\s\S]*?列出项目文件/.test(html))
   assert.ok(!html.includes('class="typingRow"'))
   push([{...s,Status:'已完成',Activities:[],LastMessageAt:Date.now()}])
@@ -8146,7 +8194,6 @@ test('同会话原位切换 CLI Agent 与账号：能力自适应、SSE 抗覆�
   assert.equal(vm.draft.fast, false)
   assert.deepEqual([...vm.team], ['Claude Code'])
   assert.match(vm.notice, /Claude Code 暂不支持图片附件/)
-  assert.equal(vm.modelChanged, false)
   assert.equal(vm.pickerRows.every(r => r.agent === 'Claude Code'), true)
   vm.pickModel('Claude Code', 'opus')
   assert.equal(vm.draft.claude, 'opus')

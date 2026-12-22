@@ -50,7 +50,7 @@ function localFileButton(value: string, label = '', location = ''): string {
   if (parts.some(part => !part || /[ .]$/.test(part))) return ''
   const name = parts[parts.length - 1]
   if (!label && !/\.[\p{L}\d_-]+$/u.test(name)) return ''
-  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}${location}（右键定位文件或复制路径）">${label || name}</button>`
+  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}${location}（右键定位文件或复制路径）">${label || name + location}</button>`
 }
 
 // 仅识别常见文件扩展名，避免将版本号、网址和普通代码变成项目链接。
@@ -117,7 +117,7 @@ function inlineMarkdown(raw: string, session: number): string {
     stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
   )
   // 普通正文以空白或标点为界，含空格的路径可用行内代码包裹。
-  text = text.replace(/(^|[\s（(：，。*])((?:[a-z]:[\\/])?[^\s\x00，。；！？、（）()*<>|":]+?\.[\w-]+)(?=$|[\s\x00，。；！？、）)*,;]|\.(?:\s|$))/gi,
+  text = text.replace(/(^|[\s（(：，。*])((?:(?:file:\/\/(?:localhost)?\/|\/)?[a-z]:[\\/])?[^\s\x00，。；！？、（）()*<>|":]+?\.[\w-]+(?:#L[\dCL-]+|:\d+(?:[:-]\d+)?)?)(?=$|[\s\x00，。；！？、）)*,;]|\.(?:\s|$))/gi,
     (all, prefix, path) => {
       const button = chatFileButton(path)
       return button ? prefix + stash(button) : all

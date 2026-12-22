@@ -294,7 +294,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 		return "", fmt.Errorf("Codex 未返回轮次编号")
 	}
 	if q.Helper == "" && !q.Compact {
-		emit(agentEvent{ID: q.ID, Agent: "Codex", Activity: "正在工作中"})
+		emit(turnStarted(q.ID, "Codex"))
 	}
 	read := c.read
 	if q.steer != nil {

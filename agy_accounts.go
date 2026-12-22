@@ -98,6 +98,12 @@ func (q agentRequest) usesAgy() bool {
 	return q.Lead == "Antigravity" || q.Helper == "Antigravity" || q.Second == "Antigravity"
 }
 
+// canReuseAgyLogin 只有直接续接已绑定的单人会话才允许延后登录检查。
+func (q agentRequest) canReuseAgyLogin() bool {
+	return q.Lead == "Antigravity" && q.Helper == "" && q.Second == "" && !q.Compact &&
+		!q.waited && q.Thread != "" && q.agyProfile != ""
+}
+
 // matchAgyAccount 同时校验排队时的身份、会话原有绑定和启动时的实际登录。
 func matchAgyAccount(bound, current string) error {
 	if bound != "" && current != "" && current != bound {

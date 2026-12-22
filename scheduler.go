@@ -103,6 +103,7 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			}
 		}
 		if free <= 0 || conflict || limited {
+			q.waited = true
 			s.Progress = "等待可用执行名额"
 			if limited {
 				s.Progress = "等待实例并发名额"
@@ -124,9 +125,12 @@ func (store *chatStore) schedule(dirs map[string]string, start func(agentRequest
 			store.update(agentEvent{ID: q.ID, Stage: "启动", Body: err.Error(), Done: true, Failed: true})
 			continue
 		}
-		// 从实际启动时计时，排除等待并发名额的时间。
-		s.Started = time.Now().UnixMilli()
-		s.Status, s.Progress = "进行中", "正在启动"
+		// CLI 等待协议就绪再计时，API、压缩和协作流程保留任务级计时。
+		s.Started = 0
+		if q.Lead == "API" || q.Compact || q.Helper != "" {
+			s.Started = time.Now().UnixMilli()
+		}
+		s.Status, s.Progress = "进行中", "正在工作中"
 	}
 	clear(store.queue[len(pending):])
 	store.queue = pending

@@ -112,7 +112,7 @@ func TestInPlaceSwitchRoundTrip(t *testing.T) {
 	}
 	marker := s.Messages[len(s.Messages)-2]
 	userMsg := s.Messages[len(s.Messages)-1]
-	if marker.Role != "switch" || !marker.Done || marker.Label != "切换 Agent" || marker.Context || marker.User || !strings.Contains(marker.Body, "Codex → Claude Code") {
+	if marker.Role != "switch" || !marker.Done || marker.Label != "上下文交接" || marker.Context || marker.User || !strings.Contains(marker.Body, "Codex → Claude Code") {
 		t.Fatalf("切换标记异常: %+v", marker)
 	}
 	if !userMsg.User || !userMsg.Context || userMsg.Body != "审查边界条件并继续优化" {
@@ -203,7 +203,7 @@ func TestInPlaceSwitchRoundTrip(t *testing.T) {
 	for _, m := range rs.Messages {
 		if m.Role == "switch" {
 			switchCount++
-			if !m.Done || m.Context || m.User || m.Label != "切换 Agent" {
+			if !m.Done || m.Context || m.User || m.Label != "上下文交接" {
 				t.Fatalf("重载后 switch 消息字段丢失: %+v", m)
 			}
 		}
@@ -225,7 +225,7 @@ func TestSameVendorAccountSwitch(t *testing.T) {
 		jobs:     agentSessions{},
 	}
 
-	// Codex 同厂商换号：AllowSwitch=false 必须拦截，AllowSwitch=true 正常切换并生成「切换账号」标记。
+	// Codex 同厂商换号：AllowSwitch=false 必须拦截，AllowSwitch=true 正常切换并生成「上下文交接」标记。
 	s := &chatSession{
 		ID: 1, Project: "p", Dir: dir, WorktreeDir: dir, ProjectRoot: dir,
 		Lead: "Codex", Profile: "default", ProfileKey: pDefault.binding(),
@@ -270,7 +270,7 @@ func TestSameVendorAccountSwitch(t *testing.T) {
 		t.Fatalf("Codex 换号状态错误: profile=%q thread=%q", s.Profile, s.Thread)
 	}
 	marker := s.Messages[len(s.Messages)-2]
-	if marker.Role != "switch" || !marker.Done || marker.Label != "切换账号" || !strings.Contains(marker.Body, "Codex (default) → Codex (work)") || !strings.Contains(marker.Body, "保留当前工作树") {
+	if marker.Role != "switch" || !marker.Done || marker.Label != "上下文交接" || !strings.Contains(marker.Body, "Codex (default) → Codex (work)") {
 		t.Fatalf("Codex 换号标记异常: %+v", marker)
 	}
 	if !strings.Contains(q.Prompt, "[交接说明]") || !strings.Contains(q.Prompt, "已检查") {
@@ -321,7 +321,7 @@ func TestSameVendorAccountSwitch(t *testing.T) {
 		t.Fatalf("Antigravity 换号状态错误: profile=%q thread=%q", sAgy.AgyProfile, sAgy.Thread)
 	}
 	agyMarker := sAgy.Messages[len(sAgy.Messages)-2]
-	if agyMarker.Role != "switch" || agyMarker.Label != "切换账号" || !strings.Contains(agyMarker.Body, "Antigravity (工作) → Antigravity (私人)") {
+	if agyMarker.Role != "switch" || agyMarker.Label != "上下文交接" || !strings.Contains(agyMarker.Body, "Antigravity (工作) → Antigravity (私人)") {
 		t.Fatalf("Antigravity 换号标记异常: %+v", agyMarker)
 	}
 }
@@ -497,5 +497,22 @@ func TestLegacyAntigravityThreadIsBridged(t *testing.T) {
 	}
 	if !strings.Contains(store.queue[0].Prompt, "[交接说明]") {
 		t.Fatal("legacy Antigravity handoff did not include local context")
+	}
+}
+
+// TestModelHandoff 验证仅在模型变更的用户消息前记录一次交接。
+func TestModelHandoff(t *testing.T) {
+	dirs := map[string]string{"p": t.TempDir()}
+	store := &chatStore{jobs: agentSessions{}}
+	for i, model := range []string{"m1", "m2", "m2"} {
+		if err := store.handle(chatCommand{Action: "send", ID: 1, SendID: int64(i + 1), Request: agentRequest{Project: "p", Lead: "Codex", Model: model, Prompt: "继续"}}, dirs); err != nil {
+			t.Fatal(err)
+		}
+		store.queue = nil
+		store.find(1).Status = "已完成"
+	}
+	msgs := store.find(1).Messages
+	if len(msgs) != 4 || msgs[1].Role != "switch" || msgs[1].Label != "模型交接" || msgs[1].Body != "m1 → m2" || msgs[1].Context || !msgs[2].User {
+		t.Fatalf("交接位置或内容异常: %+v", msgs)
 	}
 }

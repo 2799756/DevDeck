@@ -87,7 +87,20 @@ func TestLiveAgentReuse(t *testing.T) {
 					args = append(args, "--resume", q.Thread)
 				}
 				var delta string
-				body, err := liveAgentTurn(ctx, args, dir, q, "hello", &callStat{}, nil, func(e agentEvent) { delta += e.Delta }, nil)
+				began := time.Now()
+				var ready time.Time
+				body, err := liveAgentTurn(ctx, args, dir, q, "hello", &callStat{}, nil, func(e agentEvent) {
+					if !e.workStart.IsZero() {
+						if !ready.IsZero() || e.workStart.Before(began) || delta != "" {
+							t.Fatal("轮次计时起点异常")
+						}
+						ready = e.workStart
+					}
+					delta += e.Delta
+				}, nil)
+				if ready.IsZero() {
+					t.Fatalf("第%d轮未确认工作起点：%v", n, err)
+				}
 				if err != nil || body != fmt.Sprintf("round%d", n) {
 					t.Fatalf("第%d轮 %q %v", n, body, err)
 				}
@@ -111,6 +124,60 @@ func TestLiveAgentReuse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLiveAgentAgyFollow 验证真实临时策略目录变化不触发重复登录，连接丢失时仍拦截串号。
+func TestLiveAgentAgyFollow(t *testing.T) {
+	dir := t.TempDir()
+	q := agentRequest{ID: 7499, Lead: "Antigravity", agyProfile: "A"}
+	defer forgetAgent(q.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	checks, starts, released := 0, 0, 0
+	send := func() (string, error) {
+		args, cleanup, err := agyPolicyArgs([]string{os.Args[0], "-test.run=^TestLiveAgentCLI$", "--", "fake-agent"}, dir, "read")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stat := &callStat{}
+		body, err := liveAgentTurn(ctx, args, dir, q, "hello", stat, nil, func(e agentEvent) {
+			if e.Activity == "正在启动" {
+				starts++
+			}
+		}, cleanup)
+		if err == nil {
+			q.Thread = stat.nativeID
+		}
+		return body, err
+	}
+	if q.canReuseAgyLogin() {
+		t.Fatal("首轮不能跳过登录确认")
+	}
+	if body, err := send(); err != nil || body != "round1" || !q.canReuseAgyLogin() {
+		t.Fatalf("首轮 %q %v", body, err)
+	}
+	q.checkAgyOnStart = func(context.Context, string) (string, error) {
+		checks++
+		return "B", nil
+	}
+	if body, err := send(); err != nil || body != "round2" || checks != 0 || starts != 1 {
+		t.Fatalf("续聊 %q %v 查询 %d 启动 %d", body, err, checks, starts)
+	}
+	q.waited = true
+	if q.canReuseAgyLogin() {
+		t.Fatal("排队后应重新核对账号")
+	}
+	q.waited = false
+	p := takeAgent(q.ID)
+	if p == nil {
+		t.Fatal("续聊后未保留连接")
+	}
+	p.cancel()
+	<-p.done
+	_, err := liveAgentTurn(ctx, []string{os.Args[0]}, dir, q, "hello", &callStat{}, nil, func(agentEvent) {}, func() { released++ })
+	if err == nil || !strings.Contains(err.Error(), "账号已改变") || checks != 1 || released != 1 {
+		t.Fatalf("重连 %v 查询 %d 清理 %d", err, checks, released)
 	}
 }
 

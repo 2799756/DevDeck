@@ -516,6 +516,9 @@ func (store *chatStore) update(e agentEvent) {
 			limitActivityFiles(s.Activities, maxChatPreviewBytes)
 		}
 	}
+	if !e.workStart.IsZero() {
+		s.Started = e.workStart.UnixMilli()
+	}
 	if e.Activity != "" {
 		s.Progress = e.Agent + " · " + e.Activity
 		return
@@ -586,9 +589,6 @@ func (store *chatStore) update(e agentEvent) {
 	if e.Stage != "" {
 		if !e.Done && s.Status == "等待中" {
 			s.Status = "进行中"
-			if s.Started == 0 {
-				s.Started = time.Now().UnixMilli()
-			}
 		}
 		s.Progress = e.Stage
 		if e.Agent != "" {
@@ -1224,6 +1224,13 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	s.saved = false
 	if sw.switched() {
+		s.append(store.switchMarker(sw))
+	} else if !q.firstTurn && !q.Compact {
+		if change := modelHandoff(s, q); change != "" {
+			s.append(chatMessage{Role: "switch", Done: true, Label: "模型交接", Body: change})
+		}
+	}
+	if sw.switched() {
 		forgetAgent(s.ID)
 		// 原地切换主 Agent 或账号时清空旧原生线程与计费基线，首轮完成后建立新原生线程。
 		s.Lead = q.Lead
@@ -1252,7 +1259,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		s.AgyProfile = q.agyProfile
 	}
 	s.Diagnosis, s.FailedAgent = "", ""
-	s.Started = time.Now().UnixMilli()
+	s.Started = 0
 	s.NextPrompt = ""
 	if s.Parallel != nil && !q.Compact {
 		const scope = "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
@@ -1295,9 +1302,6 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Status = "等待中"
 	s.Progress = "等待可用执行名额"
 	s.Actual = ""
-	if sw.switched() {
-		s.append(store.switchMarker(s, sw))
-	}
 	if q.Compact {
 		s.append(chatMessage{Label: "DevDeck", Body: body, User: true, Maintenance: true})
 	} else {

@@ -2425,17 +2425,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       draft.value.fast = undefined
     }
   }
-  const modelChanged = computed(() => {
-    const s = active.value
-    const d = draft.value
-    if (pendingSwitch.value) return false
-    return (
-      !!s &&
-      !!d &&
-      providers.value.has(s.ID) &&
-      team.value.some(a => d[keyOf(a)] !== (a === 'Codex' ? s.Model : a === 'Claude Code' ? s.ClaudeModel : s.AgyModel))
-    )
-  })
 
   // 判断会话是否支持原生上下文压缩。
   function supportsCompact(s?: Session | null): boolean {
@@ -4705,7 +4694,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
     matchingMessages, reuseMessage, select, reconcile, create, newSession, resetSession,
-    quickPrompt, changeModel, modelChanged, canCompact, canSwitchLocalHistory, contextChipTitle,
+    quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,

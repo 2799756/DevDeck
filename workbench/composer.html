@@ -37,7 +37,6 @@
                 <span>将切换至 <strong>{{ pendingSwitchSummary.target }}</strong> · {{ pendingSwitchSummary.hint }}</span>
                 <button type="button" class="textBtn" @click="cancelPendingSwitch()">取消</button>
               </div>
-              <div v-if="modelChanged" class="composerNote info">{{ busy(active) ? '新模型用于后续排队或发送，当前任务保持原模型' : '下次发送将切换模型' }} · {{ active.Native && team.length===1 ? '续接原生会话' : '使用本地历史' }}</div>
 
               <div v-if="sharedFileNotice" class="composerNote info sharedFileNote" role="status">
                 <span>并行会话的改动可能被覆盖，请检查 {{ sharedFileNotice }}</span>

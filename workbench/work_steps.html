@@ -1,6 +1,6 @@
 <div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note, active.ID)"></div>
-<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.steps.some(a=>a.Status==='failed') ? 'failed' : group.steps[0].Status">
-  <component :is="group.expandable ? 'summary' : 'div'" class="workHeading">
+<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :open="group.open" :data-status="group.status">
+  <component :is="group.expandable ? 'summary' : 'div'" class="workHeading" :class="{ treeHeading: group.tree }">
     <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path v-if="group.icon" :d="group.icon"/>
       <circle v-else cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
@@ -14,14 +14,16 @@
   <template v-if="group.steps[0].Files?.length" v-for="diff in [{files:group.steps[0].Files,approval:false}]">
     <!-- include:file_diffs.html -->
   </template>
-  <pre v-else-if="group.steps.length===1 && group.steps[0].Kind!=='command' && group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
-  <div v-else-if="group.steps.length>1 || group.steps[0].Kind==='command'" class="workTree">
+  <div v-else-if="group.tree" class="workTree">
     <div v-for="a in group.steps" :key="a.ID" class="workStep">
-      <details v-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
+      <span v-if="a.Kind==='search' && a.Title==='搜索资料' && a.Detail">{{a.Detail}}</span>
+      <details v-else-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
       <span v-else>{{a.Title}}</span>
       <small v-if="a.Status==='failed'" class="workStepStatus" data-status="failed">失败</small>
       <small v-else-if="a.Status==='running'" class="workStepStatus" data-status="running">执行中</small>
+      <small v-else-if="a.Status==='waiting'" class="workStepStatus" data-status="waiting">待确认</small>
       <small v-if="a.Millis">{{ (a.Millis/1000).toFixed(1) }}s</small>
     </div>
   </div>
+  <pre v-else-if="group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
 </component>

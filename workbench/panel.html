@@ -462,7 +462,7 @@
                   <template v-for="list in [{tasks:m.Tasks,live:false}]" :key="'tasks'">
                     <!-- include:task_list.html -->
                   </template>
-                  <div class="mdBody" v-html="historyHTML(m)"></div>
+                  <div v-if="!(showHead && m.Label?.endsWith(' · 已停止') && m.Body?.trim()==='已停止')" class="mdBody" v-html="historyHTML(m)"></div>
                 </template>
                 <div :class="m.User ? 'userTools' : 'replyTools'">
                   <div class="msgHoverBar">
@@ -515,7 +515,7 @@
                   </template>
                   <span v-if="liveStatus" class="replyStatus" role="status">{{ liveStatus }}</span>
                   <small v-if="active.Finish" class="replyTime" title="模型工作耗时">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}{{ finishedTime }}</small>
-                  <small v-else-if="active.Status==='进行中' && active.Started" class="replyTime live" title="进行中">{{ timeline.continued ? '继续工作了 ' : '工作了 ' }}<component :is="RunTime" :started="timeline.started" /></small>
+                  <small v-else-if="!outgoing && active.Status==='进行中' && active.Started" class="replyTime live" :title="timeline.continued ? '本次补充后的耗时' : '本轮工作耗时'"><component :is="RunTime" :started="timeline.started" /></small>
                   <button v-if="hasLiveProcess" type="button" class="iconBtn xs replyToggle"
                     :aria-expanded="liveExpanded" :aria-label="liveExpanded ? '收起执行过程' : '展开执行过程'"
                     @click="liveExpanded = !liveExpanded">

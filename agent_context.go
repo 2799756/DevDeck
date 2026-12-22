@@ -133,29 +133,46 @@ func detectSwitch(s *chatSession, q agentRequest) switchInfo {
 }
 
 // switchMarker 生成写入历史时间线的原地切换分隔记录。
-func (store *chatStore) switchMarker(s *chatSession, sw switchInfo) chatMessage {
-	label := "切换账号"
-	withAccount := true
-	if sw.leadChanged {
-		label = "切换 Agent"
-		withAccount = false
+func (store *chatStore) switchMarker(sw switchInfo) chatMessage {
+	from := store.formatSwitchParty(sw.fromLead, sw.fromAccount, !sw.leadChanged)
+	to := store.formatSwitchParty(sw.toLead, sw.toAccount, !sw.leadChanged)
+	return chatMessage{Role: "switch", Done: true, Label: "上下文交接", Body: from + " → " + to}
+}
+
+// modelHandoff 仅比较前后两轮都参与对话的助手，忽略未使用的模型配置。
+func modelHandoff(s *chatSession, q agentRequest) string {
+	var changes []string
+	for _, agent := range []string{q.Lead, q.Helper, q.Second} {
+		if agent != s.Lead && agent != s.Helper && agent != s.Second {
+			continue
+		}
+		var from, to string
+		switch agent {
+		case "Codex":
+			from, to = s.Model, q.Model
+		case "Claude Code":
+			from, to = s.ClaudeModel, q.ClaudeModel
+		case "Antigravity":
+			from, to = s.AgyModel, q.AgyModel
+		default:
+			continue
+		}
+		if from == to {
+			continue
+		}
+		if from == "" {
+			from = "默认模型"
+		}
+		if to == "" {
+			to = "默认模型"
+		}
+		change := from + " → " + to
+		if q.Helper != "" {
+			change = agent + " · " + change
+		}
+		changes = append(changes, change)
 	}
-	from := store.formatSwitchParty(sw.fromLead, sw.fromAccount, withAccount)
-	to := store.formatSwitchParty(sw.toLead, sw.toAccount, withAccount)
-	note := "首轮已自动衔接上下文"
-	if s.WorktreeDir != "" {
-		note = "保留当前工作树，首轮已自动衔接上下文"
-	} else if s.Project != standaloneChat {
-		note = "保留当前工作区，首轮已自动衔接上下文"
-	}
-	return chatMessage{
-		Role:    "switch",
-		Done:    true,
-		Label:   label,
-		Body:    fmt.Sprintf("%s → %s（%s）", from, to, note),
-		User:    false,
-		Context: false,
-	}
+	return strings.Join(changes, "，")
 }
 
 // truncateUTF8Bytes 按字节上限截断并回退到完整 UTF-8 字符边界。

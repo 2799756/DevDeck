@@ -302,7 +302,7 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 	}()
 	var steer <-chan steerInput
 	if q.Helper == "" && !q.Compact {
-		t.emit(agentEvent{ID: q.ID, Agent: "Antigravity", Activity: "正在工作中"})
+		t.emit(turnStarted(q.ID, "Antigravity"))
 		steer = q.steer
 	}
 	if steer != nil {

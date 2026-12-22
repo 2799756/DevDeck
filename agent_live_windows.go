@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,13 @@ var idleAgents = struct {
 	removing map[string]bool
 	stopped  bool
 }{items: make(map[int]*liveAgent), roots: make(map[*liveAgent]string), removing: make(map[string]bool)}
+
+// logSlowAgentStep 只记录明显影响发送体验的慢步骤，不记录消息、配置和账号。
+func logSlowAgentStep(id int, step string, start time.Time) {
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		log.Printf("会话 %d %s耗时 %dms", id, step, elapsed.Milliseconds())
+	}
+}
 
 // liveKey 将启动配置与账号绑定，临时文件按内容比较，避免保存明文凭据。
 func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
@@ -306,10 +314,29 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 		p = nil
 	}
 	if p == nil {
+		if q.Lead == "Antigravity" || q.Lead == "Codex" {
+			emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "正在启动"})
+		}
+		if q.checkAgyOnStart != nil {
+			start := time.Now()
+			current, err := q.checkAgyOnStart(ctx, dir)
+			logSlowAgentStep(q.ID, "Antigravity 重连登录检查", start)
+			if err == nil {
+				err = matchAgyAccount(q.agyProfile, current)
+			}
+			if err != nil {
+				if release != nil {
+					release()
+				}
+				return "", err
+			}
+		}
 		if q.Lead == "Claude Code" {
 			args = append(args, "--input-format", "stream-json")
 		}
+		start := time.Now()
 		p, err = startLiveAgent(ctx, q.ID, args, dir, release)
+		logSlowAgentStep(q.ID, "创建 Agent 进程", start)
 		if err != nil {
 			return "", err
 		}
@@ -360,6 +387,7 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		}
 		return p.codex.runTurn(ctx, p.meta, q, dir, prompt, decisions, emit)
 	case "Antigravity":
+		start := time.Now()
 		if p.acp == nil {
 			p.acp, err = connectACP(p.ctx, p.reader, p.writer)
 			if err != nil {
@@ -375,6 +403,7 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 				return "", err
 			}
 			p.thread = p.session.SessionID
+			logSlowAgentStep(q.ID, "ACP 握手与会话初始化", start)
 		}
 		return p.acp.runSession(p.session, q, dir, prompt, stat, decisions, emit)
 	case "Claude Code":
@@ -386,6 +415,7 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		if err = json.NewEncoder(p.writer).Encode(msg); err != nil {
 			return "", fmt.Errorf("发送 Claude Code 消息失败：%w", err)
 		}
+		emit(turnStarted(q.ID, "Claude Code"))
 		body, err := readClaudeTurn(p.claude, q, stat, emit, true)
 		if err == nil && !nativeUUID.MatchString(stat.nativeID) {
 			return "", fmt.Errorf("Claude Code 未返回有效会话编号")

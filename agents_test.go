@@ -253,6 +253,16 @@ func TestAgentFinishTiming(t *testing.T) {
 	s := &chatSession{ID: 1, Project: "p", Dir: root, Lead: "Codex", Status: "进行中", CanSteer: true}
 	store := &chatStore{items: []*chatSession{s}, jobs: agentSessions{1: &agentJob{}}}
 	dirs := map[string]string{"p": root}
+	store.update(agentEvent{ID: 1, Agent: "Codex", Activity: "正在启动"})
+	if s.Started != 0 {
+		t.Fatal("启动期不应计时")
+	}
+	ready := turnStarted(1, "Codex")
+	ready.workStart = time.Now().Add(-15 * time.Second)
+	store.update(ready)
+	if s.Started != ready.workStart.UnixMilli() {
+		t.Fatal("应按协议就绪时间计时")
+	}
 	store.update(agentEvent{ID: 1, Delta: "正文"})
 	end := time.Now().Add(-3 * time.Second).UnixMilli()
 	f := &turnFinish{At: end, Millis: 12000, Checking: true}

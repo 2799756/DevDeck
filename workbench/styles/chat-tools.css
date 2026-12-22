@@ -375,6 +375,10 @@
   font: var(--fs-xs)/1.55 var(--font-mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 180px; overflow-y: auto;
 }
+/* 展开后各行已有状态，折叠时才在标题汇总。 */
+.workSteps[open] > .treeHeading > small { display: none; }
+/* 同时显示状态与耗时时向右排布，避免多出一行将后续记录顶下去。 */
+.workStep { grid-auto-flow: column; }
 .workStep details { min-width: 0; }
 .workStep details > summary { cursor: pointer; border-radius: var(--radius-xs); color: var(--ink-2); }
 .workStep details > summary:hover { color: var(--ink); }
@@ -382,3 +386,4 @@
 .workStep details > .activityDetail { margin: 5px 0 3px; }
 .workStep .workStepStatus[data-status="failed"] { color: var(--red); font-weight: 550; }
 .workStep .workStepStatus[data-status="running"] { color: var(--blue); font-weight: 550; }
+.workStep .workStepStatus[data-status="waiting"] { color: var(--amber); font-weight: 550; }

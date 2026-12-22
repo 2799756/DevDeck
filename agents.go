@@ -62,6 +62,8 @@ type agentRequest struct {
 	spawnSubtasks                 func(context.Context, []subtaskSpec) []int
 	verifyTests                   bool
 	agyProfile                    string
+	waited                        bool
+	checkAgyOnStart               func(context.Context, string) (string, error)
 	firstTurn                     bool
 	Permission                    string
 	steer                         chan steerInput
@@ -110,7 +112,13 @@ type agentTask struct {
 	Step, Status string
 }
 
+// turnStarted 在协议就绪时固定时间，供实时计时和最终耗时共用。
+func turnStarted(id int, agent string) agentEvent {
+	return agentEvent{ID: id, Agent: agent, Activity: "正在工作中", workStart: time.Now()}
+}
+
 type agentEvent struct {
+	workStart                              time.Time
 	subtasks                               []int
 	agyProfile                             string
 	testPassed                             bool
@@ -321,10 +329,6 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 			return "", false
 		}
 		start := agentEvent{ID: q.ID, Agent: name, Stage: stage, Model: q.choice(name)}
-		// 等待原生协议确认就绪，最终消息和用量仍沿用回答阶段。
-		if stage == "回答" && (name == "Codex" || name == "Antigravity") {
-			start.Stage = "正在启动"
-		}
 		if q.Helper != "" {
 			a := beginActivity(stage+name, "stage", stage+" · "+name)
 			start.ActivityItem = &a

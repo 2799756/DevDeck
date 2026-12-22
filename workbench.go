@@ -1054,6 +1054,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	for {
 		saveAfterSchedule := false
+		var sendStart time.Time
+		var sendSession int
 		select {
 		case state, ok := <-updates:
 			if !ok {
@@ -1689,6 +1691,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			case "ready":
 			default:
 				if cmd.Action == "send" {
+					sendStart, sendSession = time.Now(), cmd.ID
 					packet.ProcessedSend = cmd.SendID
 				}
 				if cmd.Action == "send" || cmd.Action == "enqueueFollow" {
@@ -1817,6 +1820,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Dark = desktopDark.Load()
 		packet.Openers, packet.HasFork = availableOpeners()
 		win.enqueue(packet)
+		if !sendStart.IsZero() {
+			logSlowAgentStep(sendSession, "接收消息至推送工作台快照", sendStart)
+		}
 		packet.Chats = nil
 		packet.State.Activate = false
 		packet.State.Select = ""
