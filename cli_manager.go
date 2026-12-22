@@ -77,6 +77,7 @@ func authorizeAgy(parent context.Context) error {
 		return fmt.Errorf("请先完成 Antigravity 账号操作")
 	}
 	defer agyAccountBusy.Store(false)
+	drainAgents("Antigravity", "")
 	if err := runAgyLogin(parent); err != nil {
 		return fmt.Errorf("Antigravity 登录未完成，请重试")
 	}
@@ -154,8 +155,10 @@ func profileAuth(parent context.Context, dir string, p agentProfile, logout bool
 		action = "logout"
 	}
 	if p.Claude {
+		drainAgents("Claude Code", p.Home)
 		return runAccountAuth(withInstances(parent, "", p.Home), dir, []string{"claude.exe", "auth", action}, !logout)
 	}
+	drainAgents("Codex", p.Home)
 	return runAccountAuth(withInstances(parent, p.Home, ""), dir, []string{"codex.exe", action}, !logout)
 }
 

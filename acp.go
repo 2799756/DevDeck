@@ -30,7 +30,7 @@ type acpCapabilities struct {
 		HTTP bool `json:"http"`
 	} `json:"mcpCapabilities"`
 	SessionCapabilities struct {
-		Resume, Close *struct{}
+		Resume, Close, Options *struct{}
 	}
 }
 

@@ -183,6 +183,11 @@ func removeGitWorktree(ctx context.Context, dir, targetDir string) error {
 			if w.IsMain {
 				return fmt.Errorf("不能移除主工作树")
 			}
+			unlock, err := lockAgentTree(ctx, w.Path)
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			_, err = runGit(ctx, dir, "worktree", "remove", w.Path)
 			return err
 		}

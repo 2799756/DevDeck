@@ -29,17 +29,26 @@
       <p v-if="agySelectedSourceInfo.kind !== 'google' && agySelectedSourceInfo.hint" class="agySharedHint">{{ agySelectedSourceInfo.hint }}</p>
 
       <div v-if="agyLimits.length" class="agyQuotaSection accountQuotaRow" aria-label="Antigravity 剩余额度">
-        <div class="accountWindows">
-          <div v-for="w in agyLimits" :key="w.label" class="quotaWindow" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : ''">
-            <span>{{ w.label }}</span>
+        <span class="accountQuotaLabel">剩余额度</span>
+        <div class="accountQuotaList">
+          <span v-for="w in agyLimits" :key="w.label" class="accountQuotaItem" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : '官方未返回重置时间'">
+            <span class="quotaRing" :class="{ low: w.low, expired: w.expired }"
+                  :role="w.expired ? undefined : 'meter'"
+                  :aria-hidden="w.expired ? 'true' : undefined"
+                  :aria-label="w.expired ? undefined : 'Antigravity ' + w.label + ' 剩余额度'"
+                  :aria-valuenow="w.expired ? undefined : w.remaining"
+                  :aria-valuemin="w.expired ? undefined : 0"
+                  :aria-valuemax="w.expired ? undefined : 100"
+                  :style="{ '--remaining': w.expired ? '0%' : w.remaining + '%' }"></span>
+            <span class="accountQuotaName">{{ w.label }}</span>
             <button v-if="w.expired" type="button" class="groupLink" :disabled="agyChecking || hubLocked" @click="refreshAgy()">已到重置时间，刷新</button>
-            <template v-else>
-              <div class="quotaBar" role="meter" :aria-label="'Antigravity ' + w.label + ' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: w.remaining + '%' }"></i></div>
-              <strong>剩余 {{ w.remaining }}%</strong>
-              <small v-if="w.time">{{ w.time }} 重置</small>
-            </template>
-          </div>
+            <strong v-else>{{ w.remaining }}%</strong>
+          </span>
         </div>
+        <button type="button" class="textBtn accountQuotaLink" :disabled="hubBusy" title="前往用量中心查看全部账号额度与消耗节奏" @click="openUsageQuotaFromHub()">
+          查看详情
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+        </button>
       </div>
     </section>
 

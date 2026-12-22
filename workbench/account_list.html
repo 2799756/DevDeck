@@ -168,6 +168,7 @@
            class="detailStatusRow accountMeta">
         <span v-if="selectedAccount.plan && !selectedAccount.disabled && !selectedAccount.missing && selectedAccount.authBadge?.kind !== 'chatgpt'" class="quotaPlan">{{ selectedAccount.plan }}</span>
         <span v-if="selectedAccount.p.Role" class="accountBadge roleTag" title="已配置账号角色指令">角色指令</span>
+        <span v-if="selectedAccount.running" class="accountBadge">运行中 {{ selectedAccount.running }}/{{ selectedAccount.p.Limit || 3 }}</span>
         <span v-if="instances.codexProviderBusy && instances.codexProbeTarget === selectedAccount.id" class="codexProbeBadge checking" role="status">检查连通中…</span>
         <span v-else-if="selectedAccount.probeStatus" class="codexProbeBadge" :class="selectedAccount.probeStatus.status" :title="selectedAccount.probeStatus.detail">
           {{ selectedAccount.probeStatus.label }}
@@ -198,19 +199,28 @@
         </div>
       </div>
 
-      <!-- Codex OAuth 额度条宽敞横铺 -->
+      <!-- Codex OAuth 轻额度摘要（完整监控与节奏分析统一归口「用量中心 → 账号额度」） -->
       <div v-if="selectedAccount.windows.length" class="accountQuotaRow" aria-label="剩余额度">
-        <div class="accountWindows">
-          <div v-for="w in selectedAccount.windows" :key="w.label" class="quotaWindow" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : ''">
-            <span>{{ w.label }}</span>
+        <span class="accountQuotaLabel">剩余额度</span>
+        <div class="accountQuotaList">
+          <span v-for="w in selectedAccount.windows" :key="w.label" class="accountQuotaItem" :class="{ low: w.low, expired: w.expired }" :title="w.time ? w.time + ' 重置' : '官方未返回重置时间'">
+            <span class="quotaRing" :class="{ low: w.low, expired: w.expired }"
+                  :role="w.expired ? undefined : 'meter'"
+                  :aria-hidden="w.expired ? 'true' : undefined"
+                  :aria-label="w.expired ? undefined : selectedAccount.name + ' ' + w.label + ' 剩余额度'"
+                  :aria-valuenow="w.expired ? undefined : w.remaining"
+                  :aria-valuemin="w.expired ? undefined : 0"
+                  :aria-valuemax="w.expired ? undefined : 100"
+                  :style="{ '--remaining': w.expired ? '0%' : w.remaining + '%' }"></span>
+            <span class="accountQuotaName">{{ w.label }}</span>
             <button v-if="w.expired" type="button" class="groupLink" :disabled="selectedAccount.checking || selectedAccount.missing || hubLocked" @click="instances.probe(selectedAccount.id)">已到重置时间，刷新</button>
-            <template v-else>
-              <div class="quotaBar" role="meter" :aria-label="selectedAccount.name + ' ' + w.label + ' 剩余额度'" :aria-valuenow="w.remaining" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: w.remaining + '%' }"></i></div>
-              <strong>剩余 {{ Math.round(w.remaining * 10) / 10 }}%</strong>
-              <small v-if="w.time">{{ w.time }} 重置</small>
-            </template>
-          </div>
+            <strong v-else>{{ Math.round(w.remaining * 10) / 10 }}%</strong>
+          </span>
         </div>
+        <button type="button" class="textBtn accountQuotaLink" :disabled="hubBusy" title="前往用量中心查看全部账号额度与消耗节奏" @click="openUsageQuotaFromHub()">
+          查看详情
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+        </button>
       </div>
       <!-- 底部极轻 1 行只读配置目录（无嵌套边框） -->
       <div v-if="selectedAccount.p.Home" class="detailHomeLine">

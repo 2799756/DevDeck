@@ -51,19 +51,24 @@ type globalSettings struct {
 		Density  string `json:"density"`
 	} `json:"appearance"`
 	Workbench struct {
-		SidebarOpen    bool `json:"sidebarOpen"`
-		SidebarWidth   int  `json:"sidebarWidth"`
-		DockOpen       bool `json:"dockOpen"`
-		DockHeight     int  `json:"dockHeight"`
-		FileDrawerOpen bool `json:"fileDrawerOpen"`
-		WindowW        int  `json:"windowW"`
-		WindowH        int  `json:"windowH"`
-		WindowX        int  `json:"windowX"`
-		WindowY        int  `json:"windowY"`
-		RememberLayout bool `json:"rememberLayout"`
+		ProjectSort    string `json:"projectSort,omitempty"`
+		SidebarOpen    bool   `json:"sidebarOpen"`
+		SidebarWidth   int    `json:"sidebarWidth"`
+		DockOpen       bool   `json:"dockOpen"`
+		DockHeight     int    `json:"dockHeight"`
+		FileDrawerOpen bool   `json:"fileDrawerOpen"`
+		WindowW        int    `json:"windowW"`
+		WindowH        int    `json:"windowH"`
+		WindowX        int    `json:"windowX"`
+		WindowY        int    `json:"windowY"`
+		RememberLayout bool   `json:"rememberLayout"`
 	} `json:"workbench"`
 	Agent struct {
 		CLIPaths       map[string]string   `json:"cliPaths,omitempty"`
+		ModelOrder     map[string][]string `json:"modelOrder,omitempty"`
+		ModelEfforts   map[string]string   `json:"modelEfforts,omitempty"`
+		ModelFast      map[string]bool     `json:"modelFast,omitempty"`
+		Permissions    map[string]string   `json:"permissions,omitempty"`
 		DefaultLead    string              `json:"defaultLead"`
 		DefaultModels  map[string]string   `json:"defaultModels"`
 		DefaultEfforts map[string]string   `json:"defaultEfforts"`
@@ -212,6 +217,9 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	}
 	if !slices.Contains([]string{"normal", "compact", "comfortable"}, s.Appearance.Density) {
 		return d, fmt.Errorf("Appearance.Density 设置无效")
+	}
+	if !slices.Contains([]string{"", "manual", "recent", "name", "running"}, s.Workbench.ProjectSort) {
+		return d, fmt.Errorf("Workbench.ProjectSort 设置无效")
 	}
 	if s.Workbench.SidebarWidth == 0 {
 		s.Workbench.SidebarWidth = d.Workbench.SidebarWidth

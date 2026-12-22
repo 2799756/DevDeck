@@ -280,6 +280,7 @@ func (store *chatStore) syncSubtask(cmd chatCommand, dirs map[string]string) err
 		Subtasks: []int{child.ID},
 	})
 	// 重置主会话原生线程与计费基线，确保主会话下一轮通过本地上下文桥接看到新同步的结论。
+	forgetAgent(parent.ID)
 	parent.Thread = ""
 	parent.Baseline = nil
 	parent.ClaudeCost = nil
@@ -312,6 +313,7 @@ func (store *chatStore) detachChildRef(parent *chatSession, childID int) {
 
 // removeSessionRecord 从持久化存储和内存列表中移除单条会话记录。
 func (store *chatStore) removeSessionRecord(s *chatSession) error {
+	forgetAgent(s.ID)
 	if store.file != "" {
 		if err := store.deleteSession(s.ID); err != nil {
 			return err
@@ -366,6 +368,7 @@ func (store *chatStore) archiveCascade(s *chatSession, action string) error {
 	}
 	applyOne := func(item *chatSession) {
 		if action == "archive" && item.Status != "已归档" {
+			forgetAgent(item.ID)
 			item.Previous, item.Status = item.Status, "已归档"
 			item.saved = false
 		}
@@ -399,6 +402,7 @@ func (store *chatStore) relinkChildren(parent *chatSession) {
 		c.WorktreeDir, c.ProjectRoot, c.Parallel = "", "", nil
 		c.Steps, c.PlanID, c.ForkOf = nil, "", 0
 		c.Baseline, c.ClaudeCost = nil, nil
+		forgetAgent(c.ID)
 		c.Thread, c.Actual, c.Write = "", "", false
 		c.saved = false
 	}

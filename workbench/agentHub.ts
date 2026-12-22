@@ -860,8 +860,8 @@ export function createAgentHub(
     const v = hubView.value
     if (hubCard.value?.installed === false) return []
     if (v.kind === 'profile' && v.provider === 'Codex') {
-      const profileEntries: Model[] = instances.catalogs[v.id]?.Models || []
-      const entries = profileEntries.length ? profileEntries : state.models.value
+      // 默认账号快照已按名称归档，其他账号等待查询时不能借用当前会话的目录。
+      const entries: Model[] = instances.catalogs[v.id]?.Models || []
       const byId = new Map<string, Model>()
       for (const m of entries) byId.set(m.Model, m)
       const starredIds = state.stars.value.filter(s => s.startsWith('Codex|')).map(s => s.slice('Codex|'.length))
@@ -918,7 +918,7 @@ export function createAgentHub(
   const activeAccountModelError = computed(() => {
     const v = hubView.value
     if (v.kind === 'profile' && v.provider === 'Codex') {
-      return instances.catalogs[v.id]?.Error || (!instances.catalogs[v.id] ? state.modelError.value : '')
+      return instances.catalogs[v.id]?.Error || ''
     }
     if (v.kind === 'agy') return agySelectedIsCurrent.value && chat.agyCurrent.value ? state.agyError.value : ''
     return ''
@@ -938,7 +938,7 @@ export function createAgentHub(
       const a = selectedAccount.value
       if (!a || a.disabled || a.missing || a.authenticating) return
       autoCatalogFetched.set(a.id, Date.now())
-      await state.command('instanceModels', 0, { Profile: a.id })
+      await state.command('instanceModels', 0, { Profile: a.id }, undefined, undefined, { Force: true })
     } else if (v.kind === 'profile' && v.provider === 'Claude Code') {
       if (selectedAccount.value && !selectedAccount.value.disabled && !selectedAccount.value.missing) {
         await instances.probe(v.id)
@@ -952,7 +952,7 @@ export function createAgentHub(
   async function refreshAgy() {
     if (hubLocked.value || chat.agyChecking.value || chat.cliBusy.value) return
     await state.command('refreshAgyModels')
-    await state.command('refreshUsage')
+    await state.command('refreshUsage', 0, { Lead: 'Antigravity' })
   }
 
   // 按当前选中账号装载托管 Codex API / 中转站接口草稿；普通非托管账号不渲染配置表单。
@@ -1077,7 +1077,7 @@ export function createAgentHub(
     const prov: LocalProvider = p.Claude ? 'Claude Code' : 'Codex'
     if (isUninstalled(prov)) return
     const h = instances.health[p.Name]
-    if (!h?.Checking && !h?.Authenticating && (!h?.Login || (!!h.CheckedAt && Date.now() / 1000 - h.CheckedAt > 300))) {
+    if (instances.needsHealthCheck(p.Name)) {
       void instances.probe(p.Name, true)
     }
     if (!p.Claude && !instances.catalogs[p.Name] && !h?.Authenticating) {
@@ -1095,9 +1095,7 @@ export function createAgentHub(
       if (p.Disabled || p.Name === skipId) return false
       const prov: LocalProvider = p.Claude ? 'Claude Code' : 'Codex'
       if (isUninstalled(prov)) return false
-      const h = instances.health[p.Name]
-      if (h?.Checking || h?.Authenticating) return false
-      return !h?.Login || (!!h.CheckedAt && Date.now() / 1000 - h.CheckedAt > 300)
+      return instances.needsHealthCheck(p.Name)
     })
     for (const p of targets) {
       if (!agentHubOpen.value || !visible.value) break
@@ -1997,6 +1995,15 @@ export function createAgentHub(
     usage.openAgentHub()
   }
 
+  // 从 Agent 管理快捷跳转至「用量中心 → 账号额度」前先安全关闭当前弹窗。
+  async function openUsageQuotaFromHub() {
+    await closeHub()
+    if (agentHubOpen.value) return
+    usage.scope.value = ''
+    usage.showUsage(true)
+    usage.usageTab.value = '账号额度'
+  }
+
   // 关闭弹窗前统一执行脏表单与临时密钥安全确认；干净态同步即时关闭。
   async function closeHub() {
     if (hubBusy.value) return
@@ -2123,6 +2130,6 @@ export function createAgentHub(
     toggleModelFavorite, refreshActiveAccountModels,
 
     // 外部快捷入口
-    openAgentHubFromSettings, openAgentHubFromPicker,
+    openAgentHubFromSettings, openAgentHubFromPicker, openUsageQuotaFromHub,
   }
 }

@@ -28,7 +28,7 @@ func TestShellSplash(t *testing.T) {
 	}
 }
 
-// TestShellBrowserEnv 验证裁剪参数会覆盖旧环境变量并保留其余环境项。
+// TestShellBrowserEnv 验证主界面覆盖旧参数、保留其他环境项并使用 V8 默认堆上限。
 func TestShellBrowserEnv(t *testing.T) {
 	base := []string{
 		"PATH=C:\\Windows",
@@ -42,7 +42,10 @@ func TestShellBrowserEnv(t *testing.T) {
 	for _, kv := range got {
 		if strings.HasPrefix(kv, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=") {
 			count++
-			if !strings.Contains(kv, "--disable-gpu") || !strings.Contains(kv, "--max-old-space-size=64") {
+			if strings.Contains(kv, "--max-old-space-size") {
+				t.Fatalf("unexpected V8 heap limit: %s", kv)
+			}
+			if !strings.Contains(kv, "--disable-gpu") {
 				t.Fatalf("missing trim flags: %s", kv)
 			}
 			if strings.Contains(kv, "--old-flag") {

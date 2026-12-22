@@ -158,6 +158,10 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+.appStatusBar:has(.usageWindow:nth-child(3)) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .appStatusBar svg {
   flex: none;
   width: 13.5px;
@@ -168,7 +172,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.statusBarLeft, .statusBarRight {
+.statusBarLeft, .statusBarRight, .statusQuotaGroup {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -176,6 +180,7 @@
 }
 .statusBarLeft { flex: 1 1 0; }
 .statusBarRight { flex: 0 0 auto; justify-content: flex-end; }
+.statusQuotaGroup { flex: 0 1 auto; max-width: 100%; }
 .statusSep {
   flex: none;
   width: 1px;
@@ -197,7 +202,7 @@
   white-space: nowrap;
 }
 .appStatusBar button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.appStatusBar .statusGit { min-width: 0; max-width: 100%; color: var(--ink-2); }
+.appStatusBar .statusGit { min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-2); }
 .appStatusBar .statusGit svg { color: var(--muted); }
 .appStatusBar .statusGit.err svg { color: var(--red); }
 .appStatusBar .statusGit:hover svg { color: var(--ink); }
@@ -270,18 +275,53 @@
 .quotaSummary .quotaExpired { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .quotaSummary .low { color: var(--amber); }
 .quotaSummary .critical { color: var(--red); }
-.quotaMore {
-  flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 5px;
-  border-radius: var(--radius-pill); background: var(--surface-2); color: var(--muted);
-  font-size: 10.5px; font-weight: 550; line-height: 1;
-}
 .appStatusBar .quotaRefresh { flex: none; width: 22px; padding: 0; justify-content: center; color: var(--muted); }
 .appStatusBar .quotaRefresh:disabled { opacity: .5; }
 @media (prefers-reduced-motion: no-preference) {
   .appStatusBar .quotaRefresh.spinning svg { animation: spin 1s linear infinite; }
 }
+/* 三个及以上额度窗口直接平铺展示：超宽屏单行全显，常规宽度落到独立第二行保留倒计时，再窄时先收起倒计时并切为两列防截断。 */
+@container (max-width: 1760px) {
+  .appStatusBar:has(.usageWindow:nth-child(3)) .statusBarRight { display: contents; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSep { display: none; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .statusQuotaGroup {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    padding-top: 2px;
+    border-top: 1px solid var(--line);
+  }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
+    height: auto;
+    min-height: 22px;
+    padding-block: 1px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+    column-gap: 8px;
+  }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 8px; }
+}
+@container (max-width: 1240px) {
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary { column-gap: 6px; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 6px; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary .quotaTime { display: none; }
+}
 @container (max-width: 1020px) {
   .usageUnit { display: none; }
+}
+@container (max-width: 920px) {
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    justify-items: start;
+    align-items: center;
+    gap: 3px 14px;
+    padding-block: 2px;
+  }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow {
+    padding-left: 0;
+    border-left: 0;
+  }
 }
 @container (max-width: 900px) {
   .usageTotal, .statusGitSync { display: none; }
@@ -298,6 +338,11 @@
   .appStatusBar .quotaSummary { gap: 6px; }
   .usageWindow + .usageWindow { padding-left: 6px; }
   .usageSession { display: none; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
+    grid-template-columns: auto;
+    gap: 3px 0;
+  }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 0; }
 }
 @container (max-width: 440px) {
   .statusBarRight { flex: 0 1 auto; }

@@ -135,61 +135,8 @@
 
         <!-- 2. Agent -->
         <div class="formStack" v-if="globalTab === 'agent'">
-          <section v-if="hasVisibleSettings('defaultLead','defaultModels','defaultEfforts','defaultFast','defaultWrite')" class="settingGroupCard">
-            <h5 class="settingCardTitle">新会话默认</h5>
-            <div v-if="visibleSettings.has('defaultLead')" class="settingRow">
-              <div class="settingLabel"><strong>默认主 Agent</strong></div>
-              <select class="selectCtrl" aria-label="默认主 Agent" v-model="globalDraft.agent.defaultLead">
-                <option value="Codex">Codex</option>
-                <option value="Claude Code">Claude Code</option>
-                <option value="Antigravity">Antigravity</option>
-              </select>
-            </div>
-            <div v-if="visibleSettings.has('defaultModels')" class="settingRow">
-              <div class="settingLabel">
-                <strong>默认模型</strong>
-                <small>{{ globalDraft.agent.defaultLead }} 未覆盖时沿用 CLI 配置</small>
-              </div>
-              <select class="selectCtrl" aria-label="默认模型"
-                      :disabled="!settingsDefaultModelOptions.length"
-                      :value="settingsDefaultModelValue"
-                      @change="setDraftDefaultModel(globalDraft.agent.defaultLead, $event.target.value, settingsDefaultEffortOptionsFor(globalDraft.agent.defaultLead, $event.target.value))">
-                <option v-if="!settingsDefaultModelOptions.length" value="">暂无可用模型</option>
-                <option v-for="m in settingsDefaultModelOptions" :key="m" :value="m">{{ formatModelName(m, globalDraft.agent.defaultLead) }}</option>
-              </select>
-            </div>
-            <div v-if="visibleSettings.has('defaultEfforts')" class="settingRow">
-              <div class="settingLabel"><strong>默认推理强度</strong></div>
-              <select class="selectCtrl" aria-label="默认推理强度"
-                      :disabled="!settingsDefaultEffortOptions.length"
-                      :value="settingsDefaultEffortValue"
-                      @change="setDraftDefaultEffort(globalDraft.agent.defaultLead, $event.target.value, settingsDefaultModelValue)">
-                <option v-if="!settingsDefaultEffortOptions.length" value="">当前模型无可选档位</option>
-                <option v-for="level in settingsDefaultEffortOptions" :key="level" :value="level">{{ formatEffortLabel(level, true) }}</option>
-              </select>
-            </div>
-            <div v-if="visibleSettings.has('defaultFast')" class="settingRow">
-              <div class="settingLabel"><strong>Codex 速度模式</strong></div>
-              <div class="segTabs">
-                <button type="button" :aria-pressed="settingsDefaultFastValue === 'standard'" @click="setDraftDefaultFast('standard')">标准</button>
-                <button type="button" :aria-pressed="settingsDefaultFastValue === 'fast'" @click="setDraftDefaultFast('fast')">Fast</button>
-              </div>
-            </div>
-            <div v-if="visibleSettings.has('defaultWrite')" class="settingRow">
-              <div class="settingLabel">
-                <strong>Codex 默认权限</strong>
-                <small>{{ !globalDraft.agent.defaultWrite ? '修改文件与执行命令前先询问' : globalDraft.agent.defaultFull ? '免审批运行命令并可修改项目外文件' : '自动修改项目内文件，命令仍需确认' }}</small>
-              </div>
-              <div class="segTabs">
-                <button type="button" :aria-pressed="!globalDraft.agent.defaultWrite" @click="setDefaultPermission('review')">审核</button>
-                <button type="button" :aria-pressed="globalDraft.agent.defaultWrite && !globalDraft.agent.defaultFull" @click="setDefaultPermission('auto')">自动</button>
-                <button type="button" :aria-pressed="globalDraft.agent.defaultWrite && globalDraft.agent.defaultFull" @click="setDefaultPermission('full')">完全访问</button>
-              </div>
-            </div>
-          </section>
-
           <section v-if="hasVisibleSettings('sendKey','steerByDefault','parallelLimit')" class="settingGroupCard">
-            <h5 class="settingCardTitle">对话与并发</h5>
+            <h5 class="settingCardTitle">对话与并发 <button type="button" class="textBtn" @click="openAgentHubFromSettings()">打开 Agent 管理</button></h5>
             <div v-if="visibleSettings.has('sendKey')" class="settingRow">
               <div class="settingLabel">
                 <strong>发送快捷键</strong>

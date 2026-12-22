@@ -258,16 +258,7 @@ func agyTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir,
 		}
 		prompt = "/compact"
 	}
-	if model := s.option("model").current(); validSlug(model) {
-		stat.Model = model
-	}
-	effort := s.option("thought_level").current()
-	if !validSlug(effort) {
-		effort = q.AgyEffort
-	}
-	emit(agentEvent{ID: q.ID, Agent: "Antigravity", Model: stat.Model, Effort: effort})
-	t := &acpTurn{q: q, dir: dir, session: s.SessionID, stat: stat, emit: emit, tools: make(map[string]*acpTool)}
-	body, err := c.prompt(t, prompt, decisions)
+	body, err := c.runSession(s, q, dir, prompt, stat, decisions, emit)
 	if err == nil {
 		// 关闭超时只回收本进程，不重试已经执行完的任务。
 		timeout := time.AfterFunc(2*time.Second, cancel)
@@ -277,6 +268,20 @@ func agyTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir,
 		timeout.Stop()
 	}
 	return body, err
+}
+
+// runSession 在已确认的 ACP 会话中为每条消息建立独立轮次。
+func (c *acpClient) runSession(s acpSession, q agentRequest, dir, prompt string, stat *callStat, decisions <-chan string, emit func(agentEvent)) (string, error) {
+	if model := s.option("model").current(); validSlug(model) {
+		stat.Model = model
+	}
+	effort := s.option("thought_level").current()
+	if !validSlug(effort) {
+		effort = q.AgyEffort
+	}
+	emit(agentEvent{ID: q.ID, Agent: "Antigravity", Model: stat.Model, Effort: effort})
+	t := &acpTurn{q: q, dir: dir, session: s.SessionID, stat: stat, emit: emit, tools: make(map[string]*acpTool)}
+	return c.prompt(t, prompt, decisions)
 }
 
 // prompt 同一事件循环串行处理回复、审批和运行中引导，始终按请求编号区分回执。

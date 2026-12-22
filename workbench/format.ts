@@ -43,14 +43,14 @@ function localFilePath(value: string): string {
 }
 
 // 输入已转义，只将完整的盘符文件路径缩写为文件名，保留原路径供打开与复制。
-function localFileButton(value: string, label = ''): string {
+function localFileButton(value: string, label = '', location = ''): string {
   const path = value.replace(/\\/g, '/')
   if (!/^[a-z]:\//i.test(path) || /[\x00-\x1f:*?"<>|]|&(?:lt|gt|quot);/.test(path.slice(3))) return ''
   const parts = path.slice(3).split('/')
   if (parts.some(part => !part || /[ .]$/.test(part))) return ''
   const name = parts[parts.length - 1]
   if (!label && !/\.[\p{L}\d_-]+$/u.test(name)) return ''
-  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}（右键定位文件或复制路径）">${label || name}</button>`
+  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}${location}（右键定位文件或复制路径）">${label || name}</button>`
 }
 
 // 仅识别常见文件扩展名，避免将版本号、网址和普通代码变成项目链接。
@@ -58,13 +58,22 @@ export function previewableChatFile(path: string): boolean {
   return /\.(md|markdown|txt|log|go|mod|sum|tsx?|jsx?|[cm]js|vue|css|scss|html?|jsonc?|ya?ml|toml|xml|ini|sql|py|java|rs|c|cpp|h|cs|ps1|sh|bat|cmd)$/i.test(path)
 }
 
+// 分离源码行列号，兼容 Windows 盘符前多出的斜杠。
+function chatFileTarget(value: string) {
+  const location = value.match(/(?:#L[1-9]\d*(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:[1-9]\d*(?::\d+|-\d+)?)$/i)?.[0] || ''
+  const path = value.slice(0, value.length - location.length).replace(/^\/(?=[a-z]:[\\/])/i, '')
+  return { path, location }
+}
+
 // 项目相对路径保留目录信息，单独的文件名按项目根目录解析。
 function chatFileButton(value: string): string {
-  if (/^[a-z]:[\\/]/i.test(value)) return localFileButton(value)
-  const path = value.replace(/\\/g, '/').replace(/^\.\//, '')
+  const { path: target, location } = chatFileTarget(value)
+  if (/^file:/i.test(target)) return localFileButton(localFilePath(target), '', location)
+  if (/^[a-z]:[\\/]/i.test(target)) return localFileButton(target, '', location)
+  const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/^[\p{L}\d_.-]+(?:\/[\p{L}\d_.-]+)*$/u.test(path) || path.split('/').some(part => /[.]$/.test(part))) return ''
   if (!previewableChatFile(path) && !/\.(exe|pdf|png|jpe?g|gif|webp)$/i.test(path)) return ''
-  return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}（右键定位文件或复制路径）">${value}</button>`
+  return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}${location}（右键定位文件或复制路径）">${value}</button>`
 }
 
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
@@ -77,15 +86,22 @@ function inlineMarkdown(raw: string, session: number): string {
   }
   let text = escapeHtml(raw)
   // 先保护行内代码，避免内部符号被二次格式化。
-  text = text.replace(/`([^`\n]+)`/g, (_, code: string) => stash(chatFileButton(code) || `<code class="inlineCode">${code}</code>`))
+  const codeLabels = new Map<string, string>()
+  text = text.replace(/`([^`\n]+)`/g, (_, code: string) => {
+    const token = stash(chatFileButton(code) || `<code class="inlineCode">${code}</code>`)
+    codeLabels.set(token, code)
+    return token
+  })
   // 识别本地路径，保留代码和网络链接，图片只通过受控接口加载。
   text = text.replace(/!?\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (original, label: string, value: string) => {
-    if (/^file:/i.test(value)) {
-      const local = localFilePath(value)
+    const { path: target, location } = chatFileTarget(value)
+    label = label.replace(/\x00T\d+\x00/g, token => codeLabels.get(token) ?? '')
+    if (/^file:/i.test(target)) {
+      const local = localFilePath(target)
       if (!local) return original
-      return stash(localFileButton(local, label || local.split('/').pop()))
+      return stash(localFileButton(local, label || local.split('/').pop(), location))
     }
-    const path = value.replace(/\\/g, '/').replace(/^\.\//, '')
+    const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
     const relative = path.replace(/^[a-z]:\//i, '')
     if (/[:?#\x00]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..') || !relative.includes('.')) return original
     const caption = label || relative.split('/').pop()
@@ -93,8 +109,8 @@ function inlineMarkdown(raw: string, session: number): string {
       const encoded = encodeURIComponent(path.replace(/&#39;/g, "'").replace(/&amp;/g, '&'))
       return stash(`<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="/api/chat-preview?session=${session}&amp;path=${encoded}" alt="${caption}"><span>${caption}</span></button>`)
     }
-    if (/^[a-z]:\//i.test(path)) return stash(localFileButton(path, label) || original)
-    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="打开或定位 ${path}">${caption}</button>`)
+    if (/^[a-z]:\//i.test(path)) return stash(localFileButton(path, label, location) || original)
+    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="打开或定位 ${path}${location}">${caption}</button>`)
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>

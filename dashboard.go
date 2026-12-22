@@ -56,6 +56,8 @@ func startDashboard() (func(), error) {
 	rand.Read(mcpSecret[:])
 	mcpToken := hex.EncodeToString(mcpSecret[:])
 	win := &workbenchWindow{make(chan chatCommand, 32), make(chan workspacePacket, 1), make(chan struct{})}
+	// 工作台接通后立即后台加载模型，复用菜单请求的去重逻辑。
+	win.commands <- chatCommand{Action: "models"}
 	d := &dashboard{port: strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), sessionToken: hex.EncodeToString(secret[:]), app: deck, window: win, shells: terminalSet{}, clients: map[chan []byte]bool{}}
 	d.browser = newBrowserBridge("http://"+ln.Addr().String()+"/", d.broadcastEvent)
 	d.browserMCP = newBrowserMCPServer(d.browser, mcpToken)

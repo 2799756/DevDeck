@@ -13,6 +13,60 @@ import (
 	"time"
 )
 
+// TestWorkspaceModelCache 验证首包读取缓存、自动查询去重及手动刷新失败保留目录。
+func TestWorkspaceModelCache(t *testing.T) {
+	dir := t.TempDir()
+	p := agentProfile{Name: "Blue", Home: t.TempDir()}
+	cache, finish := openModelCache(dir, true)
+	cache.Entries[codexCacheKey(p.Home)] = modelSnapshot{Saved: time.Now(), Codex: []codexModel{{Model: "cached"}}}
+	cache.save()
+	finish()
+	store, err := loadChats(filepath.Join(dir, "agent-sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.profiles = agentProfiles{p}
+	win := &workbenchWindow{make(chan chatCommand, 3), make(chan workspacePacket, 1), make(chan struct{})}
+	updates := make(chan workspaceState, 1)
+	updates <- workspaceState{Activate: true}
+	done := make(chan struct{})
+	calls := make(chan struct{}, 3)
+	go func() {
+		defer close(done)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) { return win, nil }, func(context.Context) ([]codexModel, error) {
+			calls <- struct{}{}
+			return nil, errors.New("offline")
+		})
+	}()
+	defer func() { close(updates); <-done }()
+	read := func() workspacePacket {
+		select {
+		case v := <-win.packets:
+			if len(v.Models) != 1 || v.Models[0].Model != "cached" {
+				t.Fatal("未保留缓存模型")
+			}
+			return v
+		case <-time.After(3 * time.Second):
+			t.Fatal("未收到模型列表")
+			return workspacePacket{}
+		}
+	}
+	read()
+	cmd := chatCommand{Action: "instanceModels", Request: agentRequest{Profile: p.Name}}
+	win.commands <- cmd
+	read()
+	if len(calls) != 0 {
+		t.Fatal("新鲜缓存不应请求 CLI")
+	}
+	cmd.Force = true
+	win.commands <- cmd
+	for read().ModelError == "" {
+	}
+	if len(calls) != 1 {
+		t.Fatal("强制刷新次数异常")
+	}
+}
+
 // TestProfileLimitSnapshot 验证逐账号检测、实时通知和移除操作不会污染其他账号或旧快照。
 func TestProfileLimitSnapshot(t *testing.T) {
 	p := workspacePacket{

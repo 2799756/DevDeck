@@ -46,6 +46,11 @@ func (e *agentExitError) Error() string {
 
 // agentTransport 建立独立作业和双向管道，默认隔离到隐藏临时桌面防闪黑窗，取消时回收整个进程树。
 func agentTransport(ctx context.Context, args []string, dir string, server bool, exchange func(*os.File, *os.File) (string, error)) (string, error) {
+	return managedAgentTransport(ctx, args, dir, server, nil, exchange)
+}
+
+// managedAgentTransport 在 Job 生命周期内提供进程句柄，供复用前检查退出状态。
+func managedAgentTransport(ctx context.Context, args []string, dir string, server bool, live *liveAgent, exchange func(*os.File, *os.File) (string, error)) (string, error) {
 	exe, err := resolveAgentCLI(args[0])
 	if err != nil {
 		return "", fmt.Errorf("请安装 %s 并加入 PATH：%w", args[0], err)
@@ -57,6 +62,13 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 		case "codex.exe":
 			if pair.codex == "" {
 				return "", fmt.Errorf("未启用 Codex 实例")
+			}
+			if shared := codexResourceHome(pair.codex); shared != pair.codex {
+				if err := prepareCodexLoginHome(pair.codex, shared); err != nil {
+					return "", fmt.Errorf("准备 Codex 公共资源失败：%w", err)
+				}
+				// 独立登录始终使用当前账号目录中的凭据，不继承公共密钥环设置。
+				args = append([]string{exe, "-c", `cli_auth_credentials_store="file"`}, args[1:]...)
 			}
 			env = profileEnv(env, pair.codex)
 		case "claude.exe":
@@ -128,6 +140,9 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 		windows.CloseHandle(job)
 		close(closed)
 	}()
+	if live != nil {
+		live.process = pi.Process
+	}
 	body, exchangeErr := exchange(reader, writer)
 	writer.Close()
 	if !server && exchangeErr == nil {
@@ -139,6 +154,11 @@ func agentTransport(ctx context.Context, args []string, dir string, server bool,
 	close(done)
 	<-closed
 	summary := <-hint
+	if live != nil {
+		// Job 关闭后等待进程实际退出，确保工作树目录句柄已释放。
+		_, _ = windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+		live.diagnostic = summary
+	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -285,7 +305,8 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}
 			}
-			stat := callStat{resumed: !childMode && q.Thread != "", Agent: name, Model: q.choice(name), Stage: stage}
+			resumed := !childMode && (q.Thread != "" || stage == "汇总" && q.summaryThread != "")
+			stat := callStat{resumed: resumed, Agent: name, Model: q.choice(name), Stage: stage}
 			started := time.Now()
 			var ended time.Time
 			// 仅最终回答和持久子线程进入收尾，分派和无子线程协作不改变主会话状态。
@@ -313,7 +334,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						stat.ContextUsed = meter.Last.Total
 					}
 					if meter.Total != nil {
-						if childMode || q.Thread == "" {
+						if !resumed {
 							stat.Tokens = meter.Total.difference(tokenCount{})
 						} else if q.baseline != nil {
 							stat.Tokens = meter.Total.difference(*q.baseline)
@@ -344,7 +365,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				turn.Plan = false
 				decisions = nil
 			} else {
-				if turn.Helper != "" {
+				if stage == "汇总" {
+					// 汇总与独立回答共用主线程，分派和无子线程的协作者始终临时运行。
+					turn.Helper, turn.Second, turn.Thread = "", "", q.summaryThread
+					turn.steer = nil
+				} else if turn.Helper != "" {
 					turn.Thread = ""
 					turn.steer = nil
 				}
@@ -407,6 +432,11 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
+			keep := turn.Helper == "" && !turn.Compact
+			if turn.Compact {
+				forgetAgent(turn.ID)
+			}
+			var release func()
 			switch name {
 			case "Antigravity":
 				if stage == "汇总" {
@@ -435,7 +465,13 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					if err != nil {
 						return "", err
 					}
-					defer cleanup()
+					release = cleanup
+				}
+				if keep {
+					return finish(liveAgentTurn(ctx, args, dir, turn, prompt, &stat, decisions, emit, release))
+				}
+				if release != nil {
+					defer release()
 				}
 				return agyTransport(ctx, args, dir, func(r, w *os.File) (string, error) {
 					return finish(agyTurn(ctx, r, w, turn, dir, prompt, &stat, decisions, emit))
@@ -444,7 +480,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				args = append(args, "--setting-sources", "user")
 				if turn.browserMCP != nil {
 					if mcpFile, cleanup, err := writeClaudeBrowserMCPConfig(turn.browserMCP); err == nil && mcpFile != "" {
-						defer cleanup()
+						release = cleanup
 						args = append(args, "--mcp-config", mcpFile)
 					}
 				}
@@ -469,6 +505,12 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if q.ClaudeModel != "" {
 					args = append(args, "--model", q.ClaudeModel)
 				}
+				if keep {
+					return finish(liveAgentTurn(ctx, args, dir, turn, prompt, &stat, decisions, emit, release))
+				}
+				if release != nil {
+					defer release()
+				}
 				return agentTransport(ctx, args, dir, false, func(r, w *os.File) (string, error) {
 					sent := make(chan error, 1)
 					go func() { _, err := io.WriteString(w, prompt); w.Close(); sent <- err }()
@@ -487,21 +529,25 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						turnCtx = withExtraEnv(ctx, mcpEnv)
 					}
 				}
+				observe := func(e agentEvent) {
+					if e.Meter != nil {
+						q.idle.observe(e)
+						meter = e.Meter
+						return
+					}
+					if len(e.limits) > 0 {
+						e.ID = q.ID
+					}
+					if e.Model != "" {
+						stat.Model = e.Model
+					}
+					emit(e)
+				}
+				if keep {
+					return finish(liveAgentTurn(turnCtx, args, dir, turn, prompt, &stat, decisions, observe, nil))
+				}
 				return agentTransport(turnCtx, args, dir, true, func(r, w *os.File) (string, error) {
-					return finish(codexTurn(ctx, r, w, turn, dir, prompt, decisions, func(e agentEvent) {
-						if e.Meter != nil {
-							q.idle.observe(e)
-							meter = e.Meter
-							return
-						}
-						if len(e.limits) > 0 {
-							e.ID = q.ID
-						}
-						if e.Model != "" {
-							stat.Model = e.Model
-						}
-						emit(e)
-					}))
+					return finish(codexTurn(ctx, r, w, turn, dir, prompt, decisions, observe))
 				})
 			}
 		}

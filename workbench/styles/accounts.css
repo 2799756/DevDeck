@@ -602,27 +602,44 @@
   border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
 }
 
-/* 宽敞横铺的官方额度进度条（Codex OAuth 与 Antigravity 共用） */
-.accountQuotaRow { padding-top: 12px; border-top: 1px solid var(--line); }
-.accountWindows {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px 28px; width: 100%;
+/* 轻量额度摘要行（Codex OAuth 与 Antigravity 共用，完整监控与节奏分析统一归口「用量中心 → 账号额度」） */
+.accountQuotaRow {
+  display: flex; align-items: flex-start; gap: 8px 10px; min-width: 0;
+  padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.quotaWindow {
-  display: grid; grid-template-columns: auto 1fr; gap: 6px 8px;
-  align-items: center; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums;
+.accountQuotaLabel {
+  flex: none; min-height: 24px; display: inline-flex; align-items: center;
+  font-weight: 500; color: var(--muted); white-space: nowrap;
 }
-.quotaWindow strong { justify-self: end; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
-.quotaWindow .quotaBar {
-  grid-column: 1 / -1; grid-row: 2; height: 7px;
-  border-radius: var(--radius-pill); background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
+.accountQuotaList {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
 }
-.quotaWindow .quotaBar i { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .2s ease; }
-.quotaWindow.low .quotaBar i { background: var(--amber); }
-.quotaWindow.low strong { color: var(--amber); }
-.quotaWindow small { grid-column: 1 / -1; font-size: var(--fs-xs); line-height: 1.4; }
-.quotaWindow.expired button.groupLink { grid-column: 1 / -1; justify-self: start; }
+.accountQuotaItem {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 24px; max-width: 100%; padding: 2px 9px 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  color: var(--ink-2); line-height: 1.35;
+}
+.accountQuotaItem.low {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.accountQuotaItem.expired { color: var(--muted); }
+.accountQuotaName { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.accountQuotaItem strong { flex: none; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.accountQuotaItem.low strong { color: var(--amber); }
+.accountQuotaItem.expired button.groupLink { font-size: var(--fs-xs); line-height: 1.35; }
+.accountQuotaLink {
+  flex: none; margin-left: auto; min-height: 24px;
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px 7px; font-size: var(--fs-xs); font-weight: 500; color: var(--blue);
+  white-space: nowrap;
+}
+.accountQuotaLink svg { width: 12px; height: 12px; flex: none; }
+.accountQuotaLink:hover:enabled { background: var(--blue-soft); color: var(--blue); }
 .accountQuota { font-size: var(--fs-xs); color: var(--muted); }
 
 /* ============ 概览卡只读配置目录、自动换号条与托管接口配置卡 ============ */
@@ -1296,6 +1313,8 @@
   .addModeGrid, .addModeGrid.threeCol, .modelCatalogGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .accountQuotaRow { flex-wrap: wrap; row-gap: 6px; }
+  .accountQuotaList { flex: 1 0 100%; order: 2; }
   .modelCatalogTools { margin-left: auto; }
   .relayActions { flex-wrap: wrap; gap: 6px; }
   .relayActions > span:not(:empty), .relayFormStatus:not(:empty) { order: -1; flex-basis: 100%; }

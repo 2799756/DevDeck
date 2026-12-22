@@ -82,6 +82,13 @@ type agyCatalog struct {
 	Image, Auto, AcceptEdits bool
 }
 
+// 仅保存最近一次成功读取的 Google 账号目录。
+type agyCatalogCache struct {
+	Account string
+	Saved   time.Time
+	Catalog *agyCatalog
+}
+
 // selection 只有目录明确提供基础模型与该强度时才拆旧后缀，同名独立模型优先。
 func (c *agyCatalog) selection(model, effort string) (string, string) {
 	if c == nil || slices.Contains(c.Models, model) {
@@ -207,17 +214,33 @@ func agyModels(ctx context.Context) (*agyCatalog, error) {
 		if err != nil {
 			return "", err
 		}
-		s, err := c.openSession(tmp, agentRequest{})
-		if err != nil {
-			return "", err
-		}
-		catalog, err = s.catalog(c.caps.PromptCapabilities.Image)
-		if err != nil {
-			return "", err
-		}
-		return "", c.closeSession(s.SessionID)
+		catalog, err = c.modelCatalog(tmp)
+		return "", err
 	})
 	return catalog, err
+}
+
+// modelCatalog 优先直接查询会话选项，旧版或返回不完整时回退到临时会话。
+func (c *acpClient) modelCatalog(dir string) (*agyCatalog, error) {
+	image := c.caps.PromptCapabilities.Image
+	if c.caps.SessionCapabilities.Options != nil {
+		var options acpSession
+		if err := c.request("session/options", rpcFields{"cwd": dir, "mcpServers": []any{}}, &options); err == nil {
+			if catalog, err := options.catalog(image); err == nil {
+				return catalog, nil
+			}
+		}
+	}
+	s, err := c.openSession(dir, agentRequest{})
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := s.catalog(image)
+	closeErr := c.closeSession(s.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return catalog, closeErr
 }
 
 type usageWindow struct {

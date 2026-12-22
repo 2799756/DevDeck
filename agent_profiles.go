@@ -132,7 +132,7 @@ func (s *chatStore) running(name string) int {
 	return count
 }
 
-// addLoginProfile 为新登录创建独立空目录，账号名称不会拼进文件路径。
+// addLoginProfile 为新登录分配独立目录，区分共享资源的登录账号与独立 API 账号。
 func (s *chatStore) addLoginProfile(p agentProfile) error {
 	if p.Disabled || p.Home != "" || !filepath.IsAbs(s.file) {
 		return fmt.Errorf("请检查新账号状态和配置目录")
@@ -141,7 +141,7 @@ func (s *chatStore) addLoginProfile(p agentProfile) error {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return fmt.Errorf("创建账号目录失败：%w", err)
 	}
-	prefix := "codex-"
+	prefix := codexLoginPrefix
 	if p.Claude {
 		prefix = "claude-"
 	}

@@ -305,7 +305,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   // 缺失官方数据时不推算额度。
   function validQuota(q:Quota){return Number.isFinite(q.Remaining)&&q.Remaining>=0&&q.Remaining<=100}
   const knownLimits=computed(()=>limits.value.filter(validQuota))
-  // 按当前生效账号（含待生效的原位切换目标）隔离额度，未上报时展示会话内已记录的消耗；底栏仅保留倒计时，完整重置时间收进提示，超过两个周期时优先展示最紧张的两项。
+  // 按当前生效账号（含待生效的原位切换目标）隔离额度，未上报时展示会话内已记录的消耗；底栏直接展示全部官方周期与倒计时，完整重置时间收进提示。
   function composerUsage(defaultProfile:string) {
     const sw=draft.value?.pendingSwitch
     const agent=sw?.lead || active.value?.Lead
@@ -328,19 +328,10 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         : `${agent} · ${q.Name} 余 ${remaining}%`+(countdown?` · ${countdown}重置`:'')+(time?`（${time}）`:'')
       return {name:q.Name, remaining, time, countdown, expired, low, critical, title}
     })
-    const visibleWindows=windows.length<=2
-      ? windows
-      : [...windows]
-          .map((w,i)=>({w,i}))
-          .sort((a,b)=>Number(a.w.expired)-Number(b.w.expired) || a.w.remaining-b.w.remaining || a.i-b.i)
-          .slice(0,2)
-          .sort((a,b)=>a.i-b.i)
-          .map(x=>x.w)
-    const hiddenWindowsCount=Math.max(0, windows.length-visibleWindows.length)
     const tokens=activeStats.value.reduce((sum,s)=>sum+(s.Tokens?.totalTokens??0),0)
     const liveWindows=windows.filter(q=>!q.expired)
     const metricWindows=liveWindows.length ? liveWindows : windows
-    // 底栏显示当前账号最紧张的周期，中转会话不借用官方账号余量。
+    // 底栏显示当前账号全部周期并汇总最紧张余量，中转会话不借用官方账号余量。
     const quota = !active.value?.RelayID && windows.length ? {
       remaining: Math.min(...metricWindows.map(q=>q.remaining)),
       low: windows.some(q=>q.low),
@@ -355,8 +346,6 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     } : null
     return {
       windows,
-      visibleWindows,
-      hiddenWindowsCount,
       quota,
       tokens:tokens?formatCompactTokens(tokens):'',
       refresh:agent==='Antigravity'||(agent==='Codex'&&!separate),
@@ -565,7 +554,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         const canHaveQuota = authMode !== 'apikey' && authMode !== 'custom' && !needsLogin && !authProblem && !authenticating
         const updatedAt = canHaveQuota
           ? Math.max(
-              isDefault ? (pStatus?.UpdatedAt || 0) : 0,
+              isDefault ? (pStatus?.UpdatedAt || 0) : (h?.QuotaUpdatedAt || 0),
               windows.length && h?.CheckedAt ? h.CheckedAt * 1000 : 0,
             )
           : 0
@@ -947,9 +936,9 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   // 刷新当前账号的模型列表，避免默认目录的旧数据掩盖新结果。
   async function refreshAgentHub(profile='',agent='Codex'){
     if(agent==='Antigravity')await command('refreshAgyModels')
-    else if(profile)await command('instanceModels',0,{Profile:profile})
-    else await command('models')
-    await command('refreshUsage')
+    else if(profile)await command('instanceModels',0,{Profile:profile},undefined,undefined,{Force:true})
+    else await command('models',0,undefined,undefined,undefined,{Force:true})
+    await command('refreshUsage', 0, {Lead:agent})
   }
   // 进入管理页后按所选账号查询，避免同时启动其他提供商。
   function openAgentHub(){
@@ -1183,11 +1172,6 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       height: ((byCalls ? d.calls : d.count) * 100) / top,
       label: byCalls ? d.calls.toLocaleString() : d.calls && !d.known ? '—' : d.count.toLocaleString() + (d.known < d.calls ? '*' : ''),
     }))
-  })
-
-  // 侧栏直达和面板内切换到账号额度时都刷新一次。
-  watch(() => dashboard.value && usageTab.value === '账号额度', open => {
-    if (open && !checking.value) void command('refreshUsage')
   })
 
   // 打开用量中心时默认显示概览并读取快照。

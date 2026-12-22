@@ -58,7 +58,7 @@ func TestSettingsValidation(t *testing.T) {
 	for _, raw := range []string{
 		`{"general":{"closeBehavior":"hide"}}`, `{"general":{"startView":"web"}}`, `{"general":{"defaultOpener":"vim"}}`,
 		`{"appearance":{"theme":"blue"}}`, `{"appearance":{"density":"large"}}`, `{"appearance":{"fontSize":"xl"}}`,
-		`{"workbench":{"sidebarWidth":179}}`, `{"workbench":{"dockHeight":601}}`,
+		`{"workbench":{"sidebarWidth":179}}`, `{"workbench":{"dockHeight":601}}`, `{"workbench":{"projectSort":"unknown"}}`,
 		`{"agent":{"parallelLimit":9}}`, `{"agent":{"defaultLead":"unknown"}}`, `{"agent":{"sendKey":"alt+enter"}}`,
 		`{"context":{"warn70":85}}`, `{"context":{"warn95":101}}`,
 		`{"usage":{"dailyTokenWarn":-1}}`, `{"usage":{"monthlyUSDWarn":-1}}`, `{"usage":{"quotaLowPercent":101}}`, `{"usage":{"defaultRange":"昨天"}}`,
@@ -124,8 +124,13 @@ func TestSettingsStorage(t *testing.T) {
 	}
 	s.General.DefaultOpener = "code"
 	s.Workbench.WindowX = -1920
+	s.Workbench.ProjectSort = "recent"
 	s.Agent.DefaultModels["Codex"] = "model"
 	s.Agent.DefaultFast = "fast"
+	s.Agent.ModelOrder = map[string][]string{"favorites": {"Antigravity|gemini", "Codex|model"}}
+	s.Agent.ModelEfforts = map[string]string{"Antigravity|gemini": "high"}
+	s.Agent.ModelFast = map[string]bool{"model": false}
+	s.Agent.Permissions = map[string]string{"Antigravity": "full"}
 	s.Agent.SendKey = "ctrl+enter"
 	s.Notifications.FlashTaskbar = false
 	s.Agent.CustomPrompts = []customPrompt{{"1", "说明", "正文"}}

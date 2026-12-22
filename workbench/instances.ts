@@ -96,6 +96,23 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     return configs.value.find(p => p.Name===name)
   }
 
+  // 账号快照在五分钟内复用，额度跨过重置点则立即补查一次。
+  function quotaFresh(updated:number, resets:number[], now=Date.now()) {
+    return updated>0 && updated<=now && now-updated<300_000 &&
+      !resets.some(reset=>reset>updated && reset<=now)
+  }
+  // 登录状态与额度分别计时，实时用量不替代身份检查。
+  function needsHealthCheck(name:string) {
+    const h=health.value[name]
+    return !h?.Checking && !h?.Authenticating && (!h?.Login || !quotaFresh((h.CheckedAt||0)*1000,[]))
+  }
+  // 次账号使用本账号的实时上报或最近一次探测时间。
+  function refreshSecondaryQuota(name:string) {
+    const p=config(name), h=health.value[name]
+    if(!p || p.Claude || p.Disabled || h?.AuthMode==='apikey' || h?.AuthMode==='custom')return
+    const updated=Math.max(h?.QuotaUpdatedAt||0,(h?.CheckedAt||0)*1000)
+    if(!quotaFresh(updated,quotaWindows(p).map(w=>w.reset))) void probe(name,true)
+  }
   // 列表与对话共用检测入口，短时间内的重复自动请求合并为一次。
   const probes = new Map<string,number>()
   async function probe(name:string, automatic=false) {
@@ -270,7 +287,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
     if(!s || !d || !p || p.Disabled || !!p.Claude!==claude || health.value[name]?.Authenticating || usageState.providers.value.has(s.ID))return
     const model=defaults?.model ?? (p.Model||''),effort=defaults?.effort ?? (p.Effort||'')
     if(claude){s.ClaudeProfile=name;d.claude=s.ClaudeModel=model;d.ce=s.ClaudeEffort=effort}
-    else{s.Profile=name;d.model=s.Model=model;d.effort=s.Effort=effort;d.fast=false}
+    else{s.Profile=name;d.model=s.Model=model;d.effort=s.Effort=effort;d.fast=undefined}
   }
   // 当前生效的 Codex 账号，存在待生效的原位切换目标时优先反映目标账号。
   const selected=computed(()=>{
@@ -327,6 +344,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   return reactive({
     autoSwitch, newSessionProfile, isReadyHealth, isAuthInvalidHealth, quotaWindows, accountRows, accountFor, probe,
     ready, issue, refresh, agents, receive, choose, selected, catalogs, saving, feedback,
+    quotaFresh, needsHealthCheck, refreshSecondaryQuota,
     codexProviderBusy, codexProviderPending, codexProviderNotice, codexProviderModels, codexProbeTarget, codexProbeStatus,
     submitCodexProvider, clearCodexProviderState,
     claudeTab, group, groupError, claudes, configs, canAdd, canMountExisting, addingBlocked,

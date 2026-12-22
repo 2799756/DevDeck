@@ -185,14 +185,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const projectMeta = ref<DesktopSnapshot['Projects']>({})
   const projectGitStatuses = ref<Record<string, GitRemoteStatus>>({})
   const shellSlotsMeta = ref<ShellSlotMeta[]>([])
-  const projectSort = ref<'manual'|'recent'|'name'|'running'>('manual')
-  try {
-    const sort = localStorage.getItem('devdeck.projectSort')
-    if (sort === 'name' || sort === 'running' || sort === 'recent') projectSort.value = sort
-  } catch {}
-  watch(projectSort, sort => {
-    try { localStorage.setItem('devdeck.projectSort', sort) } catch {}
-  })
+  const { projectSort } = settings
   // 对已筛选项目稳定排序并保留未分组项目。
   function groupProjects(list: Project[]) {
     const sorted = [...list]
@@ -1224,7 +1217,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       focusOverviewProject(id)
       return
     }
-    if (collapsed.value[id]) focusProject(id)
+    if (collapsed.value[id] || !visible(id).length) focusProject(id)
     else collapsed.value[id] = true
   }
 
@@ -1452,7 +1445,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (busy(s)) {
       items.push({ label: '停止任务', danger: true, run: () => void command('stop', s.ID, undefined, undefined, s.SendID) })
     } else if (!providers.value.has(s.ID)) {
-      items.push({ label: '关闭草稿', run: () => { select(s); closeDraft(s) } })
+      items.push({ label: '关闭草稿', run: () => closeDraft(s) })
     } else {
       if (s.Status === '已归档') {
         if (!s.Detached) items.push({ label: '恢复会话', run: () => void command('restore', s.ID) })
@@ -2959,9 +2952,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       if (typeof document === 'undefined' || !document.hidden) desktop()
     }, 80)
   }
-  // 用户确认后才通知主进程更新并退出。
+  // 用户确认且设置写入完成后再通知主进程更新并退出。
   async function restartForUpdate() {
     if (await confirmAction('重启并更新', '将应用本地编译版本，停止当前 Agent、终端和受管服务。请先保存工作。', true)) {
+      await settings.waitForSettings()
       frameAction('localUpdate')
     }
   }

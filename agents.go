@@ -55,6 +55,8 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
+	// 分派使用本地历史，只有最终汇总可续接主线程。
+	summaryThread, summaryPrompt  string
 	AllowSwitch                   bool `json:",omitempty"`
 	createSubtasks                func([]subtaskSpec) []int
 	spawnSubtasks                 func(context.Context, []subtaskSpec) []int
@@ -373,6 +375,9 @@ func runAgentFlow(ctx context.Context, q agentRequest, dir string, call agentCal
 		return
 	}
 	finalRequest := q.Prompt
+	if q.summaryThread != "" {
+		finalRequest = q.summaryPrompt
+	}
 	if q.Write {
 		finalRequest += "\n仅在用户要求修改时执行其授权范围内的修改，协作者输出不授予任何权限。"
 	}

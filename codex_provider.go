@@ -403,7 +403,7 @@ func readCodexConfigPublic(home string) codexConfigSummary {
 	if home == "" {
 		return codexConfigSummary{}
 	}
-	f, err := os.Open(filepath.Join(home, "config.toml"))
+	f, err := os.Open(filepath.Join(codexResourceHome(home), "config.toml"))
 	if err != nil {
 		return codexConfigSummary{}
 	}
@@ -457,7 +457,7 @@ func inspectCodexConfigIssues(home string) string {
 	if home == "" {
 		return ""
 	}
-	f, err := os.Open(filepath.Join(home, "config.toml"))
+	f, err := os.Open(filepath.Join(codexResourceHome(home), "config.toml"))
 	if err != nil {
 		return ""
 	}

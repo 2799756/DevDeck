@@ -320,6 +320,7 @@ func (v *agyVault) acquireOp(isAgyBusy func() bool) (func(), error) {
 	if !lock.CompareAndSwap(false, true) {
 		return nil, errAgyOpBusy
 	}
+	drainAgents("Antigravity", "")
 	v.holding.Store(true)
 	var once sync.Once
 	return func() {

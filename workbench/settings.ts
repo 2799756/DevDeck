@@ -1,6 +1,6 @@
 import { confirmAction } from './confirm'
 import { computed, ref, watch } from 'vue'
-import type { GlobalSettings, OpenerInfo, ShellOption } from './types'
+import type { GlobalSettings, OpenerInfo, ProjectSort, ShellOption } from './types'
 import type { createApi } from './api'
 import type { createServices } from './services'
 import type { PanelState } from './panel'
@@ -65,15 +65,6 @@ const settingsTabSpecs: TabSpec[] = [
   {
     key: 'agent', label: 'Agent',
     fields: [
-      { id:'defaultLead', section:'agent', keywords:'默认主 Agent Codex Claude Antigravity' },
-      { id:'defaultModels', section:'agent', keywords:'默认模型 新会话默认模型 模型' },
-      { id:'defaultEfforts', section:'agent', keywords:'默认推理强度 新会话默认推理强度 思考等级 effort' },
-      { id:'defaultFast', section:'agent', keywords:'Codex 速度模式 Fast 快速 标准' },
-      {
-        id:'defaultWrite', section:'agent', keywords:'Codex 默认权限 审核 自动 完全访问 写入 只读',
-        isModified: (d, b) => d.agent.defaultWrite !== b.agent.defaultWrite || d.agent.defaultFull !== b.agent.defaultFull,
-        reset: (d, s) => { d.agent.defaultWrite = s.agent.defaultWrite; d.agent.defaultFull = s.agent.defaultFull },
-      },
       { id:'sendKey', section:'agent', keywords:'发送快捷键 Enter Ctrl+Enter 换行 发送' },
       { id:'steerByDefault', section:'agent', keywords:'运行中点击发送 排队 立即补充' },
       { id:'parallelLimit', section:'agent', keywords:'并行任务上限 并发' },
@@ -173,46 +164,6 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const settingsQuery = ref('')
   const customFont = ref({fontSans:false, fontMono:false})
   const browsingWorktreeDir = ref(false)
-  // 保留旧版写入开关，仅在明确选择完全访问时启用额外权限。
-  function setDefaultPermission(mode:string) {
-    const agent = globalDraft.value.agent
-    agent.defaultWrite = mode === 'auto' || mode === 'full'
-    agent.defaultFull = mode === 'full'
-  }
-  // 更新设置草稿中指定 Agent 的新会话默认模型，必要时清空不兼容的推理强度。
-  function setDraftDefaultModel(lead: string, model: string, allowedEfforts?: string[]) {
-    const agent = globalDraft.value.agent
-    if (model) agent.defaultModels = { ...agent.defaultModels, [lead]: model }
-    else {
-      const next = { ...agent.defaultModels }
-      delete next[lead]
-      agent.defaultModels = next
-    }
-    const curEffort = agent.defaultEfforts[lead] || ''
-    if (curEffort && allowedEfforts && !allowedEfforts.includes(curEffort)) {
-      const nextEfforts = { ...agent.defaultEfforts }
-      delete nextEfforts[lead]
-      agent.defaultEfforts = nextEfforts
-    }
-  }
-  // 更新设置草稿中指定 Agent 的新会话默认推理强度；未显式选定模型时同步绑定当前生效模型。
-  function setDraftDefaultEffort(lead: string, effort: string, resolvedModel?: string) {
-    const agent = globalDraft.value.agent
-    if (effort) {
-      agent.defaultEfforts = { ...agent.defaultEfforts, [lead]: effort }
-      if (!agent.defaultModels[lead] && resolvedModel) {
-        agent.defaultModels = { ...agent.defaultModels, [lead]: resolvedModel }
-      }
-    } else {
-      const next = { ...agent.defaultEfforts }
-      delete next[lead]
-      agent.defaultEfforts = next
-    }
-  }
-  // 更新设置草稿中 Codex 的默认速度模式（standard 或 fast）。
-  function setDraftDefaultFast(mode: string) {
-    globalDraft.value.agent.defaultFast = mode === 'fast' ? 'fast' : 'standard'
-  }
   // 首次显示外观设置时，用两种回退字体测量常用字体是否可用。
   const fontFields = computed(() => {
     const ctx = typeof document === 'undefined' ? null : document.createElement?.('canvas')?.getContext?.('2d')
@@ -355,6 +306,16 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     applyAppearance(s)
   }
   let loaded=offline
+  // 侧栏与服务总览共用排序偏好，不受窗口布局记忆开关影响。
+  const projectSort = computed<ProjectSort>({
+    get: () => globalSettings.value.workbench.projectSort ?? 'manual',
+    set(mode) {
+      if (globalSettings.value.workbench.projectSort === mode) return
+      globalSettings.value.workbench.projectSort = mode
+      if (globalSettingsOpen.value) globalDraft.value.workbench.projectSort = mode
+      void persistSettings()
+    },
+  })
   // 启动时加载设置，读取失败时禁止用默认值覆盖磁盘。
   async function initSettings(svc: ReturnType<typeof createServices>) {
     services=svc
@@ -367,6 +328,13 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
         if (state.openers && !state.openers.value.length && r.openers?.length) state.openers.value = r.openers
         loaded=true
       } catch(err) { showToast('读取设置失败：'+err); return }
+    }
+    // 仅在没有持久化偏好时尝试迁移当前端口可读的旧版排序。
+    if (!globalSettings.value.workbench.projectSort) {
+      try {
+        const old = window.localStorage.getItem('devdeck.projectSort')
+        if (old === 'recent' || old === 'name' || old === 'running') projectSort.value = old
+      } catch {}
     }
     applySettings()
     services.servicesOpen.value=globalSettings.value.general.startView==='services'
@@ -381,6 +349,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     })
   }
   let queue=Promise.resolve(true)
+  // 重启前等待已提交的设置写入结束，不提交弹窗中的未保存修改。
+  function waitForSettings() { return queue }
   // 串行写入快照，防止快速切换模型导致旧请求覆盖新配置。
   function persistSettings(s=globalSettings.value) {
     const snapshot=clone(s)
@@ -561,9 +531,9 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { setDefaultPermission, setDraftDefaultModel, setDraftDefaultEffort, setDraftDefaultFast, resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
+  return { resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
-    refreshAppearance, initSettings, persistSettings, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
+    refreshAppearance, initSettings, persistSettings, waitForSettings, projectSort, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,
     playNotificationTone, notifyTaskEvent, runPrivacyCleanup, exportDiagnosticReport, addCustomPrompt, removeCustomPrompt,
     addFavoriteCommand, removeFavoriteCommand }

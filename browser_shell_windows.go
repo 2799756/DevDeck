@@ -462,7 +462,7 @@ func (b *browserShell) emitPicked(el browserPickedElement) {
 	writeShellOutbound(shellOutbound{Kind: "event", Event: "picked", Result: raw})
 }
 
-// ensureEnv 惰性初始化独立数据目录的预览 WebView2 环境，放开主壳的 64MB 内存裁剪。
+// ensureEnv 惰性初始化使用独立数据目录的预览 WebView2 环境。
 func (b *browserShell) ensureEnv(done func(error)) {
 	if b.env != nil {
 		done(nil)

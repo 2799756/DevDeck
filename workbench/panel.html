@@ -123,15 +123,15 @@
         <div class="projGroupHead" v-if="group.name">{{ group.name }}</div>
         <section v-for="p in group.projects" :key="p.ID || '__detached'" class="projGroup">
           <div class="projRow" :class="{ current: p.ID && (servicesOpen ? focusedProjectID === p.ID : p.ID === project?.ID) }" @click="toggleProjectRow(p.ID)" @contextmenu.prevent.stop="p.ID && openProjectContextMenu($event, p)">
-            <button v-if="p.ID" class="caretBtn" @click.stop="collapsed[p.ID] = !collapsed[p.ID]" :title="collapsed[p.ID] ? '展开' : '折叠'">
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: !collapsed[p.ID] }"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>
+            <button v-if="p.ID" class="caretBtn" :disabled="!visible(p.ID).length" @click.stop="collapsed[p.ID] = !collapsed[p.ID]" :title="!visible(p.ID).length ? '暂无会话' : collapsed[p.ID] ? '展开' : '折叠'">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: projectExpanded(p.ID) }"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>
             </button>
             <span class="projectFolder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg></span>
             <span v-if="p.ID && (projectRunningCount(p.ID) || projectErrorCount(p.ID))" class="projLamps">
               <span v-if="projectRunningCount(p.ID)" class="projLamp on" :title="projectRunningCount(p.ID) + ' 个服务运行中'"></span>
               <span v-if="projectErrorCount(p.ID)" class="projLamp err" :title="projectErrorCount(p.ID) + ' 项错误或异常'"></span>
             </span>
-            <button class="projName" :title="p.Name" :aria-expanded="p.ID ? !collapsed[p.ID] : undefined">{{ p.Name }}</button>
+            <button class="projName" :title="p.Name" :aria-expanded="p.ID ? projectExpanded(p.ID) : undefined">{{ p.Name }}</button>
 
             <button v-if="p.ID && filter !== '已归档'" class="tinyBtn projectNewChat" :aria-label="'新建会话 · ' + p.Name" :title="'新建会话' + (p.ID === project?.ID && globalSettings.shortcuts.enabled ? ' · ' + globalSettings.shortcuts.bindings.newSession : '')" @click.stop="newSession(p.ID)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
@@ -139,7 +139,7 @@
           </div>
 
           <!-- 会话列表（极简轻盈） -->
-          <div v-show="!collapsed[p.ID]" class="sessionList">
+          <div v-show="projectExpanded(p.ID)" class="sessionList">
             <template v-for="s in visible(p.ID)" :key="s.ID"><!-- include:session_list.html --></template>
           </div>
         </section>
@@ -626,7 +626,7 @@
               <button role="tab" :aria-selected="!servicesOpen" class="active" @click="servicesOpen = false">对话工作台</button>
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>
-            <strong class="pageTitle">DevDeck</strong>
+            <strong class="pageTitle">{{ project?.Name || 'DevDeck' }}</strong>
           </div>
           <div class="topRightActs">
             <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
@@ -646,10 +646,10 @@
             </template>
             <template v-else>
             <h1 class="heroTitle">{{ projects.length ? '选择或新建一个会话' : '欢迎使用 DevDeck' }}</h1>
-            <p class="heroSub">直接开始对话，或从左侧项目旁新建项目会话</p>
-            <button class="primaryBtn" @click="newSession(standaloneChat)">
+            <p v-if="!project" class="heroSub">直接开始对话，或从左侧项目旁新建项目会话</p>
+            <button class="primaryBtn" @click="newSession(project?.ID || standaloneChat)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-              <span>新建对话</span>
+              <span>{{ project ? '新建项目会话' : '新建对话' }}</span>
             </button>
             </template>
           </div>
@@ -696,10 +696,10 @@
         <span class="usageTotal">{{ topUsage.totalLabel }}</span>
         <span v-if="!topUsage.byCalls || topUsage.totalTokens > 0" class="usageUnit">Token</span>
       </button>
-      <template v-if="active && !servicesOpen && agentUsage.visibleWindows.length">
-        <span class="statusSep" aria-hidden="true"></span>
-        <button type="button" class="quotaSummary" :title="agentUsage.quota?.title || ''" @click="scope=''; showUsage(true); usageTab='账号额度'">
-          <span v-for="q in agentUsage.visibleWindows" :key="q.name" class="usageWindow" :class="{ expired: q.expired }" :title="q.title">
+      <span v-if="active && !servicesOpen && agentUsage.windows.length" class="statusSep quotaSep" aria-hidden="true"></span>
+      <span v-if="active && !servicesOpen && (agentUsage.windows.length || canRefreshQuota)" class="statusQuotaGroup">
+        <button v-if="agentUsage.windows.length" type="button" class="quotaSummary" :title="agentUsage.quota?.title || ''" @click="scope=''; showUsage(true); usageTab='账号额度'">
+          <span v-for="q in agentUsage.windows" :key="q.name" class="usageWindow" :class="{ expired: q.expired }" :title="q.title">
             <span aria-hidden="true" class="quotaRing" :class="{ low: q.low, critical: q.critical, expired: q.expired }" :style="{'--remaining': q.expired ? '0%' : q.remaining+'%'}"></span>
             <span class="quotaName">{{ q.name }}</span>
             <span v-if="q.expired" class="quotaExpired">{{ q.countdown || '已重置' }}</span>
@@ -708,14 +708,13 @@
               <span v-if="q.countdown" class="quotaTime">{{ q.countdown }}</span>
             </template>
           </span>
-          <span v-if="agentUsage.hiddenWindowsCount > 0" class="quotaMore">+{{ agentUsage.hiddenWindowsCount }}</span>
         </button>
-      </template>
-      <button v-if="active && !servicesOpen && canRefreshQuota" type="button" class="quotaRefresh"
-              :class="{ spinning: quotaRefreshing }" :disabled="quotaRefreshing"
-              :title="quotaRefreshTitle" aria-label="刷新额度" @click="refreshActiveQuota()">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
-      </button>
+        <button v-if="canRefreshQuota" type="button" class="quotaRefresh"
+                :class="{ spinning: quotaRefreshing }" :disabled="quotaRefreshing"
+                :title="quotaRefreshTitle" aria-label="刷新额度" @click="refreshActiveQuota()">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+        </button>
+      </span>
     </div>
   </footer>
 

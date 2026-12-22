@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // emitTasks 校验完整快照并脱敏，空清单表示主动清除。
@@ -40,12 +41,30 @@ func emitTasks(id int, agent string, tasks []agentTask, emit func(agentEvent)) {
 func claudeTaskStream(r io.Reader, q agentRequest, stat *callStat, emit func(agentEvent)) (string, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 65536), 4<<20)
+	return readClaudeTurn(scan, q, stat, emit, false)
+}
+
+// readClaudeTurn 保留流式连接的预读数据，在本轮顶层结果处结束。
+func readClaudeTurn(scan *bufio.Scanner, q agentRequest, stat *callStat, emit func(agentEvent), persistent bool) (string, error) {
 	var ids []string
 	var tasks []agentTask
 	var result string
+	var pending strings.Builder
+	var last time.Time
+	flush := func() {
+		if pending.Len() > 0 {
+			emit(agentEvent{ID: q.ID, Agent: "Claude Code", Delta: pending.String()})
+			pending.Reset()
+			last = time.Now()
+		}
+	}
 	for scan.Scan() {
 		var f struct {
-			Type    string
+			Type  string
+			Event struct {
+				Type  string
+				Delta struct{ Type, Text string }
+			}
 			Session string `json:"session_id"`
 			Message struct{ Content json.RawMessage }
 			Parent  string          `json:"parent_tool_use_id"`
@@ -76,11 +95,21 @@ func claudeTaskStream(r io.Reader, q agentRequest, stat *callStat, emit func(age
 		if q.Thread != "" && f.Session != "" && f.Session != q.Thread {
 			return "", fmt.Errorf("Claude Code 会话不匹配")
 		}
+		if persistent && f.Type == "stream_event" && f.Event.Type == "content_block_delta" && f.Event.Delta.Type == "text_delta" {
+			pending.WriteString(f.Event.Delta.Text)
+			if time.Since(last) >= 80*time.Millisecond || pending.Len() >= 65536 {
+				flush()
+			}
+		}
 		if f.Type == "result" {
+			flush()
 			if len(scan.Bytes()) > maxLogBytes {
 				return "", fmt.Errorf("Claude Code 回复超出容量限制")
 			}
 			result = scan.Text()
+			if persistent {
+				return parseClaude(result, stat)
+			}
 			continue
 		}
 		if f.Type != "user" || len(f.Result) == 0 {

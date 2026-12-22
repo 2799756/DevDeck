@@ -39,12 +39,11 @@ const (
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
 
-	// 裁剪 WebView2 后台特性与独立 GPU 进程，显著降低工作台内存占用。
+	// 裁剪 WebView2 后台特性，保留 V8 默认堆上限，避免长会话触发内存不足。
 	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
 		"--disable-extensions --disable-background-networking --disable-sync " +
 		"--disable-component-update --disable-default-apps --disable-translate " +
-		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion " +
-		"--js-flags=--max-old-space-size=64"
+		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion"
 )
 
 var (

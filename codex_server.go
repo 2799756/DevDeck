@@ -40,7 +40,7 @@ type codexModel struct {
 
 // connectCodex 使用官方 stdio 协议握手，不读取客户端凭据。
 func connectCodex(r io.Reader, w io.Writer) (*codexRPC, error) {
-	c := &codexRPC{bufio.NewScanner(r), json.NewEncoder(w)}
+	c := &codexRPC{scan: bufio.NewScanner(r), out: json.NewEncoder(w)}
 	c.scan.Buffer(make([]byte, 65536), 16<<20)
 	err := c.request(1, "initialize", rpcFields{"clientInfo": rpcFields{"name": "devdeck", "title": "DevDeck", "version": "1.0.0"}}, nil)
 	if err == nil {
@@ -168,9 +168,18 @@ func (c *codexRPC) configureWindowsSandbox(dir string, config, features rpcField
 
 // codexTurn 独立会话恢复原生线程，跨 Agent 协作使用隔离的临时线程。
 func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
-	c, err := connectCodex(r, w)
+	c, meta, err := openCodexThread(r, w, q, dir)
 	if err != nil {
 		return "", err
+	}
+	return c.runTurn(ctx, meta, q, dir, prompt, decisions, emit)
+}
+
+// openCodexThread 完成握手和权限校验，仅在新建连接时执行。
+func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*codexRPC, agentEvent, error) {
+	c, err := connectCodex(r, w)
+	if err != nil {
+		return nil, agentEvent{}, err
 	}
 	method := "thread/start"
 	params := rpcFields{"cwd": dir, "sandbox": "read-only", "approvalPolicy": "never"}
@@ -210,7 +219,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		params["approvalPolicy"] = "untrusted"
 	} else if !q.Compact {
 		if err := c.configureWindowsSandbox(dir, config, features); err != nil {
-			return "", err
+			return nil, agentEvent{}, err
 		}
 		if q.Write {
 			expected = "workspaceWrite"
@@ -228,30 +237,37 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 		ApprovalPolicy         json.RawMessage
 	}
 	if err = c.request(2, method, params, &started); err != nil {
-		return "", err
+		return nil, agentEvent{}, err
 	}
 	if len(started.ApprovalPolicy) != 0 && string(started.ApprovalPolicy) != fmt.Sprintf("%q", params["approvalPolicy"]) {
-		return "", fmt.Errorf("Codex 未采用所选审核策略，请检查实例配置")
+		return nil, agentEvent{}, fmt.Errorf("Codex 未采用所选审核策略，请检查实例配置")
 	}
 	if started.Sandbox.Type != expected {
 		if expected == "workspaceWrite" && started.Sandbox.Type == "readOnly" {
-			return "", fmt.Errorf("Codex 仅提供只读沙箱，请切换到审核模式或检查 Windows 沙箱配置")
+			return nil, agentEvent{}, fmt.Errorf("Codex 仅提供只读沙箱，请切换到审核模式或检查 Windows 沙箱配置")
 		}
-		return "", fmt.Errorf("Codex 实际沙箱 %q 与请求不符，已停止", started.Sandbox.Type)
+		return nil, agentEvent{}, fmt.Errorf("Codex 实际沙箱 %q 与请求不符，已停止", started.Sandbox.Type)
 	}
 	if started.Thread.Cwd != "" && writeRoot(started.Thread.Cwd) != writeRoot(dir) {
-		return "", fmt.Errorf("Codex 会话目录与项目不符，请新建会话")
+		return nil, agentEvent{}, fmt.Errorf("Codex 会话目录与项目不符，请新建会话")
 	}
 	thread := started.Thread.ID
 	if thread == "" || q.Thread != "" && q.Thread != thread {
-		return "", fmt.Errorf("Codex 线程不匹配")
+		return nil, agentEvent{}, fmt.Errorf("Codex 线程不匹配")
 	}
 	if q.Model != "" && started.Model != q.Model {
-		return "", fmt.Errorf("Codex 返回模型 %s，与选择不符，已停止", started.Model)
+		return nil, agentEvent{}, fmt.Errorf("Codex 返回模型 %s，与选择不符，已停止", started.Model)
 	}
 	meta := agentEvent{ID: q.ID, Agent: "Codex", Model: started.Model, Effort: started.ReasoningEffort}
-	if q.Helper == "" {
-		meta.Thread = thread
+	meta.Thread = thread
+	return c, meta, nil
+}
+
+// runTurn 复用已校验的线程，每轮单独收集审批、用量和输出。
+func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest, dir, prompt string, decisions <-chan string, emit func(agentEvent)) (string, error) {
+	thread := meta.Thread
+	if q.Helper != "" {
+		meta.Thread = ""
 	}
 	if q.Compact {
 		if q.Thread == "" || q.Write || q.Helper != "" {
@@ -271,7 +287,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 	}
 	emit(meta)
 	var response struct{ Turn struct{ ID string } }
-	if err = c.request(3, "turn/start", turn, &response); err != nil {
+	if err := c.request(3, "turn/start", turn, &response); err != nil {
 		return "", err
 	}
 	if response.Turn.ID == "" {

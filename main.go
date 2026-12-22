@@ -136,6 +136,7 @@ func mascotIcon(size int32) w.HICON {
 
 // stopAllManagedJobs 退出前终止本应用启动的受管进程树。
 func stopAllManagedJobs() {
+	drainAgents("", "")
 	if deck == nil {
 		return
 	}

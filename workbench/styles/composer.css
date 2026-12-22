@@ -343,8 +343,16 @@
   padding: 18px 12px; text-align: center;
 }
 .pickerEmptyState p { color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; margin: 0; }
-.pickerRow { display: flex; align-items: center; border-radius: var(--radius-sm); padding-right: 3px; }
-.pickerRow .modelOption { min-width: 0; flex: 1; min-height: 34px; font-size: var(--fs-control); background: transparent; gap: 7px; }
+.pickerRow { position: relative; flex: none; display: flex; align-items: center; border-radius: var(--radius-sm); padding-right: 3px; }
+.pickerRow.dragSource { opacity: .55; }
+.pickerRow:is(.insertBefore,.insertAfter)::after {
+  content: ""; position: absolute; inset-inline: 2px; height: 2px; border-radius: 2px;
+  background: var(--focus-outline); pointer-events: none;
+}
+.pickerRow.insertBefore::after { top: -2px; }
+.pickerRow.insertAfter::after { bottom: -2px; }
+.pickerRow .modelDefault { flex: none; font-family: inherit; }
+.pickerRow .modelOption { cursor: grab; min-width: 0; flex: 1; min-height: 34px; font-size: var(--fs-control); background: transparent; gap: 7px; }
 .pickerRowAgent {
   background: transparent; box-shadow: none; width: 15px; height: 15px; flex: none;
 }

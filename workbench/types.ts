@@ -133,9 +133,10 @@ export type ProjectEnvFile = {
   content?: string
   entries?: { key: string; value: string; secret?: boolean }[]
 }
+export type ProjectSort = 'manual' | 'recent' | 'name' | 'running'
 export type ServiceOverviewExtras = {
   projectMeta: Ref<DesktopSnapshot['Projects']>
-  projectSort: Ref<'manual' | 'recent' | 'name' | 'running'>
+  projectSort: Ref<ProjectSort>
   projectGitStatuses: Ref<Record<string, GitRemoteStatus>>
   pendingTasks: Ref<Set<string>>
   taskPendingOp: Ref<Record<string, string>>
@@ -340,6 +341,7 @@ export type DialogResult = {
   Canceled: boolean
 }
 export type Health = {
+  QuotaUpdatedAt?: number
   Plan?: string; CheckedAt?: number; Windows?: { Label: string; Remaining: number; ResetsAt: number; WindowMins?: number }[]
   Login: string; Quota: string; Checking: boolean; Authenticating?: boolean; Checked: string
   AuthMode?: 'chatgpt' | 'apikey' | 'custom' | ''
@@ -387,6 +389,7 @@ export type Packet = {
   MentionQuery?: string
   Review?: Review | null
   Stars?: string[]
+  AgyPreview?: boolean
   AgyCatalog?: {Models: string[]; Efforts: Record<string, string[] | null>; DefaultModel?: string; DefaultEffort?: string; Image: boolean; Auto: boolean; AcceptEdits?:boolean}
   AgyError?: string; AgyChecking?: boolean; AgyNeedsLogin?: boolean
   Limits?: Quota[]
@@ -477,6 +480,7 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
+  Force?: boolean
   AgyAccount?:Partial<AgyAccount>
  Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
   CodexProvider?:CodexProviderInput
@@ -640,8 +644,9 @@ export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL:
 export type GlobalSettings = {
   general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener?: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
-  workbench: { sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
-  agent: { cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+  workbench: { projectSort?: ProjectSort; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
+  agent: { modelOrder?:Record<string,string[]>; modelEfforts?:Record<string,string>; modelFast?:Record<string,boolean>; permissions?:Record<string,string>
+    cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }

@@ -55,7 +55,9 @@ function createState() {
   const current = ref(0)
   const filter = ref<Status | '全部' | '任务' | '草稿'>('全部')
   const active = computed(() => sessions.value.find(s => s.ID === current.value))
-  const project = computed(() => projects.value.find(p => p.ID === active.value?.Project))
+  // 主动关闭最后一份草稿后，项目仍可选中，无需创建占位会话。
+  const idleProjectID = ref('')
+  const project = computed(() => projects.value.find(p => p.ID === (active.value?.Project ?? idleProjectID.value)))
   const draft = computed(() => drafts.value[current.value])
   const models = ref<Model[]>([])
   const efforts = computed(() => models.value.find(m => m.Model === draft.value?.model)?.SupportedReasoningEfforts ?? [])
@@ -123,7 +125,7 @@ function createState() {
     isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
     hasFork, openers, agentPopover, permissionPopoverOpen, projects, saved, empty,
     sessions, drafts, subtaskDrafts, current, filter, active,
-    project, draft, models, efforts, history, editor,
+    project, idleProjectID, draft, models, efforts, history, editor,
     notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
     query, shortcuts, stars, cliDefaults,
     agy, agyCatalog, agyError, busy, command, scroll, scrollLocked, atBottom,
@@ -525,18 +527,13 @@ function setup() {
       hub.openHubAccount(action.agent || 'Codex', action.profile || '')
     }
   }
-  // 进入账号额度页时补查尚未探测或已过期的非默认 Codex 账号。
+  // 进入额度页只补查缺失、过期或已跨过重置时间的账号。
   watch(() => usage.dashboard.value && usage.usageTab.value === '账号额度', open => {
     if (!open) return
     const defaultCodex = chat.instances.profiles[0]
-    const nowSec = Date.now() / 1000
+    chat.refreshDueQuota()
     for (const p of chat.instances.configs) {
-      if (p.Claude || p.Disabled || p.Name === defaultCodex) continue
-      const h = chat.instances.health[p.Name]
-      if (h?.AuthMode === 'apikey' || h?.AuthMode === 'custom' || h?.Checking || h?.Authenticating) continue
-      if (!h || !h.CheckedAt || nowSec - h.CheckedAt > 300) {
-        void chat.instances.probe(p.Name, true)
-      }
+      if (!p.Claude && p.Name !== defaultCodex) chat.instances.refreshSecondaryQuota(p.Name)
     }
   })
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。

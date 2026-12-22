@@ -9,6 +9,40 @@ import (
 	"time"
 )
 
+// TestModelCache 验证跨启动恢复、账号隔离、过期清理和损坏回退。
+func TestModelCache(t *testing.T) {
+	dir := t.TempDir()
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	key := codexCacheKey(dir)
+	cache, finish := openModelCache(dir, true)
+	for _, id := range []string{a, b} {
+		cache.LastGoogle = id
+		cache.Entries[id] = modelSnapshot{Saved: time.Now(), Google: &agyCatalog{Models: []string{id}}}
+		cache.save()
+	}
+	cache.Entries[key] = modelSnapshot{Saved: time.Now(), Codex: []codexModel{{Model: "sample"}}}
+	cache.Entries["expired"] = modelSnapshot{Saved: time.Now().Add(-8 * 24 * time.Hour), Codex: []codexModel{{Model: "old"}}}
+	cache.save()
+	finish()
+	got, _ := openModelCache(dir, false)
+	if got.LastGoogle != b || len(got.Entries) != 3 || got.Entries[a].Google.Models[0] != a || got.Entries[b].Google.Models[0] != b || got.Entries[key].Codex[0].Model != "sample" {
+		t.Fatal("模型缓存隔离失败")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if codexCacheKey(dir) == key {
+		t.Fatal("切换登录后仍复用旧目录")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "model-catalogs.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = openModelCache(dir, false)
+	if len(got.Entries) != 0 {
+		t.Fatal("损坏的缓存未清空")
+	}
+}
+
 // TestAgyAccountIsolation 验证登录识别、独立偏好、换号后原生会话及排队保护。
 func TestAgyAccountIsolation(t *testing.T) {
 	a, err := agyIdentity("Signed in as Alice@example.invalid (Google OAuth).")

@@ -21,6 +21,30 @@ const acpMessage = `{"jsonrpc":"2.0","method":"session/update","params":{"sessio
 const acpEnd = `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`
 const acpAsk = `{"jsonrpc":"2.0","id":"req-1","method":"session/request_permission","params":{"sessionId":"session-A","toolCall":{"toolCallId":"edit-1","title":"修改示例","kind":"edit"},"options":[{"optionId":"never","kind":"reject_always"},{"optionId":"always","kind":"allow_always"},{"optionId":"now","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}`
 
+// TestACPModelOptions 验证直接读取模型、旧版回退与选项不完整时的兼容路径。
+func TestACPModelOptions(t *testing.T) {
+	init := strings.Replace(acpInit, `"resume":{}`, `"options":{}`, 1)
+	result := `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[{"id":"mode","currentValue":"default"},{"id":"model","currentValue":"sample","options":[{"value":"sample"}]}]}}`
+	for _, tc := range []struct {
+		frames string
+		direct bool
+	}{
+		{init + "\n" + result, true},
+		{acpInit + "\n" + result, false},
+		{init + "\n" + acpNew + "\n" + strings.Replace(result, `"id":2`, `"id":3`, 1), false},
+	} {
+		var sent strings.Builder
+		c, err := connectACP(t.Context(), strings.NewReader(tc.frames), &sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.modelCatalog(t.TempDir())
+		if err != nil || got.DefaultModel != "sample" || strings.Contains(sent.String(), "session/new") == tc.direct {
+			t.Fatalf("模型查询异常 %v %s", err, sent.String())
+		}
+	}
+}
+
 // runACPFrames 回放固定服务端事件，同时保留工作台写入的协议帧供断言。
 func runACPFrames(t *testing.T, q agentRequest, frames ...string) (string, string, callStat, []agentEvent, error) {
 	t.Helper()

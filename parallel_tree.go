@@ -232,6 +232,13 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	if !sourceOK || !targetOK {
 		return fmt.Errorf("应用前分支已变化，请重新预览")
 	}
+	// 应用前先释放任务工作树内的主线程和子线程，避免写入主目录后才发现进程占用。
+	unlock, err := lockAgentTree(ctx, t.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx = context.WithValue(ctx, lockedAgentTree{}, writeRoot(t.Path))
 	if err = applyPatch(ctx, root, p.patch); err != nil {
 		return fmt.Errorf("主目录已变化，未能应用，请重新预览：%w", err)
 	}
@@ -251,7 +258,7 @@ func (store *chatStore) releaseParallel(ctx context.Context, s *chatSession, roo
 	s.saved, s.TreeIssue = false, ""
 	s.verifiedTree = ""
 	s.Dir, s.ProjectRoot, s.WorktreeDir, s.Thread, s.Parallel = root, "", "", "", nil
-	s.Baseline = nil
+	s.Baseline, s.ClaudeCost = nil, nil
 	for _, c := range store.childSessions(s.ID) {
 		if !automatic && c.Status != "已归档" {
 			c.Status, c.Previous = "已归档", c.Status

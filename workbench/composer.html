@@ -157,15 +157,17 @@
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.75M13.5 2.5v3h-3"/></svg>
                     </button>
                   </div>
-                  <div class="pickerList">
-                    <div class="pickerRow" v-for="m in pickerRows" :key="m.agent+'|'+m.id">
-                      <button type="button" class="modelOption"
+                  <div class="pickerList" @dragover="hoverModelDrag" @drop.prevent="finishModelDrag">
+                    <div class="pickerRow" v-for="(m,i) in pickerRows" :key="m.agent+'|'+m.id"
+                         :class="{dragSource:modelDrag?.from===i, insertBefore:modelDrag?.slot===i, insertAfter:modelDrag?.slot===pickerRows.length && i===pickerRows.length-1}">
+                      <button type="button" class="modelOption" draggable="true" @dragstart="startModelDrag($event,i)" @dragend="modelDrag=undefined"
                               :class="{active: activeLead===m.agent && effectiveModel(m.agent)===m.id}"
-                              :title="[m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
+                              :title="['拖动排序，首项作为新会话默认模型',m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
                               @click="pickModel(m.agent,m.id)"
                               @dblclick="pickModel(m.agent,m.id); agentPopover=false; editor?.focus()">
                         <span v-if="pickerFavoritesOnly" class="agentIcon xs pickerRowAgent" :data-agent="m.agent" v-html="agentIconSvg(m.agent)"></span>
                         <span class="modelOptionName">{{ m.label }}</span>
+                        <small v-if="isDefaultModel(m)" class="modelDefault">默认</small>
                         <small v-if="m.context">{{ m.context }}</small>
                         <svg v-if="activeLead===m.agent && effectiveModel(m.agent)===m.id" class="pickerCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
                       </button>
@@ -314,7 +316,7 @@
                     </button>
                     <button v-if="fastTier" type="button" class="chipBtn speedPick"
                             :disabled="busy(active)" :aria-pressed="effectiveFast" aria-label="Fast 快速模式"
-                            :title="effectiveFast ? '切换到标准模式（同时更新默认）' : '切换到 Fast 模式（同时更新默认）'" @click="toggleFast()">
+                            :title="effectiveFast ? '切换到标准模式（记住此模型的选择）' : '切换到 Fast 模式（记住此模型的选择）'" @click="toggleFast()">
                       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path v-if="effectiveFast" d="M9.4 1.5 2.8 9h4.7l-.9 5.5L13.2 7H8.5Z"/>
                         <path v-else d="M2.5 12.5a6.3 6.3 0 1 1 11 0h-11ZM8 10l3-4"/>

@@ -156,6 +156,7 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	Force          bool   `json:",omitempty"`
 	AllowSwitch    bool   `json:",omitempty"`
 	Text           string `json:",omitempty"`
 	AgyAccount     agyAccount
@@ -400,7 +401,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		}
 		item.stream = nil
 		item.Dir = ""
-		item.Native = s.Thread != "" && s.Helper == ""
+		item.Native = s.Thread != ""
 		item.Thread = ""
 		item.ProfileKey, item.ClaudeKey = "", ""
 		if !visible {
@@ -531,7 +532,7 @@ func (store *chatStore) update(e agentEvent) {
 			s.turnMillis = stat.Millis
 		}
 		stat.OriginProject = s.Project
-		if stat.Agent == "Claude Code" && s.Helper == "" {
+		if stat.Agent == "Claude Code" && (s.Helper == "" || stat.Stage == "汇总") {
 			total := stat.USD
 			if stat.resumed {
 				stat.USD = nil
@@ -551,7 +552,7 @@ func (store *chatStore) update(e agentEvent) {
 		if len(s.Stats) > 256 {
 			s.Stats = slices.Clone(s.Stats[len(s.Stats)-256:])
 		}
-		if e.Stat.Agent == "Codex" && s.Helper == "" {
+		if e.Stat.Agent == "Codex" && (s.Helper == "" || stat.Stage == "汇总") {
 			s.Baseline = nil
 			if e.Meter != nil {
 				s.Baseline = e.Meter.Total
@@ -667,6 +668,10 @@ func (store *chatStore) update(e agentEvent) {
 			s.Status = e.Stage
 		}
 		if e.Failed || e.Body == "" {
+			if s.Helper != "" {
+				s.Thread = ""
+				forgetAgent(s.ID)
+			}
 			// 中断时无法确认最后一帧计数，避免把未观察到的费用归给下一轮。
 			s.Baseline = nil
 			s.ClaudeCost = nil
@@ -768,6 +773,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			s.Follows = nil
 			s.Verification, s.testsPassed = nil, false
 			s.Project, s.Dir = cmd.Request.Project, dir
+			forgetAgent(s.ID)
 			s.WorktreeDir, s.ProjectRoot, s.Parallel = "", "", nil
 			s.Steps, s.PlanID, s.ForkOf = nil, "", 0
 			s.Baseline = nil
@@ -911,9 +917,10 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 		case "localHistory":
 			// 只解除本地线程引用，不删除 CLI 历史或跨实例重绑。
-			if s.Thread == "" || s.Helper != "" || s.interrupted() || job != nil || s.Status == "已归档" || cmd.SendID != s.SendID {
+			if s.Thread == "" || s.interrupted() || job != nil || s.Status == "已归档" || cmd.SendID != s.SendID {
 				return fmt.Errorf("原生会话已更新或仍在运行，请刷新后重试")
 			}
+			forgetAgent(s.ID)
 			s.Thread, s.Actual, s.Write = "", "", false
 			s.Baseline, s.ClaudeCost = nil, nil
 			if len(s.Follows) > 0 {
@@ -1084,7 +1091,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		}
 	}
 	if q.Compact {
-		if s == nil || (s.Lead != "Codex" && s.Lead != "Antigravity") || s.Lead != q.Lead || s.Thread == "" || s.Helper != "" || q.Helper != "" || q.Write {
+		if s == nil || (s.Lead != "Codex" && s.Lead != "Antigravity") || s.Lead != q.Lead || s.Thread == "" || q.Helper != "" || q.Write {
 			return fmt.Errorf("仅可压缩已有的独立 Codex 或 Antigravity 会话")
 		}
 		q.Prompt = "压缩原生上下文"
@@ -1188,9 +1195,14 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if s.Status == "已归档" && store.activeCount(dirs) >= maxSessions {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		if !sw.switched() && q.Helper == "" && s.Helper == "" && s.Thread != "" {
-			q.Thread = s.Thread
+		if !sw.switched() && s.Thread != "" {
 			q.baseline = s.Baseline
+			if q.Helper == "" {
+				q.Thread = s.Thread
+			} else {
+				q.summaryThread, q.summaryPrompt = s.Thread, q.Prompt
+				q.Prompt = store.buildLocalContextPrompt(s, q, dir, sw)
+			}
 		} else {
 			q.Prompt = store.buildLocalContextPrompt(s, q, dir, sw)
 		}
@@ -1212,6 +1224,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	s.saved = false
 	if sw.switched() {
+		forgetAgent(s.ID)
 		// 原地切换主 Agent 或账号时清空旧原生线程与计费基线，首轮完成后建立新原生线程。
 		s.Lead = q.Lead
 		s.Thread = ""
@@ -1223,7 +1236,11 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact && q.Lead != "API" {
 		chars := []rune(fixed)
-		q.Prompt = "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n" + q.Prompt
+		prefix := "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n"
+		q.Prompt = prefix + q.Prompt
+		if q.summaryThread != "" {
+			q.summaryPrompt = prefix + q.summaryPrompt
+		}
 	}
 	if q.codex.Name != "" {
 		s.Profile, s.ProfileKey = q.Profile, q.codex.binding()
@@ -1238,15 +1255,19 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	s.Started = time.Now().UnixMilli()
 	s.NextPrompt = ""
 	if s.Parallel != nil && !q.Compact {
-		q.Prompt += "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
+		const scope = "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
+		q.Prompt += scope
+		if q.summaryThread != "" {
+			q.summaryPrompt += scope
+		}
 	}
 	if s.Parallel != nil && s.Parallel.Auto {
 		q.autoStart = s.Parallel.Start
 		q.autoPrevious = s.verifiedTree
 	}
 	store.queue = append(store.queue, q)
-	// 本轮协作者由消息指定，协作后使用本地历史，避免续接缺失本轮内容的原生线程。
-	if q.Helper != "" || s.Helper != "" {
+	// 分派失败或中途退出时不续接缺少本轮内容的线程，由汇总阶段重新确认编号。
+	if q.Helper != "" {
 		s.Thread, s.Baseline = "", nil
 	}
 	s.Helper, s.Second = q.Helper, q.Second
