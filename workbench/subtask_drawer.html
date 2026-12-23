@@ -57,7 +57,7 @@
     </div>
   </header>
 
-  <div ref="subtaskBodyEl" class="subtaskDrawerBody" @click="onHistoryClick" @error.capture="onPreviewError">
+  <div ref="subtaskBodyEl" class="subtaskDrawerBody" @contextmenu.capture="previewContextMenu" @mouseover="showChatFilePath" @click="onHistoryClick" @error.capture="onPreviewError">
     <div v-if="subtaskHistoryLoading === activeSubtask.ID" class="subtaskEmptyState" role="status">正在加载子线程记录…</div>
     <div v-else-if="subtaskHistoryError" class="subtaskEmptyState err" role="alert">
       <span>{{ subtaskHistoryError }}</span>

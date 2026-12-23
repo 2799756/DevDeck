@@ -202,6 +202,11 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 	if s.Cwd != "" && writeRoot(s.Cwd) != writeRoot(dir) {
 		return s, fmt.Errorf("Antigravity ACP 会话目录与项目不符")
 	}
+	return c.configureSession(s, q)
+}
+
+// configureSession 首轮和续聊切换模型共用配置回执校验，失败时不发送正文。
+func (c *acpClient) configureSession(s acpSession, q agentRequest) (acpSession, error) {
 	// 旧版模型 id 自带推理等级，直接恢复和重启后继续队列也要兼容。
 	if q.AgyModel != "" && s.option("model").selection("model", q.AgyModel) == "" {
 		catalog, _ := s.catalog(false)

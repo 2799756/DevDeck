@@ -20,10 +20,12 @@ func TestLiveAgentCLI(t *testing.T) {
 	}
 	scan := bufio.NewScanner(os.Stdin)
 	round := 0
+	model, level := "one", "low"
 	for scan.Scan() {
 		var msg struct {
 			Method, Type string
 			ID           int
+			Params       struct{ ConfigID, Value string }
 			Message      struct{ Content string }
 		}
 		if json.Unmarshal(scan.Bytes(), &msg) != nil {
@@ -34,6 +36,11 @@ func TestLiveAgentCLI(t *testing.T) {
 		}
 		switch msg.Method {
 		case "initialize":
+			if slices.Contains(os.Args, "check-handshake") {
+				if err := os.WriteFile("initialized", nil, 0600); err != nil {
+					os.Exit(7)
+				}
+			}
 			fmt.Println(acpInit)
 		case "initialized":
 		case "config/read":
@@ -49,7 +56,18 @@ func TestLiveAgentCLI(t *testing.T) {
 		case "thread/sample":
 			fmt.Printf(`{"id":6,"result":{"sourceTurnId":"t%d","text":"验证第%d轮"}}`+"\n", round, round)
 		case "session/new":
-			fmt.Println(acpNew)
+			if slices.Contains(os.Args, "check-handshake") {
+				_ = os.WriteFile("opened", nil, 0600)
+			}
+			fallthrough
+		case "session/set_config_option":
+			switch msg.Params.ConfigID {
+			case "model":
+				model = msg.Params.Value
+			case "thought_level":
+				level = msg.Params.Value
+			}
+			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{"sessionId":"session-A","configOptions":[{"id":"model","currentValue":"%s","options":[{"value":"two"}]},{"id":"thought_level","currentValue":"%s","options":[{"value":"high"}]},{"id":"mode","currentValue":"default"}]}}`+"\n", msg.ID, model, level)
 		case "session/prompt":
 			round++
 			fmt.Println(strings.Replace(acpMessage, "完成", fmt.Sprintf("round%d", round), 1))
@@ -156,10 +174,40 @@ func TestLiveAgentBaselineCancel(t *testing.T) {
 	}
 }
 
-// TestLiveAgentAgyFollow 验证真实临时策略目录变化不触发重复登录，连接丢失时仍拦截串号。
+// TestLiveAgentAgyHandshake 在登录核验中等待握手信号，串号时不得创建会话。
+func TestLiveAgentAgyHandshake(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	q := agentRequest{ID: 7498, Lead: "Antigravity", agyProfile: "A"}
+	defer forgetAgent(q.ID)
+	q.checkAgyOnStart = func(ctx context.Context, dir string) (string, error) {
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "initialized")); err == nil {
+				return "B", nil
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	args := []string{os.Args[0], "-test.run=^TestLiveAgentCLI$", "--", "fake-agent", "check-handshake"}
+	_, err := liveAgentTurn(ctx, args, dir, q, "hello", &callStat{}, nil, func(agentEvent) {}, nil)
+	if err == nil || !strings.Contains(err.Error(), "账号已改变") {
+		t.Fatalf("未并行握手并拦截串号：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "opened")); !os.IsNotExist(err) {
+		t.Fatal("账号核验失败仍创建了会话")
+	}
+}
+
+// TestLiveAgentAgyFollow 验证首次绑定和切模型续聊复用进程，连接丢失时仍拦截串号。
 func TestLiveAgentAgyFollow(t *testing.T) {
 	dir := t.TempDir()
-	q := agentRequest{ID: 7499, Lead: "Antigravity", agyProfile: "A"}
+	q := agentRequest{ID: 7499, Lead: "Antigravity", AgyModel: "one", AgyEffort: "low"}
+	q.checkAgyOnStart = func(context.Context, string) (string, error) { return "A", nil }
 	defer forgetAgent(q.ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -171,6 +219,12 @@ func TestLiveAgentAgyFollow(t *testing.T) {
 		}
 		stat := &callStat{}
 		body, err := liveAgentTurn(ctx, args, dir, q, "hello", stat, nil, func(e agentEvent) {
+			if e.agyProfile != "" {
+				q.agyProfile = e.agyProfile
+			}
+			if e.Model != "" && (e.Model != q.AgyModel || e.Effort != q.AgyEffort) {
+				t.Errorf("模型配置未生效：%s %s", e.Model, e.Effort)
+			}
 			if e.Activity == "正在启动" {
 				starts++
 			}
@@ -190,6 +244,7 @@ func TestLiveAgentAgyFollow(t *testing.T) {
 		checks++
 		return "B", nil
 	}
+	q.AgyModel, q.AgyEffort = "two", "high"
 	if body, err := send(); err != nil || body != "round2" || checks != 0 || starts != 1 {
 		t.Fatalf("续聊 %q %v 查询 %d 启动 %d", body, err, checks, starts)
 	}
@@ -204,7 +259,7 @@ func TestLiveAgentAgyFollow(t *testing.T) {
 	}
 	p.cancel()
 	<-p.done
-	_, err := liveAgentTurn(ctx, []string{os.Args[0]}, dir, q, "hello", &callStat{}, nil, func(agentEvent) {}, func() { released++ })
+	_, err := liveAgentTurn(ctx, []string{os.Args[0], "-test.run=^TestLiveAgentCLI$", "--", "fake-agent"}, dir, q, "hello", &callStat{}, nil, func(agentEvent) {}, func() { released++ })
 	if err == nil || !strings.Contains(err.Error(), "账号已改变") || checks != 1 || released != 1 {
 		t.Fatalf("重连 %v 查询 %d 清理 %d", err, checks, released)
 	}

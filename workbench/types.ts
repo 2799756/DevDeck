@@ -162,7 +162,7 @@ export type Model = {
   SupportedReasoningEfforts: { ReasoningEffort: string }[]
 }
 export type ActivityFile = { Path:string; Kind:'add'|'delete'|'update'|'move'; Patch:string; Added:number; Deleted:number; Limited?:boolean }
-export type Activity = { ID:string; Kind:'read'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
+export type Activity = { ID:string; Kind:'read'|'image'|'edit'|'command'|'tool'|'search'|'approval'|'stage'|'reply'|'commentary'; Title:string; Status:'running'|'done'|'failed'|'waiting'; Detail:string; StartedAt:number; Millis:number; Files?:ActivityFile[] }
 export type AgentTask = { Step:string; Status:'pending'|'inProgress'|'completed'|'skipped'|'failed' }
 export type Verification = { Status:'passed'|'failed'|'unverified'; Command?:string; ExitCode?:number; Hint?:string }
 export type Message = { At?:number; Millis?:number; LocalMillis?:number; Verification?:Verification; Tasks?:AgentTask[]; Activities?:Activity[]; ImageIDs?:string[]; Subtasks?:number[]; Context?: boolean; Maintenance?: boolean; Steer?:boolean; Fallback?:string; Role?:string; Done?:boolean; Label: string; Body: string; User: boolean }
@@ -369,13 +369,13 @@ export type CodexProviderInput = {
   Effort?: string
 }
 
-export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;HasSnapshot?:boolean;SnapshotAt?:number}
+export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;SignedIn?:boolean;Default?:boolean}
 export type SecretRequest = { ID:string; Mode:'https'|'file'; Reason:string; URL:string; Method:string; Auth:string; Body:string }
 export type Packet = {
   SecretHosts?:Record<string,string>
   SecretRequests?:Record<number,SecretRequest>
   SecretNames?:string[]; SecretError?:string; SecretSeq?:number
-  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string;AgyVaultError?:string
+  AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string
  RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
  Configs?:Profile[]; Health?:Record<string,Health>; CLIDefaults?:Record<string,{Model?:string; Effort?:string; Fast?:boolean}>; Running?:Record<string,number>

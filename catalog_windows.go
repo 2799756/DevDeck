@@ -181,14 +181,6 @@ func (s *acpSession) catalog(image bool) (*agyCatalog, error) {
 
 // agyModels 在临时目录查询 ACP 会话配置，不发送提示词，不向用户历史插入空会话。
 func agyModels(ctx context.Context) (*agyCatalog, error) {
-	root, err := agyRoot()
-	if err != nil {
-		return nil, err
-	}
-	data, err := restrictedAgyPolicy(filepath.Join(root, "antigravity-cli"), "read")
-	if err != nil {
-		return nil, err
-	}
 	tmp, err := os.MkdirTemp("", "devdeck-agy-catalog-")
 	if err != nil {
 		return nil, fmt.Errorf("创建 ACP 探测目录失败：%w", err)
@@ -198,14 +190,33 @@ func agyModels(ctx context.Context) (*agyCatalog, error) {
 			log.Printf("清理 ACP 探测目录失败：%v", err)
 		}
 	}()
-	base := filepath.Join(tmp, "antigravity-cli")
-	if err := os.Mkdir(base, 0700); err != nil {
-		return nil, fmt.Errorf("创建 ACP 探测配置目录失败：%w", err)
+	args := agentArgs("Antigravity")
+	if home := agyContextHome(ctx); home != "" {
+		var release func()
+		args, release, err = agyPolicyArgs(args, filepath.Join(home, ".gemini"), "read")
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	} else {
+		root, e := agyRoot()
+		if e != nil {
+			return nil, e
+		}
+		data, e := restrictedAgyPolicy(filepath.Join(root, "antigravity-cli"), "read")
+		if e != nil {
+			return nil, e
+		}
+		base := filepath.Join(tmp, "antigravity-cli")
+		if err := os.Mkdir(base, 0700); err != nil {
+			return nil, fmt.Errorf("创建 ACP 探测配置目录失败：%w", err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "settings.json"), data, 0600); err != nil {
+			return nil, fmt.Errorf("写入 ACP 探测配置失败：%w", err)
+		}
+		args = append(args, "--gemini-dir", tmp)
 	}
-	if err := os.WriteFile(filepath.Join(base, "settings.json"), data, 0600); err != nil {
-		return nil, fmt.Errorf("写入 ACP 探测配置失败：%w", err)
-	}
-	args := append(agentArgs("Antigravity"), "--gemini-dir", tmp, "--disable-telemetry")
+	args = append(args, "--disable-telemetry")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var catalog *agyCatalog
@@ -411,6 +422,9 @@ func readCodexLimits(ctx context.Context, helper *codexHelper) ([]allowance, err
 
 // readAgyLimits 单独读取 Antigravity 当前登录账号的官方额度窗口，失败时返回脱敏中文错误。
 func readAgyLimits(ctx context.Context, dir string) ([]allowance, error) {
+	if agyContextHome(ctx) == "" {
+		return nil, errAgyLogin
+	}
 	raw, err := runAgentCLI(ctx, []string{"agy.exe", "usage", "--json"}, dir, "")
 	if err != nil {
 		return nil, classifyQuotaError("Antigravity", ctx, err, raw)

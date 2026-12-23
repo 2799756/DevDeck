@@ -185,7 +185,7 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .agentName { font-size: var(--fs-label); font-weight: 600; letter-spacing: -.008em; color: var(--ink); }
 
 .mdBody {
-  font-size: var(--fs-msg); line-height: var(--lh-msg); color: var(--ink); padding-left: 32px; overflow-wrap: anywhere;
+  font-size: var(--fs-msg); line-height: 1.62; color: var(--ink); padding-left: 32px; overflow-wrap: anywhere;
 }
 .mdP { margin: 0 0 10px; }
 .mdP:last-child { margin-bottom: 0; }
@@ -196,8 +196,12 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .mdBody .mdH3 { font-size: 1.06em; }
 .mdBody .mdH4 { font-size: 1em; }
 .mdHr { border: none; border-top: 1px solid color-mix(in srgb, var(--line) 90%, transparent); margin: 18px 0; }
-.mdList { margin: 6px 0 13px; padding-left: 20px; }
-.mdBody .mdList li { margin: .42em 0; }
+.mdList { margin: 8px 0 12px; padding-left: 1.55em; }
+.mdBody .mdList li { margin: .32em 0; }
+.mdBody .mdList li > :is(.mdList, .mdP) { margin: .3em 0; }
+.mdBody .mdList li > ul { color: var(--ink-2); }
+.mdBody .mdList li > .codeBlock { margin: .5em 0; }
+.mdBody > :last-child { margin-bottom: 0; }
 .mdBody .mdList li::marker { color: color-mix(in srgb, var(--muted) 78%, transparent); font-weight: 600; }
 .mdTask { list-style: none; margin-left: -20px; display: flex; align-items: flex-start; gap: 9px; }
 .mdBox {
@@ -221,27 +225,23 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   background: color-mix(in srgb, var(--action-fill) 78%, transparent);
 }
 .inlineCode {
-  font-family: var(--font-mono); font-size: .865em; padding: 1.5px 6px; border-radius: 6px;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  display: inline-block; max-width: 100%; line-height: 1.35; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: .88em; padding: 1px .3em; border-radius: 4px;
+  background: light-dark(rgb(40 45 60 / 5%), rgb(230 235 255 / 9%));
   color: light-dark(#1d1d1f, #ececf2);
 }
 .mdBody a, .mdBody .projectLink {
   color: var(--blue);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--blue) 36%, transparent);
+  text-decoration: none;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
   border-radius: 5px;
   transition: color .14s ease, background-color .14s ease, text-decoration-color .14s ease;
 }
-.mdBody a:hover, .mdBody .projectLink:hover {
-  color: var(--blue);
-  background: var(--blue-soft);
-  text-decoration-color: var(--blue);
+.mdBody :is(a, .projectLink):is(:hover, :focus-visible) {
+  text-decoration-line: underline;
 }
-.mdBody .projectLink { display: inline; padding: 0 2px; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
-.mdBody .projectLink::after { content: " ↗"; font-size: .78em; opacity: .65; }
+.mdBody .projectLink { display: inline; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .mdBody strong { font-weight: 600; color: var(--ink); }
 
 .mdBody .chatPreview {
@@ -259,6 +259,11 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .mdBody .chatPreview img { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: var(--bg-subtle); }
 .mdBody .chatPreview span { padding: 7px 11px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid var(--line); }
 .mdBody .chatPreview:disabled { padding-top: 8px; cursor: default; opacity: .7; }
+.imageRead span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workSteps .viewedImages { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; padding: 0; }
+.viewedImages .chatPreview { width: fit-content; max-width: 100%; margin: 0; }
+.viewedImages .chatPreview img { width: auto; max-width: 100%; max-height: 240px; aspect-ratio: auto; object-fit: contain; }
+.viewedImages .chatPreview:disabled { padding: 8px; }
 
 /* 任务进度卡与执行过程折叠头：采用 macOS 提醒事项清单风格（圆点状态徽标 + 右对齐状态胶囊）。 */
 .taskProgress, .workProcess { margin: 0 0 12px 32px; min-width: 0; }
@@ -366,16 +371,15 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 
 /* 继承工作台的代码配色，采用 Xcode 文档风格圆角卡片与轻盈胶囊工具键。 */
 .codeBlock {
-  margin: 12px 0;
-  border-radius: 13px;
+  margin: 10px 0;
+  border-radius: 10px;
   overflow: hidden;
   background: var(--code-bg);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-sm);
 }
 .codeBar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 10px 7px 14px;
+  padding: 4px 9px 4px 12px;
   background: color-mix(in srgb, var(--code-bar) 90%, var(--surface));
   border-bottom: 1px solid var(--code-line);
   font-size: var(--fs-sm);
@@ -383,7 +387,7 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 }
 .codeLang { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: lowercase; }
 .codeBarActs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
-.codeCopyBtn, .codeToggleBtn {
+.codeCopyBtn, .codeToggleBtn, .codeRunBtn {
   font: 500 var(--fs-xs)/1 var(--font-sans);
   color: var(--code-ink);
   height: 24px; padding: 0 9px;
@@ -393,9 +397,9 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   box-shadow: none;
   transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
-.codeCopyBtn:hover, .codeToggleBtn:hover { background: var(--surface); border-color: var(--line-bright); color: var(--ink); }
+.codeCopyBtn:hover, .codeToggleBtn:hover, .codeRunBtn:hover { background: var(--surface); border-color: var(--line-bright); color: var(--ink); }
 .codeBlock pre {
-  margin: 0; padding: 13px 16px; overflow-x: auto; white-space: pre;
+  margin: 0; padding: 9px 12px; overflow-x: auto; white-space: pre;
   font: var(--fs-code)/var(--lh-code) var(--font-mono);
   color: var(--code-ink);
 }

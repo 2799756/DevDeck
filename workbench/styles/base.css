@@ -61,6 +61,9 @@
   --action-fg: #ffffff;
   --blue: light-dark(#0066d6, #5eb2ff);
   --blue-soft: light-dark(rgb(0 122 255 / 10%), rgb(10 132 255 / 18%));
+  --notice-bg: light-dark(#eff6ff, var(--blue-soft));
+  --notice-fg: light-dark(#2563eb, var(--blue));
+  --notice-border: color-mix(in srgb, var(--notice-fg) 22%, transparent);
   --green: light-dark(#1c853c, #34d366);
   --green-soft: light-dark(rgb(40 199 89 / 12%), rgb(52 211 102 / 16%));
   --amber: light-dark(#b25900, #ffb340);

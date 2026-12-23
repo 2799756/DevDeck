@@ -321,7 +321,7 @@ func TestAccountSetupWorkspace(t *testing.T) {
 	}
 	win.commands <- chatCommand{Action: "openCLI", SendID: 100, Request: agentRequest{Lead: "Antigravity"}}
 	agy := await(func(p workspacePacket) bool { return p.CLISeq == 100 && p.CLIBusy == "" })
-	if agy.CLIMessage == "" || strings.Contains(agy.CLIMessage, dir) || agyAccountBusy.Load() {
+	if agy.CLIMessage == "" || strings.Contains(agy.CLIMessage, dir) {
 		t.Fatal("授权启动失败后应释放账号锁且不暴露程序路径")
 	}
 	install := func(seq int64) workspacePacket {

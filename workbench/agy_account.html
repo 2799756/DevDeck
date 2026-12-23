@@ -1,12 +1,5 @@
-<!-- Antigravity 整页详情：支持活跃登录、非活跃已保存快照、未登录一键恢复与凭据库异常告警。 -->
+<!-- Antigravity 各账号独立登录，默认账号仅影响新会话。 -->
 <section class="instancePane">
-  <div v-if="agyVaultError" class="detailAlertBanner err agyVaultAlert" role="alert">
-    <div class="detailAlertText">
-      <strong>Antigravity 凭据库异常</strong>
-      <span>{{ agyVaultError }}</span>
-    </div>
-  </div>
-
   <!-- 1. 当前活跃登录账号详情 -->
   <template v-if="agySelectedIsCurrent && agyCurrent">
     <section class="detailHeroCard agyCard" aria-label="Antigravity 账号概览">
@@ -21,8 +14,6 @@
                  @blur="saveAgyAccount()">
           <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
           <span class="detailInlineStatus signedIn"><i class="inlineStatusDot" aria-hidden="true"></i>{{ agyChecking ? '正在检查…' : '已登录' }}</span>
-          <span v-if="agySelectedCanSnapshot && selectedAgyAccount?.HasSnapshot" class="agySnapshotBadge saved" :title="agySelectedSnapshotTime ? '快照更新于 ' + agySelectedSnapshotTime : '已保存凭据快照'">已保存快照</span>
-          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved" title="保存快照后可切换账号">未保存快照</span>
         </div>
       </div>
 
@@ -70,30 +61,20 @@
         </div>
       </div>
 
-      <div v-if="selectedAgyAccount.HasSnapshot" class="detailStatusRow accountMeta">
-        <span class="agySnapshotMeta">
-          {{ agySelectedSnapshotTime ? '已保存快照 · ' + agySelectedSnapshotTime : '已保存快照' }}
-        </span>
-      </div>
-
-      <div v-if="!selectedAgyAccount.HasSnapshot" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
+      <div v-if="selectedAgyAccount.SignedIn" class="detailStatusRow accountMeta">已登录 · 切换后，已有会话继续使用原账号</div>
+      <div v-if="!selectedAgyAccount.SignedIn" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
         <div class="detailAlertText">
-          <strong>无可用快照，需重新登录</strong>
+          <strong>请重新登录此账号</strong>
         </div>
         <div class="detailAlertActions">
-          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount()">重新登录</button>
-        </div>
-      </div>
-      <div v-else-if="agyBusy" class="detailAlertBanner warn agyBusyBanner" role="status">
-        <div class="detailAlertText">
-          <strong>任务结束后可切换账号</strong>
+          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount(selectedAgyAccount.ID)">重新登录</button>
         </div>
       </div>
     </section>
 
   </template>
 
-  <!-- 3. 未登录空态（若已有保存的快照，紧随其后列出支持一键恢复登录） -->
+  <!-- 3. 未登录空态（列出其他已登录账号） -->
   <template v-else>
     <div class="instanceBlank agyBlankCard">
       <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
@@ -121,18 +102,18 @@
         <div v-for="item in agyRecoverableAccounts" :key="item.ID" class="agyRestoreRow">
           <div class="agyRestoreInfo">
             <strong class="agyRestoreName">{{ item.Label || agyDefaultLabel(item.ID) }}</strong>
-            <small class="agyRestoreMeta">{{ item.SnapshotAt ? '已保存快照 · ' + formatAgySnapshotTime(item.SnapshotAt) : '已保存快照' }}</small>
+            <small class="agyRestoreMeta">已登录</small>
           </div>
           <button type="button" class="primaryBtn sm agyRestoreBtn"
                   :disabled="agySwitchDisabled(item)"
                   :title="agySwitchTitle(item)"
                   @click="switchToAgyAccount(item.ID)">
-            {{ cliBusy === 'switchAgyAccount' && agySwitchingId === item.ID ? '恢复中…' : '恢复登录' }}
+            {{ cliBusy === 'switchAgyAccount' && agySwitchingId === item.ID ? '切换中…' : '切换账号' }}
           </button>
         </div>
       </div>
     </section>
 
   </template>
-  <p v-if="(agyProfileError || agyFeedback) && (agyProfileError || agyFeedback) !== agyVaultError" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
+  <p v-if="(agyProfileError || agyFeedback)" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
 </section>

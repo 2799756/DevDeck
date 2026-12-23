@@ -368,10 +368,10 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			WillRetry                                   *bool
 			Error                                       *struct{ Message, CodexErrorInfo string }
 			Item                                        struct {
-				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query string
-				ExitCode                                                                           *int
-				DurationMs                                                                         *int64
-				Changes                                                                            []reportedChange
+				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query, Path string
+				ExitCode                                                                                 *int
+				DurationMs                                                                               *int64
+				Changes                                                                                  []reportedChange
 			}
 			Turn struct {
 				ID, Status string
@@ -467,6 +467,8 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			delete(pendingEdits, it.ID)
 			kind, title := "", ""
 			switch it.Type {
+			case "imageView":
+				kind, title = "image", "读取图片"
 			case "commandExecution":
 				kind, title = "command", "执行命令"
 			case "fileChange":
@@ -499,6 +501,11 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 					a = beginActivity(activityID, kind, title)
 				}
 				switch kind {
+				case "image":
+					// 完成帧可能省略路径，保留开始时收到的图片位置。
+					if it.Path != "" {
+						a.Detail = activityText(it.Path, 2048)
+					}
 				case "commentary":
 					if f.Method == "item/completed" {
 						partial.Reset()

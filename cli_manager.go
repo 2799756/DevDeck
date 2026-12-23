@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+
 	"time"
 )
 
@@ -59,8 +59,6 @@ func compareCLI(local, latest string) cliResult {
 	return cliResult{Message: local + " → " + latest, UpdateAvailable: true}
 }
 
-var agyAccountBusy atomic.Bool
-
 // runAgyLogin 在独立临时目录启动官方浏览器授权登录，不暴露项目路径。
 func runAgyLogin(parent context.Context) error {
 	cwd, err := os.MkdirTemp("", "devdeck-agy-")
@@ -69,19 +67,6 @@ func runAgyLogin(parent context.Context) error {
 	}
 	defer os.Remove(cwd)
 	return runAccountAuth(parent, cwd, []string{"agy.exe", "login"}, true)
-}
-
-// authorizeAgy 通过官方浏览器授权登录 Antigravity。
-func authorizeAgy(parent context.Context) error {
-	if !agyAccountBusy.CompareAndSwap(false, true) {
-		return fmt.Errorf("请先完成 Antigravity 账号操作")
-	}
-	defer agyAccountBusy.Store(false)
-	drainAgents("Antigravity", "")
-	if err := runAgyLogin(parent); err != nil {
-		return fmt.Errorf("Antigravity 登录未完成，请重试")
-	}
-	return nil
 }
 
 // manageCLI 重试前先识别已安装的程序，后台安装完成后再次确认是否可用。
@@ -93,9 +78,7 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 	if action == "downloadCLI" {
 		return cliResult{}, openURL(source.url)
 	}
-	if action == "openCLI" && agent == "Antigravity" {
-		return cliResult{}, authorizeAgy(parent)
-	}
+
 	if action == "installCLI" {
 		if _, err := resolveAgentCLI(agentArgs(agent)[0]); err == nil {
 			return cliResult{}, nil

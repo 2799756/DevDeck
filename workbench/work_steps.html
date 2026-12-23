@@ -1,4 +1,17 @@
 <div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note, active.ID)"></div>
+<div v-else-if="group.images" class="workSteps">
+  <div v-for="a in group.steps" :key="a.ID" class="workHeading imageRead" :title="a.Detail">
+    <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
+    </svg>
+    <span>{{ a.Status==='done' ? '已读取' : a.Status==='failed' ? '读取失败' : '正在读取' }} {{ a.Detail || '图片' }}</span>
+  </div>
+  <div v-if="group.images.size" class="mdBody viewedImages">
+    <button v-for="path in group.images" :key="path" type="button" class="chatPreview" :title="path">
+      <img loading="lazy" decoding="async" :src="'/api/chat-preview?session='+active.ID+'&path='+encodeURIComponent(path)" :alt="path.split(/[\\/]/).pop()">
+    </button>
+  </div>
+</div>
 <component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.status">
   <component :is="group.expandable ? 'summary' : 'div'" class="workHeading" :class="{ treeHeading: group.tree }">
     <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

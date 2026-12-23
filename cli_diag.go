@@ -238,8 +238,8 @@ func diagnoseAgent(ctx context.Context, dir, agent string, h *codexHelper) cliDi
 	return d
 }
 
-// diagnoseCLI 三个客户端并行探测，各自使用独立的 15 秒超时并固定展示顺序。
-func diagnoseCLI(parent context.Context, dir string, h *codexHelper) []cliDiagnostic {
+// diagnoseCLI 仅为 Antigravity 传入所选账号目录，三个客户端并行探测，各自使用独立的 15 秒超时并固定展示顺序。
+func diagnoseCLI(parent context.Context, dir string, h *codexHelper, agyHomes ...string) []cliDiagnostic {
 	agents := []string{"Codex", "Claude Code", "Antigravity"}
 	results := make([]cliDiagnostic, len(agents))
 	done := make(chan int, len(agents))
@@ -247,6 +247,9 @@ func diagnoseCLI(parent context.Context, dir string, h *codexHelper) []cliDiagno
 		go func() {
 			ctx, cancel := context.WithTimeout(parent, cliDiagnoseTimeout)
 			defer cancel()
+			if name == "Antigravity" && len(agyHomes) > 0 {
+				ctx = withAgyHome(ctx, agyHomes[0])
+			}
 			results[i] = cliDiagnoseAgent(ctx, dir, name, h)
 			done <- i
 		}()

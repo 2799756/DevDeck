@@ -649,11 +649,11 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     }
     cards.push({ agent: 'Codex', accounts: codexAccounts })
 
-    // 2. Antigravity（Google 官方订阅额度 + 当前账号标识 + 已保存快照提示）
+    // 2. Antigravity（Google 官方订阅额度 + 当前账号标识 + 其他登录提示）
     const agyMissing = missing.value.includes('Antigravity')
     const agyStatus = statusMap.Antigravity
     const agyMatched = input.agyAccounts.find(a => a.ID === input.agyCurrent)
-    const otherSnapshots = input.agyAccounts.filter(a => a.HasSnapshot && a.ID !== input.agyCurrent).length
+    const otherLogins = input.agyAccounts.filter(a => a.SignedIn && a.ID !== input.agyCurrent).length
     const agyBadges: QuotaBadge[] = []
     let agyLabel = 'Antigravity'
     if (input.agyCurrent === 'gemini') {
@@ -721,8 +721,8 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         canRefresh: agyCanRefresh,
         windows: agyWindows,
         empty: agyEmpty,
-        footerNote: otherSnapshots > 0 ? {
-          text: `另有 ${otherSnapshots} 个已保存凭据快照账号`,
+        footerNote: otherLogins > 0 ? {
+          text: `另有 ${otherLogins} 个已登录账号`,
           actions: [{ label: '切换账号', kind: 'hub', agent: 'Antigravity' }],
         } : undefined,
       }],

@@ -26,7 +26,7 @@ export type HubView =
   | { kind: 'agy'; id: string }
   | { kind: 'relay'; id: string }
   | { kind: 'add'; provider: AddProvider; mode?: AddMode }
-  | { kind: 'setup'; provider: CLIProvider }
+  | { kind: 'setup'; provider: CLIProvider; adding?: boolean }
 
 const agyCurrentSlot = '__current__'
 
@@ -63,8 +63,6 @@ type RailGroup = {
   canAdd: boolean
   addDisabled?: boolean
   addTitle?: string
-  emptyLabel?: string
-  title: string
   items: RailItem[]
 }
 type CatalogModelRow = {
@@ -190,7 +188,7 @@ export function createAgentHub(
   let pendingOpenView: HubView | null = null
   const autoCatalogFetched = new Map<string, number>()
 
-  // 页脚新版本提示解析。
+  // 标题栏新版本提示解析。
   const cliUpdateVersion = computed(() => {
     if (!chat.cliUpdate.value || chat.cliAgent.value !== hubProvider.value) return ''
     const parts = chat.cliMessage.value.split('→')
@@ -307,24 +305,15 @@ export function createAgentHub(
       })
   })
 
-  // 按 Antigravity 账号标识计算登录来源胶囊与 CLI 单活隔离说明。
+  // 按 Antigravity 账号标识计算登录来源胶囊与 登录方式说明。
   function agySourceInfoFor(id = '') {
     if (id === 'gemini') {
-      return { kind: 'gemini', label: 'Gemini API', shortLabel: 'Gemini API', shared: false, hint: 'GEMINI_API_KEY · 不支持快照' }
+      return { kind: 'gemini', label: 'Gemini API', shortLabel: 'Gemini API', shared: false, hint: 'GEMINI_API_KEY' }
     }
     if (id === 'custom') {
-      return { kind: 'custom', label: '自定义提供方', shortLabel: '自定义', shared: false, hint: '不支持快照' }
+      return { kind: 'custom', label: '自定义提供方', shortLabel: '自定义', shared: false, hint: '' }
     }
-    return { kind: 'google', label: 'Google', shortLabel: 'Google', shared: true, hint: '' }
-  }
-  // 将后端秒级快照时间戳格式化为简短本地时间（MM-DD HH:mm）。
-  function formatAgySnapshotTime(ts?: number) {
-    if (!ts || !Number.isFinite(ts) || ts <= 0) return ''
-    const ms = ts < 1e12 ? ts * 1000 : ts
-    const d = new Date(ms)
-    if (!Number.isFinite(d.getTime())) return ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    return { kind: 'google', label: 'Google', shortLabel: 'Google', shared: false, hint: '' }
   }
   // 计算当前活跃 Antigravity 登录来源与提示文案。
   const agySourceInfo = computed(() => agySourceInfoFor(chat.agyCurrent.value))
@@ -345,37 +334,23 @@ export function createAgentHub(
     if (v.kind !== 'agy' || !chat.agyCurrent.value) return false
     return !v.id || v.id === agyCurrentSlot || v.id === chat.agyCurrent.value
   })
-  const agySelectedCanSnapshot = computed(() => agySelectedIsCurrent.value && chat.isAgyGoogleAccount(chat.agyCurrent.value))
   const agySelectedSourceInfo = computed(() => agySourceInfoFor(selectedAgyId.value))
-  const agySelectedSnapshotTime = computed(() => formatAgySnapshotTime(selectedAgyAccount.value?.SnapshotAt))
-  const agyRecoverableAccounts = computed(() => chat.agyAccounts.value.filter(a => !!a.HasSnapshot))
+  const agyRecoverableAccounts = computed(() => chat.agyAccounts.value.filter(a => !!a.SignedIn))
   const agyInactiveName = ref('')
-  const agyAddDisabled = computed(() => hubBusy.value || !!chat.agyVaultError.value || chat.agyBusy.value || !!chat.cliBusy.value || chat.agyAccounts.value.length >= 64)
+  const agyAddDisabled = computed(() => hubBusy.value || !!chat.cliBusy.value)
   const agyAddTitle = computed(() => {
-    if (chat.agyVaultError.value) return '凭据库异常，暂不可添加账号：' + chat.agyVaultError.value
-    if (chat.agyBusy.value) return '请先等待当前 Antigravity 任务结束后再添加账号'
     if (chat.cliBusy.value) return '当前有账号或 CLI 操作进行中，请稍候'
-    if (chat.agyAccounts.value.length >= 64) return '最多保存 64 个 Antigravity 账号'
     return '添加并登录新的 Antigravity Google 账号'
-  })
-  const agySnapshotActionTitle = computed(() => {
-    if (chat.agyVaultError.value) return '凭据库异常：' + chat.agyVaultError.value
-    if (chat.agyBusy.value) return '请先等待当前 Antigravity 任务结束后再保存快照'
-    if (chat.cliBusy.value) return '当前有账号或 CLI 操作进行中，请稍候'
-    if (selectedAgyAccount.value?.HasSnapshot) return '重新读取本机 agy CLI 凭据并更新本地快照'
-    return '加密保存当前登录快照至本机凭据库，支持一键切号'
   })
   // 判断指定已保存 Antigravity 账号当前是否禁止发起切号操作。
   function agySwitchDisabled(acc?: AgyAccount) {
-    return hubLocked.value || !!chat.cliBusy.value || !!chat.agyVaultError.value || chat.agyBusy.value || !acc?.HasSnapshot
+    return hubLocked.value || !!chat.cliBusy.value || !acc?.SignedIn
   }
   // 返回 Antigravity 切号按钮的悬停提示文案。
   function agySwitchTitle(acc?: AgyAccount) {
-    if (!acc?.HasSnapshot) return '无可用快照，需重新登录此账号后才可切换'
-    if (chat.agyVaultError.value) return '凭据库异常：' + chat.agyVaultError.value
-    if (chat.agyBusy.value) return '请先等待当前 Antigravity 任务结束后再切号'
+    if (!acc?.SignedIn) return '请重新登录此账号'
     if (chat.cliBusy.value) return '当前有账号或 CLI 操作进行中，请稍候'
-    return '静默切换本机 agy CLI 至此账号（不影响桌面 App）'
+    return '设为默认账号，其他会话继续使用原账号'
   }
   // 切换选中的非活跃已保存 Antigravity 账号时同步行内改名输入框。
   watch([hubView, () => selectedAgyAccount.value?.ID, () => selectedAgyAccount.value?.Label], () => {
@@ -610,6 +585,7 @@ export function createAgentHub(
     const agyCard = agentHubCards.value.find(c => c.name === 'Antigravity')
     const agyUninstalled = agyCard?.installed === false
     const curAgy = chat.agyCurrent.value
+    const boundAgy = chat.pendingSwitch.value?.agyProfile || state.active.value?.AgyProfile || curAgy
     const savedAgy = chat.agyAccounts.value
     const curInSaved = !!curAgy && savedAgy.some(a => a.ID === curAgy)
     const rawAgyItems: { item: RailItem; extra: string }[] = []
@@ -624,7 +600,7 @@ export function createAgentHub(
           : agyLimits.value.some(w => w.low) ? 'warn' : 'ok'
         const sub = chat.agyChecking.value
           ? '检测中…'
-          : (isGoogle ? '当前登录 · 未保存' : '当前登录 · ' + src.shortLabel)
+          : (isGoogle ? '当前登录' : '当前登录 · ' + src.shortLabel)
         rawAgyItems.push({
           item: {
             key: 'agy:' + agyCurrentSlot,
@@ -633,13 +609,13 @@ export function createAgentHub(
             id: agyCurrentSlot,
             name: chat.agyName.value || chat.agyDefaultLabel(curAgy),
             sub,
-            subClass: statusClass === 'err' ? 'err' : (isGoogle || statusClass === 'warn' ? 'warn' : ''),
+            subClass: statusClass === 'err' ? 'err' : (statusClass === 'warn' ? 'warn' : ''),
             statusClass,
             disabled: false,
-            current: chat.activeLead.value === 'Antigravity',
-            title: 'Antigravity · ' + src.label + (isGoogle ? '（尚未保存凭据快照）' : ''),
+            current: chat.activeLead.value === 'Antigravity' && boundAgy === curAgy,
+            title: 'Antigravity · ' + src.label,
           },
-          extra: [src.label, '当前登录', isGoogle ? '未保存' : ''].join(' '),
+          extra: [src.label, '当前登录', ''].join(' '),
         })
       }
 
@@ -655,16 +631,16 @@ export function createAgentHub(
             : agyLimits.value.some(w => w.low) ? 'warn' : 'ok')
           : isSwitchingThis
             ? 'warn'
-            : acc.HasSnapshot ? 'saved' : 'idle'
+            : acc.SignedIn ? 'saved' : 'idle'
         const sub = isCurrent
           ? (chat.agyChecking.value
             ? '检测中…'
-            : (isGoogle ? (acc.HasSnapshot ? '当前登录' : '当前登录 · 未保存') : '当前登录 · ' + src.shortLabel))
+            : (isGoogle ? '当前登录' : '当前登录 · ' + src.shortLabel))
           : isSwitchingThis
             ? '切换中…'
-            : acc.HasSnapshot
-              ? '已保存快照'
-              : '无快照'
+            : acc.SignedIn
+              ? '已登录'
+              : '未登录'
         rawAgyItems.push({
           item: {
             key: 'agy:' + acc.ID,
@@ -673,20 +649,19 @@ export function createAgentHub(
             id: acc.ID,
             name: acc.Label || chat.agyDefaultLabel(acc.ID),
             sub,
-            subClass: statusClass === 'err' ? 'err' : (statusClass === 'warn' || (isCurrent && isGoogle && !acc.HasSnapshot) ? 'warn' : ''),
+            subClass: statusClass === 'err' ? 'err' : (statusClass === 'warn' ? 'warn' : ''),
             statusClass,
             disabled: false,
-            current: chat.activeLead.value === 'Antigravity' && isCurrent,
+            current: chat.activeLead.value === 'Antigravity' && boundAgy === acc.ID,
             title: ['Antigravity', acc.Label || chat.agyDefaultLabel(acc.ID), sub, src.label].filter(Boolean).join(' · '),
           },
-          extra: [src.label, acc.HasSnapshot ? '已保存快照' : '无快照', isCurrent ? '当前登录' : '', isCurrent && isGoogle && !acc.HasSnapshot ? '未保存' : ''].join(' '),
+          extra: [src.label, acc.SignedIn ? '已登录' : '未登录', isCurrent ? '当前登录' : '', ''].join(' '),
         })
       }
     }
     const agyItems = rawAgyItems
       .filter(({ item, extra }) => matchItem('Antigravity', item, extra))
       .map(({ item }) => item)
-    const agyTotalCount = savedAgy.length + (curAgy && !curInSaved ? 1 : 0)
 
     const apiItems: RailItem[] = relay.accounts
       .map((r): { item: RailItem; extra: string } => {
@@ -724,8 +699,7 @@ export function createAgentHub(
         label: 'Codex',
         uninstalled: codexUninstalled,
         hasError: !!codexCard?.connectionError || !!instances.profileError,
-        canAdd: !codexUninstalled && (instances.canAdd || instances.canMountExisting),
-        title: codexUninstalled ? 'Codex 未安装，点击查看安装引导' : 'Codex（' + codexAccounts.value.length + ' 个账号）',
+        canAdd: instances.canAdd || instances.canMountExisting,
         items: codexItems,
       },
       {
@@ -733,20 +707,17 @@ export function createAgentHub(
         label: 'Claude Code',
         uninstalled: claudeUninstalled,
         hasError: !!claudeCard?.connectionError || !!instances.claudeError,
-        canAdd: !claudeUninstalled && (instances.canAdd || instances.canMountExisting),
-        title: claudeUninstalled ? 'Claude Code 未安装，点击查看安装引导' : 'Claude Code（' + claudeAccounts.value.length + ' 个账号）',
+        canAdd: instances.canAdd || instances.canMountExisting,
         items: claudeItems,
       },
       {
         id: 'Antigravity',
         label: 'Antigravity',
         uninstalled: agyUninstalled,
-        hasError: !!agyCard?.connectionError || !!chat.agyProfileError.value || !!chat.agyVaultError.value,
-        canAdd: !agyUninstalled,
+        hasError: !!agyCard?.connectionError || !!chat.agyProfileError.value,
+        canAdd: true,
         addDisabled: agyAddDisabled.value,
         addTitle: agyAddTitle.value,
-        emptyLabel: '+ 登录 Antigravity',
-        title: agyUninstalled ? 'Antigravity 未安装，点击查看安装引导' : 'Antigravity（' + agyTotalCount + ' 个账号）',
         items: agyItems,
       },
       {
@@ -755,7 +726,6 @@ export function createAgentHub(
         uninstalled: false,
         hasError: !!relay.error,
         canAdd: !relay.error,
-        title: 'API 账号（' + relay.accounts.length + ' 个）',
         items: apiItems,
       },
     ]
@@ -896,7 +866,7 @@ export function createAgentHub(
   // 账号详情已展示的错误不再通过 CLI、全局通知或浮层重复提示。
   const hubDetailMessages = computed(() => {
     if (hubView.value.kind === 'agy') {
-      return [chat.agyVaultError.value, chat.agyProfileError.value || chat.agyFeedback.value,
+      return [chat.agyProfileError.value || chat.agyFeedback.value,
         activeAccountModelError.value]
     }
     if (hubProvider.value === 'API') return [relay.error || relay.notice]
@@ -910,7 +880,7 @@ export function createAgentHub(
     ? !['updateCLI', 'checkCLI', 'switchAgyAccount'].includes(chat.cliBusy.value)
     : !!hubCliMessage.value))
   // 连接异常优先在带重试操作的提示条展示。
-  const hubFooterError = computed(() => {
+  const hubVersionError = computed(() => {
     const card = hubCard.value
     if (!card?.error || hubDetailMessages.value.includes(card.error) || card.error === hubCliMessage.value) return ''
     return card.connectionError && !showHubCli.value ? '' : card.error
@@ -978,7 +948,7 @@ export function createAgentHub(
     }
   }
 
-  // 放弃托管 Codex 接口配置卡的未保存改动并清空临时密钥，还原为已保存快照。
+  // 放弃托管 Codex 接口配置卡的未保存改动并清空临时密钥，还原为已登录。
   function discardProfileEdits() {
     editingProviderKey.value = ''
     pendingCommittedProvider = null
@@ -1117,7 +1087,7 @@ export function createAgentHub(
       ((cur.kind === 'agy' && target.kind === 'agy' && (cur.id || agyCurrentSlot) === (target.id || agyCurrentSlot)) ||
         (cur.kind === 'profile' && target.kind === 'profile' && cur.provider === target.provider && cur.id === target.id) ||
         (cur.kind === 'relay' && target.kind === 'relay' && cur.id === target.id) ||
-        (cur.kind === 'setup' && target.kind === 'setup' && cur.provider === target.provider) ||
+        (cur.kind === 'setup' && target.kind === 'setup' && cur.provider === target.provider && cur.adding === target.adding) ||
         (cur.kind === 'add' && target.kind === 'add' && cur.provider === target.provider && !opts?.seedBase && !opts?.preserveRelayForm))
     if (same) return true
     if (hasDirtyDraft()) {
@@ -1185,23 +1155,14 @@ export function createAgentHub(
     }
   }
 
-  // 点击左侧提供商分组头：未安装时进入安装引导页，已安装时定位该组默认账号或新增页。
-  async function onRailGroupClick(group: RailGroup) {
-    if (group.uninstalled && group.id !== 'API') {
-      await navigateToView({ kind: 'setup', provider: group.id })
-      return
-    }
-    await navigateToView(resolveProviderView(group.id))
-  }
-
-  // 从添加账号菜单或无快照引导发起添加并登录新 Antigravity Google 账号。
-  async function triggerAddAgyAccount() {
+  // 新登录可选择任意账号，重新授权时校验原账号身份。
+  async function triggerAddAgyAccount(expectedId?: string) {
     if (agyAddDisabled.value) return
     if (hubView.value.kind !== 'agy') {
       const ok = await navigateToView(resolveProviderView('Antigravity'))
       if (!ok) return
     }
-    await chat.addAgyAccount()
+    await chat.addAgyAccount(undefined, expectedId)
   }
 
   // 在 Agent 管理详情或未登录恢复区发起 Antigravity 静默切号（不改变当前会话）。
@@ -1210,25 +1171,18 @@ export function createAgentHub(
     await chat.switchAgyAccount(id)
   }
 
-  // 选择平台后立即复位，取消或返回后仍可再次选择同一平台。
+  // 从统一入口添加账号，缺少本地组件时先确认安装。
   async function onRailAddClick(select: HTMLSelectElement) {
     const group = addGroups.value.find(item => item.id === select.value)
     select.value = ''
     if (!group || group.addDisabled || hubBusy.value) return
-    if (group.id === 'Antigravity') {
-      await triggerAddAgyAccount()
+    if (group.uninstalled && group.id !== 'API') {
+      if (!await navigateToView({ kind: 'setup', provider: group.id, adding: true })) return
+      if (!hubCard.value?.customPath) await connectProvider()
       return
     }
-    await openAddView(group.id)
-  }
-
-  // 点击左侧空组引导按钮：Antigravity 定位空态并按需发起登录，其余提供商切到添加页。
-  async function onRailEmptyClick(group: RailGroup) {
     if (group.id === 'Antigravity') {
-      const ok = await navigateToView({ kind: 'agy', id: agyCurrentSlot })
-      if (ok && !chat.agyCurrent.value && (!state.agyError.value || chat.agyNeedsLogin.value)) {
-        await connectProvider()
-      }
+      await triggerAddAgyAccount()
       return
     }
     await openAddView(group.id)
@@ -1307,6 +1261,11 @@ export function createAgentHub(
     if (hubCard.value?.installed === false && chat.cliAgent.value === prov) return
     if (chat.cliMessage.value || chat.cliAgent.value !== prov) {
       origin.value = undefined
+      return
+    }
+    if (hubView.value.kind === 'setup' && hubView.value.adding) {
+      if (prov === 'Antigravity') void triggerAddAgyAccount()
+      else if (prov === 'Codex' || prov === 'Claude Code') void openAddView(prov)
       return
     }
     if (prov === 'Antigravity') {
@@ -1914,7 +1873,7 @@ export function createAgentHub(
     await instances.changeProfile('addProfile', p)
   }
 
-  // 移除已保存的 Antigravity 账号记录与本地凭据快照。
+  // 移除已保存的 Antigravity 账号记录与独立登录。
   async function removeSavedAgyAccount(acc: AgyAccount) {
     if (hubLocked.value) return
     await chat.removeAgyAccount(acc)
@@ -2095,9 +2054,9 @@ export function createAgentHub(
 
   return {
     // Master-Detail 核心视图与导航
-    hubView, hubViewProvider, hubProvider, hubCard, showHubCli, hubDetailMessages, hubMessages, hubCliMessage, hubFooterError, hubDetailKey, hubRoot, hubKey, hubBusy, hubLocked, showAccounts,
+    hubView, hubViewProvider, hubProvider, hubCard, showHubCli, hubDetailMessages, hubMessages, hubCliMessage, hubVersionError, hubDetailKey, hubRoot, hubKey, hubBusy, hubLocked, showAccounts,
     hubSearch, railSearchVisible, addGroups, railGroups, railFilteredCount, totalRailAccounts, isRailItemActive,
-    selectRailItem, onRailGroupClick, onRailAddClick, onRailEmptyClick, openAddView, chooseProvider, openHubAccount, selectHubAccount: openHubAccount, closeHub,
+    selectRailItem, onRailAddClick, openAddView, chooseProvider, openHubAccount, selectHubAccount: openHubAccount, closeHub,
     detailHeaderTitle,
 
     // 具体选中账户与操作
@@ -2107,7 +2066,7 @@ export function createAgentHub(
     canRemoveAccount, removeDirectoryAccount,
     duplicateRelayAccount, cancelRelayForm, handleRelayEsc, removeRelayAccount,
 
-    // 页脚版本升级
+    // 标题栏版本升级
     cliUpdateVersion,
 
     // 托管 Codex API 接口与密钥配置
@@ -2122,10 +2081,10 @@ export function createAgentHub(
     mountOpen, mountForm, openMountForm, pickMountFolder, closeMountForm, submitMountForm,
 
     // Antigravity
-    agyLimits, agySourceInfo, selectedAgyId, selectedAgyAccount, agySelectedIsCurrent, agySelectedCanSnapshot,
-    agySelectedSourceInfo, agySelectedSnapshotTime, agyRecoverableAccounts, agyInactiveName, renameInactiveAgyAccount,
-    agyAddDisabled, agyAddTitle, agySnapshotActionTitle, agySwitchDisabled, agySwitchTitle,
-    formatAgySnapshotTime, triggerAddAgyAccount, switchToAgyAccount, removeSavedAgyAccount,
+    agyLimits, agySourceInfo, selectedAgyId, selectedAgyAccount, agySelectedIsCurrent,
+    agySelectedSourceInfo, agyRecoverableAccounts, agyInactiveName, renameInactiveAgyAccount,
+    agyAddDisabled, agyAddTitle, agySwitchDisabled, agySwitchTitle,
+    triggerAddAgyAccount, switchToAgyAccount, removeSavedAgyAccount,
 
     // 模型列表与收藏（极简核心）
     modelsQuery, modelsFavOnly, activeAccountModels, activeAccountTotalModels, activeAccountStarCount, activeAccountModelError,

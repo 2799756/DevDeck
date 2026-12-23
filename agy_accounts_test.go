@@ -107,8 +107,8 @@ func TestAgyAccountIsolation(t *testing.T) {
 		t.Fatal("换号后队列错误推进")
 	}
 	st.queue = []agentRequest{{Lead: "Codex", Helper: "Antigravity"}}
-	if !st.agyBusy() {
-		t.Fatal("协作排队期间允许切号")
+	if !st.agyInUse(a) {
+		t.Fatal("协作排队期间不能移除相关账号")
 	}
 }
 
@@ -119,7 +119,25 @@ func TestLocalAgyIdentity(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	id, err := currentAgyAccount(ctx, t.TempDir())
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base = filepath.Join(base, "DevDeck")
+	accounts, err := loadAgyAccounts(filepath.Join(base, "agy-accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var home string
+	for _, a := range accounts {
+		if a.Default && a.SignedIn {
+			home = agyProfileHome(base, a.ID)
+		}
+	}
+	if home == "" {
+		t.Skip("未授权独立默认账号")
+	}
+	id, err := currentAgyAccount(withAgyHome(ctx, home), t.TempDir())
 	if err != nil || len(id) != 64 {
 		t.Fatal("无法确认当前 Google 登录", err)
 	}

@@ -34,7 +34,6 @@
 
 /* 对话排版微调：去掉二级标题生硬横线，让长回复自然流畅。 */
 .mdBody .mdH1, .mdBody .mdH2, .mdBody .mdH3, .mdBody .mdH4 { letter-spacing: -.022em; color: var(--ink); }
-.mdBody .codeBar { padding: 7px 12px; }
 
 /* 诊断条。 */
 .diagnosisBar {

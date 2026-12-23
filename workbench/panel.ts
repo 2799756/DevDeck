@@ -149,14 +149,25 @@ const workIcons = {
 // 组标题优先提示失败和待确认，不让已结束的首行遮住后续进度。
 const workPriority = { done: 0, running: 1, waiting: 2, failed: 3 }
 
-// 按操作类型分组，读取、搜索和命令均由原生 details 默认收起，更新时保留手动展开状态。
+// 连续读图逐行展示，完成后按路径合并预览，其他操作保留原有折叠分组。
 function workGroups(items?:Activity[]){
-  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean,tree?:boolean,status?:Activity['Status']}[]=[]
+  const groups:{key:string,note?:string,images?:Set<string>,steps:Activity[],icon?:string,expandable?:boolean,tree?:boolean,status?:Activity['Status']}[]=[]
   let batch:typeof groups[number] | undefined
   for(const a of items||[]){
     const lookup=a.Kind==='read'||a.Kind==='search'
     const thinking=a.Kind==='stage' && a.Title==='模型推理处理'
     if(a.Kind==='reply'||(thinking && (!a.Status || a.Status==='done')))continue
+    if(a.Kind==='image'){
+      batch=undefined
+      let group=groups.at(-1)
+      if(!group?.images){
+        group={key:a.ID,steps:[],images:new Set<string>()}
+        groups.push(group)
+      }
+      group.steps.push(a)
+      if(a.Status==='done' && a.Detail) group.images?.add(a.Detail)
+      continue
+    }
     const command=a.Kind==='command'
     if((!lookup && !command) || command !== (batch?.steps[0].Kind==='command')) batch=undefined
     if(a.Kind==='commentary'){
@@ -562,7 +573,7 @@ function setup() {
   // 模板复用各模块已导出的状态，避免重复维护整套解构和返回清单。
   const { controls, ...chatBindings } = chat
   // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
-  const chatToast=computed(()=>state.active.value && state.draft.value && !state.active.value.Detached &&
+  const chatToast=computed(()=>!chat.controls.lightbox.value && state.active.value && state.draft.value && !state.active.value.Detached &&
     !services.servicesOpen.value && !services.expanded.value && !services.filePreviewOpen.value &&
     !settings.globalSettingsOpen.value && !usage.agentHubOpen.value &&
     !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value)

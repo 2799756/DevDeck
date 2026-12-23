@@ -630,6 +630,27 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   function submitLine() { return sendShellLine(shellInput.value[shellKey.value] || '') }
   // 执行收藏命令时保留未提交的输入。
   function runFavorite(line:string) { return sendShellLine(line, true) }
+  // 将回复中的命令送到当前对话所属的终端，保留输入草稿和正在运行的其他 Shell。
+  function runChatCommand(line: string, shell: string) {
+    const id = project.value?.ID
+    if (!id || active.value?.Project !== id || active.value.Detached || servicesOpen.value) return
+    if (shell !== 'default' && shells.value.length && !shells.value.some(s => s.Key === shell && s.Available))
+      return showToast('当前系统未安装对应的终端，请复制命令后手动执行')
+    dockProjectID.value = id
+    if (!termSplit.value) dockMode.value = 'terminal'
+    dock.value = true
+    expanded.value = false
+    syncLogStreams()
+    if (isShellPending()) return showToast('终端正在处理上一条输入，请稍后再试')
+    if (shell !== 'default' && shell !== shellKind.value) {
+      if (shellRunning.value) {
+        if (termTabs.value.length >= 5) return showToast('终端标签已满，请先切换到对应的终端')
+        addTermTab()
+      }
+      shellKind.value = shell
+    }
+    return sendShellLine(line, true)
+  }
   // 避免浏览器把多行粘贴悄悄拼接成另一条命令。
   function pasteShell(e:ClipboardEvent) {
     const source = e.clipboardData?.getData('text/plain') || ''
@@ -1496,6 +1517,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (/cannot find the (file|path)|no such file|找不到|不存在/i.test(message)) return '找不到文件，请检查文件名和路径是否正确'
     if (/access is denied|permission denied|拒绝访问/i.test(message)) return '无法访问文件，请检查访问权限'
     return /^[\u4e00-\u9fff]/.test(message) ? message : '文件操作失败，请检查路径和访问权限'
+  }
+
+  // 悬停时按当前工作树或项目目录补全路径，不向宿主发起文件请求。
+  function showChatFilePath(e: MouseEvent) {
+    const link = (e.target as Element | null)?.closest?.<HTMLElement>('[data-project-file]')
+    const path = link?.dataset.projectFile
+    if (!link || !path) return
+    const id = project.value?.ID
+    const root = id && !active.value?.Detached && (worktreeDir.value || projectMeta.value?.[id]?.Dir)
+    link.title = (root ? root.replace(/[\\/]$/, '') + '/' + path : path).replace(/\//g, '\\')
   }
 
   // 点击和右键共用同一个项目、工作树及路径，防止切换会话后打开同名文件。
@@ -3009,10 +3040,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     totalCPU, totalMemory, renderedLog1, renderedLog2, logText, logText2,
     consoleOpen, shellInput, shellText, shellRunning, shellBox, renderedShell,
     termTabs, addTermTab, closeTermTab, termQuery, shellKind, shellOptions, clearShell,
-    favoriteCommands, favoriteInput, runFavorite, explainShell, openOutputMenu, outputKeydown,
+    favoriteCommands, favoriteInput, runFavorite, runChatCommand, explainShell, openOutputMenu, outputKeydown,
     ...history, slot, shellKey, switchSlot, submitLine, shellField, pasteShell, terminalTree,
     toggleLogSplit, selectSecondTask, desktop, focusProject, toggleProjectRow, closePopovers,
-    editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openServiceCardContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, chatFileActions,
+    editingSession, sessionName, startRename, finishRename, showContextMenu, runContextItem, openProjectContextMenu, openServiceCardContextMenu, openTaskContextMenu, openSessionContextMenu, openMessageContextMenu, showChatFilePath, chatFileActions,
     paneTask, paneAction, taskStatus, copyOutput, openGlobalContextMenu, inspectProject, toggleDock, togglePanel, resizeDock, resizeDockRight,
     explainLog, importLog, appendLogDivider, openLocalPort, setBrowserOpener, settingsOpen, settingsLoading, settingsSaving,
     settingsTab, settingsError, settingsHasRunning, settingsRunningTaskIDs, isSettingsTaskRunning, settingsDepCycle,

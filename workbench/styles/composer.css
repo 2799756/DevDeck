@@ -21,7 +21,8 @@
   border: 1px solid var(--line); box-shadow: var(--shadow-rim);
 }
 .composerNote.warn { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 26%, transparent); }
-.composerNote.info { background: var(--blue-soft); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 24%, transparent); }
+.composerNote.info { background: var(--notice-bg); color: var(--notice-fg); border-color: var(--notice-border); }
+.composerNote.info .textBtn { color: inherit; }
 .composerNote.err { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 28%, transparent); }
 /* 历史会话账号失配与认证失效提醒条与行内紧凑操作按钮 */
 .composerNote.accountIssueNote { gap: 6px 8px; line-height: 1.45; justify-content: space-between; }
@@ -182,17 +183,13 @@
 /* 主对话栏统一账号与模型胶囊：柔和磨砂底与清晰色点，去除多余外框噪点。 */
 .modelTrigger {
   max-width: 100%; min-width: 0; gap: 5px; padding: 0 10px 0 8px;
-  background: var(--segment-bg); border: 1px solid transparent;
+  background: light-dark(#f4f4f5, var(--segment-bg)); border: 1px solid transparent;
 }
 .modelTrigger:hover:not(:disabled) {
   background: var(--surface-hover); border-color: var(--line); color: var(--ink);
 }
 .modelTrigger.open {
   background: var(--selected); border-color: color-mix(in srgb, var(--blue) 22%, transparent); color: var(--ink);
-}
-.modelTrigger.warn {
-  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
-  background: var(--amber-soft);
 }
 .modelTrigger.busy {
   background: var(--blue-soft);
@@ -221,10 +218,6 @@
   min-width: 0; max-width: 140px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--on-composer); font-size: var(--fs-xs); font-weight: 400; font-family: var(--font-mono);
-}
-.accountSwitchWarnDot {
-  width: 6px; height: 6px; border-radius: 50%; flex: none;
-  background: var(--amber); box-shadow: 0 0 0 2px var(--amber-soft);
 }
 /* 速度切换沿用模型栏的透明底，预留两个汉字的宽度避免切换时跳动。 */
 .speedPick[aria-pressed=false] { color: var(--on-composer); font-weight: 400; }

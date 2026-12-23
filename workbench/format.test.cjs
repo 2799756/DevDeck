@@ -25,6 +25,22 @@ test('流式 Markdown 跨分片与完整渲染一致，切换会话和改写正�
   }
 })
 
+test('有序列表保留分段编号，缩进说明与代码留在所属步骤，流式和完整渲染一致', () => {
+  const { createMarkdownStream, renderMarkdown } = loadFormat()
+  const stream = createMarkdownStream()
+  const text = '1. 修改文件\n\n   - 补充说明\n\n2. 检查\n   ~~~ts\n   if (ok) {\n     run()\n   }\n   ~~~\n\n   保留原函数\n\n3. 样式\n\n普通段落\n\n4. 测试'
+  for (let i=1;i<=text.length;i++) {
+    const part = text.slice(0,i)
+    assert.equal(stream(part,1).join(''),renderMarkdown(part,1))
+  }
+  const html = renderMarkdown(text)
+  assert.match(html, /修改文件<ul class="mdList"><li>补充说明<\/li><\/ul><\/li><li>检查<div class="codeBlock">/)
+  assert.match(html, /\n  run\(\)\n}/)
+  assert.match(html, /<p class="mdP">保留原函数<\/p><\/li><li>样式<\/li><\/ol>/)
+  assert.match(html, /<ol class="mdList" start="4"><li>测试/)
+  assert.match(renderMarkdown('2. 命令\n   ~~~powershell\n   Get-Date\n   ~~~', 7, true), /data-shell="powershell" data-session="7"/)
+})
+
 test('文件图标按目录、特殊文件名和扩展名分色', () => {
   const { fileIconTone } = loadFormat()
   assert.equal(fileIconTone('src', true), 'amber')
@@ -144,6 +160,7 @@ test('聊天正文和行内代码识别行列号，打开与复制只使用文�
     for (const ref of [path, '`'+path+'`']) {
       const html=renderMarkdown('查看 '+ref+'。')
       assert.match(html,/data-local-file="D:\/src\/a.ts"/)
+      assert.ok(html.includes('title="D:\\src\\a.ts"'))
       assert.ok(html.includes('>a.ts'+path.split('a.ts')[1]+'</button>'))
     }
   }

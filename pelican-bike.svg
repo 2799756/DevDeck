@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 620" role="img" aria-label="戴蓝帽、系红围巾的鹈鹕骑着绿色自行车">
+<defs>
+<g id="wheel">
+<circle r="105" fill="#fffdf1" stroke="#193853" stroke-width="15"/>
+<circle r="96" fill="none" stroke="#89aaa9" stroke-width="3"/>
+<path d="M95 0L-95 0M90 29L-90 -29M77 56L-77 -56M56 77L-56 -77M29 90L-29 -90M0 95L0 -95M-29 90L29 -90M-56 77L56 -77M-77 56L77 -56M-90 29L90 -29" stroke="#b8cfcb" stroke-width="2"/>
+<circle r="12" fill="#ffbb45" stroke-width="5"/>
+</g>
+</defs>
+<rect width="800" height="620" rx="34" fill="#fff4d9"/>
+<circle cx="399" cy="305" r="271" fill="#a5e3e1"/>
+<circle cx="597" cy="131" r="68" fill="#ffce56"/>
+<path fill="#fffdf1" d="M78 165q3-23 35-24c9-44 72-51 87-4q34-5 41 28zM606 310q5-23 33-22c8-40 65-43 75 1q25-3 32 21z"/>
+<ellipse cx="402" cy="563" rx="333" ry="16" fill="#ecd8ad"/>
+<g stroke="#193853" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g stroke="#4e989e" stroke-width="5"><path d="M62 293h82m-54 21h30M37 351h64M175 191h56"/></g>
+<use href="#wheel" x="207" y="450"/><use href="#wheel" x="592" y="450"/>
+<path d="M324 320l97 20 16 42" stroke-width="19"/><path d="M324 320l97 20 16 42" stroke="#ff9a39" stroke-width="9"/>
+<path fill="#ffac36" d="M425 372q19-12 32 1l24 14-10 5 3 8-49-3z"/>
+<path d="M414 401h56M387 450l54-49" stroke-width="10"/>
+<path d="M306 304l31 86M509 323l-15-54 32-14" stroke-width="13"/>
+<path d="M306 304l31 86M509 323l-15-54 32-14" stroke="#abc5c5" stroke-width="5"/>
+<path d="M473 262l51-9q30-5 20 24" stroke-width="14"/>
+<path d="M461 264l34-6" stroke="#bb6043" stroke-width="19"/>
+<path id="frame" d="M207 450l116-112 64 112H207m116-112 186-15-122 127m118-139 43 100q10 26 44 39" stroke-width="19"/>
+
+<path d="M207 450l116-112 64 112H207m116-112 186-15-122 127m118-139 43 100q10 26 44 39" stroke="#19b996" stroke-width="9"/>
+<path d="M207 438l180-17a29 29 0 1 1 0 58l-180-17a12 12 0 0 1 0-24z" fill="#208f83" stroke-width="5"/>
+<circle cx="387" cy="450" r="21" fill="#fff7da"/><path d="M387 450l-52 51m-29 1h57" stroke-width="11"/>
+<path fill="#ac523b" d="M254 307q-9-18 12-19l95 9q15 11-4 16l-70 8q-27 1-33-14z"/>
+<path fill="#ffad38" d="M314 290q21-14 35 5l23 87q3 11-4 25l-41 65q20 0 33 13l-7 4 4 7-60-1q-12-5-2-22l48-81z"/>
+<path fill="#fffdf5" d="M284 88q-20-26 9-15l30 12c55-40 121-6 113 54-3 24-31 44-42 65-13 25 37 53 13 92-25 43-119 31-164-2l-59-1 15-15-39-7 25-13-34-19c57 5 87-29 139-36 32-5 37-16 21-39-12-17-22-37-14-53l-34-9q-11-12 21-14z"/>
+<path fill="#c9e1e4" stroke="none" d="M191 247q55 1 110-22 61-22 61 22 2 45 42 44-28 45-126 17l-35-18-48-1 13-13-36-6 21-11-23-14z"/>
+<path fill="#ff6551" d="M330 189c-63 8-78-72-158-58l20 16-20 15c58-13 91 58 158 44z"/>
+<path fill="#ef483d" d="M327 195c-58 26-99-22-155 13l32 4-8 19c46-28 89 16 144-20z"/>
+<path fill="#ff604d" d="M307 185q41 8 89 4l8 22q-48 13-98-3-11-11 1-23z"/>
+<path fill="#fffdf5" d="M289 232c64-37 125 40 181 19q17-5 19 9l-7 9q7 13-14 16-5 15-33 12c-51-1-100 21-143-16"/>
+<path stroke="#9dbfc9" stroke-width="5" d="M332 266q32 16 58 13m-67 0q22 11 39 11"/>
+<path fill="#ff9741" d="M393 141l250 26c-22 57-137 85-202 50-25-13-42-43-48-76z"/>
+<path fill="#ffbd55" stroke="none" d="M428 169l173 12q-116 63-173-12z"/>
+<path fill="#ffcf57" d="M394 126q105-8 245 29 22 5 17 25l-14-7q-129 2-234-22-21-4-14-25z"/>
+<path stroke="#fff1a0" stroke-width="5" d="M437 135q59 2 119 14"/>
+<path d="M416 137h6" stroke-width="6"/>
+<ellipse cx="368" cy="125" rx="11" ry="15" fill="#193853" stroke="none"/>
+<circle cx="371" cy="120" r="4" fill="white" stroke="none"/>
+<path d="M353 103q10-7 20-3" stroke-width="5"/>
+<ellipse cx="344" cy="150" rx="17" ry="9" fill="#ffa28a" stroke="none"/>
+<g transform="rotate(-11 343 83)">
+<circle cx="337" cy="37" r="8" fill="#ff604d"/>
+<path fill="#337cc8" d="M281 86q6-49 56-47 43 0 61 49z"/>
+<path d="M337 42q-22 12-19 42" stroke="#83caff" stroke-width="5"/>
+<path fill="#22559a" d="M281 82q108-2 153 11 13 8-7 12l-144-8z"/>
+</g>
+<path stroke="#fff" stroke-width="5" d="M249 151l13 8m-24 49 14 1"/>
+<path d="M79 483q-6-25-1-45m634-30q7 15 8 37" stroke="#deaa55" stroke-width="5"/>
+</g></svg>

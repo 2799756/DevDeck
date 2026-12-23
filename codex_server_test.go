@@ -405,6 +405,7 @@ func TestImageTier(t *testing.T) {
 }
 
 // TestStage2Activity 验证官方命令输出、推理标签及会话持久化。
+// 验证工具活动和读图路径在结束后可从历史恢复。
 func TestStage2Activity(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "history.json")
@@ -422,6 +423,9 @@ func TestStage2Activity(t *testing.T) {
 {"method":"item/commandExecution/outputDelta","params":{"threadId":"a","turnId":"t","itemId":"c","delta":"password=hidden\nok"}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"c","type":"commandExecution","exitCode":1,"durationMs":35}}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"r","type":"reasoning","text":"hidden"}}}
+{"method":"item/started","params":{"threadId":"a","turnId":"t","item":{"id":"img","type":"imageView","path":"a b.png"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"img","type":"imageView"}}}
+{"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"img2","type":"imageView","path":"second.png"}}}
 {"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"type":"agentMessage","text":"ok"}}}
 {"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}}
 `
@@ -440,8 +444,11 @@ func TestStage2Activity(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := store.snapshot(map[string]string{"p": dir}, 1)[0].Messages[0]
-	if m.At == 0 || m.Millis != 99 || len(m.Activities) != 3 {
+	if m.At == 0 || m.Millis != 99 || len(m.Activities) != 5 {
 		t.Fatal(m)
+	}
+	if img := m.Activities[2]; img.Kind != "image" || img.Status != "done" || img.Detail != "a b.png" || m.Activities[3].Detail != "second.png" {
+		t.Fatal(m.Activities)
 	}
 	a := m.Activities[0]
 	if a.Millis != 35 || a.Status != "failed" || strings.Contains(a.Detail, "hidden") || !strings.Contains(a.Detail, "ok") || m.Activities[1].Title != "模型推理处理" || m.Activities[1].Detail != "" {

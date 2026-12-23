@@ -345,6 +345,11 @@ test('Git 分支与历史仅在展开时请求',async()=>{
   assert.equal(commands.length,1)
   g.toggleGitDetail('branch')
   assert.equal(commands.at(-1).Review.Detail,'branch')
+  assert.equal(g.waiting.value,true)
+  g.review.value.Busy=true
+  g.toggleGitDetail('branch')
+  assert.equal(g.gitPanel.value,'')
+  assert.equal(commands.length,2)
 })
 
 test('编译并渲染真实审查模板', async () => {
@@ -360,10 +365,13 @@ test('编译并渲染真实审查模板', async () => {
   assert.doesNotMatch(html, /未检测到 GitHub CLI|新建并切换|丢弃修改|<code>@@/)
   assert.match(html, /hunkRule/)
   g.gitPanel.value = 'branch'
-  assert.match(await view(), /新建并切换/)
+  const branch = await view()
+  assert.match(branch, /新建并切换/)
+  assert.doesNotMatch(branch, /reviewGrid|patchCanvas/)
   g.gitPanel.value = 'pr'
   assert.match(await view(), /未检测到 GitHub CLI/)
   g.gitPanel.value = ''
+  assert.match(await view(), /patchCanvas/)
   assert.doesNotMatch(html, /文件操作/)
   assert.match(html, /差异原文/)
   g.gitMenu.value = 'repo'

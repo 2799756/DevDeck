@@ -14,16 +14,11 @@ import (
 	"time"
 )
 
-// agyAccount 记录登录身份指纹与本地偏好；快照状态由内存凭据库派生下发，不写入 agy-accounts.json。
+// agyAccount 保存公开偏好，登录状态只从独立账号目录派生。
 type agyAccount struct {
 	ID, Label, Model, Effort string
-	HasSnapshot              bool
-	SnapshotAt               int64
-}
-
-// agyAccountRecord 仅包含落盘到 agy-accounts.json 的公开字段，保证旧版配置完全兼容。
-type agyAccountRecord struct {
-	ID, Label, Model, Effort string
+	Default                  bool `json:"Default,omitempty"`
+	SignedIn                 bool `json:"SignedIn,omitempty"`
 }
 
 // isAgyGoogleID 校验账号标识是否为 64 位小写十六进制 Google OAuth 指纹（排除 gemini/custom/空）。
@@ -47,6 +42,16 @@ func agyIdentity(status string) (string, error) {
 
 // currentAgyAccount 非交互查询，显式配置的 Gemini 提供方不借用系统 Google 登录。
 func currentAgyAccount(parent context.Context, dir string) (string, error) {
+	if home := agyContextHome(parent); home != "" {
+		path, err := profileToken(home, false)
+		if err != nil {
+			return "", errAgyLogin
+		}
+		if _, err := os.Stat(path); err != nil {
+			return "", errAgyLogin
+		}
+		return verifyAgyProfile(parent, dir, agyGoogleStatus)
+	}
 	root, err := agyRoot()
 	if err != nil {
 		return "", err
@@ -68,6 +73,17 @@ func currentAgyAccount(parent context.Context, dir string) (string, error) {
 	if cfg.ModelProvider != "" || strings.EqualFold(os.Getenv("AGY_ADC_AUTH"), "true") {
 		return "custom", nil
 	}
+	return "", errAgyLogin
+}
+
+// agyGoogleStatus 仅查询指定子进程环境中的官方 Google 登录身份。
+func agyGoogleStatus(parent context.Context, dir string) (string, error) {
+	id, _, err := agyLoginDetails(parent, dir)
+	return id, err
+}
+
+// agyLoginDetails 只向账号管理返回经校验的邮箱，不记录原始登录回执。
+func agyLoginDetails(parent context.Context, dir string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	raw, err := agentTransport(ctx, []string{"agy.exe", "login", "--status"}, dir, false, func(r, w *os.File) (string, error) {
@@ -80,15 +96,20 @@ func currentAgyAccount(parent context.Context, dir string) (string, error) {
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", "", ctx.Err()
 		}
 		var exit *agentExitError
 		if errors.As(err, &exit) && exit.code == 1 {
-			return "", errAgyLogin
+			return "", "", errAgyLogin
 		}
-		return "", fmt.Errorf("暂时无法确认 Antigravity 登录状态，请重试")
+		return "", "", fmt.Errorf("暂时无法确认 Antigravity 登录状态，请重试")
 	}
-	return agyIdentity(raw)
+	id, err := agyIdentity(raw)
+	if err != nil {
+		return "", "", err
+	}
+	email, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(raw), "Signed in as "), " ")
+	return id, email, nil
 }
 
 var errAgyLogin = errors.New("请先登录 Antigravity")
@@ -112,30 +133,28 @@ func matchAgyAccount(bound, current string) error {
 	return nil
 }
 
-// agyBusy 切换共享登录前检查全部运行中、待审批和已排队的任务。
-func (store *chatStore) agyBusy() bool {
-	for _, job := range store.jobs {
-		if job.agy {
-			return true
-		}
-	}
-	return slices.ContainsFunc(store.queue, func(q agentRequest) bool { return q.usesAgy() })
-}
-
 // loadAgyAccounts 与官方登录数据分开保存，不以损坏的配置覆盖已有偏好。
 func loadAgyAccounts(file string) ([]agyAccount, error) {
 	raw, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	var records []agyAccountRecord
-	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &records) != nil || len(records) > 64 {
+	var records []agyAccount
+	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &records) != nil {
 		return nil, fmt.Errorf("Antigravity 账号设置读取失败，原文件已保留")
 	}
 	items := make([]agyAccount, 0, len(records))
 	seen := map[string]bool{}
 	for _, r := range records {
-		p := agyAccount{ID: r.ID, Label: r.Label, Model: r.Model, Effort: r.Effort}
+		p := r
+		p.SignedIn = false
+		if home := agyProfileHome(filepath.Dir(file), p.ID); home != "" {
+			if path, e := profileToken(home, false); e == nil {
+				if info, e := os.Stat(path); e == nil && info.Size() > 0 && info.Size() <= agyMaxCredBlobBytes {
+					p.SignedIn = true
+				}
+			}
+		}
 		if seen[p.ID] || !p.valid() {
 			return nil, fmt.Errorf("Antigravity 账号设置无效，原文件已保留")
 		}
@@ -145,18 +164,20 @@ func loadAgyAccounts(file string) ([]agyAccount, error) {
 	return items, nil
 }
 
-// writeAgyAccounts 仅将公开字段原子写入 agy-accounts.json，避免落盘内存派生快照字段。
+// writeAgyAccounts 只持久化公开偏好，绝不将登录文件或运行状态写入账号清单。
 func writeAgyAccounts(file string, items []agyAccount) error {
-	records := make([]agyAccountRecord, len(items))
-	for i, item := range items {
-		records[i] = agyAccountRecord{
-			ID:     item.ID,
-			Label:  item.Label,
-			Model:  item.Model,
-			Effort: item.Effort,
-		}
+	records := slices.Clone(items)
+	for i := range records {
+		records[i].SignedIn = false
 	}
-	return writeProfileJSON(file, records)
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return fmt.Errorf("编码 Antigravity 账号设置失败：%w", err)
+	}
+	if len(data) > 1<<20 {
+		return fmt.Errorf("Antigravity 账号设置过大")
+	}
+	return atomicWrite(file, data)
 }
 
 // valid 拒绝异常标识与不适合展示的账号设置。
@@ -180,7 +201,7 @@ func nextAgyAccountLabel(items []agyAccount) string {
 	}
 }
 
-// ensureAgyAccount 为新保存快照的 Google 账号补建或更新名称，不清空已保存的模型偏好。
+// ensureAgyAccount 为新登录的 Google 账号补建或更新名称，不清空已保存的模型偏好。
 func (p *workspacePacket) ensureAgyAccount(file, id, label string) error {
 	if p.AgyProfileError != "" {
 		return errors.New(p.AgyProfileError)
@@ -200,9 +221,6 @@ func (p *workspacePacket) ensureAgyAccount(file, id, label string) error {
 		}
 		items[index].Label = label
 	} else {
-		if len(items) >= 64 {
-			return fmt.Errorf("最多保存 64 组账号设置")
-		}
 		if label == "" {
 			label = nextAgyAccountLabel(items)
 		}
@@ -215,18 +233,53 @@ func (p *workspacePacket) ensureAgyAccount(file, id, label string) error {
 	return nil
 }
 
-// syncAgyAccounts 将内存凭据库中的快照只读元数据同步到下发给前端的账号列表。
-func (p *workspacePacket) syncAgyAccounts(vault *agyVault) {
-	if len(p.AgyAccounts) == 0 {
-		return
+// selectAgyDefault 持久化默认账号，已绑定的会话仍使用原账号。
+func (p *workspacePacket) selectAgyDefault(file, id string) error {
+	items := slices.Clone(p.AgyAccounts)
+	found := false
+	for i := range items {
+		items[i].Default = items[i].ID == id
+		if items[i].Default {
+			items[i].SignedIn = true
+			found = true
+		}
 	}
+	if !found {
+		return errAgyLogin
+	}
+	if err := writeAgyAccounts(file, items); err != nil {
+		return err
+	}
+	p.AgyAccounts = items
+	return nil
+}
+
+// agySignedIn 判断历史会话能否使用自己的账号继续发送。
+func (p *workspacePacket) agySignedIn(id string) bool {
+	return isAgyGoogleID(id) && slices.ContainsFunc(p.AgyAccounts, func(a agyAccount) bool { return a.ID == id && a.SignedIn })
+}
+
+// resolveAgyAccount 优先绑定原会话，显式换号和新会话固定使用发送时选中的账号。
+func (p *workspacePacket) resolveAgyAccount(session *chatSession, requested string, switching bool) (string, error) {
+	id := requested
+	if session != nil && !switching && session.AgyProfile != "" {
+		id = session.AgyProfile
+	}
+	if id == "" {
+		id = p.AgyCurrent
+	}
+	if p.agySignedIn(id) || id == p.AgyCurrent && (id == "gemini" || id == "custom") {
+		return id, nil
+	}
+	return "", errAgyLogin
+}
+
+// markAgySignedOut 仅标记已确认失效的账号，网络故障不清空其他登录。
+func (p *workspacePacket) markAgySignedOut(id string) {
 	items := slices.Clone(p.AgyAccounts)
 	for i := range items {
-		if vault != nil {
-			items[i].HasSnapshot, items[i].SnapshotAt = vault.snapshotMeta(items[i].ID)
-		} else {
-			items[i].HasSnapshot = false
-			items[i].SnapshotAt = 0
+		if items[i].ID == id {
+			items[i].SignedIn = false
 		}
 	}
 	p.AgyAccounts = items
@@ -248,8 +301,8 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 		a.Label = strings.TrimSpace(a.Label)
 		a.Model = strings.TrimSpace(a.Model)
 		a.Effort = strings.TrimSpace(a.Effort)
-		a.HasSnapshot = false
-		a.SnapshotAt = 0
+		a.SignedIn = false
+		a.Default = false
 		if !a.valid() {
 			return fmt.Errorf("请刷新登录，核对账号名称后重试")
 		}
@@ -263,12 +316,10 @@ func (p *workspacePacket) changeAgyAccount(file string, a agyAccount, remove boo
 				}
 			}
 			if index >= 0 {
-				a.HasSnapshot, a.SnapshotAt = items[index].HasSnapshot, items[index].SnapshotAt
+				a.SignedIn, a.Default = items[index].SignedIn, items[index].Default
 				items[index] = a
-			} else if len(items) < 64 {
-				items = append(items, a)
 			} else {
-				return fmt.Errorf("最多保存 64 组账号设置")
+				items = append(items, a)
 			}
 		} else {
 			if index < 0 {

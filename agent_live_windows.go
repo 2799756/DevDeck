@@ -34,6 +34,10 @@ type liveAgent struct {
 	meta           agentEvent
 	acp            *acpClient
 	session        acpSession
+	warm           chan *acpClient
+	warmIdentity   agyWarmIdentity
+	agyModel       string
+	agyEffort      string
 	claude         *claudeStream
 	sampling       bool
 	predict        bool
@@ -45,7 +49,8 @@ var idleAgents = struct {
 	roots    map[*liveAgent]string
 	removing map[string]bool
 	stopped  bool
-}{items: make(map[int]*liveAgent), roots: make(map[*liveAgent]string), removing: make(map[string]bool)}
+	warming  map[string]*agyWarmRequest
+}{warming: make(map[string]*agyWarmRequest), items: make(map[int]*liveAgent), roots: make(map[*liveAgent]string), removing: make(map[string]bool)}
 
 // logSlowAgentStep 只记录明显影响发送体验的慢步骤，不记录消息、配置和账号。
 func logSlowAgentStep(id int, step string, start time.Time) {
@@ -68,7 +73,16 @@ func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
 		shared := codexResourceHome(q.codex.Home)
 		files = []string{filepath.Join(q.codex.Home, "auth.json"), filepath.Join(shared, "config.toml"), filepath.Join(shared, "AGENTS.md")}
 	case "Antigravity":
-		_ = enc.Encode([]any{q.agyProfile, q.AgyModel, q.AgyEffort})
+		// 显式选择可在原会话更新，切回默认值时重建以免沿用旧配置。
+		_ = enc.Encode([]any{q.agyProfile, q.agyHome, q.AgyModel != "", q.AgyEffort != ""})
+		if q.agyHome != "" {
+			identity, ok := profileWarmIdentity(q.agyHome)
+			if !ok {
+				return [32]byte{}, errAgyLogin
+			}
+			_ = enc.Encode(identity.file)
+			_ = enc.Encode(identity.policy)
+		}
 	case "Claude Code":
 		_ = enc.Encode([]any{q.ClaudeProfile, q.claude, q.ClaudeModel, q.ClaudeEffort})
 		files = []string{filepath.Join(q.claude.Home, ".credentials.json"), filepath.Join(q.claude.Home, "settings.json")}
@@ -111,6 +125,12 @@ func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
 func takeAgent(id int) *liveAgent {
 	idleAgents.Lock()
 	defer idleAgents.Unlock()
+	// 正式发送或关闭先于预热进程就绪时，禁止它随后占用同一会话。
+	for home, r := range idleAgents.warming {
+		if r.id == id {
+			delete(idleAgents.warming, home)
+		}
+	}
 	p := idleAgents.items[id]
 	if p != nil {
 		delete(idleAgents.items, id)
@@ -132,6 +152,18 @@ func forgetAgent(id int) {
 // drainAgents 在登录、切换账号或退出时回收相应进程，锁外等待临时文件清理。
 func drainAgents(provider, home string) {
 	idleAgents.Lock()
+	if provider == "" || provider == "Antigravity" {
+		for path := range idleAgents.warming {
+			if home == "" || strings.EqualFold(home, path) {
+				delete(idleAgents.warming, path)
+			}
+		}
+		if home == "" {
+			verifiedAgyProfiles.Clear()
+		} else {
+			verifiedAgyProfiles.Delete(home)
+		}
+	}
 	if provider == "" {
 		idleAgents.stopped = true
 	}
@@ -155,6 +187,11 @@ func drainAgents(provider, home string) {
 func (p *liveAgent) park(id int, ttl time.Duration) {
 	idleAgents.Lock()
 	defer idleAgents.Unlock()
+	p.parkLocked(id, ttl)
+}
+
+// parkLocked 在连接池锁内登记回收定时器，防止借出与到期并发。
+func (p *liveAgent) parkLocked(id int, ttl time.Duration) {
 	if idleAgents.stopped || idleAgents.items[id] != nil {
 		p.cancel()
 		return
@@ -287,7 +324,12 @@ func startLiveAgent(ctx context.Context, id int, args []string, dir string, rele
 
 // matches 仅在尚未发送新消息时检查进程，发送失败后绝不自动重放。
 func (p *liveAgent) matches(key [32]byte, thread string) bool {
-	if thread == "" || p.thread != thread || p.key != key || p.ctx.Err() != nil {
+	return thread != "" && p.thread == thread && p.key == key && p.alive()
+}
+
+// alive 检查空闲期间已退出但管道尚未回收的进程。
+func (p *liveAgent) alive() bool {
+	if p.ctx.Err() != nil {
 		return false
 	}
 	state, err := windows.WaitForSingleObject(p.process, 0)
@@ -313,7 +355,32 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 		return "", err
 	}
 	p := takeAgent(q.ID)
-	if p != nil && !p.matches(key, q.Thread) {
+	if p != nil && p.warm != nil {
+		if q.Lead == "Antigravity" && q.checkAgyOnStart != nil && p.ctx.Err() == nil {
+			warmKey, keyErr := agyWarmKey(dir, q, args)
+			if keyErr == nil && p.key == warmKey {
+				emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "正在启动"})
+				err = p.adoptWarmAgy(ctx, func() (agyWarmIdentity, bool) { return profileWarmIdentity(q.agyHome) })
+				if err != nil {
+					p.cancel()
+					<-p.done
+					if release != nil {
+						release()
+					}
+					return "", err
+				}
+			}
+		}
+		if p.acp == nil || !p.alive() {
+			p.cancel()
+			<-p.done
+			p = nil
+		} else {
+			p.key = key
+			p.warm = nil
+			p.warmIdentity = agyWarmIdentity{}
+		}
+	} else if p != nil && !p.matches(key, q.Thread) {
 		p.cancel()
 		<-p.done
 		p = nil
@@ -321,20 +388,6 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 	if p == nil {
 		if q.Lead == "Antigravity" || q.Lead == "Codex" {
 			emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "正在启动"})
-		}
-		if q.checkAgyOnStart != nil {
-			start := time.Now()
-			current, err := q.checkAgyOnStart(ctx, dir)
-			logSlowAgentStep(q.ID, "Antigravity 重连登录检查", start)
-			if err == nil {
-				err = matchAgyAccount(q.agyProfile, current)
-			}
-			if err != nil {
-				if release != nil {
-					release()
-				}
-				return "", err
-			}
 		}
 		if q.Lead == "Claude Code" {
 			args = append(args, "--input-format", "stream-json")
@@ -361,12 +414,25 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 			p.home = q.codex.Home
 		} else if q.Lead == "Claude Code" {
 			p.home = q.claude.Home
+		} else if q.Lead == "Antigravity" {
+			p.home = q.agyHome
 		}
 	} else if release != nil {
 		release()
 	}
 	stop := context.AfterFunc(ctx, p.cancel)
-	body, err := p.exchange(ctx, q, dir, prompt, stat, decisions, emit)
+	if q.Lead == "Antigravity" && p.acp == nil {
+		bound := q.agyProfile
+		err = p.connectAgy(ctx, &q, dir, emit)
+		if err == nil && bound != q.agyProfile {
+			// 首轮核验后按实际账号绑定连接。
+			p.key, err = liveKey(dir, q, args)
+		}
+	}
+	var body string
+	if err == nil {
+		body, err = p.exchange(ctx, q, dir, prompt, stat, decisions, emit)
+	}
 	stop()
 	if ctx.Err() != nil {
 		err = ctx.Err()
@@ -386,6 +452,36 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 	}
 	p.park(q.ID, 10*time.Minute)
 	return body, nil
+}
+
+// connectAgy 仅并行执行协议握手，身份通过前不打开线程或发送正文。
+func (p *liveAgent) connectAgy(ctx context.Context, q *agentRequest, dir string, emit func(agentEvent)) error {
+	ready := make(chan error, 1)
+	go func() {
+		start := time.Now()
+		var err error
+		p.acp, err = connectACP(p.ctx, p.reader, p.writer)
+		logSlowAgentStep(q.ID, "ACP 握手", start)
+		ready <- err
+	}()
+	if q.checkAgyOnStart != nil {
+		start := time.Now()
+		current, err := q.checkAgyOnStart(ctx, dir)
+		logSlowAgentStep(q.ID, "Antigravity 登录检查", start)
+		if err == nil {
+			err = matchAgyAccount(q.agyProfile, current)
+		}
+		if err != nil {
+			p.cancel()
+			<-ready
+			return err
+		}
+		if q.agyProfile != current {
+			q.agyProfile = current
+			emit(agentEvent{ID: q.ID, agyProfile: current})
+		}
+	}
+	return <-ready
 }
 
 // awaitBaseline 允许 CLI 提前握手，但采集完写入基线并确认未取消后才能发送正文。
@@ -428,12 +524,6 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		return p.codex.runTurn(ctx, p.meta, q, dir, prompt, decisions, emit)
 	case "Antigravity":
 		start := time.Now()
-		if p.acp == nil {
-			p.acp, err = connectACP(p.ctx, p.reader, p.writer)
-			if err != nil {
-				return "", err
-			}
-		}
 		if len(q.images()) > 0 && !p.acp.caps.PromptCapabilities.Image {
 			return "", fmt.Errorf("当前 Antigravity ACP 未声明图片支持")
 		}
@@ -443,8 +533,15 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 				return "", err
 			}
 			p.thread = p.session.SessionID
-			logSlowAgentStep(q.ID, "ACP 握手与会话初始化", start)
+			logSlowAgentStep(q.ID, "ACP 会话初始化", start)
+		} else if p.agyModel != q.AgyModel || p.agyEffort != q.AgyEffort {
+			p.session, err = p.acp.configureSession(p.session, q)
+			if err != nil {
+				return "", err
+			}
+			logSlowAgentStep(q.ID, "ACP 更新模型配置", start)
 		}
+		p.agyModel, p.agyEffort = q.AgyModel, q.AgyEffort
 		if err = q.awaitBaseline(ctx); err != nil {
 			return "", err
 		}

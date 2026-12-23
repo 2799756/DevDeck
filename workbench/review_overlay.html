@@ -217,7 +217,8 @@
     </details>
 
   </div>
-  <div class="reviewGrid" v-show="!gitPanel">
+  <!-- 管理页打开时跳过文件树和逐行差异渲染。 -->
+  <div class="reviewGrid" v-else>
     <aside class="reviewSide">
       <div class="reviewSearch">
         <input class="textField xs" type="search" v-model="findPath" placeholder="筛选变更文件…" aria-label="筛选变更文件">

@@ -50,7 +50,7 @@ function localFileButton(value: string, label = '', location = ''): string {
   if (parts.some(part => !part || /[ .]$/.test(part))) return ''
   const name = parts[parts.length - 1]
   if (!label && !/\.[\p{L}\d_-]+$/u.test(name)) return ''
-  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}${location}（右键定位文件或复制路径）">${label || name + location}</button>`
+  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}">${label || name + location}</button>`
 }
 
 // 仅识别常见文件扩展名，避免将版本号、网址和普通代码变成项目链接。
@@ -65,7 +65,7 @@ function chatFileTarget(value: string) {
   return { path, location }
 }
 
-// 项目相对路径保留目录信息，单独的文件名按项目根目录解析。
+// 项目链接保留原文中的行列号，悬停只显示文件路径。
 function chatFileButton(value: string): string {
   const { path: target, location } = chatFileTarget(value)
   if (/^file:/i.test(target)) return localFileButton(localFilePath(target), '', location)
@@ -73,7 +73,7 @@ function chatFileButton(value: string): string {
   const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/^[\p{L}\d_.-]+(?:\/[\p{L}\d_.-]+)*$/u.test(path) || path.split('/').some(part => /[.]$/.test(part))) return ''
   if (!previewableChatFile(path) && !/\.(exe|pdf|png|jpe?g|gif|webp)$/i.test(path)) return ''
-  return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}${location}（右键定位文件或复制路径）">${value}</button>`
+  return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}">${value}</button>`
 }
 
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
@@ -110,7 +110,7 @@ function inlineMarkdown(raw: string, session: number): string {
       return stash(`<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="/api/chat-preview?session=${session}&amp;path=${encoded}" alt="${caption}"><span>${caption}</span></button>`)
     }
     if (/^[a-z]:\//i.test(path)) return stash(localFileButton(path, label, location) || original)
-    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="打开或定位 ${path}${location}">${caption}</button>`)
+    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="${path}">${caption}</button>`)
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
@@ -223,8 +223,22 @@ export function highlightCode(raw: string, lang: string): string {
 }
 
 // 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
-export function renderMarkdown(source: string, session = 0): string {
-  return markdownBlocks(source, session).join('')
+export function renderMarkdown(source: string, session = 0, allowRun = false): string {
+  return markdownBlocks(source, session, undefined, allowRun).join('')
+}
+
+// 只允许明确标注终端语言的单行命令，排除提示符、注释和隐藏控制字符。
+function commandButton(lang: string, code: string, session: number): string {
+  const line = code.trim()
+  if (!line || /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(code) ||
+      /^(?:#|::|rem(?:\s|$)|\$\s|PS [^>]*>|[a-z]:\\[^>]*>)/i.test(line)) return ''
+  const kind = lang.toLowerCase()
+  const shell = /^(powershell|pwsh|ps1)$/.test(kind) ? 'powershell'
+    : /^(cmd|bat|batch)$/.test(kind) ? 'cmd'
+    : /^(bash|sh|gitbash|git-bash)$/.test(kind) ? 'gitbash'
+    : kind === 'shell' ? 'default' : ''
+  if (!shell) return ''
+  return `<button type="button" class="codeRunBtn" data-shell="${shell}" data-session="${session}" title="在当前项目终端执行">▶ 执行</button>`
 }
 
 // 每条流只复用解析器确认的完整块，切换会话或正文被替换时从头解析。
@@ -250,8 +264,8 @@ export function createMarkdownStream() {
   }
 }
 
-// 仅在围栏外遇到已换行的空行时提交前缀，流尾仍可能变为表格、列表或代码块。
-function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}): string[] {
+// 只提交完整块，保留列表内部的空行以便后续说明和代码块继续归属当前项。
+function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}, allowRun = false, depth = 0): string[] {
   const renderInline = (raw: string) => inlineMarkdown(raw, session)
   if (!source) return []
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -280,10 +294,12 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       const minLen = fence[1].length
       const lang = fence[2] || ''
       const body: string[] = []
+      let closed = false
       i++
       while (i < lines.length) {
         const close = lines[i].trim()
         if (close.length >= minLen && close.split('').every(ch => ch === marker)) {
+          closed = true
           i++
           break
         }
@@ -291,6 +307,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
         i++
       }
       const rawCode = body.join('\n')
+      const runBtn = allowRun && closed ? commandButton(lang, rawCode, session) : ''
       const lineCount = body.length
       const collapsible = lineCount > 18
       const langTag = lang ? `<span class="codeLang">${escapeHtml(lang)}</span>` : '<span class="codeLang">code</span>'
@@ -298,7 +315,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
         ? `<button type="button" class="codeToggleBtn" data-toggle-code="${lineCount}">展开全部 (${lineCount} 行)</button>`
         : ''
       out.push(
-        `<div class="codeBlock${collapsible ? ' isCollapsed' : ''}"><div class="codeBar">${langTag}<div class="codeBarActs">${toggleBtn}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div></div><pre><code>${highlightCode(rawCode, lang)}</code></pre></div>`,
+        `<div class="codeBlock${collapsible ? ' isCollapsed' : ''}"><div class="codeBar">${langTag}<div class="codeBarActs">${toggleBtn}${runBtn}<button type="button" class="codeCopyBtn" data-copy-code="${escapeHtml(rawCode)}">复制代码</button></div></div><pre><code>${highlightCode(rawCode, lang)}</code></pre></div>`,
       )
       continue
     }
@@ -366,15 +383,44 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       continue
     }
 
-    // 有序列表。
-    if (/^\d+[.)]\s+/.test(trimmed)) {
+    // 保留分段的起始编号，同级条目由浏览器递增，缩进内容沿用块渲染器。
+    const ordered = /^(\s*)(\d+)[.)]\s+/
+    const first = line.match(ordered)
+    if (first) {
       const items: string[] = []
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-        const content = lines[i].replace(/^\s*\d+[.)]\s+/, '')
-        items.push(`<li>${renderInline(content)}</li>`)
-        i++
+      const start = Number(first[2])
+      const attr = start !== 1 && Number.isSafeInteger(start) ? ` start="${start}"` : ''
+      while (i < lines.length) {
+        const marker = lines[i].match(ordered)
+        if (!marker || marker[1] !== first[1]) break
+        const content = lines[i++].slice(marker[0].length)
+        const children: string[] = []
+        let fenceMarker = ''
+        while (i < lines.length) {
+          const next = lines[i]
+          // 围栏内的空行和未缩进代码都属于原代码块，避免误识别成列表或正文。
+          if (fenceMarker) {
+            const close = next.trim()
+            if (close.length >= fenceMarker.length && close.split('').every(ch => ch === fenceMarker[0])) fenceMarker = ''
+            children.push(next.slice(Math.min(next.length - next.trimStart().length, marker[0].length)))
+            i++
+            continue
+          }
+          if (!next.trim()) {
+            if (children.length) children.push('')
+            i++
+            continue
+          }
+          const indent = next.length - next.trimStart().length
+          if (depth >= 8 || indent <= marker[1].length) break
+          fenceMarker = next.trim().match(/^(`{3,}|~{3,})\s*[a-zA-Z0-9_+#.-]*$/)?.[1] || ''
+          children.push(next.slice(Math.min(indent, marker[0].length)))
+          i++
+        }
+        const nested = children.length ? markdownBlocks(children.join('\n'), session, undefined, allowRun, depth + 1).join('') : ''
+        items.push(`<li>${renderInline(content)}${nested}</li>`)
       }
-      out.push(`<ol class="mdList">${items.join('')}</ol>`)
+      out.push(`<ol class="mdList"${attr}>${items.join('')}</ol>`)
       continue
     }
 

@@ -171,7 +171,7 @@
 
       <!-- 未登录 / 连接超时 / 连接失败直接提供「重试」与「登录/重新登录」双入口 -->
       <div v-if="!selectedAccount.disabled && !selectedAccount.missing && (selectedAccount.problem || selectedAccount.needsLogin)"
-           class="detailAlertBanner" :class="selectedAccount.needsLogin ? 'warn' : 'err'" role="status">
+           class="detailAlertBanner" :class="selectedAccount.needsLogin ? 'info' : 'err'" role="status">
         <div class="detailAlertText">
           <strong>{{ selectedAccount.needsLogin ? '此账号尚未登录' : '账号连接异常' }}</strong>
           <span v-if="!selectedAccount.needsLogin">{{ selectedAccount.info }}</span>

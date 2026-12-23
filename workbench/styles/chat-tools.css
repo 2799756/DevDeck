@@ -405,6 +405,16 @@
   max-width: min(92vw, 1200px); max-height: 86vh; border-radius: var(--radius-md);
   box-shadow: var(--shadow-modal); border: 1px solid color-mix(in srgb, var(--action-fg) 16%, transparent);
 }
+.contextMenu.overPreview { z-index: 131; }
+.previewArrow, .previewPosition {
+  position: absolute; display: grid; place-items: center; color: white;
+  background: rgb(20 22 28 / 78%); border: 1px solid rgb(255 255 255 / 22%); border-radius: var(--radius-pill);
+}
+.previewArrow { left: clamp(6px, 2vw, 28px); width: 40px; height: 40px; padding: 0; cursor: pointer; }
+.previewArrow.next { left: auto; right: clamp(6px, 2vw, 28px); }
+.previewArrow.next svg { transform: rotate(180deg); }
+.previewArrow:hover { background: rgb(55 59 68 / 96%); }
+.previewPosition { bottom: 12px; padding: 4px 12px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
 
 /* Agent 执行过程可视化时间线详情与单步展开 */
 .activityDetail {

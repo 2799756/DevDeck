@@ -41,6 +41,7 @@ type acpClient struct {
 	out              *json.Encoder
 	seq              int
 	caps             acpCapabilities
+	personalOAuth    bool
 	commandsSession  string
 	compactAvailable bool
 }
@@ -82,6 +83,7 @@ func connectACP(ctx context.Context, r io.Reader, w io.Writer) (*acpClient, erro
 	var init struct {
 		ProtocolVersion   int
 		AgentCapabilities acpCapabilities
+		AuthMethods       []struct{ ID string }
 	}
 	params := rpcFields{
 		"protocolVersion":    1,
@@ -95,6 +97,11 @@ func connectACP(ctx context.Context, r io.Reader, w io.Writer) (*acpClient, erro
 		return nil, fmt.Errorf("需要 ACP v1，Antigravity 返回版本 %d", init.ProtocolVersion)
 	}
 	c.caps = init.AgentCapabilities
+	for _, method := range init.AuthMethods {
+		if method.ID == "oauth-personal" {
+			c.personalOAuth = true
+		}
+	}
 	return c, nil
 }
 

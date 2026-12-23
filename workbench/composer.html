@@ -5,7 +5,7 @@
                 <button class="primaryBtn sm" :disabled="secretSending" @click="openSecrets(true)">查看并授权</button>
               </div>
               <div v-if="unavailable.length" class="composerNote info">{{unavailable[0]}} 尚未连接 <button type="button" class="textBtn" @click="connectFromChat(unavailable[0])">开始使用</button></div>
-              <div v-else-if="accountIssue" class="composerNote" :class="[accountIssue.tone || 'info', { accountIssueNote: !!(accountIssue.switchAgyId || accountIssue.adoptAgyId || accountIssue.relogin || accountIssue.manageId) }]" role="status"><span>{{accountIssue.message}}</span>
+              <div v-else-if="accountIssue" class="composerNote" :class="[accountIssue.tone || 'info', { accountIssueNote: !!(accountIssue.adoptAgyId || accountIssue.relogin || accountIssue.manageId) }]" role="status"><span>{{accountIssue.message}}</span>
                 <template v-if="accountIssue.relogin && accountIssue.login!==undefined">
                   <div class="accountIssueActions">
                     <button v-if="accountIssue.probeId" type="button" class="textBtn" :disabled="!!instances.health[accountIssue.probeId]?.Checking" @click="instances.probe(accountIssue.probeId)">{{ instances.health[accountIssue.probeId]?.Checking ? '检测中…' : '重试检测' }}</button>
@@ -19,13 +19,7 @@
                   </div>
                 </template>
                 <button v-else-if="accountIssue.login!==undefined" type="button" class="textBtn" @click="connectFromChat(accountIssue.provider,accountIssue.login)">登录</button>
-                <template v-else-if="accountIssue.switchAgyId || accountIssue.adoptAgyId">
-                  <button v-if="accountIssue.switchAgyId" type="button" class="composerQuickSwitchBtn"
-                          :disabled="agyBusy || !!cliBusy || !!agyVaultError"
-                          :title="agyBusy ? '请先等待当前 Antigravity 任务结束后再切号' : '一键切回 ' + accountIssue.switchAgyLabel"
-                          @click="switchAgyAccount(accountIssue.switchAgyId)">
-                    {{ cliBusy === 'switchAgyAccount' && agySwitchingId === accountIssue.switchAgyId ? '切换中…' : '一键切回 ' + accountIssue.switchAgyLabel }}
-                  </button>
+                <template v-else-if="accountIssue.adoptAgyId">
                   <button v-if="accountIssue.adoptAgyId" type="button" class="composerQuickSwitchBtn secondary"
                           :disabled="agyOperating"
                           :title="'在当前对话改用 ' + accountIssue.adoptAgyLabel + ' 并自动衔接上下文'"
@@ -293,10 +287,9 @@
                     </template>
                     <button
                       ref="pickerTrigger" type="button" class="chipBtn modelTrigger"
-                      :class="{ open: agentPopover, warn: currentAccount.warn, busy: currentAccount.busy }"
+                      :class="{ open: agentPopover, busy: currentAccount.busy }"
                       :aria-expanded="agentPopover" aria-haspopup="dialog"
                       :aria-label="'当前账号与模型：' + currentAccount.name + ' · ' + (activeLead==='API' ? (currentAccount.modelHint || '固定模型') : (effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型'))"
-                      :title="currentAccount.title + (activeLead!=='API' ? ' · ' + (effectiveModel(activeLead) || '默认模型') + (effectiveEffort(activeLead) ? ' · ' + formatEffortLabel(effectiveEffort(activeLead), false) : '') : '')"
                       @click.stop="toggleAgentPopover"
                     >
                       <span v-if="currentAccount.provider==='API'" class="agentIcon sm apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
@@ -314,7 +307,6 @@
                         <span class="modelTriggerName">{{ effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型' }}</span>
                         <span v-if="effectiveEffort(activeLead)" class="effortBadge">{{ formatEffortShort(effectiveEffort(activeLead)) }}</span>
                       </template>
-                      <span v-if="currentAccount.warn" class="accountSwitchWarnDot" aria-hidden="true"></span>
                       <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
                     <button v-if="fastTier" type="button" class="chipBtn speedPick"

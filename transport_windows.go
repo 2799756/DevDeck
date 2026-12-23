@@ -81,6 +81,13 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 	if extra, ok := ctx.Value(extraEnvContext{}).([]string); ok && len(extra) > 0 {
 		env = append(env, extra...)
 	}
+	// 最后应用独立账号环境，避免继承的 API 变量覆盖所选登录。
+	if home := agyContextHome(ctx); home != "" {
+		if !filepath.IsAbs(home) || !validDir(home) {
+			return "", fmt.Errorf("Antigravity 账号目录不可用")
+		}
+		env = agyProfileEnv(env, home)
+	}
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("访问项目目录失败：%w", err)
@@ -188,8 +195,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 	if sessions[q.ID] != nil {
 		return fmt.Errorf("该会话正在运行")
 	}
-	if q.usesAgy() && agyAccountBusy.Load() {
-		return fmt.Errorf("请先完成 Antigravity 账号操作")
+	if q.usesAgy() && (isAgyGoogleID(q.agyProfile) || q.agyHome != "") {
+		if !isAgyGoogleID(q.agyProfile) || !filepath.IsAbs(q.agyHome) || filepath.Base(q.agyHome) != q.agyProfile {
+			return fmt.Errorf("Antigravity 独立账号目录与会话不符，请重新登录")
+		}
 	}
 	// 发出首个模型请求前确认所选团队程序齐全，避免协作中途因缺少 CLI 失败。
 	for _, name := range []string{q.Lead, q.Helper, q.Second} {
@@ -541,9 +550,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			var release func()
 			switch name {
 			case "Antigravity":
+				ctx := withAgyHome(ctx, q.agyHome)
 				if stage == "汇总" {
-					// 协作可能持续很久，汇总进程启动前确保仍是分派时的登录。
-					current, err := currentAgyAccount(ctx, dir)
+					// 协作可能持续很久，汇总前确认账号目录仍属于分派时的身份。
+					current, err := agyTurnAccount(ctx, dir)
 					if err != nil {
 						return "", err
 					}
@@ -551,23 +561,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						return "", err
 					}
 				}
-				if !turn.Write || turn.Review || turn.Permission == "accept-edits" {
-					root, err := agyRoot()
-					if err != nil {
-						return "", err
-					}
-					mode := "read"
-					if turn.Review {
-						mode = "review"
-					} else if turn.Write {
-						mode = turn.Permission
-					}
-					var cleanup func()
-					args, cleanup, err = agyPolicyArgs(args, root, mode)
-					if err != nil {
-						return "", err
-					}
-					release = cleanup
+				args, release, err = agyLaunchArgs(args, turn)
+				if err != nil {
+					return "", err
 				}
 				if keep {
 					return finish(liveAgentTurn(ctx, args, dir, turn, prompt, &stat, decisions, emit, release))
@@ -659,17 +655,18 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				})
 			}
 		}
-		// 直接追问可沿用已绑定的 ACP 连接，仅在重建进程时重新查询登录。
-		// 排队、协作和首次发送仍在分派前核对本机共享登录。
-		if q.canReuseAgyLogin() {
-			q.checkAgyOnStart = currentAgyAccount
+		// 新会话并行握手与登录检查，已绑定的直接追问仅在重连时核验。
+		// 排队、协作、压缩和未绑定的旧线程仍在分派前核验。
+		newAgy := q.Lead == "Antigravity" && q.Helper == "" && q.Second == "" && !q.Compact && !q.waited && q.Thread == ""
+		if newAgy || q.canReuseAgyLogin() {
+			q.checkAgyOnStart = agyTurnAccount
 		} else if job.agy {
 			// 单人可写回答并行读取登录和项目基线，两者就绪后才向模型发出请求。
 			if !q.Compact && q.canWrite("Antigravity", "回答") {
 				snapshot = startSnapshot(ctx, dir, q.ID)
 			}
 			start := time.Now()
-			current, err := currentAgyAccount(ctx, dir)
+			current, err := agyTurnAccount(withAgyHome(ctx, q.agyHome), dir)
 			logSlowAgentStep(q.ID, "Antigravity 登录检查", start)
 			if err == nil {
 				err = matchAgyAccount(q.agyProfile, current)

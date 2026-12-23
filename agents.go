@@ -64,6 +64,7 @@ type agentRequest struct {
 	createSubtasks                func([]subtaskSpec) []int
 	spawnSubtasks                 func(context.Context, []subtaskSpec) []int
 	verifyTests                   bool
+	agyHome                       string
 	agyProfile                    string
 	waited                        bool
 	checkAgyOnStart               func(context.Context, string) (string, error)

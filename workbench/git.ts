@@ -310,12 +310,16 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     }
   }
 
-  // 展开时才请求分支或历史，沿用已选文件。
+  // 收起管理页无需等待读取完成，展开时才请求当前文件对应的详情。
   function toggleGitDetail(detail: 'branch' | 'history') {
+    if (gitPanel.value === detail) {
+      gitPanel.value = ''
+      return
+    }
     const r = review.value
     if (!r?.Git || r.Busy || waiting.value) return
-    gitPanel.value = gitPanel.value === detail ? '' : detail
-    if (gitPanel.value) void openChanges(r.Mode, r.Path)
+    gitPanel.value = detail
+    void openChanges(r.Mode, r.Path)
   }
 
   // 一次关闭所有 Git 子视图，忽略关闭前已排队的预览快照。

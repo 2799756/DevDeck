@@ -75,7 +75,16 @@
     <span v-else>与本地 DevDeck 服务连接中断，正在自动重连…</span>
   </div>
 
-  <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''"><img class="lightboxImg" :src="lightbox" alt="点击关闭图片预览"></div>
+  <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''" @contextmenu="previewContextMenu">
+    <img :key="lightbox" class="lightboxImg" :src="lightbox" alt="点击关闭图片预览">
+    <template v-if="previewImages.length > 1">
+      <button v-for="dir in [-1,1]" :key="dir" type="button" class="previewArrow" :class="{ next: dir === 1 }"
+              :aria-label="dir === 1 ? '下一张' : '上一张'" @click.stop="stepPreview(dir)">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <span class="previewPosition" aria-live="polite">{{ previewIndex + 1 }} / {{ previewImages.length }}</span>
+    </template>
+  </div>
   <div class="layoutSplit" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
     <aside v-show="sidebarOpen" class="sidebar">
@@ -236,7 +245,7 @@
       <!-- include:service_overview.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
-      <main v-else-if="active && draft" v-show="!expanded" class="chatMain">
+      <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">
         <!-- 唯一单层极简顶栏 -->
         <header class="mainTop">
           <div class="topCrumb">
@@ -402,7 +411,7 @@
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                 </button>
               </div>
-            <div ref="history" @scroll="trackScroll" class="chatScroll" @contextmenu.prevent.stop="openMessageContextMenu($event)" @click="onHistoryClick" @error.capture="onPreviewError">
+            <div ref="history" @scroll="trackScroll" class="chatScroll" @contextmenu.capture="previewContextMenu" @contextmenu.prevent.stop="openMessageContextMenu($event)" @mouseover="showChatFilePath" @click="onHistoryClick" @error.capture="onPreviewError">
             <div class="chatCanvas" :key="active.ID">
               <div v-if="active.ForkOf" class="metaRow">
                 <span v-if="active.ForkOf" class="metaPill subtle">会话分支 · 首次发送携带约 48 KB 历史</span>
@@ -1353,6 +1362,7 @@
   <div
     v-if="ctxMenu.open"
     class="contextMenu"
+    :class="{ overPreview: lightbox }"
     role="menu"
     :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
     @click.stop

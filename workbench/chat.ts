@@ -131,6 +131,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   type PendingAgyAction = {
     action: 'addAgyAccount' | 'switchAgyAccount'
     seq: number
+    previousId?: string
     targetId?: string
     selectAfter?: boolean
     keepPickerOpen?: boolean
@@ -144,8 +145,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     probeId?: string
     tone?: 'info' | 'warn' | 'err'
     waiting?: boolean
-    switchAgyId?: string
-    switchAgyLabel?: string
     adoptAgyId?: string
     adoptAgyLabel?: string
   }
@@ -158,18 +157,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     action?: DiagnosisAction
   }
 
-  const agyAccounts=ref<AgyAccount[]>([]),agyCurrent=ref(''),agyProfileError=ref(''),agyVaultError=ref('')
+  const agyAccounts=ref<AgyAccount[]>([]),agyCurrent=ref(''),agyProfileError=ref('')
   const agyChecking=ref(false),agyNeedsLogin=ref(false)
   const agyAccount=computed(()=>agyAccounts.value.find(a=>a.ID===agyCurrent.value))
   const agyName=ref(''),agySaving=ref(0),agyFeedback=ref('')
-  const agySavingAction=ref<''|'saveAgyAccount'|'saveAgySnapshot'|'removeAgyAccount'>('')
+  const agySavingAction=ref<''|'saveAgyAccount'|'removeAgyAccount'>('')
   const agySwitchingId=ref('')
   const pendingAgyAction=ref<PendingAgyAction|null>(null)
   const agyLoginCanceling = ref(false)
   let pendingAgyLoginSeq = 0
   let cancelPendingLogin = false
 
-  // 取消指定的浏览器登录，等待后端还原凭据后再解除忙碌状态。
+  // 取消指定的浏览器登录，等待后端结束授权后再解除忙碌状态。
   async function cancelAgyLogin() {
     const activeLogin = cliAgent.value === 'Antigravity' && ['addAgyAccount', 'openCLI'].includes(cliBusy.value)
     // 发起和取消走独立 HTTP 请求，等登录进入后台队列后再取消，避免请求乱序。
@@ -188,7 +187,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // 判断 Antigravity 标识是否属于可保存凭据快照的 Google OAuth 账号。
+  // 判断 Antigravity 标识是否属于独立登录的 Google OAuth 账号。
   function isAgyGoogleAccount(id = '') {
     return !!id && id !== 'gemini' && id !== 'custom'
   }
@@ -199,19 +198,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 判断当前是否存在正在运行、待确认或排队的 Antigravity 会话。
   const agyBusy = computed(() => sessions.value.some(s => busy(s) && sessionUsesAgy(s)))
-  // 判断当前是否有 Antigravity 登录、添加或切号 CLI 操作进行中。
+  // 仅在当前登录不可用或正在替换时暂停发送。
   const agyOperating = computed(() =>
-    cliBusy.value === 'addAgyAccount' ||
+    (cliBusy.value === 'addAgyAccount' && !agyCurrent.value) ||
     cliBusy.value === 'switchAgyAccount' ||
     (cliBusy.value === 'openCLI' && (!cliAgent.value || cliAgent.value === 'Antigravity'))
   )
-  // 判断当前是否满足 Antigravity 静默切号前置条件（CLI 已安装、无任务运行、无操作中、凭据库正常）。
+  // 判断当前是否满足 Antigravity 静默切号前置条件（CLI 已安装、无操作中、账号可用）。
   const agyCanSwitch = computed(() =>
     !missing.value.includes('Antigravity') &&
-    !agyBusy.value &&
     !cliBusy.value &&
-    !agySaving.value &&
-    !agyVaultError.value
+    !agySaving.value
   )
   // 切换登录或保存完成后再重设别名，普通快照不打断输入。
   function resetAgyForm(){
@@ -260,75 +257,20 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     try { await window.workbenchCommand({ Action: 'saveAgyAccount', AgyAccount: account, ID: 0, SendID: agySaving.value }) }
     catch { agyFeedback.value = '保存失败，请检查工作台连接'; agySaving.value = 0; agySavingAction.value = '' }
   }
-  // 将当前活跃 Google 登录凭据与白名单缓存加密保存至本地 Vault，支持后续一键静默切号。
-  async function saveAgySnapshot(label?: string) {
-    if (!agyCurrent.value || !isAgyGoogleAccount(agyCurrent.value)) {
-      agyFeedback.value = '仅 Google 登录账号支持保存本地凭据快照'
-      showToast(agyFeedback.value)
-      return false
-    }
-    if (agyVaultError.value) {
-      agyFeedback.value = agyVaultError.value
-      showToast(agyVaultError.value)
-      return false
-    }
-    if (agyProfileError.value) {
-      agyFeedback.value = agyProfileError.value
-      showToast(agyProfileError.value)
-      return false
-    }
-    if (agyBusy.value) {
-      showToast('请先等待当前 Antigravity 任务结束后再保存快照')
-      return false
-    }
-    if (agySaving.value || cliBusy.value || agyChecking.value) return false
-    const rawLabel = (label !== undefined ? label : agyName.value).trim()
-    agySaving.value = ++serial
-    agySavingAction.value = 'saveAgySnapshot'
-    agyFeedback.value = ''
-    try {
-      await window.workbenchCommand({
-        Action: 'saveAgySnapshot',
-        AgyAccount: rawLabel ? { Label: rawLabel } : {},
-        ID: 0,
-        SendID: agySaving.value,
-      })
-      return true
-    } catch {
-      agyFeedback.value = '保存快照失败，请检查工作台连接'
-      agySaving.value = 0
-      agySavingAction.value = ''
-      showToast(agyFeedback.value)
-      return false
-    }
-  }
-  // 备份当前账号并启动浏览器登录新的 Antigravity Google 账号，取消或失败时由后端自动回滚。
-  async function addAgyAccount(label?: string) {
+  // 在独立目录授权新账号，原有任务继续使用绑定的登录。
+  async function addAgyAccount(label?: string, expectedId?: string) {
     if (missing.value.includes('Antigravity')) return false
-    if (agyVaultError.value) {
-      agyFeedback.value = agyVaultError.value
-      showToast(agyVaultError.value)
-      return false
-    }
-    if (agyBusy.value) {
-      showToast('请先等待当前 Antigravity 任务结束后再添加账号')
-      return false
-    }
-    if (agyAccounts.value.length >= 64) {
-      showToast('最多保存 64 个 Antigravity 账号')
-      return false
-    }
     if (cliBusy.value || cliPicking.value || agySaving.value) return false
     const seq = ++serial
     const rawLabel = (label || '').trim()
     agyFeedback.value = ''
-    pendingAgyAction.value = { action: 'addAgyAccount', seq }
+    pendingAgyAction.value = { action: 'addAgyAccount', seq, previousId: agyCurrent.value }
     cancelPendingLogin = false
     pendingAgyLoginSeq = seq
     try {
       await window.workbenchCommand({
         Action: 'addAgyAccount',
-        AgyAccount: rawLabel ? { Label: rawLabel } : {},
+        AgyAccount: { ...(rawLabel ? { Label: rawLabel } : {}), ...(expectedId ? { ID: expectedId } : {}) },
         ID: 0,
         SendID: seq,
       })
@@ -341,22 +283,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return false
     }
   }
-  // 静默切换本机 agy CLI 登录至指定已保存快照账号，可选在切号成功后自动切换主对话栏至 Antigravity 并保持统一选择器展开。
+  // 选择已登录的独立账号，可选在切号成功后自动切换主对话栏至 Antigravity 并保持统一选择器展开。
   async function switchAgyAccount(id: string, opts?: { selectAfter?: boolean; keepPickerOpen?: boolean }) {
     if (!id || missing.value.includes('Antigravity')) return false
-    if (agyVaultError.value) {
-      agyFeedback.value = agyVaultError.value
-      showToast(agyVaultError.value)
-      return false
-    }
-    if (agyBusy.value) {
-      showToast('请先等待当前 Antigravity 任务结束后再切号')
-      return false
-    }
     if (cliBusy.value || cliPicking.value || agySaving.value) return false
     const target = agyAccounts.value.find(a => a.ID === id)
-    if (!target || !target.HasSnapshot) {
-      showToast('该账号无可用快照，请重新登录后保存')
+    if (!target || !target.SignedIn) {
+      showToast('请重新登录此账号')
       return false
     }
     if (id === agyCurrent.value) {
@@ -386,15 +319,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       return false
     }
   }
-  // 移除已保存的 Antigravity 账号记录与本地凭据快照，不影响系统当前登录与历史会话。
+  // 移除已保存的 Antigravity 账号记录与独立登录，不影响系统当前登录与历史会话。
   async function removeAgyAccount(target: string | AgyAccount = agyCurrent.value, skipConfirm = false) {
     const id = typeof target === 'string' ? target : target?.ID || ''
     if (agySaving.value || agyProfileError.value || cliBusy.value || !id) return false
     const found = agyAccounts.value.find(a => a.ID === id)
     if (!found) return false
     const label = found.Label || agyDefaultLabel(found.ID)
-    const prompt = found.HasSnapshot
-      ? '移除「' + label + '」及其本地凭据快照？不会退出当前系统登录，历史会话记录会保留。'
+    const prompt = found.SignedIn
+      ? '移除「' + label + '」及其独立登录？不会退出当前系统登录，历史会话记录会保留。'
       : '移除「' + label + '」的账号记录？不会退出当前系统登录，历史会话记录会保留。'
     if (!skipConfirm && !await confirmAction('移除账号', prompt, true)) return false
     const fresh = agyAccounts.value.find(a => a.ID === id)
@@ -1159,15 +1092,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const first = Array.from(text)[0]
     return /[a-z]/i.test(first) ? first.toUpperCase() : first
   }
-  // 汇总输入栏统一账户/模型胶囊的当前提供商、具体账户名、摘要、标识色与状态提示。
+  // 汇总模型选择器显示的账号信息、标识色与忙碌状态。
   const currentAccount = computed(() => {
     const s = active.value
     const lead = activeLead.value || 'Codex'
     const switchingAgy = cliBusy.value === 'switchAgyAccount'
     if (lead === 'API') {
       const r = relay.selected
-      const probeErr = !!(r && relay.probeStatus[r.ID]?.status === 'err')
-      const warn = !r || !!relay.error || probeErr
       return {
         provider: 'API' as const,
         id: r?.ID || '',
@@ -1175,28 +1106,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         summary: r ? hostFromBase(r.Base) : '',
         modelHint: r?.Model || '',
         color: '',
-        warn,
         busy: switchingAgy,
-        title: r
-          ? ['API 账号', r.Name, r.Model, hostFromBase(r.Base), switchingAgy ? '正在切换 Antigravity 账号…' : '点击切换账户'].filter(Boolean).join(' · ')
-          : '当前 API 账号不可用 · 点击切换账户',
       }
     }
     if (lead === 'Antigravity') {
-      const isMissing = missing.value.includes('Antigravity')
       const bound = effectiveAgyProfile(s)
-      const cur = agyCurrent.value
-      const mismatched = !!(bound && cur && bound !== cur)
+      const cur = agyAccounts.value.some(a => a.ID === bound && a.SignedIn) ? bound : agyCurrent.value
       const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
-      const name = cur
-        ? (agyAccount.value?.Label?.trim() || agyDefaultLabel(cur))
-        : (bound ? (agyAccounts.value.find(a => a.ID === bound)?.Label?.trim() || agyDefaultLabel(bound)) : 'Antigravity')
+      const name = agyAccounts.value.find(a => a.ID === (cur || bound))?.Label?.trim() ||
+        (cur || bound ? agyDefaultLabel(cur || bound) : 'Antigravity')
       const summary = cur
-        ? (cur === 'gemini' ? 'Gemini API' : cur === 'custom' ? '自定义提供方' : 'Google 共享')
+        ? (cur === 'gemini' ? 'Gemini API' : cur === 'custom' ? '自定义提供方' : 'Google 独立登录')
         : (diag?.AccountHint || '本机 CLI 账号')
-      const warn = isMissing || mismatched || !!agyVaultError.value ||
-        (!cur && (agyNeedsLogin.value || (!agyChecking.value && diag?.LoginStatus === 'unauthenticated'))) ||
-        !!(agyError.value && !agyChecking.value)
       return {
         provider: 'Antigravity' as const,
         id: cur || bound,
@@ -1204,25 +1125,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         summary,
         modelHint: '',
         color: '',
-        warn,
         busy: agyOperating.value,
-        title: ['Antigravity', name, agyOperating.value ? '账号操作进行中…' : (warn ? '需检查登录或连接' : ''), '点击切换账户'].filter(Boolean).join(' · '),
       }
     }
     const provider = (lead === 'Claude Code' ? 'Claude Code' : 'Codex') as 'Codex' | 'Claude Code'
-    const isClaude = provider === 'Claude Code'
     const id = instances.accountFor(provider)
     const p = id ? instances.config(id) : undefined
     const h = id ? instances.health[id] : undefined
-    const isMissing = missing.value.includes(provider)
-    const groupErr = isClaude ? instances.claudeError : instances.profileError
-    const name = p ? (p.Label?.trim() || p.Name) : (id || (isClaude ? 'Claude' : 'Codex'))
+    const name = p ? (p.Label?.trim() || p.Name) : (id || (provider === 'Claude Code' ? 'Claude' : 'Codex'))
     const color = p?.Color && /^#[a-fA-F0-9]{6}$/.test(p.Color) ? p.Color : ''
-    const missingProfile = instances.ready && (!p || p.Disabled || !!p.Claude !== isClaude)
-    const badHealth = !!(h && !h.Checking && (h.Authenticating || h.Login === '未登录' || (h.Login && !instances.isReadyHealth(h))))
-    const warn = isMissing || !!groupErr || missingProfile || badHealth
     const summary = p ? accountSummaryFor(provider, p, h) : ''
-    const issueHint = isMissing ? '未安装' : h?.Authenticating ? '登录中' : h?.Login === '未登录' ? '未登录' : badHealth ? h?.Login : (missingProfile ? '不可用' : '')
     return {
       provider,
       id,
@@ -1230,9 +1142,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       summary,
       modelHint: '',
       color,
-      warn,
       busy: switchingAgy,
-      title: [provider, name, summary, issueHint, switchingAgy ? '正在切换 Antigravity 账号…' : '点击切换账户'].filter(Boolean).join(' · '),
     }
   })
   // 按 Codex、Claude Code、Antigravity、API 账号分组汇总全部已启用账户供快速切换。
@@ -1306,10 +1216,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         const cur = agyCurrent.value
         const diag = diagnostics.value.find(d => d.Agent === 'Antigravity')
         const switchingTarget = cliBusy.value === 'switchAgyAccount' ? agySwitchingId.value : ''
-        const savedSnapshots = (!isMissing && (!agyChecking.value || !!cur)) ? agyAccounts.value.filter(a => a.HasSnapshot && a.ID !== cur) : []
+        const otherLogins = (!isMissing && (!agyChecking.value || !!cur)) ? agyAccounts.value.filter(a => a.SignedIn && a.ID !== cur) : []
         const items: AccountSwitchItem[] = []
 
-        if (isMissing || cur || !savedSnapshots.length) {
+        if (isMissing || cur || !otherLogins.length) {
           const needsLogin = !isMissing && !cur && !operating && !agyChecking.value &&
             (agyNeedsLogin.value || diag?.LoginStatus === 'unauthenticated')
           const hasError = !isMissing && !operating && !needsLogin && !!(agyError.value && !agyChecking.value)
@@ -1368,29 +1278,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           })
         }
 
-        for (const acc of savedSnapshots) {
+        for (const acc of otherLogins) {
           const isSwitchingThis = cliBusy.value === 'switchAgyAccount' && switchingTarget === acc.ID
           const name = acc.Label?.trim() || agyDefaultLabel(acc.ID)
-          const summary = isSwitchingThis ? '正在切换本机 agy CLI…' : '已保存 · 点击切换'
+          const summary = isSwitchingThis ? '正在切换账号…' : '已登录 · 点击切换'
           let statusLabel = ''
           let statusTone: AccountSwitchItem['statusTone'] = ''
           if (isSwitchingThis) {
             statusLabel = '切换中…'
             statusTone = 'busy'
-          } else if (agyVaultError.value) {
-            statusLabel = '凭据库异常'
-            statusTone = 'err'
-          } else if (agyBusy.value) {
-            statusLabel = '任务进行中'
-            statusTone = 'warn'
           }
           const titleParts = ['Antigravity', name]
-          if (agyVaultError.value) titleParts.push(agyVaultError.value)
-          else if (agyBusy.value) titleParts.push('请先等待当前 Antigravity 任务结束后再切号')
-          else if (isSwitchingThis) titleParts.push('正在静默切换本机 agy CLI 登录')
-          else if (canInPlaceSwitch(s, 'Antigravity')) titleParts.push('已保存快照 · 在当前对话切换并自动衔接上下文（仅作用于 agy CLI，不影响桌面 App）')
-          else if (providers.value.has(current.value) || (s && busy(s))) titleParts.push('已保存快照 · 切换将新建草稿会话（仅作用于 agy CLI，不影响桌面 App）')
-          else titleParts.push('已保存快照 · 点击静默切号（仅作用于 agy CLI，不影响桌面 App）')
+          if (isSwitchingThis) titleParts.push('正在切换默认账号')
+          else if (canInPlaceSwitch(s, 'Antigravity')) titleParts.push('在当前对话切换并自动衔接上下文')
+          else if (providers.value.has(current.value) || (s && busy(s))) titleParts.push('切换将新建草稿会话')
+          else titleParts.push('切换账号')
           items.push({
             key: 'Antigravity|' + acc.ID,
             provider: 'Antigravity',
@@ -1399,8 +1301,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
             summary,
             title: titleParts.filter(Boolean).join(' · '),
             color: '',
-            current: false,
-            disabled: operating || !!agyVaultError.value,
+            current: lead === 'Antigravity' && agyBound === acc.ID,
+            disabled: operating || !!cliBusy.value,
             action: 'switch',
             statusLabel,
             statusTone,
@@ -1488,7 +1390,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const agyBound = effectiveAgyProfile(s)
     const isCurrent =
       (provider === 'API' && lead === 'API' && s?.RelayID === id) ||
-      (provider === 'Antigravity' && lead === 'Antigravity' && (!id || id === agyCurrent.value) && (!agyBound || agyBound === agyCurrent.value)) ||
+      (provider === 'Antigravity' && lead === 'Antigravity' && (!id || id === (agyBound || agyCurrent.value))) ||
       ((provider === 'Codex' || provider === 'Claude Code') && lead === provider && instances.accountFor(provider) === id)
     if (isCurrent) {
       if (keepOpen || (agentPopover.value && pickerFavoritesOnly.value)) {
@@ -1515,16 +1417,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (missing.value.includes('Antigravity') || agyOperating.value) return
       const targetId = id || agyCurrent.value
       if (targetId && targetId !== agyCurrent.value) {
-        if (agyBusy.value) {
-          showToast('请先等待当前 Antigravity 任务结束后再切号')
-          agentPopover.value = false
-          return
-        }
-        if (agyVaultError.value) {
-          showToast(agyVaultError.value)
-          agentPopover.value = false
-          return
-        }
         permissionPopoverOpen.value = false
         agentPopover.value = keepOpen
         void switchAgyAccount(targetId, { selectAfter: true, keepPickerOpen: keepOpen })
@@ -2205,7 +2097,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     renderedHistory.clear()
     cachedChars = 0
   }
-  watch(current, clearHistoryCache, {flush:'sync'})
+  const canRunCode = computed(() => !!project.value && active.value?.Project === project.value.ID && !active.value.Detached)
+  watch([current, canRunCode], clearHistoryCache, {flush:'sync'})
   // 只缓存当前窗口内常见长度的消息，超长正文由消息对象持有弱引用。
   let largeMessages = new WeakMap<object,{body:string;html:string}>()
   // 隐藏期间保留已渲染的正文，避免恢复窗口时丢失阅读位置。
@@ -2215,7 +2108,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const large = largeMessages.get(m)
     if (large?.body === m.Body) return large.html
     if (pageHidden.value) return ''
-    const html = renderMarkdown(m.Body, current.value)
+    const html = renderMarkdown(m.Body, current.value, canRunCode.value)
     const size = html.length + m.Body.length
     if (size <= 128*1024 && cachedChars + size <= 1024*1024 && renderedHistory.size < 160) {
       renderedHistory.set(m.Body, html)
@@ -2277,12 +2170,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     try { window.localStorage?.setItem(viewKey, JSON.stringify([...pendingView])) }
     catch { /* 保留内存状态。 */ }
   }
+  // 仅清除已完成会话的提醒，运行中查看仍保留本轮完成提醒。
+  function markSessionViewed(s: Session) {
+    if (s.Status === '已完成' && pendingView.delete(s.ID)) savePendingView()
+  }
   let lastProject = ''
   // 主动打开完成结果时标记已查看，自动切换保留提醒；后台收敛时可保留当前视图状态。
   function select(s: Session, viewed = true, preserveView = false) {
     paged.cancelHover()
     if(s.ID===current.value && s.HistoryKey && !s.Messages?.length)void paged.open()
-    if (viewed && s.Status === '已完成' && pendingView.delete(s.ID)) savePendingView()
+    if (viewed) markSessionViewed(s)
     if(current.value!==s.ID){
       scrollLocked.value=false;atBottom.value=true;highlightJump.value=-1
       lightbox.value='';filePicker.value=false;directories.value=[]
@@ -2384,7 +2281,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 新建会话和手动换号共用项目、账号、全局偏好，未显式覆盖时直接读取并应用 CLI 配置的默认模型与推理强度。
   function agentDefaults(id:string, agent:string, name?:string) {
     const p=projects.value.find(p=>p.ID===id)
-    const account=agent==='Antigravity' ? agyAccount.value : name ? instances.config(name) : undefined
+    const account=agent==='Antigravity' ? (name ? agyAccounts.value.find(a=>a.ID===name) : agyAccount.value) : name ? instances.config(name) : undefined
     const project=usage.modelSelection(agent,p?.DefaultModels?.[agent],p?.DefaultEfforts?.[agent])
     const profile=usage.modelSelection(agent,account?.Model,account?.Effort)
     const global=usage.globalDefault(agent)
@@ -2695,7 +2592,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (packet.CLIDefaults !== undefined) state.cliDefaults.value = packet.CLIDefaults || {}
     agyAccounts.value=packet.AgyAccounts||[]
     agyProfileError.value=packet.AgyProfileError||''
-    agyVaultError.value=packet.AgyVaultError||''
     secretHosts.value=Object.assign(Object.create(null),packet.SecretHosts||{})
     secretRequests.value=packet.SecretRequests||{}
     secretNames.value=packet.SecretNames||[]
@@ -2720,8 +2616,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       agySavingAction.value=''
       if(!packet.ChangeError){
         resetAgyForm()
-        if(doneAction==='saveAgySnapshot')showToast('已保存 Antigravity 账号快照')
-        else if(doneAction==='removeAgyAccount')showToast('已移除 Antigravity 账号记录')
+        if(doneAction==='removeAgyAccount')showToast('已移除 Antigravity 账号记录')
       } else {
         showToast(packet.ChangeError)
       }
@@ -2903,8 +2798,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         c.Detached ||
         c.Status === '已归档' ||
         !!c.Follows?.length ||
-        isOriginalSessionTarget(c, d.pendingSwitch) ||
-        (c.Lead === 'Antigravity' && !!c.AgyProfile && c.AgyProfile === agyCurrent.value && d.pendingSwitch.lead === 'Antigravity' && d.pendingSwitch.agyProfile !== agyCurrent.value)
+        isOriginalSessionTarget(c, d.pendingSwitch)
       ) {
         restoreSwitchBackup(d)
         if (c.ID === current.value) restoreActiveDraft = true
@@ -2979,7 +2873,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
           if (packet.CLICanceled) {
             showToast('已取消登录')
           } else if (!cliMessage.value) {
-            showToast('已添加并登录 Antigravity 账号')
+            showToast(agyCurrent.value === pendingAgy.previousId ? '已更新此账号的登录' : '已添加并登录 Antigravity 账号')
           } else {
             agyFeedback.value = cliMessage.value
             showToast(cliMessage.value)
@@ -3174,7 +3068,61 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   const directories=ref<string[]>([]), filePicker=ref(false)
-  const lightbox=ref('')
+  const previewImages = ref<string[]>([])
+  const previewIndex = ref(0)
+  // 单图入口和关闭操作同时重置上一次回复的图片列表。
+  const lightbox = computed({
+    get: () => previewImages.value[previewIndex.value] || '',
+    set(src: string) {
+      previewImages.value = src ? [src] : []
+      previewIndex.value = 0
+    },
+  })
+  // 在当前回复内按展示顺序循环切图。
+  function stepPreview(delta: number) {
+    const count = previewImages.value.length
+    if (count < 2) return
+    closePopovers()
+    previewIndex.value = (previewIndex.value + delta + count) % count
+  }
+
+  // 按原始尺寸转为剪贴板通用的 PNG，避免复制成链接或缩略图。
+  async function copyPreviewImage(img: HTMLImageElement) {
+    try {
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('无法创建画布')
+      ctx.drawImage(img, 0, 0)
+      const png = new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('无法编码图片')), 'image/png'))
+      await navigator.clipboard.write([new ClipboardItem({'image/png': png})])
+      showToast('图片已复制')
+    } catch {
+      showToast('复制图片失败，请检查剪贴板权限或下载原图')
+    }
+  }
+
+  // 在消息菜单之前识别图片和图注，下载时沿用原文件名与格式。
+  function previewContextMenu(e: MouseEvent) {
+    const target = e.target as HTMLElement
+    const img = target.closest('.chatPreview')?.querySelector('img') || target.closest<HTMLImageElement>('.lightboxImg')
+    if (!img) return
+    e.preventDefault()
+    e.stopPropagation()
+    const src = img.src
+    services.showContextMenu(e.clientX, e.clientY, [
+      { label: '复制图片', run: () => void copyPreviewImage(img) },
+      { label: '下载图片', run: () => {
+        const link = document.createElement('a')
+        link.href = src
+        link.download = new URL(src).searchParams.get('path')?.split('/').pop() || '图片'
+        link.click()
+      } },
+    ])
+  }
   const customPrompts=ref<string[]>([]), promptHistory=ref<string[]>([])
   let historyIndex=-1, historyDraft=''
   // 斜杠命令兼容旧版快捷提示，并追加设置中心模板。
@@ -3771,7 +3719,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       },
       undefined,
       seq,
-      sw ? { AllowSwitch: true } : undefined,
+      { ...(sw ? { AllowSwitch: true } : {}), ...([lead, helper, second].includes('Antigravity') ? { AgyAccount: { ID: effectiveAgyProfile(s) || agyCurrent.value } } : {}) },
     )
     scrollBottom()
   }
@@ -3844,9 +3792,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // ============ 搜索历史对话（Ctrl+K） ============
 
   const unavailable = computed(() => team.value.filter(a => missing.value.includes(a)))
-  // 登录中保留草稿，明确未登录时直接提供授权，历史会话账号失配时提供一键切回与当前账号原位接手。
+  // 登录中保留草稿，明确未登录时直接提供授权，历史会话继续使用原登录，失效后可由当前账号接手。
   const accountIssue = computed<AccountIssue | undefined>(() => {
     const bound = effectiveAgyProfile(active.value)
+    if(team.value.includes('Antigravity') && bound && agyAccounts.value.some(a=>a.ID===bound && a.SignedIn)) return instances.issue(team.value)
     if(team.value.includes('Antigravity') && !agyCurrent.value){
       if(agyOperating.value){
         const msg=cliBusy.value==='switchAgyAccount'
@@ -3855,18 +3804,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
             ? '请在浏览器中完成新 Antigravity 账号登录'
             : '请完成 Antigravity 登录'
         return {provider:'Antigravity',message:msg,waiting:true}
-      }
-      if(bound){
-        const savedBound=agyAccounts.value.find(a=>a.ID===bound)
-        if(savedBound?.HasSnapshot && !agyVaultError.value){
-          const label=savedBound.Label?.trim()||agyDefaultLabel(bound)
-          return {
-            provider:'Antigravity',
-            message:'当前未登录 Antigravity，请切回'+label+'或新建会话',
-            switchAgyId:bound,
-            switchAgyLabel:label,
-          }
-        }
       }
       if(agyNeedsLogin.value && !agyChecking.value)return {provider:'Antigravity',message:'登录 Antigravity 后即可开始对话',login:''}
     }
@@ -3881,13 +3818,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(team.value.includes('Antigravity') && bound && agyCurrent.value && bound!==agyCurrent.value){
       const savedBound=agyAccounts.value.find(a=>a.ID===bound)
       const name=savedBound?.Label?.trim()||'原账号'
-      const canQuickSwitch=!!savedBound?.HasSnapshot && !agyVaultError.value
       const canAdopt=activeLead.value==='Antigravity' && canInPlaceSwitch(active.value,'Antigravity')
       const adoptLabel=agyAccount.value?.Label?.trim()||agyDefaultLabel(agyCurrent.value)
       return {
         provider:'Antigravity',
-        message:canAdopt ? '请切回 Antigravity 的'+name+'，或用当前账号继续对话' : '请切回 Antigravity 的'+name+'，或新建会话',
-        ...(canQuickSwitch ? {switchAgyId:bound,switchAgyLabel:name} : {}),
+        message:canAdopt ? '请重新登录 Antigravity 的'+name+'，或用当前账号继续对话' : '请重新登录 Antigravity 的'+name+'，或新建会话',
         ...(canAdopt ? {adoptAgyId:agyCurrent.value,adoptAgyLabel:adoptLabel} : {}),
       }
     }
@@ -4018,6 +3953,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 处理浮层快捷键，仅用方向键浏览历史时跟随选中项。
   function paletteKey(e: KeyboardEvent) {
     if (e.isComposing) return
+    if (lightbox.value) {
+      if (e.key === 'Escape') {
+        if (ctxMenu.value.open) closePopovers()
+        else lightbox.value = ''
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        stepPreview(e.key === 'ArrowLeft' ? -1 : 1)
+      }
+      return
+    }
     if(treeOpening.value){if(e.key==='Escape')treeOpening.value=false;return}
     if(treePicker.value || treePreview.value){if(e.key==='Escape' && !treePreview.value){treePicker.value=false;treePreview.value=undefined}return}
     if (services.filePreviewOpen.value) {
@@ -4062,9 +4007,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       toggleFind(true)
       return
     }
-    if(e.key==='Escape'&&(lightbox.value||filePicker.value)){
-      if(lightbox.value)lightbox.value=''
-      else {filePicker.value=false}
+    if(e.key==='Escape'&&filePicker.value){
+      filePicker.value=false
       return
     }
     if (e.isComposing || e.repeat) return
@@ -4252,6 +4196,19 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const write = mode === 'auto' || mode === 'full' || mode==='accept-edits'
     return {Write:write, Review:mode === 'review', Permission:write ? mode : ''}
   }
+
+  // 选定 Anti 后提前认证，快速切换会话时只处理最后一次，不传递草稿正文。
+  watch([() => active.value?.ID, activeLead, agyCurrent, permission, pageHidden], (_, __, cleanup) => {
+    const s = active.value
+    if (!window.setTimeout || !s || pageHidden.value || activeLead.value !== 'Antigravity' || !agyCurrent.value || s.Detached || busy(s)) return
+    const timer = window.setTimeout(() => {
+      if (busy(s) || team.value.length !== 1) return
+      void command('warmAgy', s.ID, {
+        Project: s.Project, WorktreeDir: s.WorktreeDir || '', Plan: !!draft.value?.plan, ...requestPermission(),
+      })
+    }, 300)
+    cleanup(() => window.clearTimeout(timer))
+  }, { immediate: true })
 
   // 仅恢复用户在目标 Agent 菜单中明确选择的权限，能力缺失时回退到审核或只读。
   function restorePermission() {
@@ -4577,6 +4534,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const queuedModel = d.model || (useFast || attachments.ImageURLs.length > 0 ? effectiveModel('Codex') : '')
       await window.workbenchCommand({
         Action: 'enqueueFollow', ID: s.ID, FollowID, SendID: s.SendID, NextPermission:permission.value,
+        ...(team.value.includes('Antigravity') ? { AgyAccount: { ID: s.AgyProfile || agyCurrent.value } } : {}),
         Request: {
           Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), ...attachments, Plan: !!d.plan,
           Lead:s.Lead, Helper:team.value[1]||'', Second:team.value[2]||'', FastTier:useFast ? fastTier.value : '',
@@ -4679,12 +4637,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     img.replaceWith(document.createTextNode('图片已失效'))
   }
 
-  // 处理消息内的图片放大、文件定位、表格复制及代码复制和折叠。
+  // 处理消息内的预览、文件定位、复制、代码折叠和终端执行。
   function onHistoryClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null
+    const run = target?.closest?.('.codeRunBtn') as HTMLElement | null
+    if (run) {
+      if (!canRunCode.value || run.dataset.session !== String(current.value) || e.detail > 1) return
+      const code = run.closest('.codeBarActs')?.querySelector<HTMLElement>('.codeCopyBtn')?.dataset.copyCode
+      if (code && run.dataset.shell) return services.runChatCommand(code, run.dataset.shell)
+      return
+    }
     const preview = target?.closest?.('.chatPreview')?.querySelector('img')
     if (preview) {
-      lightbox.value = preview.src
+      const images = Array.from(preview.closest('.msgItem')?.querySelectorAll<HTMLImageElement>('.chatPreview img') || [preview])
+      previewImages.value = images.map(img => img.src)
+      previewIndex.value = images.indexOf(preview)
       return
     }
     const file = services.chatFileActions(e)
@@ -4842,17 +4809,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
     dismissCollaborator, childrenByParent, subtaskById, parentSubtaskStats, activeSubtasks, activeSubtaskStats, openSubtaskId, activeSubtask, activeSubtaskDraft, subtaskBodyEl, subtaskInputEl, syncingSubtaskId, subtaskHistoryLoading, subtaskHistoryError, subtaskCardsFor, subtaskDraft, subtaskPermissionOptions, subtaskMode, setSubtaskMode, openSubtask, closeSubtaskDrawer, toggleSubtaskDrawer, loadSubtaskHistory, subtaskOutgoing, subtaskPartialHTML, sendSubtask, subtaskKeydown, canSyncSubtask, syncSubtask, subtaskReplies, subtaskCheckedReplies, subtaskQuestions, subtaskFileApproval, subtaskAnswersComplete, answerSubtaskQuestions,
     permissionPopoverRoot, permissionTrigger, permissionPopoverStyle, togglePermissionPopover, permissionKeysDown, pickPermission,
-    agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyVaultError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,saveAgySnapshot,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
+    agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
     messageOffset, historyError, fetchingHistory, prefetchHistory:paged.prefetch, cancelHistoryHover:paged.cancelHover, selectedSnapshot,
-    matchingMessages, reuseMessage, select, reconcile, create, newSession, resetSession,
+    matchingMessages, reuseMessage, select, markSessionViewed, reconcile, create, newSession, resetSession,
     quickPrompt, changeModel, canCompact, canSwitchLocalHistory, contextChipTitle,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
     choose, send, keydown, promptSuggestion, unavailable, accountIssue, diagnosisNotice, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
+    previewImages, previewIndex, stepPreview, previewContextMenu,
     treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
     stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
