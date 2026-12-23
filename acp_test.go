@@ -302,6 +302,36 @@ func startACPExchange(t *testing.T) *acpExchange {
 	return x
 }
 
+// TestACPTextPause 服务端暂停发帧时，已收到的文字也应在结束回执前完整显示。
+func TestACPTextPause(t *testing.T) {
+	x := startACPExchange(t)
+	for _, part := range []string{"完", "成"} {
+		x.send(strings.Replace(acpMessage, "完成", part, 1))
+	}
+	timeout := time.After(2 * time.Second)
+	var text string
+	for text != "完成" {
+		select {
+		case e, ok := <-x.events:
+			if !ok {
+				t.Fatal("提前结束", text)
+			}
+			text += e.Delta
+		case <-timeout:
+			t.Fatal("分片停顿时未刷新", text)
+		}
+	}
+	x.send(acpEnd)
+	if err := <-x.done; err != nil {
+		t.Fatal(err)
+	}
+	for e := range x.events {
+		if e.Delta != "" {
+			t.Fatal("重复推送", e.Delta)
+		}
+	}
+}
+
 // TestACPPermissionAndSteer 连续审批不串用，追加消息只有收到协议回执后才进入历史。
 func TestACPPermissionAndSteer(t *testing.T) {
 	x := startACPExchange(t)

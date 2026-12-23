@@ -75,6 +75,15 @@ func TestGitLivePreview(t *testing.T) {
 	}
 }
 
+// TestGitHistoryParents 验证多条提交的字段边界和合并父节点顺序。
+func TestGitHistoryParents(t *testing.T) {
+	log := []byte("merge\x00abc\x00left right\x00HEAD -> main\x00Test\x002026-12-23\x00merge topic\x00left\x00def\x00\x00\x00Test\x002026-12-22\x00first\x00")
+	rows := parseGitHistory(log)
+	if len(rows) != 2 || strings.Join(rows[0].Parents, " ") != "left right" || rows[1].ID != "left" || rows[1].Subject != "first" {
+		t.Fatalf("提交边界或父节点错误: %+v", rows)
+	}
+}
+
 // TestGitLiveDetails 只有展开的菜单才读取对应的仓库详情。
 func TestGitLiveDetails(t *testing.T) {
 	dir := t.TempDir()
@@ -89,6 +98,12 @@ func TestGitLiveDetails(t *testing.T) {
 		v := inspectReview(t.Context(), dir, reviewRequest{Mode: "work", Detail: detail}, 1, nil)
 		if v.Git == nil || (len(v.Git.Branches) > 0) != (detail == "branch") || (len(v.Git.Recent) > 0) != (detail == "history") {
 			t.Fatalf("菜单 %q 加载错误: %+v", detail, v.Git)
+		}
+		if detail == "history" {
+			c := v.Git.Recent[0]
+			if c.Subject != "first" || c.Author != "Test" || len(c.Parents) != 0 || c.Short == "" || c.ID == c.Short || c.Refs == "" || c.Date == "" {
+				t.Fatalf("提交信息错误: %+v", c)
+			}
 		}
 	}
 }

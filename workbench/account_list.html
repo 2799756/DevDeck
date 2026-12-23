@@ -1,15 +1,11 @@
 <!-- 本地 CLI 账号整页详情与添加账号页：选中账号直接一页平铺，新增页按 3/2 大卡片原地展开表单。 -->
 <section class="instancePane directory">
-  <p v-if="instances.feedback" role="status" class="checkline">{{ instances.feedback }}</p>
+  <p v-if="instances.feedback && instances.feedback !== instances.groupError" role="status" class="checkline">{{ instances.feedback }}</p>
   <p v-if="instances.groupError" class="warning">{{ instances.groupError }}</p>
 
   <!-- ==================== 视图 A：添加本地 CLI 账号页 ==================== -->
   <div v-if="hubView.kind === 'add' && (hubView.provider === 'Codex' || hubView.provider === 'Claude Code')" class="addPageWrap">
     <section class="detailSectionCard addAccountCard" :aria-label="'选择添加 ' + hubView.provider + ' 账号的方式'">
-      <div class="detailSectionHead">
-        <strong>选择添加方式</strong>
-        <small>{{ hubView.provider === 'Codex' ? '不同账号使用独立配置目录，互不串号' : '每个 Claude Code 账号拥有独立的登录与配置目录' }}</small>
-      </div>
 
       <template v-if="instances.canAdd || instances.canMountExisting">
         <div class="addModeGrid" :class="{ threeCol: hubView.provider === 'Codex' }" role="group" :aria-label="hubView.provider + ' 添加方式'">
@@ -17,7 +13,6 @@
                   :disabled="hubLocked || instances.addingBlocked || !!cliBusy"
                   @click="addHubAccount()">
             <strong>{{ hubView.provider === 'Codex' ? (instances.saving ? '正在连接…' : '登录官方账号') : (instances.saving ? '正在连接…' : '登录新账号') }}</strong>
-            <small>{{ hubView.provider === 'Codex' ? 'ChatGPT 浏览器登录，自动隔离目录并查看 5h/每周额度' : '创建独立配置目录并完成官方账号授权' }}</small>
           </button>
 
           <button v-if="hubView.provider === 'Codex' && instances.canAdd" type="button" class="addModeCard"
@@ -26,7 +21,6 @@
                   :disabled="hubBusy || !!cliBusy"
                   @click="openCodexProviderForm()">
             <strong>填 API Key / 中转站</strong>
-            <small>使用 OpenAI 官方 API 或第三方 Responses 中转站</small>
           </button>
 
           <button v-if="instances.canMountExisting" type="button" class="addModeCard"
@@ -34,8 +28,7 @@
                   :aria-pressed="mountOpen"
                   :disabled="hubBusy || instances.addingBlocked || !!cliBusy"
                   @click="openMountForm()">
-            <strong>导入电脑里已有的 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
-            <small>{{ hubView.provider === 'Codex' ? '复用本机已有配置与登录，不改写原 config.toml' : '复用本机已有的配置与登录目录' }}</small>
+            <strong>导入 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
           </button>
         </div>
       </template>
@@ -51,7 +44,7 @@
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
           </button>
         </div>
-        <p class="codexProtocolHint">Codex CLI 仅支持 <strong>OpenAI Responses API</strong>（<code>/v1/responses</code>）。若中转站仅支持 Chat Completions，请改用左侧「API 账号」。</p>
+        <p class="codexProtocolHint">Codex CLI 仅支持 <strong>OpenAI Responses API</strong>（<code>/v1/responses</code>）</p>
         <div class="inlineActionGrid">
           <label class="configField">
             <span>服务预设</span>
@@ -69,7 +62,7 @@
                    :readonly="codexProviderPreset !== 'custom'"
                    :value="codexProviderForm.BaseURL"
                    @input="onCodexBaseInput($event.target.value)"
-                   placeholder="https://example.com/v1（本机可用 http://127.0.0.1:...）">
+                   placeholder="https://example.com/v1">
           </label>
           <label v-if="codexProviderPreset === 'custom'" class="configField">
             <span>提供方名称（可选）</span>
@@ -78,15 +71,15 @@
           <label class="configField wide">
             <span>API 密钥</span>
             <input type="password" autocomplete="new-password" v-model="codexProviderKey"
-                   placeholder="粘贴 sk-... API 密钥（仅保存在本机隔离目录）">
+                   placeholder="sk-…">
           </label>
           <div class="configField wide">
-            <span>初始模型 ID（可选，中转站有要求时可填）</span>
+            <span>初始模型 ID（可选）</span>
             <div class="codexModelCombo">
               <input type="text" maxlength="128" autocomplete="off" spellcheck="false"
                      aria-label="Codex 接口初始模型"
                      :value="codexProviderForm.Model"
-                     placeholder="留空走默认，或点击下方检查连通后选择 / 手填模型 ID"
+                     placeholder="默认模型"
                      @input="onCodexProviderModelInput($event.target.value)"
                      @focus="codexModelMenuOpen = !!instances.codexProviderModels.length">
               <div v-if="codexModelMenuOpen && codexProviderFilteredModels.length" class="codexModelDrop" role="listbox" aria-label="中转站可用模型">
@@ -114,10 +107,10 @@
       </form>
     </section>
 
-    <!-- 原地展开 2：导入电脑里已有的本地目录 -->
-    <section v-if="mountOpen" class="inlineActionCard" aria-label="导入电脑里已有的配置目录">
+    <!-- 原地展开 2：导入本地目录 -->
+    <section v-if="mountOpen" class="inlineActionCard" aria-label="导入配置目录">
       <div class="inlineActionHead">
-        <strong>导入电脑里已有的 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
+        <strong>导入 {{ hubView.provider === 'Codex' ? '.codex' : '.claude' }} 目录</strong>
         <button type="button" class="iconBtn xs" aria-label="收起导入目录面板" @click="closeMountForm()">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
         </button>
@@ -126,13 +119,13 @@
         <div class="configField wide">
           <span>已有配置目录</span>
           <div class="inlinePathRow">
-            <input type="text" readonly :value="mountForm.Home" placeholder="选择电脑里已有的 .codex / .claude 目录" aria-label="已有配置目录路径">
+            <input type="text" readonly :value="mountForm.Home" placeholder="选择配置目录" aria-label="已有配置目录路径">
             <button type="button" :disabled="hubBusy" @click="pickMountFolder()">选择文件夹…</button>
           </div>
         </div>
         <label class="configField wide">
           <span>显示名称（可选）</span>
-          <input type="text" maxlength="32" autocomplete="off" v-model.trim="mountForm.Label" placeholder="例如 工作账号（留空将自动命名）">
+          <input type="text" maxlength="32" autocomplete="off" v-model.trim="mountForm.Label" placeholder="留空自动命名">
         </label>
       </div>
       <div class="inlineActionFoot">
@@ -181,7 +174,7 @@
            class="detailAlertBanner" :class="selectedAccount.needsLogin ? 'warn' : 'err'" role="status">
         <div class="detailAlertText">
           <strong>{{ selectedAccount.needsLogin ? '此账号尚未登录' : '账号连接异常' }}</strong>
-          <span>{{ selectedAccount.needsLogin ? '请先完成授权登录，或重试检测本机已有凭据。' : selectedAccount.info }}</span>
+          <span v-if="!selectedAccount.needsLogin">{{ selectedAccount.info }}</span>
         </div>
         <div class="detailAlertActions">
           <button type="button" class="ghostBtn sm"
@@ -237,7 +230,6 @@
         <input type="checkbox" v-model="instances.autoSwitch">
         <span>额度用完时，新会话自动换号</span>
       </label>
-      <small class="autoSwitchHint">仅参考最近 5 分钟内有效额度，自动跳过已耗尽或满负载账号</small>
     </div>
 
     <!-- 2. 托管 Codex API / 中转站接口与密钥配置卡（普通非托管账号不渲染空壳配置卡） -->
@@ -246,7 +238,6 @@
         <div class="configProviderSection">
           <div class="detailSectionHead">
             <strong>接口与密钥配置</strong>
-            <small>仅更新本托管目录的 config.toml 与 auth.json</small>
           </div>
           <p class="codexProtocolHint">Codex CLI 仅支持 <strong>OpenAI Responses API</strong>（<code>/v1/responses</code>）。</p>
           <div class="accountConfigGrid">
@@ -271,7 +262,7 @@
             <label class="configField wide">
               <span>API 密钥</span>
               <input type="password" autocomplete="new-password" v-model="editingProviderKey"
-                     :placeholder="editingProviderBaseChanged ? '已更换接口地址，请重新填写 API 密钥' : '留空保留原已保存密钥，填写则替换'">
+                     :placeholder="editingProviderBaseChanged ? '接口已变更，请重新填写密钥' : '留空保留原密钥'">
               <small v-if="editingProviderBaseChanged" class="codexKeyHint">更换接口地址后需重新填写新站点密钥，防止原密钥发往新站点。</small>
             </label>
           </div>

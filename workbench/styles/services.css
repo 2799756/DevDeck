@@ -14,7 +14,7 @@
   border-left: 1px solid var(--line-strong); color: var(--muted); font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.serviceResource b { margin-left: 3px; color: var(--ink-2); font-weight: 550; }
+.serviceResource b { margin-left: 3px; color: var(--ink-2); font-weight: var(--fw-medium); }
 .serviceLiveCount { display: inline-flex; align-items: center; gap: 6px; }
 .serviceLiveCount.active { color: var(--green); }
 .serviceLiveCount::before, .spcErrorDot {
@@ -36,12 +36,12 @@
 }
 .serviceFilters {
   display: flex; align-items: center;
-  border: 1px solid var(--line); border-radius: var(--radius-pill);
-  padding: 2px; gap: 2px; background: var(--segment-bg); box-shadow: var(--shadow-inset);
+  border: none; border-radius: var(--radius-pill);
+  padding: 3px; gap: 2px; background: var(--segment-bg);
 }
 .serviceFilters button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
-  height: 26px; padding: 0 11px; font-size: var(--fs-control); font-weight: 550; color: var(--muted); border-radius: var(--radius-pill);
+  height: 26px; padding: 0 11px; font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--muted); border-radius: var(--radius-pill);
 }
 .serviceFilters button:focus-visible { outline-offset: -1px; }
 .serviceFilters button:not([aria-pressed=true]):hover { color: var(--ink); background: var(--surface-hover); }
@@ -57,23 +57,23 @@
 .serviceCardsGrid:has(> :only-child) { max-width: 840px; }
 .serviceProjectCard {
   container: service / inline-size; overflow: hidden;
-  background: var(--surface); background-image: var(--sheen); border: 1px solid var(--line); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm); transition: border-color .14s ease, box-shadow .14s ease;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--shadow-sm); transition: border-color .16s var(--ease-apple), box-shadow .2s var(--ease-apple);
 }
 .serviceProjectCard:hover, .serviceProjectCard:focus-within { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
 .spcHead, .spcTitle, .spcTools, .spcMain, .spcTask, .spcActions, .spcMeta { display: flex; align-items: center; }
 .spcHead {
   justify-content: space-between; min-height: 40px; padding: 7px 10px 7px 12px; gap: 8px;
-  background: var(--bg-subtle); background-image: var(--sheen); box-shadow: var(--shadow-rim);
+  background: var(--bg-subtle);
   border-bottom: 1px solid var(--line);
 }
 .spcTitle { flex: 1 1 120px; min-width: 0; gap: 8px; }
 .spcTitle strong, .spcTaskName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.spcTitle strong { font-size: var(--fs-base); font-weight: 650; flex: 0 1 auto; }
+.spcTitle strong { font-size: var(--fs-base); font-weight: var(--fw-semibold); flex: 0 1 auto; }
 .spcTitle small { flex: none; font-size: var(--fs-xs); color: var(--muted); }
-.spcTitle .live { color: var(--green); font-weight: 550; }
+.spcTitle .live { color: var(--green); font-weight: var(--fw-medium); }
 .spcTools { gap: 2px; flex: none; margin-left: auto; }
-.spcTools .spcBatch { margin-right: 4px; color: var(--brand); font-weight: 550; }
+.spcTools .spcBatch { margin-right: 4px; color: var(--brand); font-weight: var(--fw-medium); }
 .spcTools .spcBatch:hover:not(:disabled) { color: var(--brand); background: var(--brand-soft); }
 .spcTools .spcStop { color: var(--ink-2); }
 .spcTools .spcStop:hover:not(:disabled) { color: var(--red); background: var(--red-soft); }
@@ -84,30 +84,30 @@
 .spcRow { padding: 5px 8px; border-radius: var(--radius-sm); cursor: pointer; transition: background-color .12s ease; }
 .spcRow + .spcRow { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
 .spcRow:hover { background: var(--surface-hover); }
-.spcRow.selected { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim); }
+.spcRow.selected { background: var(--selected); }
 .spcMain { min-height: 30px; gap: 8px; }
 .spcTask { min-width: 0; flex: 1; gap: 6px; }
-.spcTaskName { font-size: calc(var(--fs-base) - .5px); font-weight: 550; color: var(--ink); }
+.spcTaskName { font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink); }
 .spcState { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .spcState.running {
-  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: 550;
+  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
   color: var(--green); background: var(--green-soft);
   border: 1px solid color-mix(in srgb, var(--green) 26%, transparent); box-shadow: var(--shadow-rim);
 }
 .spcState.busy {
-  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: 500;
+  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
   color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line);
 }
-.spcState.failed, .spcState.unhealthy { color: var(--red); font-weight: 550; }
+.spcState.failed, .spcState.unhealthy { color: var(--red); font-weight: var(--fw-medium); }
 .svcTable .spcState.running { padding: 0; background: none; border: none; box-shadow: none; }
 .spcActions { flex: none; gap: 4px; }
 .spcErrBadge {
   flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
-  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  font-size: var(--fs-2xs); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
   color: var(--red); background: var(--red-soft);
   border: 1px solid color-mix(in srgb, var(--red) 25%, transparent);
 }
-.spcRun.tinyBtn { height: 25px; padding: 0 9px; font-weight: 550; font-size: var(--fs-sm); }
+.spcRun.tinyBtn { height: 25px; padding: 0 9px; font-weight: var(--fw-medium); font-size: var(--fs-sm); }
 .spcRun.play { background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 26%, transparent); box-shadow: var(--shadow-rim); }
 .spcRun.play:hover:not(:disabled) { background: var(--green); color: var(--bg); border-color: transparent; }
 .spcRun.scriptPlay {
@@ -125,7 +125,7 @@
 }
 .spcMeta span + span::before { content: "·"; margin-right: 5px; opacity: .55; }
 .spcTask .portTag, .svcTable .portTag {
-  flex: none; padding: 0 5px; font-size: var(--fs-xs); font-weight: 550; color: var(--ink-2);
+  flex: none; padding: 0 5px; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--ink-2);
   background: var(--surface-2); border-radius: var(--radius-kbd); border: 1px solid var(--line);
 }
 .spcTask .portTag:hover, .svcTable .portTag:hover {
@@ -135,7 +135,7 @@
 .spcRow .svcBadgeRow:not(:empty) { padding-left: 13px; margin-top: 4px; overflow-wrap: anywhere; }
 .spcEmpty { padding: 16px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-control); color: var(--muted); }
 .emptyStage, .serviceNoResults { min-height: 100%; display: grid; justify-items: center; align-content: center; gap: 12px; text-align: center; }
-.emptyStage h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+.emptyStage h2 { margin: 0; font-size: calc(var(--fs-title) + 4px); font-weight: var(--fw-bold); letter-spacing: -.02em; }
 .serviceEmptyIcon {
   width: 44px; height: 44px; padding: 9px; color: var(--blue);
   background: var(--ctrl-grad); border: 1px solid var(--line-strong); box-shadow: var(--shadow-card); border-radius: var(--radius-md);
@@ -220,7 +220,7 @@
 .dockPanel.expanded { flex: 1; max-height: none; border-top: none; }
 .dockPanel:has(.logSearchBar,.favCmdStrip) { min-height: min(215px, 50vh); }
 .dockGrip { height: 4px; cursor: ns-resize; touch-action: none; flex: none; background: var(--dock-bar); transition: background-color .14s ease; }
-.dockGrip:hover { background: var(--blue); }
+.dockGrip:hover { background: var(--resize-line-h); }
 .dockPanel svg:not(.tinyBtn svg, .runSplitMain svg, .runSplitDrop svg, .dockRunToggle svg, .dockTaskAddBtn svg, .dockRunPill .tabClose svg, .taskMenuPopover svg) {
   width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round;
 }
@@ -238,14 +238,13 @@
 .dockTabs, .outputActions, .dockWindowActions { flex: none; }
 /* 观测区顶栏分段模式胶囊，与左侧 .workspaceSwitch 视觉节奏一致 */
 .dockModeSwitch {
-  display: inline-flex; align-items: center; gap: 2px; padding: 2px; flex: none;
-  background: var(--segment-bg); border: 1px solid var(--line); border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-inset);
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px; flex: none;
+  background: var(--segment-bg); border: none; border-radius: var(--radius-pill);
 }
 .dockModeSwitch button {
   display: inline-flex; align-items: center; justify-content: center;
   height: 24px; padding: 0 9px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; color: var(--muted); white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap;
 }
 .dockModeSwitch button:focus-visible { outline-offset: -1px; }
 .dockModeSwitch button:hover:not(.active) { color: var(--ink); }
@@ -260,7 +259,7 @@
 .dockActiveChip {
   display: inline-flex; align-items: center; gap: 3px; flex: none;
   height: 22px; padding: 0 7px; border-radius: var(--radius-pill);
-  font-size: 11px; font-weight: 550; color: var(--blue);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); color: var(--blue);
   background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent);
 }
 .dockActiveChip:hover { background: color-mix(in srgb, var(--blue) 16%, var(--blue-soft)); }
@@ -300,7 +299,7 @@
 .dockRunPill:has(> .menuPopover) { z-index: 45; }
 .dockRunPill { height: 25px; margin: 0; font-size: var(--fs-xs); flex: 0 0 auto; min-width: 0; }
 .dockRunPill .runSplitMain {
-  max-width: 190px; min-width: 0; padding: 0 7px 0 8px; gap: 5px; font-weight: 550;
+  max-width: 190px; min-width: 0; padding: 0 7px 0 8px; gap: 5px; font-weight: var(--fw-medium);
 }
 .dockRunPill .runSplitMain svg,
 .dockRunToggle svg { width: 11px; height: 11px; flex: none; fill: currentColor; }
@@ -312,14 +311,14 @@
 .dockRunLabel {
   height: 100%; display: inline-flex; align-items: center; gap: 5px;
   min-width: 0; max-width: 165px; padding: 0 7px 0 3px;
-  font-size: var(--fs-xs); font-weight: 550; color: inherit;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: inherit;
 }
 .dockRunLabel:hover:not(:disabled) { background: var(--surface-hover); }
 .dockRunPill.single .dockRunLabel { border-radius: 0 var(--radius-pill) var(--radius-pill) 0; padding-right: 9px; }
 .dockRunPill.allTab .dockRunLabel { border-radius: var(--radius-pill) 0 0 var(--radius-pill); padding-left: 9px; }
 .dockRunProj {
   flex: none; max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 10.5px; color: var(--muted); font-weight: 400;
+  font-size: var(--fs-2xs); color: var(--muted); font-weight: var(--fw-normal);
 }
 .dockRunPill .tabClose {
   width: 18px; height: 18px; margin-right: 3px; padding: 0; border-radius: var(--radius-pill); flex: none;
@@ -389,7 +388,7 @@
 .dockStatus, .termTree { color: var(--dock-muted); font-size: var(--fs-xs); }
 .dockStatus[data-status=running] { color: var(--green); }
 .dockStatus[data-status=starting], .dockStatus[data-status=restarting], .dockStatus[data-status=stopping] { color: var(--amber); }
-.dockStatus[data-status=failed] { color: var(--red); font-weight: 550; }
+.dockStatus[data-status=failed] { color: var(--red); font-weight: var(--fw-medium); }
 .termTree { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .logErrorCount {
   flex: none; color: var(--red); font-size: var(--fs-xs); font-weight: 600; padding: 2px 8px;
@@ -404,7 +403,7 @@
   background: var(--danger-solid); color: var(--action-fg); border-color: transparent; box-shadow: var(--shadow-sm);
 }
 .paneTools .logFixBadge { overflow: hidden; text-overflow: ellipsis; }
-.paneTools .paneAgent { color: var(--blue); font-weight: 550; }
+.paneTools .paneAgent { color: var(--blue); font-weight: var(--fw-medium); }
 .paneTools .paneAgent.hasErr {
   color: var(--red); background: var(--red-soft);
   border-radius: var(--radius-pill); padding: 2px 8px;
@@ -556,7 +555,7 @@
   display: block; width: 100%; font: var(--fs-sm)/1.6 var(--font-mono); padding: 5px 7px; border-radius: var(--radius-xs);
   color: var(--ink-2); white-space: pre; overflow: hidden; text-overflow: ellipsis; text-align: left;
 }
-.historyList button.chosen { background: var(--selected); color: var(--ink); font-weight: 550; }
+.historyList button.chosen { background: var(--selected); color: var(--ink); font-weight: var(--fw-semibold); }
 .historyList button:hover { background: var(--surface-hover); color: var(--ink); }
 .historyList span { display: block; padding: 12px; font-size: var(--fs-sm); text-align: center; color: var(--muted); }
 
@@ -566,21 +565,21 @@
 .serviceGroupPills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .serviceGroupPills button {
   display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px;
-  border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 500;
+  border-radius: var(--radius-pill); font-size: var(--fs-control); font-weight: var(--fw-medium);
   color: var(--muted); background: var(--bg-subtle); border: 1px solid var(--line);
 }
 .serviceGroupPills button:hover { color: var(--ink); border-color: var(--line-strong); }
 .serviceGroupPills button[aria-pressed=true] {
-  color: var(--ink); background: var(--selected); border-color: var(--line-strong); font-weight: 600;
+  color: var(--ink); background: var(--selected); border-color: var(--line-strong); font-weight: var(--fw-semibold);
 }
 .projSortSelect.serviceSortSelect { height: 32px; min-width: 96px; padding: 0 10px; font-size: var(--fs-control); }
 .viewModeSwitch {
-  display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 2px; border-radius: var(--radius-pill);
-  background: var(--segment-bg); border: 1px solid var(--line); box-shadow: var(--shadow-inset);
+  display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 3px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); border: none;
 }
 .viewModeSwitch button {
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px;
-  border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 550; color: var(--muted);
+  border-radius: var(--radius-pill); font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--muted);
 }
 .viewModeSwitch button svg { width: 13.5px; height: 13.5px; }
 .viewModeSwitch button[aria-pressed=true] {
@@ -595,8 +594,11 @@
   background: var(--bg-subtle); border: 1px solid var(--line);
 }
 .svcGroupToggle {
-  display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-label); font-weight: 650; color: var(--ink);
+  display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-label); font-weight: var(--fw-semibold); color: var(--ink);
 }
+.svcGroupToggle small { font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted); font-variant-numeric: tabular-nums; }
+.svcGroupToggle small.live { color: var(--green); font-weight: var(--fw-medium); }
+.svcGroupToggle small.err { color: var(--red); font-weight: var(--fw-medium); }
 .svcGroupToggle svg { width: 13px; height: 13px; color: var(--muted); transition: transform .14s ease; }
 .svcGroupToggle[aria-expanded=true] svg { transform: rotate(90deg); }
 .svcGroupTools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -618,7 +620,7 @@
 .spcCollapseBtn[aria-expanded=true] svg { transform: rotate(90deg); }
 .spcGitInfo {
   display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 170px; flex: 0 1 auto;
-  font: 11.5px/1 var(--font-mono); color: var(--muted);
+  font: var(--fs-2xs)/1 var(--font-mono); color: var(--muted);
 }
 .spcGitInfo svg { width: 11.5px; height: 11.5px; flex: none; opacity: .75; }
 .gitBranchName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -633,30 +635,30 @@
 .svcPhaseDot[data-phase="failed"], .svcPhaseDot[data-health="unhealthy"] { background: var(--red); box-shadow: 0 0 0 2.5px var(--red-soft); }
 
 .spcState.starting, .spcState.restarting {
-  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: 550;
+  padding: 1px 7px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
   color: var(--amber); background: var(--amber-soft);
 }
 .spcHealthPill, .svcHealthTag {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--radius-pill);
-  font-size: 11px; font-weight: 550;
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium);
 }
 .spcHealthPill.unhealthy, .svcHealthTag.unhealthy { color: var(--red); background: var(--red-soft); }
 .svcAutoTag.restarting { color: var(--amber); background: var(--amber-soft); }
 
 .spcCmdLine {
   display: flex; align-items: center; gap: 6px; margin-top: 3px; padding-left: 13px;
-  font: 11.5px/1.4 var(--font-mono); color: var(--muted); overflow: hidden;
+  font: var(--fs-2xs)/1.4 var(--font-mono); color: var(--muted); overflow: hidden;
 }
 .spcCmdLine code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spcCwdTag {
-  flex: none; padding: 0 5px; border-radius: var(--radius-2xs); background: var(--surface-2); color: var(--ink-2); font-size: 11px;
+  flex: none; padding: 0 5px; border-radius: var(--radius-2xs); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-2xs);
 }
 .spcErrorLine {
   display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 2px 6px 2px 8px;
   border-left: 2px solid color-mix(in srgb, var(--red) 72%, transparent);
   border-radius: 0 var(--radius-2xs) var(--radius-2xs) 0;
   background: transparent; color: var(--red);
-  font: 11.5px/1.4 var(--font-mono);
+  font: var(--fs-2xs)/1.4 var(--font-mono);
 }
 .spcErrorLine:hover { background: var(--red-soft); }
 .spcErrorSnippet {
@@ -666,34 +668,41 @@
 .spcScriptRow .spcTaskName { font-weight: 500; color: var(--ink-2); }
 .spcScriptRow:hover .spcTaskName { color: var(--ink); }
 
-/* 紧凑表格视图：保持 td 默认 table-cell，将 flex 布局放在内部包裹容器避免行底边错位 */
+/* 紧凑表格视图：统一苹果圆角表框、柔光表头与克制隔行层次，保持 td 默认 table-cell 避免行底边错位 */
 .svcTableWrap {
   max-width: var(--service-max); margin: 0 auto; overflow-x: auto;
   background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+  border: 1px solid var(--glass-border); border-radius: 14px; box-shadow: var(--shadow-sm);
 }
-.svcTable { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.svcTable { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .svcTable th {
-  text-align: left; padding: 9px 10px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted);
-  background: var(--bg-subtle); box-shadow: var(--shadow-rim); border-bottom: 1px solid var(--line); white-space: nowrap;
+  text-align: left; padding: 10px 14px; font-size: var(--fs-xs); font-weight: 600; letter-spacing: .01em; color: var(--muted);
+  background: color-mix(in srgb, var(--bg-subtle) 82%, var(--surface));
+  border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-.svcTable td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.svcTable td {
+  padding: 9px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  vertical-align: middle; transition: background-color .12s ease;
+}
 .svcTable tbody tr { cursor: pointer; }
+.svcTable tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-subtle) 32%, transparent); }
 .svcTable tbody tr:last-child td { border-bottom: none; }
-.svcTable tbody tr:hover { background: var(--surface-hover); }
-.svcTable tbody tr.selected { background: var(--selected); }
-.svcTable tbody tr.focused, .svcTable tbody tr[data-focused="true"] { box-shadow: inset 3px 0 0 var(--blue); }
+.svcTable tbody tr:hover td { background: var(--surface-hover); }
+.svcTable tbody tr.selected td { background: var(--selected); }
+.svcTable tbody tr.focused, .svcTable tbody tr[data-focused="true"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--action-fill) 48%, transparent);
+}
 .svcTblScriptRow td { padding-block: 6px; }
 .svcTblScriptRow .svcTblTitleRow strong { font-weight: 500; color: var(--ink-2); }
 .svcTblScriptRow:hover .svcTblTitleRow strong { color: var(--ink); }
 .svcTblState { white-space: nowrap; }
 .svcTblStateInner { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .svcTblName { min-width: 180px; cursor: pointer; }
-.svcTblTitleRow { display: flex; align-items: center; gap: 5px; font-weight: 550; }
-.svcTblProj { color: var(--muted); font-weight: 500; }
+.svcTblTitleRow { display: flex; align-items: center; gap: 5px; font-weight: var(--fw-medium); }
+.svcTblProj { color: var(--muted); font-weight: var(--fw-medium); }
 .svcTblSlash { color: var(--line-bright); }
-.svcTblSub { font: 11px/1.35 var(--font-mono); color: var(--muted); margin-top: 2px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.svcTblErr { color: var(--red); font: 11px/1.35 var(--font-mono); margin-top: 2px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svcTblSub { font: var(--fs-2xs)/1.35 var(--font-mono); color: var(--muted); margin-top: 2px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svcTblErr { color: var(--red); font: var(--fs-2xs)/1.35 var(--font-mono); margin-top: 2px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .svcTblPortsInner { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .svcTblRes { font: var(--fs-xs) var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .svcTblResInner { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -706,8 +715,10 @@
 .dockGripRight {
   position: absolute; inset: 0 auto 0 -3px; width: 6px; height: auto;
   cursor: ew-resize; touch-action: none; background: transparent; z-index: 6;
+  transition: background-color .15s ease;
 }
-.dockGripRight:hover { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
+.dockGripRight:hover { background: var(--resize-line); }
+.dockGripRight:active { background: var(--resize-line-active); }
 
 .logTabStrip {
   display: flex; align-items: center; gap: 3px; flex: none; overflow-x: auto; scrollbar-width: none;
@@ -733,13 +744,13 @@
 .logTabLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logTabProj {
   flex: none; max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11px; color: var(--muted); opacity: .85;
+  font-size: var(--fs-2xs); color: var(--muted); opacity: .85;
 }
 .logTabDot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .logTabDot.running { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
 .logTabDot.failed { background: var(--red); box-shadow: 0 0 0 2px var(--red-soft); }
 .logTabErr {
-  flex: none; padding: 0 4px; border-radius: var(--radius-pill); font-size: 10.5px; font-weight: 650;
+  flex: none; padding: 0 4px; border-radius: var(--radius-pill); font-size: var(--fs-2xs); font-weight: var(--fw-semibold);
   color: var(--red); background: var(--red-soft); font-variant-numeric: tabular-nums;
 }
 .logAllQuick { flex: none; height: 25px; padding: 0 8px; font-size: var(--fs-xs); color: var(--blue); }
@@ -758,17 +769,17 @@
 .logSvcChip, .logSvcTag {
   --svc-c: var(--blue);
   display: inline-flex; align-items: center; gap: 4px; border-radius: var(--radius-pill);
-  font-size: 11px; font-weight: 600; color: var(--svc-c);
+  font-size: var(--fs-2xs); font-weight: var(--fw-semibold); color: var(--svc-c);
   background: color-mix(in srgb, var(--svc-c) 12%, transparent);
 }
 .logSvcChip { padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--svc-c) 26%, transparent); }
 .logSvcChip:hover { background: color-mix(in srgb, var(--svc-c) 20%, transparent); }
 .logSvcChip.muted { opacity: .42; filter: grayscale(.6); text-decoration: line-through; }
 .logSvcChip.solo { box-shadow: 0 0 0 1.5px var(--svc-c); }
-.logSvcChip small { opacity: .75; font-variant-numeric: tabular-nums; font-weight: 500; }
+.logSvcChip small { opacity: .75; font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); }
 .logSvcErrDot {
   font-style: normal; padding: 0 4px; border-radius: var(--radius-pill);
-  background: var(--danger-solid); color: var(--action-fg); font-size: 10px; line-height: 1.4;
+  background: var(--danger-solid); color: var(--action-fg); font-size: calc(var(--fs-2xs) - 1px); line-height: 1.4;
 }
 .logSvcTag { padding: 0 5px; margin-right: 6px; border-radius: var(--radius-2xs); vertical-align: baseline; }
 :is(.logSvcChip, .logSvcTag)[data-tone="0"] { --svc-c: var(--svc-tone-0); }
@@ -783,7 +794,7 @@
 /* 高级搜索、正则校验、历史横幅与错误步进 */
 .logSearchField.invalid { border-color: var(--red); box-shadow: 0 0 0 2px var(--red-soft); }
 .logOptBtn {
-  height: 20px; padding: 0 5px; border-radius: var(--radius-2xs); font: 600 11px/1 var(--font-mono);
+  height: 20px; padding: 0 5px; border-radius: var(--radius-2xs); font: var(--fw-semibold) var(--fs-2xs)/1 var(--font-mono);
   color: var(--muted); flex: none;
 }
 .logOptBtn:hover { background: var(--surface-hover); color: var(--ink); }
@@ -797,7 +808,7 @@
   padding: 4px 10px; font-size: var(--fs-xs); border-bottom: 1px solid var(--line);
 }
 .logActiveFilterStrip { background: var(--blue-soft); color: var(--blue); }
-.logPrevBanner { background: var(--amber-soft); color: var(--amber); font-weight: 550; }
+.logPrevBanner { background: var(--amber-soft); color: var(--amber); font-weight: var(--fw-medium); }
 .logPrevToggle.on { color: var(--amber); background: var(--amber-soft); font-weight: 600; }
 .logErrorNav { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .logErrJump { color: var(--red); }
@@ -807,8 +818,8 @@
 }
 
 /* 日志行元信息、stderr/system 样式、续行缩进、JSON 树与 URL 链接 */
-.logTs { color: var(--dock-muted); margin-right: 6px; font-size: 11px; opacity: .82; user-select: none; }
-.logDelta { margin-left: 3px; opacity: .72; font-size: 10px; }
+.logTs { color: var(--dock-muted); margin-right: 6px; font-size: var(--fs-2xs); opacity: .82; user-select: none; font-variant-numeric: tabular-nums; }
+.logDelta { margin-left: 3px; opacity: .72; font-size: calc(var(--fs-2xs) - 1px); font-variant-numeric: tabular-nums; }
 .logBody { white-space: inherit; }
 .logLine.log-stderr { border-left-color: color-mix(in srgb, var(--amber) 58%, transparent); }
 .logLine.log-err.log-stderr { border-left-color: var(--red); }
@@ -819,7 +830,7 @@
 .logUrlLink:hover { opacity: .85; }
 .logJsonToggle {
   display: inline-flex; align-items: center; margin-right: 6px; padding: 0 5px; border-radius: var(--radius-2xs);
-  font: 600 10.5px/1.5 var(--font-mono); color: var(--blue); background: var(--blue-soft);
+  font: var(--fw-semibold) var(--fs-2xs)/1.5 var(--font-mono); color: var(--blue); background: var(--blue-soft);
   vertical-align: baseline;
 }
 .logJsonToggle:hover { background: color-mix(in srgb, var(--blue) 22%, transparent); }

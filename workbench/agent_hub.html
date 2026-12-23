@@ -6,6 +6,14 @@
     <aside class="modalSide hubMaster">
       <div class="hubSideHead">
         <h3>Agent 管理</h3>
+        <select v-if="addGroups.length" class="railAddSelect" aria-label="添加账号"
+                :disabled="hubBusy || addGroups.every(group => group.addDisabled)"
+                @keydown.esc="$event.currentTarget.matches(':is(:open)') && $event.stopPropagation()"
+                @change="onRailAddClick($event.target)">
+          <option value="" hidden disabled selected>添加</option>
+          <option v-for="group in addGroups" :key="group.id" :value="group.id"
+                  :disabled="group.addDisabled" :title="group.addTitle">{{ group.label }}</option>
+        </select>
       </div>
 
       <label v-if="railSearchVisible" class="railSearch">
@@ -17,7 +25,7 @@
         <section v-for="group in railGroups" :key="group.id" class="railGroup" :aria-label="group.label">
           <div class="railGroupHead">
             <button type="button" class="railGroupBtn"
-                    :aria-pressed="hubView.kind === 'setup' && hubView.provider === group.id"
+                    :aria-pressed="(hubView.kind === 'setup' || hubView.kind === 'add') && hubView.provider === group.id"
                     :disabled="hubBusy"
                     :title="group.title"
                     @click="onRailGroupClick(group)">
@@ -26,14 +34,6 @@
               <span class="railGroupName">{{ group.label }}</span>
               <span v-if="group.uninstalled" class="railGroupTag err">未安装</span>
               <span v-else-if="group.hasError" class="railGroupTag err">异常</span>
-            </button>
-            <button v-if="group.canAdd" type="button" class="railAddBtn"
-                    :aria-label="'添加 ' + group.label + ' 账号'"
-                    :aria-pressed="hubView.kind === 'add' && hubView.provider === group.id"
-                    :title="group.addTitle || ('添加 ' + group.label + ' 账号')"
-                    :disabled="hubBusy || !!group.addDisabled"
-                    @click="onRailAddClick(group)">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
             </button>
           </div>
 
@@ -47,14 +47,12 @@
                     @click="selectRailItem(item)">
               <span class="railAccountDotWrap">
                 <i class="badgeDot" :class="item.statusClass" aria-hidden="true"></i>
-                <span v-if="item.color" class="railAccountColor" :style="{ background: item.color }" aria-hidden="true"></span>
               </span>
               <span class="railAccountText">
                 <span class="railAccountName">{{ item.name }}</span>
                 <small v-if="item.sub" class="railAccountSub" :class="item.subClass">{{ item.sub }}</small>
               </span>
               <span v-if="item.current" class="railCurrentMark" title="当前对话正在使用">使用中</span>
-              <span v-else-if="item.tag" class="railAccountTag" :class="item.tagClass">{{ item.tag }}</span>
             </button>
           </div>
         </section>
@@ -72,7 +70,6 @@
         <span v-if="hubViewProvider !== 'API'" class="agentIcon md" :data-agent="hubViewProvider" v-html="agentIconSvg(hubViewProvider)"></span>
         <span v-else class="hubApiTitleIcon"><!-- include:api_icon.html --></span>
         <span>{{ detailHeaderTitle }}</span>
-        <span v-if="detailHeaderBadge" class="hubPageSubBadge" :class="detailHeaderBadge.kind">{{ detailHeaderBadge.text }}</span>
       </h2>
 
       <div class="modalPageActions">
@@ -163,7 +160,7 @@
 
     <!-- 右侧整页详情区 -->
     <main class="providerBody hubDetailBody" :key="hubDetailKey" @vue:mounted="revealModalTab($event.el)">
-      <p v-if="notice" class="hubNotice warning" role="status">{{ notice }}</p>
+      <p v-if="notice && !hubMessages.includes(notice)" class="hubNotice warning" role="status">{{ notice }}</p>
 
       <!-- 1. API 账号详情 / 新建 API 账号 -->
       <template v-if="hubView.kind === 'relay' || (hubView.kind === 'add' && hubView.provider === 'API')">
@@ -180,8 +177,8 @@
           <template v-else>
             <strong>开始使用 {{ hubView.provider }}</strong>
             <span v-if="cliAgent === hubView.provider && cliMessage" role="status">{{ cliMessage }}</span>
-            <span v-else-if="hubCard.customPath">找不到原来指定的程序，点击下方按钮即可恢复自动查找。</span>
-            <span v-else>DevDeck 会自动下载并安装官方组件。</span>
+            <span v-else-if="hubCard.customPath">指定路径下未找到程序</span>
+            <span v-else>将安装官方组件</span>
             <div class="rowGap cliSetupActions">
               <button type="button" class="primaryBtn sm" :disabled="!!cliBusy || cliPicking || hubLocked" @click="connectProvider()">
                 {{ hubCard.customPath ? '恢复自动查找' : (cliAgent === hubView.provider && cliMessage ? '重试' : '开始使用') }}
@@ -197,21 +194,21 @@
         <!-- CLI 更新进度或异常提示条（常态零噪音） -->
         <template v-if="hubCard">
           <div v-if="hubCard.installed === false" class="diagNotice" role="status">
-            <span>{{ hubProvider }} 程序当前未安装，前往安装引导即可恢复使用。</span>
+            <span>{{ hubProvider }} 未安装</span>
             <button type="button" class="textBtn" :disabled="hubBusy" @click="onRailGroupClick({ id: hubViewProvider, label: hubProvider, uninstalled: true, hasError: false, canAdd: false, title: '', items: [] })">安装引导</button>
           </div>
 
-          <div v-else-if="cliAgent === hubProvider && (cliBusy || cliMessage)" class="cliInfo" role="status">
-            <span>{{ cliBusy ? (cliBusy === 'updateCLI' ? '正在更新…' : cliBusy === 'openCLI' ? '请在浏览器中完成登录' : cliBusy === 'addAgyAccount' ? '请在浏览器中完成新 Antigravity 账号登录（取消将自动恢复原登录）' : cliBusy === 'switchAgyAccount' ? '正在静默切换 Antigravity 账号…' : cliBusy === 'checkCLI' ? '正在检查更新…' : '正在处理…') : cliMessage }}</span>
-            <button v-if="!cliBusy && cliUpdate && !hubCard.customPath" type="button" class="primaryBtn xs" @click="manageCLI(hubProvider, 'updateCLI')">
-              更新至 {{ cliUpdateVersion ? 'v' + cliUpdateVersion : '新版' }}
-            </button>
+          <div v-else-if="showHubCli" class="cliInfo" role="status">
+            <template v-if="cliBusy === 'openCLI' || cliBusy === 'addAgyAccount'">
+              <span>{{ agyLoginCanceling ? '正在取消登录…' : cliBusy === 'addAgyAccount' ? '请在浏览器中登录新账号，取消后恢复原账号' : '请在浏览器中完成登录' }}</span>
+              <button type="button" class="ghostBtn sm" :disabled="agyLoginCanceling" @click="cancelAgyLogin()">取消登录</button>
+            </template>
+            <span v-else>{{ cliBusy ? '正在处理…' : hubCliMessage }}</span>
           </div>
 
           <div v-else-if="hubCard.connectionError" class="diagNotice" role="status">
-            <span>{{ hubCard.error || (hubProvider + ' 连接异常') }}</span>
+            <span v-if="!hubCard.error || !hubDetailMessages.includes(hubCard.error)">{{ hubCard.error || (hubProvider + ' 连接异常') }}</span>
             <button class="textBtn" type="button" :disabled="diagnosing || !!cliBusy" @click="manageCLI(hubProvider, 'refreshCLI')">{{ diagnosing ? '检查中…' : '重新检查' }}</button>
-            <button class="textBtn" type="button" :disabled="!!cliBusy" @click="manageCLI(hubProvider, 'checkCLI')">检查更新</button>
           </div>
         </template>
 
@@ -230,7 +227,7 @@
 
         <!-- 极轻 1 行页脚：版本号与一键检查/升级 -->
         <footer v-if="hubCard && hubCard.installed !== false" class="cliFooterWrap" :aria-label="hubProvider + ' 版本与更新'">
-          <p v-if="hubCard.error" class="cliFooterError" role="status">{{ hubCard.error }}</p>
+          <p v-if="hubFooterError" class="cliFooterError" role="status">{{ hubFooterError }}</p>
           <div class="cliFooterBar">
             <div class="cliFooterInfo">
               <span>{{ hubProvider }}</span>

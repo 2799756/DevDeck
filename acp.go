@@ -138,7 +138,7 @@ func (f acpFrame) response(requestID, method string, dest any) error {
 		case -32000:
 			return errAgyLogin
 		case -32002:
-			return fmt.Errorf("Antigravity 原会话不存在，请检查登录账号或切换到本地历史")
+			return errAgySessionMissing
 		case -32601:
 			return fmt.Errorf("Antigravity 不支持 ACP %s，请更新 agy", method)
 		}

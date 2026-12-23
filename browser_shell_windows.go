@@ -626,11 +626,12 @@ func onBrowserCtrlCompleted(this *browserComHandler, hr uintptr, ctrl *shellComO
 	syscall.SyscallN(wv.vtbl[1], wvPtr) // AddRef
 	tab.webview = wv
 
-	// 调试预览页保留开发者工具与默认右键菜单，方便用户直接交互与排查。
+	// 调试预览页保留开发者工具与默认右键菜单，并禁用 WebMessage 通道避免页面误判为桌面主壳。
 	var st *shellComObj
 	r, _, _ = syscall.SyscallN(wv.vtbl[3], wvPtr, uintptr(unsafe.Pointer(&st)))
 	if int32(r) >= 0 && st != nil {
 		stPtr := uintptr(unsafe.Pointer(st))
+		syscall.SyscallN(st.vtbl[6], stPtr, 0)  // put_IsWebMessageEnabled(false)
 		syscall.SyscallN(st.vtbl[10], stPtr, 0) // put_IsStatusBarEnabled(false)
 		syscall.SyscallN(st.vtbl[12], stPtr, 1) // put_AreDevToolsEnabled(true)
 		syscall.SyscallN(st.vtbl[14], stPtr, 1) // put_AreDefaultContextMenusEnabled(true)
@@ -2117,7 +2118,7 @@ const browserAgentOverlayScript = `(state) => {
       '@keyframes ddPulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.05)}}' +
       '.box{position:fixed;border:2px solid #2563eb;border-radius:6px;background:rgba(37,99,235,.08);box-shadow:0 0 0 2px rgba(37,99,235,.18);transition:all .14s ease;display:none;}' +
       '.pillWrap{position:fixed;display:flex;align-items:center;gap:8px;transition:all .16s ease;}' +
-      '.pill{background:rgba(15,17,21,.9);color:#f8fafc;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:4px 12px;font:500 12px/18px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.28);backdrop-filter:blur(8px);white-space:nowrap;}' +
+      '.pill{background:rgba(15,17,21,.9);color:#f8fafc;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:4px 12px;font:500 12px/18px "Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.28);backdrop-filter:blur(8px);white-space:nowrap;}' +
       '.dots{display:grid;grid-template-columns:repeat(2,5px);gap:3px;}' +
       '.dots i{width:5px;height:5px;border-radius:50%;background:#1e293b;box-shadow:0 0 0 1px rgba(255,255,255,.55);animation:ddPulse 1.1s infinite ease-in-out;}' +
       '.dots i:nth-child(2){animation-delay:.18s}.dots i:nth-child(3){animation-delay:.36s}.dots i:nth-child(4){animation-delay:.54s}' +
@@ -2159,7 +2160,7 @@ const browserPickerStartScript = `(() => {
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = '<style>' +
     '.hl{position:fixed;border:2px solid #2563eb;background:rgba(37,99,235,.12);border-radius:4px;display:none;}' +
-    '.tip{position:fixed;background:#0f172a;color:#f8fafc;border-radius:6px;padding:3px 8px;font:500 11px/16px ui-monospace,SFMono-Regular,Consolas,monospace;box-shadow:0 4px 14px rgba(0,0,0,.3);white-space:nowrap;display:none;}' +
+    '.tip{position:fixed;background:#0f172a;color:#f8fafc;border-radius:6px;padding:3px 8px;font:500 11px/16px "Cascadia Mono","Consolas","Noto Sans SC","Microsoft YaHei UI",ui-monospace,monospace;box-shadow:0 4px 14px rgba(0,0,0,.3);white-space:nowrap;display:none;}' +
     '</style><div class="hl"></div><div class="tip"></div>';
   const hl = shadow.querySelector('.hl');
   const tip = shadow.querySelector('.tip');

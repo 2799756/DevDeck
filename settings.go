@@ -41,7 +41,7 @@ type globalSettings struct {
 		TrayResident  bool   `json:"trayResident"`
 		CloseBehavior string `json:"closeBehavior"`
 		StartView     string `json:"startView"`
-		DefaultOpener string `json:"defaultOpener,omitempty"`
+		DefaultOpener string `json:"defaultOpener"` // 空字符串对应下拉框的“自动”选项。
 	} `json:"general"`
 	Appearance struct {
 		Theme    string `json:"theme"`
@@ -64,22 +64,23 @@ type globalSettings struct {
 		RememberLayout bool   `json:"rememberLayout"`
 	} `json:"workbench"`
 	Agent struct {
-		CLIPaths       map[string]string   `json:"cliPaths,omitempty"`
-		ModelOrder     map[string][]string `json:"modelOrder,omitempty"`
-		ModelEfforts   map[string]string   `json:"modelEfforts,omitempty"`
-		ModelFast      map[string]bool     `json:"modelFast,omitempty"`
-		Permissions    map[string]string   `json:"permissions,omitempty"`
-		DefaultLead    string              `json:"defaultLead"`
-		DefaultModels  map[string]string   `json:"defaultModels"`
-		DefaultEfforts map[string]string   `json:"defaultEfforts"`
-		DefaultFast    string              `json:"defaultFast,omitempty"`
-		SendKey        string              `json:"sendKey,omitempty"`
-		SteerByDefault bool                `json:"steerByDefault"`
-		DefaultFull    bool                `json:"defaultFull"`
-		DefaultWrite   bool                `json:"defaultWrite"`
-		ParallelLimit  int                 `json:"parallelLimit"`
-		CustomPrompts  []customPrompt      `json:"customPrompts"`
-		RecentModels   map[string][]string `json:"recentModels"`
+		CLIPaths          map[string]string   `json:"cliPaths,omitempty"`
+		ModelOrder        map[string][]string `json:"modelOrder,omitempty"`
+		ModelEfforts      map[string]string   `json:"modelEfforts,omitempty"`
+		ModelFast         map[string]bool     `json:"modelFast,omitempty"`
+		Permissions       map[string]string   `json:"permissions,omitempty"`
+		DefaultLead       string              `json:"defaultLead"`
+		DefaultModels     map[string]string   `json:"defaultModels"`
+		DefaultEfforts    map[string]string   `json:"defaultEfforts"`
+		DefaultFast       string              `json:"defaultFast,omitempty"`
+		SendKey           string              `json:"sendKey,omitempty"`
+		PromptSuggestions bool                `json:"promptSuggestions"`
+		SteerByDefault    bool                `json:"steerByDefault"`
+		DefaultFull       bool                `json:"defaultFull"`
+		DefaultWrite      bool                `json:"defaultWrite"`
+		ParallelLimit     int                 `json:"parallelLimit"`
+		CustomPrompts     []customPrompt      `json:"customPrompts"`
+		RecentModels      map[string][]string `json:"recentModels"`
 	} `json:"agent"`
 	Context struct {
 		Warn70          int  `json:"warn70"`

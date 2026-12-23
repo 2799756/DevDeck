@@ -265,3 +265,27 @@ func jsonString(s string) string {
 }
 
 var _ io.Reader = (*strings.Reader)(nil)
+
+// TestBrowserMCPInstruction 验证提示与本轮开放的浏览器和凭据工具一致。
+func TestBrowserMCPInstruction(t *testing.T) {
+	cfg := browserMCPConfig{URL: "http://localhost", Token: "test", ServiceURLs: []string{"http://localhost:1234"}}
+	if browserMCPInstruction(nil) != "" || browserMCPInstruction(&browserMCPConfig{URL: cfg.URL}) != "" {
+		t.Fatal("无连接时不应提示工具")
+	}
+	hint := browserMCPInstruction(&cfg)
+	if !strings.Contains(hint, "devdeck_browser") || !strings.Contains(hint, cfg.ServiceURLs[0]) || strings.Contains(hint, "request_secret") || strings.Contains(hint, "browser_open") {
+		t.Fatal(hint)
+	}
+	for _, readOnly := range []bool{false, true} {
+		bound := cfg
+		release := bindSecretScope(&bound, 42, &secretScope{readOnly: readOnly, ctx: t.Context()})
+		got := browserMCPInstruction(&bound)
+		release()
+		if !strings.Contains(got, "request_secret") || strings.Contains(got, "devdeck_browser") == readOnly || strings.Contains(got, "GET/HEAD") != readOnly || strings.Contains(got, cfg.ServiceURLs[0]) == readOnly {
+			t.Fatal(got)
+		}
+		if strings.Contains(browserMCPInstruction(&bound), "request_secret") {
+			t.Fatal("授权解绑后仍提示密钥工具")
+		}
+	}
+}

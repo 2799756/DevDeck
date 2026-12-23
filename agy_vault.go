@@ -100,8 +100,9 @@ type agyVaultFile struct {
 
 // agyAddResult 记录添加新账号过程中备份的原账号与新登录账号标识。
 type agyAddResult struct {
-	PrevID string
-	NewID  string
+	PrevID   string
+	NewID    string
+	Canceled bool
 }
 
 // agySwitchResult 记录一键切号过程中保护性刷新的原账号与切入目标账号标识。
@@ -408,6 +409,9 @@ func (v *agyVault) addAccountOp(ctx context.Context, dir string) (agyAddResult, 
 	var prevSnap *agyCredSnapshot
 
 	liveID, statusErr := v.statusFn(ctx, dir)
+	if ctx.Err() == context.Canceled {
+		return agyAddResult{Canceled: true}, context.Canceled
+	}
 	switch {
 	case statusErr == nil && isAgyGoogleID(liveID):
 		snap, err := v.backend.Read()
@@ -431,15 +435,22 @@ func (v *agyVault) addAccountOp(ctx context.Context, dir string) (agyAddResult, 
 		return agyAddResult{}, fmt.Errorf("无法确认当前 Antigravity 登录状态，已中止添加：%w", statusErr)
 	}
 
+	// 只有成功还原原凭据或清理空槽位后，才将取消标记为已完成。
 	rollback := func(reason string) (agyAddResult, error) {
+		canceled := ctx.Err() == context.Canceled
+		if canceled {
+			reason = "已取消添加 Antigravity 账号"
+		}
 		if prevSnap != nil {
 			if rbErr := v.backend.Write(prevSnap.clone()); rbErr != nil {
 				return agyAddResult{PrevID: prevID}, fmt.Errorf("%s，且恢复原账号失败，请重新登录：%w", reason, rbErr)
 			}
-			return agyAddResult{PrevID: prevID}, errors.New(reason + "，已自动恢复原登录账号")
+			return agyAddResult{PrevID: prevID, Canceled: canceled}, errors.New(reason + "，已恢复原账号")
 		}
-		_ = v.backend.Delete()
-		return agyAddResult{}, errors.New(reason)
+		if err := v.backend.Delete(); err != nil {
+			return agyAddResult{}, fmt.Errorf("%s，清理登录凭据失败：%w", reason, err)
+		}
+		return agyAddResult{Canceled: canceled}, errors.New(reason)
 	}
 
 	// 绝不调用 agy logout，仅删除本地凭据槽位与两份白名单缓存，保护已保存快照的 refresh token。
@@ -450,7 +461,7 @@ func (v *agyVault) addAccountOp(ctx context.Context, dir string) (agyAddResult, 
 		return agyAddResult{PrevID: prevID}, fmt.Errorf("清理本地 Antigravity 登录槽位失败：%w", err)
 	}
 
-	if err := v.loginFn(ctx); err != nil {
+	if err := v.loginFn(ctx); err != nil || ctx.Err() != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return rollback("Antigravity 登录超时")
 		}
@@ -471,6 +482,9 @@ func (v *agyVault) addAccountOp(ctx context.Context, dir string) (agyAddResult, 
 	newSnap.normalize(v.nowFn().Unix())
 	if !newSnap.valid() {
 		return rollback("新账号系统凭据内容无效")
+	}
+	if ctx.Err() != nil {
+		return rollback("Antigravity 登录未完成")
 	}
 	if err := v.put(newID, newSnap); err != nil {
 		return rollback("保存新账号凭据快照失败")

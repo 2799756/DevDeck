@@ -86,8 +86,7 @@
   <div class="servicesBody">
     <div v-if="!projects.length" class="emptyStage">
       <svg class="serviceEmptyIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7zM9 13h6m-3-3v6"/></svg>
-      <h2>还没有项目</h2>
-      <p class="heroSub">选择本地项目文件夹，自动识别 Maven、Gradle、Node/Bun、Go、Python、Rust、.NET 与 Compose 命令。</p>
+      <h2>暂无项目</h2>
       <button class="primaryBtn" :disabled="addingProjects" @click="addProjects">选择项目文件夹</button>
     </div>
     <div v-else-if="!serviceOverview.cards.length" class="serviceNoResults" role="status">

@@ -514,7 +514,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         key: 'codex:missing', id: '', label: 'Codex', color: '', isDefault: true, badges: [],
         checking: false, updatedAt: 0, updatedText: '', error: '', canRefresh: false, windows: [],
         empty: {
-          tone: 'muted', title: '未安装 Codex CLI', detail: '安装并登录 Codex CLI 后可在此查看 5 小时与每周订阅额度。',
+          tone: 'muted', title: '未安装 Codex CLI', detail: '',
           actions: [{ label: '前往安装', kind: 'hub', primary: true, agent: 'Codex' }],
         },
       })
@@ -523,7 +523,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         key: 'codex:disabled', id: '', label: 'Codex', color: '', isDefault: true, badges: [],
         checking: false, updatedAt: 0, updatedText: '', error: '', canRefresh: false, windows: [],
         empty: {
-          tone: 'muted', title: '已配置的 Codex 账号均已禁用', detail: '启用任意 ChatGPT 官方账号后可自动监测剩余额度。',
+          tone: 'muted', title: '已配置的 Codex 账号均已禁用', detail: '',
           actions: [{ label: '管理账号', kind: 'hub', agent: 'Codex' }],
         },
       })
@@ -573,17 +573,17 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         let empty: QuotaAccountView['empty'] = null
         if (!windows.length) {
           if (authenticating) {
-            empty = { tone: 'info', title: h?.Login || '正在完成授权…', detail: '登录完成后将自动刷新该账号额度。', actions: [] }
+            empty = { tone: 'info', title: h?.Login || '正在完成授权…', detail: '', actions: [] }
           } else if (authMode === 'apikey' || authMode === 'custom') {
             empty = {
               tone: 'muted',
               title: authMode === 'apikey' ? 'API 密钥模式无订阅额度窗口' : '自定义提供方无订阅额度窗口',
-              detail: '当前按调用量计费，不占用 ChatGPT 5 小时或每周订阅额度。',
+              detail: '按调用量计费',
               actions: [{ label: '查看消耗概览', kind: 'overview', agent: 'Codex' }],
             }
           } else if (needsLogin) {
             empty = {
-              tone: 'warn', title: '尚未登录 ChatGPT 账号', detail: '完成官方授权登录后即可实时查看 5 小时与每周额度。',
+              tone: 'warn', title: '尚未登录 ChatGPT 账号', detail: '',
               actions: [{ label: '前往登录', kind: 'hub', primary: true, agent: 'Codex', profile: p.Name }],
             }
           } else if (accChecking) {
@@ -594,12 +594,12 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
             empty = { tone: 'err', title: error, detail: '', actions }
           } else if (!isDefault && !h) {
             empty = {
-              tone: 'info', title: '尚未检测此账号额度', detail: '点击右侧或下方按钮单独检测该账号的订阅余量。',
+              tone: 'info', title: '尚未检测此账号额度', detail: '',
               actions: [{ label: '检测额度', kind: 'refresh', agent: 'Codex', profile: p.Name }],
             }
           } else {
             empty = {
-              tone: 'muted', title: '官方接口暂未返回额度窗口', detail: '可能是账号尚未开启订阅额度或接口暂不可用。',
+              tone: 'muted', title: '官方接口暂未返回额度窗口', detail: '',
               actions: [{ label: '重试', kind: 'refresh', agent: 'Codex', profile: p.Name }],
             }
           }
@@ -636,7 +636,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
           empty = { tone: 'err', title: error, detail: '', actions }
         } else {
           empty = {
-            tone: 'muted', title: '暂无订阅额度数据', detail: '请确认已登录 ChatGPT 官方账号，或点击刷新重新读取。',
+            tone: 'muted', title: '暂无订阅额度数据', detail: '',
             actions: [{ label: '刷新', kind: 'refresh', agent: 'Codex' }, { label: '管理账号', kind: 'hub', agent: 'Codex' }],
           }
         }
@@ -676,20 +676,20 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     let agyEmpty: QuotaAccountView['empty'] = null
     if (agyMissing) {
       agyEmpty = {
-        tone: 'muted', title: '未安装 Antigravity CLI', detail: '安装并登录 Antigravity CLI 后可在此查看各模型组剩余额度。',
+        tone: 'muted', title: '未安装 Antigravity CLI', detail: '',
         actions: [{ label: '前往安装', kind: 'hub', primary: true, agent: 'Antigravity' }],
       }
     } else if (input.agyCurrent === 'gemini' || input.agyCurrent === 'custom') {
       agyEmpty = {
         tone: 'muted',
         title: input.agyCurrent === 'gemini' ? 'Gemini API 鉴权无 Google 订阅额度' : '自定义提供方无 Google 订阅额度',
-        detail: '当前不共享本机 Google 账号订阅周期，可在概览查看实际消耗。',
+        detail: '',
         actions: [{ label: '查看消耗概览', kind: 'overview', agent: 'Antigravity' }],
       }
     } else if (!agyWindows.length) {
       if (input.agyNeedsLogin && !input.agyCurrent) {
         agyEmpty = {
-          tone: 'warn', title: '尚未登录 Antigravity', detail: '登录 Google 账号后即可读取各模型组剩余额度与重置倒计时。',
+          tone: 'warn', title: '尚未登录 Antigravity', detail: '',
           actions: [{ label: '前往登录', kind: 'hub', primary: true, agent: 'Antigravity' }],
         }
       } else if (agyCheckingNow) {
@@ -700,7 +700,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         agyEmpty = { tone: 'err', title: agyErr, detail: '', actions }
       } else {
         agyEmpty = {
-          tone: 'muted', title: '暂未返回 Antigravity 额度窗口', detail: '可点击刷新重试，或在 Agent 管理中核对当前登录状态。',
+          tone: 'muted', title: '暂未返回 Antigravity 额度窗口', detail: '',
           actions: [{ label: '重试', kind: 'refresh', agent: 'Antigravity' }, { label: '管理账号', kind: 'hub', agent: 'Antigravity' }],
         }
       }
@@ -747,13 +747,13 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     if (claudeMissing) {
       claudeHeaderTag = ''
       claudeEmpty = {
-        tone: 'muted', title: '未安装 Claude Code CLI', detail: '安装 Claude Code CLI 后可在此查看本机调用摘要与账号状态。',
+        tone: 'muted', title: '未安装 Claude Code CLI', detail: '',
         actions: [{ label: '前往安装', kind: 'hub', primary: true, agent: 'Claude Code' }],
       }
     } else if (allClaudeLoggedOut) {
       claudeHeaderTag = '未登录'
       claudeEmpty = {
-        tone: 'warn', title: '尚未登录 Claude Code 账号', detail: '登录后即可使用对话并在用量中心追踪本机 Token 与费用。',
+        tone: 'warn', title: '尚未登录 Claude Code 账号', detail: '',
         actions: [{ label: '前往登录', kind: 'hub', primary: true, agent: 'Claude Code' }],
       }
     } else {
@@ -822,7 +822,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         (expiredCount > 0 ? ` · ${expiredCount} 个已到重置时间待刷新` : '')
     } else if (expiredCount > 0) {
       summaryTone = 'warn'
-      summaryText = `${expiredCount} 个额度窗口已到重置时间，可点击刷新获取最新余量`
+      summaryText = `${expiredCount} 个额度窗口已到重置时间`
     } else if (anyChecking) {
       summaryTone = 'idle'
       summaryText = '正在读取各平台官方订阅额度…'

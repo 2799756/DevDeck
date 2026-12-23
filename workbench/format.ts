@@ -224,11 +224,40 @@ export function highlightCode(raw: string, lang: string): string {
 
 // 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
 export function renderMarkdown(source: string, session = 0): string {
+  return markdownBlocks(source, session).join('')
+}
+
+// 每条流只复用解析器确认的完整块，切换会话或正文被替换时从头解析。
+export function createMarkdownStream() {
+  let owner = 0
+  let prefix = ''
+  let stable: string[] = []
+  return (source: string, session: number) => {
+    const text = source.replace(/\r\n?/g, '\n')
+    if (owner !== session || !text.startsWith(prefix)) {
+      owner = session
+      prefix = ''
+      stable = []
+    }
+    const boundary = { chars: 0, blocks: 0 }
+    const tail = markdownBlocks(text.slice(prefix.length), session, boundary)
+    const result = stable.concat(tail)
+    if (boundary.chars) {
+      prefix = text.slice(0, prefix.length + boundary.chars)
+      stable = result.slice(0, stable.length + boundary.blocks)
+    }
+    return result
+  }
+}
+
+// 仅在围栏外遇到已换行的空行时提交前缀，流尾仍可能变为表格、列表或代码块。
+function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}): string[] {
   const renderInline = (raw: string) => inlineMarkdown(raw, session)
-  if (!source) return ''
+  if (!source) return []
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
   let i = 0
+  let committed = 0
 
   while (i < lines.length) {
     const line = lines[i]
@@ -237,6 +266,10 @@ export function renderMarkdown(source: string, session = 0): string {
     // 空行跳过。
     if (!trimmed) {
       i++
+      if (boundary && i < lines.length) {
+        while (committed < i) boundary.chars += lines[committed++].length + 1
+        boundary.blocks = out.length
+      }
       continue
     }
 
@@ -361,12 +394,14 @@ export function renderMarkdown(source: string, session = 0): string {
       para.push(lines[i])
       i++
     }
+    // 不完整或不支持的围栏标记按普通文本消费，防止流式解析停在同一行。
+    if (!para.length) para.push(lines[i++])
     // 连续预览并排显示，窄窗口自动换行。
     const body = para.map(renderInline).join('<br>').replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
     out.push(`<p class="mdP">${body}</p>`)
   }
 
-  return out.join('')
+  return out
 }
 
 // 去除 ANSI 控制码用于纯文本搜索、复制和过滤。

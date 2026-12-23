@@ -12,7 +12,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     appearance: { theme:'system', fontSize:'md', fontSans:'', fontMono:'', density:'normal' },
     workbench: { sidebarOpen:true, sidebarWidth:256, dockOpen:false, dockHeight:220, fileDrawerOpen:false,
       windowW:0, windowH:0, windowX:0, windowY:0, rememberLayout:true },
-    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, parallelLimit:3, customPrompts:[], recentModels:{} },
+    agent: { defaultLead:'Codex', defaultModels:{}, defaultEfforts:{}, defaultFast:'', sendKey:'enter', defaultWrite:false, defaultFull:false, steerByDefault:true, promptSuggestions:false, parallelLimit:3, customPrompts:[], recentModels:{} },
     context: { warn70:70, warn85:85, warn95:95, autoCompactHint:true, detectRuleFiles:true },
     usage: { defaultRange:'本月', dailyTokenWarn:0, monthlyUSDWarn:0, quotaLowPercent:20 },
     git: { developmentMode:'smart', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
@@ -66,6 +66,7 @@ const settingsTabSpecs: TabSpec[] = [
     key: 'agent', label: 'Agent',
     fields: [
       { id:'sendKey', section:'agent', keywords:'发送快捷键 Enter Ctrl+Enter 换行 发送' },
+      { id:'promptSuggestions', section:'agent', keywords:'下一句建议 预测 对话 补全 Tab Codex Claude Code' },
       { id:'steerByDefault', section:'agent', keywords:'运行中点击发送 排队 立即补充' },
       { id:'parallelLimit', section:'agent', keywords:'并行任务上限 并发' },
       { id:'customPrompts', section:'agent', keywords:'常用提示词 快捷 模板' },
@@ -176,8 +177,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
       return width === ctx.measureText('WiM0123').width
     }
     return [
-      {key:'fontSans' as const, label:'正文字体', options:['微软雅黑','Microsoft YaHei UI','Noto Sans SC','等线','宋体','楷体','思源黑体 CN','Segoe UI Variable Text','Segoe UI Variable','Segoe UI','Inter','Arial','Calibri','Verdana'].filter(available)},
-      {key:'fontMono' as const, label:'等宽代码字体', options:['Cascadia Code','Cascadia Mono','Consolas','JetBrains Mono','Fira Code','Source Code Pro','Maple Mono','Sarasa Mono SC','Lucida Console','Courier New'].filter(available)}
+      {key:'fontSans' as const, label:'正文字体', options:['SF Pro Text','PingFang SC','HarmonyOS Sans SC','MiSans','Noto Sans SC','思源黑体 CN','Segoe UI Variable Text','Segoe UI Variable','Segoe UI','Inter','微软雅黑','Microsoft YaHei UI','等线','宋体','楷体','Arial','Calibri','Verdana'].filter(available)},
+      {key:'fontMono' as const, label:'等宽代码字体', options:['SF Mono','Cascadia Code','Cascadia Mono','JetBrains Mono','Fira Code','Maple Mono','Sarasa Mono SC','Source Code Pro','Consolas','Lucida Console','Courier New'].filter(available)}
     ]
   })
   // 自定义模式保留当前值，避免输入过程中切回预设。
@@ -239,6 +240,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     Object.assign(globalDraft.value.workbench, reset)
     services?.setDockPlacement?.('bottom')
     if (services?.dockRightSize) services.dockRightSize.value = 460
+    if (services?.fileDrawerWidth) services.fileDrawerWidth.value = 0
     applySettings()
     if (!offline) await persistSettings(globalSettings.value)
     showToast('已恢复默认布局')

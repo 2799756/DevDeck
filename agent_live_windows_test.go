@@ -46,6 +46,8 @@ func TestLiveAgentCLI(t *testing.T) {
 {"method":"item/completed","params":{"threadId":"thread","turnId":"t%d","item":{"type":"agentMessage","text":"round%d","phase":"final_answer"}}}
 {"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t%d","status":"completed"}}}
 `, round, round, round, round)
+		case "thread/sample":
+			fmt.Printf(`{"id":6,"result":{"sourceTurnId":"t%d","text":"验证第%d轮"}}`+"\n", round, round)
 		case "session/new":
 			fmt.Println(acpNew)
 		case "session/prompt":
@@ -82,6 +84,14 @@ func TestLiveAgentReuse(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			for n := 1; n <= 2; n++ {
+				baseline := false
+				q.beforePrompt = func() error {
+					if baseline {
+						t.Fatal("重复采集基线")
+					}
+					baseline = true
+					return nil
+				}
 				args := []string{os.Args[0], "-test.run=^TestLiveAgentCLI$", "--", "fake-agent"}
 				if q.Thread != "" && name == "Claude Code" {
 					args = append(args, "--resume", q.Thread)
@@ -91,7 +101,7 @@ func TestLiveAgentReuse(t *testing.T) {
 				var ready time.Time
 				body, err := liveAgentTurn(ctx, args, dir, q, "hello", &callStat{}, nil, func(e agentEvent) {
 					if !e.workStart.IsZero() {
-						if !ready.IsZero() || e.workStart.Before(began) || delta != "" {
+						if !baseline || !ready.IsZero() || e.workStart.Before(began) || delta != "" {
 							t.Fatal("轮次计时起点异常")
 						}
 						ready = e.workStart
@@ -124,6 +134,25 @@ func TestLiveAgentReuse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLiveAgentBaselineCancel 模拟握手后等待快照时取消，不能发送提示词或保留连接。
+func TestLiveAgentBaselineCancel(t *testing.T) {
+	for i, name := range []string{"Codex", "Antigravity", "Claude Code"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		q := agentRequest{ID: 7480 + i, Lead: name, Write: true, Review: true}
+		q.beforePrompt = func() error { cancel(); return nil }
+		args := []string{os.Args[0], "-test.run=^TestLiveAgentCLI$", "--", "fake-agent"}
+		_, err := liveAgentTurn(ctx, args, t.TempDir(), q, "hello", &callStat{}, nil, func(e agentEvent) {
+			if !e.workStart.IsZero() || e.Delta != "" {
+				t.Errorf("%s 已取消仍发送正文", name)
+			}
+		}, nil)
+		cancel()
+		if err != context.Canceled || takeAgent(q.ID) != nil {
+			t.Fatalf("%s 取消后状态异常：%v", name, err)
+		}
 	}
 }
 

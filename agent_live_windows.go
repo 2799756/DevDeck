@@ -34,7 +34,9 @@ type liveAgent struct {
 	meta           agentEvent
 	acp            *acpClient
 	session        acpSession
-	claude         *bufio.Scanner
+	claude         *claudeStream
+	sampling       bool
+	predict        bool
 }
 
 var idleAgents = struct {
@@ -56,7 +58,7 @@ func logSlowAgentStep(id int, step string, start time.Time) {
 func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
-	_ = enc.Encode([]any{dir, q.Project, q.Lead, q.Permission, q.Write, q.Review, q.Plan, q.browserMCP})
+	_ = enc.Encode([]any{dir, q.Project, q.Lead, q.Permission, q.Write, q.Review, q.Plan, q.browserMCP, q.predict})
 	// 子线程追问时不再携带其他协作者的实例，只比较本进程实际使用的配置。
 	// 登录或实例配置在原目录被替换时也重新握手。
 	var files []string
@@ -113,6 +115,9 @@ func takeAgent(id int) *liveAgent {
 	if p != nil {
 		delete(idleAgents.items, id)
 		p.timer.Stop()
+		if p.sampling {
+			p.cancel()
+		}
 	}
 	return p
 }
@@ -333,6 +338,15 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 		}
 		if q.Lead == "Claude Code" {
 			args = append(args, "--input-format", "stream-json")
+			if q.predict {
+				probe, stop := context.WithTimeout(ctx, 4*time.Second)
+				help, err := runAgentCLI(probe, []string{exe, "--help"}, dir, "")
+				stop()
+				q.predict = err == nil && strings.Contains(help, "--prompt-suggestions")
+				if q.predict {
+					args = append(args, "--prompt-suggestions", "true")
+				}
+			}
 		}
 		start := time.Now()
 		p, err = startLiveAgent(ctx, q.ID, args, dir, release)
@@ -341,6 +355,7 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 			return "", err
 		}
 		p.key = key
+		p.predict = q.predict
 		p.provider = q.Lead
 		if q.Lead == "Codex" {
 			p.home = q.codex.Home
@@ -356,12 +371,15 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	if err != nil || p.thread == "" || q.Thread != "" && p.thread != q.Thread {
+	if err != nil || p.thread == "" || q.Thread != "" && p.thread != q.Thread && !stat.recovered {
 		p.cancel()
 		<-p.done
 		if err == nil {
 			err = fmt.Errorf("无法确认 Agent 原生会话")
 		} else if ctx.Err() == nil && p.diagnostic != "" {
+			if q.Lead == "Claude Code" && q.Thread != "" && claudeMissingSession(p.diagnostic) {
+				stat.missingThread = true
+			}
 			err = fmt.Errorf("%w%s", err, p.diagnostic)
 		}
 		return "", err
@@ -370,12 +388,31 @@ func liveAgentTurn(ctx context.Context, args []string, dir string, q agentReques
 	return body, nil
 }
 
+// awaitBaseline 允许 CLI 提前握手，但采集完写入基线并确认未取消后才能发送正文。
+func (q agentRequest) awaitBaseline(ctx context.Context) error {
+	if q.beforePrompt != nil {
+		if err := q.beforePrompt(); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
 // exchange 只在连接首轮执行握手，每次都使用当前任务的权限回调与用量记录。
 func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt string, stat *callStat, decisions <-chan string, emit func(agentEvent)) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	var err error
+	// 仅在握手明确返回线程不存在时重建，尚未发送用户请求，不重复执行工具。
+	if q.Thread != "" && !q.Compact && q.history != nil {
+		q.onMissingThread = func() {
+			q.Thread = ""
+			stat.resumed, stat.recovered = false, true
+			prompt = q.history.recoveryPrefix() + prompt
+			emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "原生会话已失效，使用本地历史继续"})
+		}
+	}
 	switch q.Lead {
 	case "Codex":
 		if p.codex == nil {
@@ -384,6 +421,9 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 				return "", err
 			}
 			p.thread = p.meta.Thread
+		}
+		if err = q.awaitBaseline(ctx); err != nil {
+			return "", err
 		}
 		return p.codex.runTurn(ctx, p.meta, q, dir, prompt, decisions, emit)
 	case "Antigravity":
@@ -405,11 +445,17 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 			p.thread = p.session.SessionID
 			logSlowAgentStep(q.ID, "ACP 握手与会话初始化", start)
 		}
+		if err = q.awaitBaseline(ctx); err != nil {
+			return "", err
+		}
 		return p.acp.runSession(p.session, q, dir, prompt, stat, decisions, emit)
 	case "Claude Code":
 		if p.claude == nil {
-			p.claude = bufio.NewScanner(p.reader)
+			p.claude = &claudeStream{Scanner: bufio.NewScanner(p.reader)}
 			p.claude.Buffer(make([]byte, 65536), 4<<20)
+		}
+		if err = q.awaitBaseline(ctx); err != nil {
+			return "", err
 		}
 		msg := rpcFields{"type": "user", "message": rpcFields{"role": "user", "content": prompt}, "parent_tool_use_id": nil, "session_id": q.Thread}
 		if err = json.NewEncoder(p.writer).Encode(msg); err != nil {

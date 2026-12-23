@@ -163,7 +163,7 @@ func TestParallelAutoFinish(t *testing.T) {
 			}
 			store.update(agentEvent{ID: 1, Done: true, Stage: "回答", Body: "ok", Failed: mode == "failed", changes: r})
 			if mode == "verified" {
-				other := &chatSession{ID: 2, Dir: root, Status: "进行中"}
+				other := &chatSession{ID: 2, Dir: root, Status: "进行中", Write: true}
 				store.items = append(store.items, other)
 				if store.completeTrees(dirs, 0, func(int) { t.Fatal("排队期间不应开始应用") }) || len(store.treeQueue) != 1 {
 					t.Fatal("未等待主目录任务结束")
@@ -363,9 +363,9 @@ func TestParallelIgnored(t *testing.T) {
 	writePreviewFixture(t, tree.Path, "workbench/.env", "keep")
 	writePreviewFixture(t, tree.Path, "node_modules/private.txt", "keep")
 	p, err := inspectParallel(t.Context(), root, tree.Path)
-	if err != nil || !strings.Contains(p.Blocked, "private.tmp") || !strings.Contains(p.Blocked, "workbench/.env") ||
-		!strings.Contains(p.Blocked, "node_modules/") || strings.Contains(p.Blocked, "workbench/node_modules") {
-		t.Fatal("忽略项提示不正确", p.Blocked, err)
+	if err != nil || p.Blocked != "" || !strings.Contains(p.Retain, "private.tmp") || !strings.Contains(p.Retain, "workbench/.env") ||
+		!strings.Contains(p.Retain, "node_modules/") || strings.Contains(p.Retain, "workbench/node_modules") {
+		t.Fatal("忽略项提示不正确", p, err)
 	}
 	tree.discardUnused(root)
 	if !validDir(tree.Path) {
@@ -528,9 +528,11 @@ func TestParallelResolve(t *testing.T) {
 	}
 	writePreviewFixture(t, tree, "src/base.go", "task\n")
 	writePreviewFixture(t, tree, "extra.txt", "extra")
-	p, err := inspectParallel(ctx, root, tree)
-	if err != nil || len(p.Conflicts) != 1 || len(p.Conflicts[0].Blocks) != 1 {
-		t.Fatal(err, p)
+	direct := chatCommand{Action: "applyTree", ID: 4, Request: agentRequest{Project: "p", WorktreeDir: tree}}
+	result := store.applyTreeNow(direct, dirs)
+	p := result.Conflict
+	if result.err != nil || p == nil || len(p.Conflicts) != 1 || len(p.Conflicts[0].Blocks) != 1 {
+		t.Fatal(result.err, p)
 	}
 	b := p.Conflicts[0].Blocks[0]
 	if b.Left != "main\n" || b.Right != "task\n" {
@@ -548,12 +550,17 @@ func TestParallelResolve(t *testing.T) {
 	}
 	r.Results["src/base.go"][0] = "both\n"
 	writePreviewFixture(t, root, "src/base.go", "changed\n")
+	direct.Resolution = r
+	if result = store.applyTreeNow(direct, dirs); result.err == nil {
+		t.Fatal("直接应用未拦截过期冲突")
+	}
 	if err = store.handle(cmd, dirs); err == nil {
 		t.Fatal("未拦截过期预览")
 	}
 	writePreviewFixture(t, root, "src/base.go", "main\n")
-	if err = store.handle(cmd, dirs); err != nil {
-		t.Fatal(err)
+	writePreviewFixture(t, root, "unrelated.txt", "keep")
+	if result = store.applyTreeNow(direct, dirs); result.err != nil || result.Files != 2 || result.Conflict != nil {
+		t.Fatal(result)
 	}
 	staged, err := runGit(ctx, root, "diff", "--cached", "--name-only")
 	if err != nil || strings.TrimSpace(string(staged)) != "local.txt" || validDir(tree) {
@@ -630,6 +637,148 @@ func TestParallelConflictBatch(t *testing.T) {
 			}
 		} else if len(c.Blocks) != 1 || c.Blocks[0].Left != "main\n" || c.Blocks[0].Right != "task\n" {
 			t.Fatal(c)
+		}
+	}
+}
+
+// TestParallelDevDeckBuild 验证仅本项目的已知产物可随工作树清理。
+func TestParallelDevDeckBuild(t *testing.T) {
+	root := worktreeFixture(t)
+	ctx := t.Context()
+	writePreviewFixture(t, root, ".gitignore", "build/\nworkbench/assets/ui.css\nworkbench/assets/ui.js\n")
+	writePreviewFixture(t, root, "workbench/assets/index.html", "<html>")
+	writePreviewFixture(t, root, "go.mod", "module devdeck\r\n")
+	commitParallelFixture(t, root)
+	tree, err := newParallelTree(root, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/DevDeck-Lite.exe", "build/WebView2Loader.dll", "build/run/DevDeck-Lite.exe", "build/run/WebView2Loader.dll"} {
+		writePreviewFixture(t, tree.Path, name, "generated")
+	}
+	writePreviewFixture(t, tree.Path, "task.txt", "task")
+	p, err := prepareApplication(ctx, root, tree.Path)
+	if err != nil || p.Blocked != "" {
+		t.Fatal(p.Blocked, err)
+	}
+	if err = applyPatch(ctx, root, p.patch); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree.Path, "build/run/private.txt", "keep")
+	if err = clearAppliedTree(ctx, root, tree, p); err == nil || !strings.Contains(err.Error(), "build/run/private.txt") {
+		t.Fatal("未保护构建目录内新增文件", err)
+	}
+	if err = os.Remove(filepath.Join(tree.Path, "build/run/private.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err = clearAppliedTree(ctx, root, tree, p); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, root, "go.mod", "module other\n")
+	writePreviewFixture(t, root, "build/DevDeck-Lite.exe", "keep")
+	writePreviewFixture(t, root, "workbench/assets/ui.js", "keep")
+	notice, err := parallelIgnoredNotice(ctx, root)
+	if err != nil || !strings.Contains(notice, "build/") || !strings.Contains(notice, "workbench/assets/ui.js") {
+		t.Fatal("未保护其他项目同名路径", notice, err)
+	}
+}
+
+// TestParallelRetainAndRetry 验证忽略文件只阻止清理，重试不会覆盖主目录后续修改。
+func TestParallelRetainAndRetry(t *testing.T) {
+	root := worktreeFixture(t)
+	writePreviewFixture(t, root, ".gitignore", ".env\n")
+	commitParallelFixture(t, root)
+	tree, err := newParallelTree(root, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{"p": root}
+	s := &chatSession{ID: 12, Project: "p", Dir: tree.Path, WorktreeDir: tree.Path, ProjectRoot: root, Parallel: tree, Status: "已完成"}
+	history := &chatSession{ID: 13, Project: "p", Dir: tree.Path, WorktreeDir: tree.Path, ProjectRoot: root, Status: "已归档"}
+	reader := &chatSession{ID: 14, Dir: root, Status: "进行中"}
+	store := &chatStore{items: []*chatSession{s, history, reader}}
+	writePreviewFixture(t, tree.Path, ".env", "private")
+	writePreviewFixture(t, tree.Path, "task.txt", "first")
+	p, err := inspectParallel(t.Context(), root, tree.Path)
+	if err != nil || p.Blocked != "" || !strings.Contains(p.Retain, ".env") {
+		t.Fatal(p, err)
+	}
+	writePreviewFixture(t, root, "other.txt", "unrelated")
+	cmd := chatCommand{Action: "applyTree", ID: s.ID, Request: agentRequest{Project: "p", WorktreeDir: root}}
+	if result := store.applyTreeNow(cmd, dirs); result.err == nil {
+		t.Fatal("未拦截错误的工作树目录")
+	}
+	cmd.Request.WorktreeDir = tree.Path
+	if result := store.applyTreeNow(cmd, dirs); result.err != nil || result.Files != 1 || !strings.Contains(result.Retained, ".env") {
+		t.Fatal(result)
+	}
+	if !s.TreeApplied || s.Parallel == nil || !strings.Contains(s.TreeIssue, ".env") {
+		t.Fatal(s.TreeIssue)
+	}
+	for name, want := range map[string]string{filepath.Join(root, "task.txt"): "first", filepath.Join(tree.Path, ".env"): "private", filepath.Join(tree.Path, "task.txt"): "first"} {
+		if b, e := os.ReadFile(name); e != nil || string(b) != want {
+			t.Fatal(name, e)
+		}
+	}
+	if _, e := os.Stat(filepath.Join(root, ".env")); !os.IsNotExist(e) {
+		t.Fatal("配置进入主目录")
+	}
+	writePreviewFixture(t, root, "task.txt", "later")
+	if err = os.Remove(filepath.Join(tree.Path, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	p, err = inspectParallel(t.Context(), root, tree.Path)
+	if err != nil || p.Patch != "" || p.Blocked != "" || p.Retain != "" {
+		t.Fatal(p, err)
+	}
+	if result := store.applyTreeNow(cmd, dirs); result.err != nil || result.Files != 0 || result.Retained != "" {
+		t.Fatal(result)
+	}
+	if validDir(tree.Path) || history.Status != "已归档" || history.Dir != root {
+		t.Fatal("未释放历史会话")
+	}
+	if b, e := os.ReadFile(filepath.Join(root, "task.txt")); e != nil || string(b) != "later" {
+		t.Fatal("重复应用", e)
+	}
+}
+
+// TestParallelStageMatch 验证部分暂存受保护，其他路径未暂存不影响应用。
+func TestParallelStageMatch(t *testing.T) {
+	root := worktreeFixture(t)
+	tree, err := newParallelTree(root, 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	writePreviewFixture(t, tree.Path, "task.txt", "staged\n")
+	if _, err = runGit(ctx, tree.Path, "add", "task.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree.Path, "task.txt", "edited\n")
+	p, err := inspectParallel(ctx, root, tree.Path)
+	if err != nil || !strings.Contains(p.Blocked, "task.txt") {
+		t.Fatal(p, err)
+	}
+	writePreviewFixture(t, tree.Path, "task.txt", "staged\n")
+	writePreviewFixture(t, tree.Path, "other.txt", "other")
+	p, err = inspectParallel(ctx, root, tree.Path)
+	if err != nil || p.Blocked != "" {
+		t.Fatal(p, err)
+	}
+	s := &chatSession{ID: 15, Project: "p", Dir: tree.Path, WorktreeDir: tree.Path, ProjectRoot: root, Parallel: tree, Status: "已完成"}
+	store := &chatStore{items: []*chatSession{s}}
+	if err = store.finishParallel(s, map[string]string{"p": root}, p.Stamp); err != nil {
+		t.Fatal(err)
+	}
+	if validDir(tree.Path) {
+		t.Fatal("工作树未清理")
+	}
+	if raw, e := runGit(ctx, root, "diff", "--cached"); e != nil || len(raw) > 0 {
+		t.Fatal("主目录暂存区变化", e)
+	}
+	for _, name := range []string{"task.txt", "other.txt"} {
+		if _, e := os.Stat(filepath.Join(root, name)); e != nil {
+			t.Fatal(e)
 		}
 	}
 }

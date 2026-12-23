@@ -12,12 +12,12 @@
 .metaPill:not(.subtle):hover { color: var(--ink); border-color: var(--line-strong); background: var(--surface); }
 .metaPill.subtle { cursor: default; }
 
-/* 计划进度卡与进度条沿用 Raycast 细边、顶部高光与统一折叠指示。 */
+/* 计划进度卡与进度条采用苹果圆角卡片与柔滑进度轨道。 */
 .planCard {
   background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: 11px 14px;
+  border: 1px solid var(--glass-border); border-radius: 14px; padding: 12px 15px;
   box-shadow: var(--shadow-sm);
-  transition: border-color .14s ease, box-shadow .14s ease;
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple);
 }
 .planSummary {
   display: flex; align-items: center; gap: 10px; cursor: pointer;
@@ -25,19 +25,24 @@
   list-style: none; border-radius: var(--radius-xs);
 }
 .planSummary::-webkit-details-marker { display: none; }
+.planSummary > .mono {
+  padding: 1.5px 7px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--ink-2);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.35;
+}
 .planSummary::after, .taskProgress summary::after {
   content: ""; width: 13px; height: 13px; flex: none; margin-left: auto;
-  background: currentColor; opacity: .58;
+  background: currentColor; opacity: .54;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4l4 4-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform .14s ease, opacity .14s ease;
+  transition: transform .18s var(--ease-apple), opacity .14s ease;
 }
 .planSummary:hover::after, .taskProgress summary:hover::after { opacity: .9; }
 .planCard[open] > .planSummary::after, .taskProgress[open] > summary::after { transform: rotate(90deg); }
 .planBar { flex: 1; height: 5px; accent-color: var(--green); border-radius: var(--radius-pill); }
 @media (forced-colors: none) {
-  .planBar { appearance: none; border: 0; overflow: hidden; background: var(--surface-2); box-shadow: var(--shadow-inset); }
-  .planBar::-webkit-progress-bar { background: var(--surface-2); border-radius: var(--radius-pill); }
-  .planBar::-webkit-progress-value { background: var(--green); border-radius: var(--radius-pill); transition: width .2s ease; }
+  .planBar { appearance: none; border: 0; overflow: hidden; background: var(--segment-bg); box-shadow: none; }
+  .planBar::-webkit-progress-bar { background: var(--segment-bg); border-radius: var(--radius-pill); }
+  .planBar::-webkit-progress-value { background: var(--green); border-radius: var(--radius-pill); transition: width .24s var(--ease-apple), background-color .2s ease; }
 }
 .planList { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
 .planRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -45,19 +50,21 @@
 .planLabel input { margin-top: 3px; accent-color: var(--green); }
 
 .msgItem { display: flex; flex-direction: column; }
-/* 同会话原位切换 Agent / 账号的居中时间线分隔胶囊（适配浅色/深色/毛玻璃主题） */
+/* 同会话原位切换 Agent / 账号的居中时间线分隔胶囊（两侧渐隐细线 + 苹果磨砂胶囊） */
 .msgSwitchDivider {
   display: flex; align-items: center; justify-content: center; gap: 12px;
-  margin: 4px 0; padding: 2px 0;
+  margin: 6px 0; padding: 2px 0;
 }
 .msgSwitchDivider::before, .msgSwitchDivider::after {
-  content: ""; flex: 1; height: 1px; background: var(--line);
+  content: ""; flex: 1; height: 1px;
 }
+.msgSwitchDivider::before { background: linear-gradient(90deg, transparent, var(--line)); }
+.msgSwitchDivider::after { background: linear-gradient(90deg, var(--line), transparent); }
 .msgSwitchPill {
   display: inline-flex; align-items: center; gap: 6px; max-width: 88%;
-  padding: 4px 12px; border-radius: var(--radius-pill);
-  background: var(--bg-subtle); background-image: var(--sheen);
-  border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  padding: 4px 13px; border-radius: var(--radius-pill);
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
   font-size: var(--fs-xs); line-height: 1.4; color: var(--muted);
 }
 .msgSwitchIcon { width: 13px; height: 13px; flex: none; color: var(--blue); opacity: .88; }
@@ -68,40 +75,45 @@
 }
 .msgItem.isUser { align-items: flex-end; gap: 4px; }
 .userTools .msgHoverBar { justify-content: flex-end; }
-.sentFiles { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.sentFiles svg { width: 14px; height: 14px; flex: none; align-self: flex-start; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.sentFiles {
+  display: inline-flex; align-items: baseline; gap: 6px; margin-bottom: 7px; padding: 4px 9px;
+  border-radius: 9px; background: light-dark(rgb(255 255 255 / 62%), rgb(255 255 255 / 6.5%));
+  color: var(--ink-2); font-size: var(--fs-xs); overflow-wrap: anywhere;
+}
+.sentFiles svg { width: 13.5px; height: 13.5px; flex: none; align-self: flex-start; margin-top: 1.5px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .userBubble {
   max-width: 78%; padding: 11px 16px;
-  background: var(--bubble-bg); border: 1px solid var(--line); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-rim);
+  background: var(--bubble-bg);
+  border: 1px solid color-mix(in srgb, var(--action-fill) 14%, var(--glass-border));
+  border-radius: 18px 18px 6px 18px;
+  box-shadow: 0 1px 4px light-dark(rgb(0 80 180 / 5%), rgb(0 0 0 / 22%));
 }
 .userText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-msg); line-height: 1.65; }
 .promptToggle { display: block; margin-top: 6px; padding: 2px 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--blue); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .promptToggle:hover { text-decoration: underline; }
 .steerBadge {
-  display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; padding: 1px 7px; vertical-align: 1px;
-  border-radius: var(--radius-pill); background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 26%, transparent);
-  box-shadow: var(--shadow-rim);
+  display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; padding: 1.5px 8px; vertical-align: 1px;
+  border-radius: var(--radius-pill); background: var(--blue-soft); border: none;
   color: var(--blue); font-size: var(--fs-xs); font-weight: 600; line-height: 1.45; white-space: nowrap; user-select: none;
 }
 .steerBadge svg { width: 12.5px; height: 12.5px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.msgHoverBar { display: flex; align-items: center; gap: 3px; min-height: 22px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); opacity: 0; transition: opacity .12s ease; flex-wrap: wrap; }
+.msgHoverBar { display: flex; align-items: center; gap: 3px; min-height: 22px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); opacity: 0; transition: opacity .14s var(--ease-apple); flex-wrap: wrap; }
 .msgItem:hover .msgHoverBar, .msgItem:focus-within .msgHoverBar { opacity: 1; }
 @media (hover: none) { .msgHoverBar { opacity: 1; } }
 
 .agentHead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; position: relative; }
 .replyHead { display: flex; align-items: center; margin-left: 32px; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; position: relative; }
-.replyHead::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+.replyHead::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent 95%); }
 button.replyToggle:active:not(:disabled) { transform: none; }
 .replyToggle::before { content: ""; position: absolute; inset: -2px -4px; cursor: pointer; border-radius: var(--radius-xs); }
 .replyToggle:hover::before { background: var(--surface-hover); }
 .replyToggle.iconBtn.xs { margin-left: -4px; color: var(--muted); }
-.replyToggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: transform .14s ease; }
+.replyToggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: transform .18s var(--ease-apple); }
 .replyToggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .replyTime { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
 .replyTime::before {
-  content: ""; width: 12px; height: 12px; border: 1.4px solid currentColor; border-radius: 50%; box-sizing: border-box;
-  background: linear-gradient(currentColor, currentColor) center 25%/1px 4px no-repeat, linear-gradient(currentColor, currentColor) 66% 55%/3px 1px no-repeat;
+  content: ""; width: 11.5px; height: 11.5px; border: 1.35px solid currentColor; border-radius: 50%; box-sizing: border-box;
+  background: linear-gradient(currentColor, currentColor) center 25%/1px 3.8px no-repeat, linear-gradient(currentColor, currentColor) 66% 55%/2.8px 1px no-repeat;
 }
 .replyTime.live { color: var(--blue); }
 
@@ -112,8 +124,8 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   display: flex; align-items: center; container-type: inline-size; pointer-events: none;
 }
 .workTrackRail {
-  width: 100%; height: 1.5px; border-radius: var(--radius-pill); position: relative; overflow: hidden;
-  background: var(--line);
+  width: 100%; height: 2px; border-radius: var(--radius-pill); position: relative; overflow: hidden;
+  background: color-mix(in srgb, var(--line) 88%, transparent);
 }
 /* 彗星流光头部混合 --ink，确保浅色主题下依然清晰锐利、深色主题下呈高光拖尾。 */
 .workTrackBeam {
@@ -145,7 +157,7 @@ button.replyToggle:active:not(:disabled) { transform: none; }
   width: 20px; height: 20px; border-radius: var(--radius-pill);
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   color: var(--ink-2); background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .agentIcon svg { width: 12.5px; height: 12.5px; }
 .agentIcon.xs { width: 16px; height: 16px; }
@@ -159,18 +171,18 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .agentIcon[data-agent="Codex"]:is(.sm, .sessionModel) svg { width: 15px; height: 15px; }
 .agentIcon[data-agent="Claude Code"] {
   color: var(--brand-claude);
-  background: color-mix(in srgb, currentColor 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), var(--shadow-rim);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
 }
 .agentIcon[data-agent="Antigravity"] {
   color: var(--brand-antigravity);
-  background: color-mix(in srgb, currentColor 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), var(--shadow-rim);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .agentIcon.pulsing { animation: pulse 1.3s infinite; }
 }
-.agentName { font-size: var(--fs-label); font-weight: 500; color: var(--ink); }
+.agentName { font-size: var(--fs-label); font-weight: 600; letter-spacing: -.008em; color: var(--ink); }
 
 .mdBody {
   font-size: var(--fs-msg); line-height: var(--lh-msg); color: var(--ink); padding-left: 32px; overflow-wrap: anywhere;
@@ -178,64 +190,169 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .mdP { margin: 0 0 10px; }
 .mdP:last-child { margin-bottom: 0; }
 .mdBody > :first-child { margin-top: 0; }
-.mdBody :is(.mdH1, .mdH2, .mdH3, .mdH4) { font-weight: 700; color: var(--ink); line-height: 1.38; margin: 1.15em 0 .45em; }
-.mdBody .mdH1 { font-size: 1.38em; }
-.mdBody .mdH2 { font-size: 1.22em; }
-.mdBody .mdH3 { font-size: 1.1em; }
+.mdBody :is(.mdH1, .mdH2, .mdH3, .mdH4) { font-family: var(--font-display); font-weight: 700; color: var(--ink); line-height: 1.38; letter-spacing: -.022em; margin: 1.28em 0 .52em; }
+.mdBody .mdH1 { font-size: 1.36em; }
+.mdBody .mdH2 { font-size: 1.18em; }
+.mdBody .mdH3 { font-size: 1.06em; }
 .mdBody .mdH4 { font-size: 1em; }
-.mdHr { border: none; border-top: 1px solid var(--line); margin: 14px 0; }
-.mdList { margin: 6px 0 12px; padding-left: 20px; }
-.mdBody .mdList li { margin: .32em 0; }
-.mdBody .mdList li::marker { color: var(--muted); font-weight: 600; }
-.mdTask { list-style: none; margin-left: -18px; display: flex; align-items: flex-start; gap: 8px; }
-.mdBox { width: 15px; height: 15px; margin-top: 4px; border-radius: var(--radius-2xs); border: 1.5px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 10px; flex: none; }
-.mdTask.done .mdBox { background: var(--green); border-color: var(--green); color: var(--bg); }
+.mdHr { border: none; border-top: 1px solid color-mix(in srgb, var(--line) 90%, transparent); margin: 18px 0; }
+.mdList { margin: 6px 0 13px; padding-left: 20px; }
+.mdBody .mdList li { margin: .42em 0; }
+.mdBody .mdList li::marker { color: color-mix(in srgb, var(--muted) 78%, transparent); font-weight: 600; }
+.mdTask { list-style: none; margin-left: -20px; display: flex; align-items: flex-start; gap: 9px; }
+.mdBox {
+  width: 16px; height: 16px; margin-top: 3.5px; border-radius: 50%;
+  border: 1.5px solid var(--line-bright); box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; line-height: 1; flex: none;
+}
+.mdTask.done .mdBox { background: var(--green); border-color: var(--green); color: #ffffff; }
 .mdTask.done span:last-child { text-decoration: line-through; color: var(--muted); }
-.mdQuote { margin: 10px 0; padding: 8px 14px; border-left: 2.5px solid var(--blue); background: var(--bg-subtle); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; color: var(--ink-2); }
-.inlineCode { font-family: var(--font-mono); font-size: .88em; padding: 1.5px 6px; border-radius: var(--radius-kbd); background: var(--bg-subtle); border: 1px solid var(--line); }
-.mdBody a, .mdBody .projectLink { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.mdBody a:hover, .mdBody .projectLink:hover { color: var(--ink); }
-.mdBody .projectLink { display: inline; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
-.mdBody .projectLink::after { content: " ↗"; font-size: .85em; }
-.mdBody strong { font-weight: 700; color: var(--ink); }
+/* 苹果备忘录风格引用卡片：全圆角柔和底面 + 左侧悬浮圆角强调竖条。 */
+.mdQuote {
+  position: relative; margin: 14px 0; padding: 10px 15px 10px 23px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-subtle) 88%, var(--surface));
+  color: var(--ink-2); line-height: 1.66;
+}
+.mdQuote::before {
+  content: ""; position: absolute; left: 10px; top: 10px; bottom: 10px; width: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--action-fill) 78%, transparent);
+}
+.inlineCode {
+  font-family: var(--font-mono); font-size: .865em; padding: 1.5px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  color: light-dark(#1d1d1f, #ececf2);
+}
+.mdBody a, .mdBody .projectLink {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--blue) 36%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  border-radius: 5px;
+  transition: color .14s ease, background-color .14s ease, text-decoration-color .14s ease;
+}
+.mdBody a:hover, .mdBody .projectLink:hover {
+  color: var(--blue);
+  background: var(--blue-soft);
+  text-decoration-color: var(--blue);
+}
+.mdBody .projectLink { display: inline; padding: 0 2px; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.mdBody .projectLink::after { content: " ↗"; font-size: .78em; opacity: .65; }
+.mdBody strong { font-weight: 600; color: var(--ink); }
 
 .mdBody .chatPreview {
-  display: inline-flex; flex-direction: column; vertical-align: middle; width: min(224px, 100%); margin: 4px 0;
-  padding: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-row);
+  display: inline-flex; flex-direction: column; vertical-align: middle; width: min(232px, 100%); margin: 6px 10px 8px 0;
+  padding: 0; overflow: hidden; border: 1px solid var(--glass-border); border-radius: 12px;
   background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
-  color: inherit; cursor: zoom-in; font: inherit; transition: border-color .14s ease, box-shadow .14s ease;
+  color: inherit; cursor: zoom-in; font: inherit;
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple), transform .16s var(--ease-apple);
 }
-.mdBody .chatPreview:hover:not(:disabled) { border-color: var(--line-bright); box-shadow: var(--shadow-card); }
-.mdBody .chatPreview img { width: 100%; aspect-ratio: 16/10; object-fit: contain; }
-.mdBody .chatPreview span { padding: 6px 10px; font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid var(--line); }
+.mdBody .chatPreview:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--action-fill) 32%, var(--glass-border));
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1.5px);
+}
+.mdBody .chatPreview img { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: var(--bg-subtle); }
+.mdBody .chatPreview span { padding: 7px 11px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid var(--line); }
 .mdBody .chatPreview:disabled { padding-top: 8px; cursor: default; opacity: .7; }
 
-/* 任务进度卡与执行过程折叠头 */
-.taskProgress, .workProcess { margin: 0 0 10px 32px; min-width: 0; }
+/* 任务进度卡与执行过程折叠头：采用 macOS 提醒事项清单风格（圆点状态徽标 + 右对齐状态胶囊）。 */
+.taskProgress, .workProcess { margin: 0 0 12px 32px; min-width: 0; }
 .taskProgress {
   font-size: var(--fs-control); color: var(--ink-2); font-variant-numeric: tabular-nums;
-  background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 8px 12px;
-  box-shadow: var(--shadow-rim);
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); border-radius: 14px; padding: 10px 14px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple);
 }
+.taskProgress:hover { border-color: var(--line-strong); }
 .taskProgress summary {
-  cursor: pointer; line-height: 1.7; font-weight: 550; display: flex; align-items: center; gap: 8px;
+  cursor: pointer; line-height: 1.5; font-weight: var(--fw-semibold); color: var(--ink);
+  display: flex; align-items: center; gap: 9px;
   list-style: none; border-radius: var(--radius-xs);
 }
 .taskProgress summary::-webkit-details-marker { display: none; }
 .taskProgress summary:hover { color: var(--ink); }
-.taskProgress .planBar { flex: none; width: min(24%, 116px); margin: 0 4px; vertical-align: middle; }
-.taskProgress ol { margin: 8px 0 2px; padding-left: 1.9em; line-height: 1.8; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 7px; }
-.taskProgress li small { margin-left: 6px; white-space: nowrap; color: var(--muted); }
-.taskProgress li.current { color: var(--ink); font-weight: 600; }
-.taskProgress li.current small { color: var(--blue); }
+.taskProgress summary > .mono {
+  padding: 1.5px 7px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--ink-2);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.35;
+}
+.taskProgress summary > small {
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--muted);
+  font-size: var(--fs-2xs); font-weight: 500; line-height: 1.35;
+}
+.taskProgress summary > .taskDoneBadge {
+  background: var(--green-soft); color: var(--green); font-weight: 600;
+}
+.taskProgress .planBar { flex: none; width: min(26%, 124px); height: 5px; margin: 0 2px; vertical-align: middle; }
+/* 执行进行中时进度条切为 Apple 系统蓝，全部完成后转回语义绿。 */
+.taskProgress:has(li.current) .planBar { accent-color: var(--action-fill); }
+@media (forced-colors: none) {
+  .taskProgress:has(li.current) .planBar::-webkit-progress-value { background: var(--action-fill); }
+}
+.taskProgress ol {
+  list-style: none; margin: 10px 0 2px; padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 3px;
+  overflow-wrap: anywhere;
+}
+.taskProgress li {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 6.5px 9px; border-radius: 9px;
+  line-height: 1.5; color: var(--ink-2);
+  transition: background-color .14s ease;
+}
+.taskProgress li:hover { background: var(--surface-hover); }
+.taskProgress li::before {
+  content: ""; flex: none; width: 15px; height: 15px; margin-top: 2.5px; border-radius: 50%;
+  border: 1.5px solid var(--line-bright); box-sizing: border-box;
+  display: inline-grid; place-items: center;
+  font-size: 9.5px; font-weight: 700; line-height: 1;
+}
+.taskProgress li small {
+  margin-left: auto; margin-top: 1px; padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: 500; line-height: 1.35;
+  white-space: nowrap; flex: none;
+  background: var(--segment-bg); color: var(--muted);
+}
+.taskProgress li.current {
+  background: var(--blue-soft); color: var(--ink); font-weight: 600;
+}
+.taskProgress li.current::before {
+  background: var(--action-fill); border-color: var(--action-fill);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action-fill) 22%, transparent);
+}
+.taskProgress li.current small {
+  background: color-mix(in srgb, var(--action-fill) 16%, transparent);
+  color: var(--blue); font-weight: 600;
+}
 .taskProgress li.done { color: var(--muted); }
-.taskProgress li.done small { color: var(--green); }
-.taskProgress li.failed { color: var(--ink); }
-.taskProgress li.failed small { color: var(--red); font-weight: 550; }
+.taskProgress li.done::before {
+  content: "✓"; background: var(--green); border-color: var(--green); color: #ffffff;
+}
+.taskProgress li.done small {
+  background: var(--green-soft); color: var(--green);
+}
+.taskProgress li.failed {
+  background: var(--red-soft); color: var(--ink);
+}
+.taskProgress li.failed::before {
+  content: "×"; background: var(--red); border-color: var(--red); color: #ffffff; font-size: 11px;
+}
+.taskProgress li.failed small {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red); font-weight: var(--fw-semibold);
+}
 .workProcess > summary {
-  display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; margin-bottom: 4px;
-  border-radius: var(--radius-xs); font-size: var(--fs-control); font-weight: 550; color: var(--ink-2);
-  cursor: pointer; list-style: none;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; margin-bottom: 4px;
+  border-radius: 8px; font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink-2);
+  cursor: pointer; list-style: none; transition: background-color .14s ease, color .14s ease;
 }
 .workProcess > summary::-webkit-details-marker { display: none; }
 .workProcess > summary:hover { background: var(--surface-hover); color: var(--ink); }
@@ -243,42 +360,42 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .workProcess .processRunning { color: var(--blue); }
 .workProcess .processWaiting { color: var(--amber); }
 .workProcess .processFailure { color: var(--red); }
-.chatCanvas .workProcess :is(.workSteps, .workNote) { margin-left: 0; padding-left: 12px; border-left: 2px solid var(--line); }
+.chatCanvas .workProcess :is(.workSteps, .workNote) { margin-left: 0; padding-left: 13px; border-left: 1.5px solid color-mix(in srgb, var(--line) 85%, transparent); }
 .chatCanvas .workProcess .workNote { font-size: .93em; color: var(--ink-2); }
 @media (max-width: 600px) { .taskProgress, .workProcess, .testResult { margin-left: 0; } }
 
-/* 继承工作台的代码配色，主题切换时同步更新工具栏和语法高亮。 */
+/* 继承工作台的代码配色，采用 Xcode 文档风格圆角卡片与轻盈胶囊工具键。 */
 .codeBlock {
-  margin: .85em 0;
-  border-radius: var(--radius-md);
+  margin: 12px 0;
+  border-radius: 13px;
   overflow: hidden;
   background: var(--code-bg);
-  border: 1px solid var(--code-line);
+  border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-sm);
 }
 .codeBar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 6px 10px 6px 14px;
-  background: var(--code-bar);
-  background-image: var(--sheen);
+  padding: 7px 10px 7px 14px;
+  background: color-mix(in srgb, var(--code-bar) 90%, var(--surface));
   border-bottom: 1px solid var(--code-line);
   font-size: var(--fs-sm);
   color: var(--code-muted);
 }
-.codeLang { font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: lowercase; }
+.codeLang { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: lowercase; }
 .codeBarActs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
 .codeCopyBtn, .codeToggleBtn {
   font: 500 var(--fs-xs)/1 var(--font-sans);
   color: var(--code-ink);
   height: 24px; padding: 0 9px;
   border-radius: var(--radius-pill);
-  background: var(--code-btn-bg);
-  border: 1px solid var(--code-line);
-  box-shadow: var(--shadow-rim);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
-.codeCopyBtn:hover, .codeToggleBtn:hover { background: var(--code-btn-hover); border-color: var(--line-strong); color: var(--ink); }
+.codeCopyBtn:hover, .codeToggleBtn:hover { background: var(--surface); border-color: var(--line-bright); color: var(--ink); }
 .codeBlock pre {
-  margin: 0; padding: 13px 15px; overflow-x: auto; white-space: pre;
+  margin: 0; padding: 13px 16px; overflow-x: auto; white-space: pre;
   font: var(--fs-code)/var(--lh-code) var(--font-mono);
   color: var(--code-ink);
 }
@@ -286,39 +403,76 @@ button.replyToggle:active:not(:disabled) { transform: none; }
 .codeBlock pre::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
 .codeBlock pre:hover::-webkit-scrollbar-thumb { background: var(--scroll-thumb-hover); }
 
-/* 单层精致表格容器（避免双边框） */
-.mdTableBlock { margin: 12px 0; }
-.mdTableWrap { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: var(--radius-row); background: var(--surface); box-shadow: var(--shadow-sm); }
-.tableCopyBtn.iconBtn { display: flex; margin: 4px 0 0 auto; color: var(--muted); }
+/* 苹果卡片表格：圆角柔影表框、静谧浅表头、柔和隔行底色与右上角悬浮复制胶囊。 */
+.mdTableBlock { position: relative; margin: 14px 0; }
+.mdTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 13px;
+  background: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--shadow-sm);
+}
+.tableCopyBtn.iconBtn {
+  position: absolute; top: 6px; right: 7px; z-index: 2;
+  display: inline-flex; width: 26px; height: 24px; margin: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-sm);
+  color: var(--muted);
+  opacity: .48;
+  transition: opacity .16s var(--ease-apple), color .13s ease, background-color .13s ease, border-color .13s ease;
+}
+.mdTableBlock:is(:hover, :focus-within) .tableCopyBtn.iconBtn { opacity: 1; }
+.tableCopyBtn.iconBtn:hover { color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
+@media (hover: none) { .tableCopyBtn.iconBtn { opacity: .88; } }
 .tableCopyBtn svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.mdTable { width: 100%; border-collapse: collapse; font-size: max(13px, .93em); line-height: 1.6; font-variant-numeric: tabular-nums; }
-.mdTable th, .mdTable td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.mdTable th { background: var(--bg-subtle); font-weight: 600; color: var(--ink); }
-.mdTable tbody tr:hover td { background: color-mix(in srgb, var(--surface-hover) 45%, transparent); }
+.mdTable { width: 100%; border-collapse: collapse; font-size: max(13px, .93em); line-height: 1.58; font-variant-numeric: tabular-nums; }
+.mdTable th, .mdTable td { padding: 9px 14px; text-align: left; }
+.mdTable th {
+  font-size: var(--fs-xs); font-weight: 600; letter-spacing: .01em; line-height: 1.45;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg-subtle) 82%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  vertical-align: bottom;
+}
+.mdTable th:last-child { padding-right: 38px; }
+.mdTable td {
+  color: var(--ink);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  vertical-align: top;
+  transition: background-color .12s ease;
+}
+.mdTable tbody td:first-child { font-weight: 500; }
+.mdTable td .inlineCode { font-size: .84em; padding: 1px 5px; }
+.mdTable tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-subtle) 36%, transparent); }
+.mdTable tbody tr:hover td { background: var(--surface-hover); }
 .mdTable tr:last-child td { border-bottom: none; }
 
-/* 测试失败结果条与代理回复主体对齐，采用浅红语义底和细描边。 */
+/* 测试失败结果条与代理回复主体对齐，采用柔和红语义卡。 */
 .testResult {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
-  margin: 0 0 10px 32px; padding: 8px 12px; border-radius: var(--radius-row);
-  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 26%, transparent);
-  box-shadow: var(--shadow-rim);
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px;
+  margin: 0 0 11px 32px; padding: 9px 13px; border-radius: 12px;
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 22%, transparent);
   color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.6; font-variant-numeric: tabular-nums;
 }
 .testResult strong { color: var(--red); font-weight: 600; }
-.testResult code { font: var(--fs-sm)/1.6 var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+.testResult code {
+  font: var(--fs-xs)/1.5 var(--font-mono); color: var(--ink); overflow-wrap: anywhere;
+  padding: 1px 6px; border-radius: 6px; background: light-dark(rgb(255 255 255 / 62%), rgb(0 0 0 / 24%));
+}
 .testResult .testHint { width: 100%; color: var(--muted); }
 .approvalCard {
-  background: var(--surface); background-image: var(--sheen);
-  border: 1px solid color-mix(in srgb, var(--amber) 42%, var(--line-strong)); border-radius: var(--radius-md); padding: 15px 17px;
+  background: color-mix(in srgb, var(--amber-soft) 22%, var(--surface)); background-image: var(--sheen);
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--glass-border)); border-radius: 15px; padding: 15px 18px;
   box-shadow: var(--shadow-card);
 }
 .approvalBadge {
   font-size: var(--fs-xs); font-weight: 600; padding: 2px 9px; border-radius: var(--radius-pill);
-  background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent);
-  box-shadow: var(--shadow-rim); color: var(--amber);
+  background: var(--amber-soft); border: none; color: var(--amber);
 }
-.approvalDetail { margin: 10px 0 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--input-bg); border: 1px solid var(--line); box-shadow: var(--shadow-inset); font: var(--fs-control)/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.approvalDetail { margin: 10px 0 12px; padding: 10px 13px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--code-line); font: var(--fs-control)/1.55 var(--font-mono); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .approvalFoot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .typingRow { padding-left: 32px; font-size: var(--fs-label); color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .typingDots { display: inline-flex; gap: 4px; }

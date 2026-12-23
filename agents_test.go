@@ -247,6 +247,24 @@ func TestClaudeNpmPath(t *testing.T) {
 	}
 }
 
+// TestToolProgress 验证执行中和结束后命令都只显示在步骤里。
+func TestToolProgress(t *testing.T) {
+	for _, lead := range []string{"Antigravity", "Codex"} {
+		s := &chatSession{ID: 1, Lead: lead, Status: "进行中"}
+		store := &chatStore{items: []*chatSession{s}}
+		a := beginActivity("cmd", "command", "git status --short")
+		store.update(agentEvent{ID: 1, Agent: lead, Activity: a.Title, ActivityItem: &a})
+		done := agentEvent{ID: 1, Agent: lead, ActivityItem: a.finish(nil)}
+		if lead == "Codex" {
+			done.Activity = a.Title
+		}
+		store.update(done)
+		if s.Progress != lead+" · 正在工作中" || len(s.Activities) != 1 || s.Activities[0].Title != a.Title || s.Activities[0].Status != "done" {
+			t.Fatalf("%s 标题或命令记录异常：%q %+v", lead, s.Progress, s.Activities)
+		}
+	}
+}
+
 // TestAgentFinishTiming 验证收尾期间保留正文和任务占用，历史耗时不包含文件检查。
 func TestAgentFinishTiming(t *testing.T) {
 	root := t.TempDir()

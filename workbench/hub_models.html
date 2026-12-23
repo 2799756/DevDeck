@@ -47,11 +47,11 @@
 
   <div v-else class="modelCatalogEmpty" role="status">
     <template v-if="modelsFavOnly && !activeAccountStarCount">
-      <span>还没有收藏任何模型，点击任意模型左侧星标即可收藏。</span>
+      <span>暂无收藏模型</span>
       <button type="button" class="textBtn" @click="modelsFavOnly = false">查看全部模型</button>
     </template>
     <template v-else>
-      <span>当前暂无可用模型目录</span>
+      <span>暂无可用模型</span>
       <button type="button" class="textBtn" :disabled="hubLocked" @click="refreshActiveAccountModels()">刷新目录</button>
     </template>
   </div>

@@ -4,6 +4,11 @@
   background: var(--scrim);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .modalVeil:not(.previewVeil) { backdrop-filter: blur(6px); }
+  }
+}
 .modalVeil.topAlign {
   align-items: flex-start; padding-top: 11vh; margin: 0; border: 0;
   width: 100%; height: 100%; max-width: none; max-height: none;
@@ -11,14 +16,17 @@
 .modalVeil.topAlign::backdrop { background: transparent; }
 .modalCard {
   display: flex; flex-direction: column; max-height: 88vh; overflow: hidden;
-  animation: modalIn .14s cubic-bezier(.16, 1, .3, 1);
+  animation: modalIn .22s var(--ease-apple);
+}
+@media (forced-colors: none) {
+  .modalCard[tabindex="-1"]:is(:focus, :focus-visible) { outline: none; }
 }
 /* 无边框窗口统一为右上角原生三键（45px 高）预留顶部净空，防止弹窗顶栏被遮挡。 */
 .framed .modalVeil { padding: 48px 20px 16px; }
 .framed .modalVeil.topAlign { padding-top: max(48px, 11vh); }
 .framed .modalCard { max-height: calc(100vh - 64px); }
 @keyframes modalIn {
-  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  from { opacity: 0; transform: translateY(8px) scale(.975); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -40,7 +48,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: transparent; flex: none;
 }
-.modalHead h3 { margin: 0; font-size: var(--fs-title); font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+.modalHead h3 { margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
 .modalSub { margin: 3px 0 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.55; }
 .modalFoot {
   padding: 8px 20px 16px; flex: none;
@@ -54,8 +62,7 @@
 :is(.treePicker, .treeMerge, .mergeEditor, .treeResolve, .filePreviewModal) > .modalFoot {
   padding: 12px 20px;
   border-top: 1px solid var(--line);
-  background: var(--bg-subtle);
-  box-shadow: var(--shadow-rim);
+  background: color-mix(in srgb, var(--bg-subtle) 55%, var(--modal-bg));
 }
 
 /* 有分类导航的窗口共用通高侧栏；页头、可滚动内容和操作区各占右栏一行。 */
@@ -73,8 +80,8 @@
 }
 .modalSide h3 {
   display: flex; align-items: center; flex: none; min-height: var(--page-head);
-  padding: 0 20px; margin: 0; font-size: var(--fs-title); font-weight: 600;
-  letter-spacing: -.015em; color: var(--ink);
+  padding: 0 20px; margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 600;
+  letter-spacing: -.02em; color: var(--ink);
 }
 .modalSide nav { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 10px 12px; }
 .modalSide > .ghostBtn { align-self: flex-start; margin: 12px 16px 16px; }
@@ -82,7 +89,7 @@
   display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--page-head);
   padding: 12px var(--page-inset);
 }
-.modalPageHead :is(h4, h2) { margin: 0; font-size: calc(var(--fs-title) + 1px); font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+.modalPageHead :is(h4, h2) { margin: 0; font-family: var(--font-display); font-size: calc(var(--fs-title) + 1px); font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
 .modalPageHead > .iconBtn { flex: none; margin-left: auto; }
 .modalPageActions { display: flex; flex: 1 0 auto; align-items: center; justify-content: flex-end; min-width: 0; gap: 8px; }
 .modalPageActions:empty { display: none; }
@@ -97,7 +104,7 @@
 }
 :is(.settingsLayout, .globalSettingsLayout) > .modalFoot {
   justify-content: flex-end; padding: 12px var(--page-inset); flex-wrap: wrap;
-  border-top: 1px solid var(--line); background: var(--bg-subtle); box-shadow: var(--shadow-rim);
+  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg-subtle) 45%, var(--bg));
 }
 .projectHeading { min-width: 0; }
 .projectHeading h4 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -114,12 +121,11 @@
 .settingsTabBtn:active:not(:disabled) { transform: none; }
 .settingsTabBtn:hover { background: var(--surface-hover); color: var(--ink); }
 .settingsTabBtn:hover svg { color: var(--ink); }
-/* 侧栏当前项采用中性浮雕选中态，与主侧栏和 Agent 管理中心保持一致 */
+/* 侧栏当前项采用 Apple 浅蓝柔和选中态，与主侧栏视觉统一。 */
 .settingsTabBtn[aria-current=page] {
-  background: var(--selected); color: var(--ink); font-weight: 600;
-  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
+  background: var(--selected); color: light-dark(var(--blue), var(--ink)); font-weight: 600;
 }
-.settingsTabBtn[aria-current=page] svg { color: var(--ink); }
+.settingsTabBtn[aria-current=page] svg { color: var(--blue); }
 .settingsTabBtn[aria-current=page] .settingsChanged { background: var(--blue); }
 .settingsBody { min-width: 0; padding: 20px 24px; overflow-y: auto; }
 
@@ -163,7 +169,7 @@
 }
 .textField::placeholder { color: var(--muted); opacity: .82; }
 .textField:disabled { opacity: .55; cursor: not-allowed; }
-.textField.xs { min-height: 28px; padding: 4px 9px; font-size: var(--fs-sm); border-radius: var(--radius-xs); }
+.textField.xs { min-height: 28px; padding: 4px 9px; font-size: var(--fs-sm); border-radius: var(--radius-sm); }
 .textField:hover:not(:disabled) { border-color: var(--line-bright); }
 .textField:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
 /* 非高对比度下由单层焦点光晕承载键盘焦点，高对比度模式保留系统轮廓 */
@@ -206,9 +212,8 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .envRow { display: flex; align-items: center; gap: 7px; }
 .envRow input:first-child { flex: 0 1 170px; min-width: 96px; }
 .dangerZone {
-  margin-top: 6px; padding: 13px 15px; border-radius: var(--radius-md);
-  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 28%, var(--line));
-  box-shadow: var(--shadow-rim);
+  margin-top: 6px; padding: 13px 16px; border-radius: 12px;
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 20%, transparent);
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
 .dangerZone strong { font-size: var(--fs-label); color: var(--red); }
@@ -218,7 +223,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .fullOverlay { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; flex-direction: column; animation: overlayIn .12s ease; }
 @keyframes overlayIn { from { opacity: 0; } to { opacity: 1; } }
 .overlayHead { height: 46px; flex: none; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--side); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.overlayHead h3 { margin: 0; font-size: var(--fs-base); font-weight: 650; }
+.overlayHead h3 { margin: 0; font-size: var(--fs-base); font-weight: var(--fw-semibold); }
 
 /* ============ 用量中心弹窗（统一双栏侧边导航与稳定卡片层级） ============ */
 .usageModal { font-variant-numeric: tabular-nums; }
@@ -252,11 +257,10 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .quotaCardTools { display: flex; align-items: center; gap: 8px; flex: none; }
 .quotaSyncText { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .quotaMiniRefresh svg { width: 14px; height: 14px; }
-.quotaMiniRefresh.spinning svg { animation: quotaSpin .85s linear infinite; }
-@keyframes quotaSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.quotaMiniRefresh.spinning svg { animation: spin .85s linear infinite; }
 .quotaBadge {
   display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 17px; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 17px; white-space: nowrap;
   background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
 }
 .quotaBadge.brand { background: var(--blue-soft); border-color: color-mix(in srgb, var(--blue) 26%, transparent); color: var(--blue); }
@@ -316,20 +320,20 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .usageModal progress::-webkit-progress-value { background: var(--blue); border-radius: var(--radius-pill); }
 .usageContext { display: grid; gap: 8px; }
 .usageContext progress { width: 100%; height: 7px; accent-color: var(--blue); }
-.usageFailed { color: var(--amber); font-size: var(--fs-xs); font-weight: 550; }
+.usageFailed { color: var(--amber); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
 .usageHistory .tableCard { overflow-x: auto; }
 .usageHistory .dataTable { min-width: 580px; }
 .usageHistory .dataTable :is(th, td):nth-last-child(-n+2) { text-align: right; white-space: nowrap; }
 .quotaItem { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-control); margin-top: 13px; }
 .quotaItemHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .quotaWinLeft { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.quotaWinName { color: var(--ink); font-weight: 520; }
-.quotaWinPct { color: var(--ink); font-weight: 650; white-space: nowrap; }
+.quotaWinName { color: var(--ink); font-weight: var(--fw-medium); }
+.quotaWinPct { color: var(--ink); font-weight: var(--fw-semibold); white-space: nowrap; }
 .quotaItem.low .quotaWinPct { color: var(--amber); }
 .quotaItem.critical .quotaWinPct { color: var(--red); }
 .quotaItem.expired .quotaWinName { color: var(--muted); }
 .quotaExpiredTag {
-  font-size: var(--fs-xs); font-weight: 550; color: var(--muted);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted);
   padding: 1px 7px; border-radius: var(--radius-pill);
   background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap;
 }
@@ -350,7 +354,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   box-shadow: 0 0 0 1px var(--surface);
 }
 .quotaPaceBadge {
-  font-size: var(--fs-xs); font-weight: 550; line-height: 16px; padding: 1px 6px;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 16px; padding: 1px 6px;
   border-radius: var(--radius-pill); white-space: nowrap;
   background: var(--bg-subtle); border: 1px solid var(--line); color: var(--muted);
 }
@@ -363,7 +367,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   font-size: var(--fs-xs); color: var(--muted);
 }
 .quotaResetGroup { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.quotaCountdown { color: var(--ink-2); font-weight: 550; }
+.quotaCountdown { color: var(--ink-2); font-weight: var(--fw-medium); }
 .quotaItem.low .quotaCountdown { color: var(--amber); }
 .quotaItem.critical .quotaCountdown { color: var(--red); }
 .quotaDotSep { opacity: .6; }
@@ -382,27 +386,31 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .quotaStateTitle { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); line-height: 1.4; }
 .quotaStateBox.warn .quotaStateTitle { color: var(--amber); }
 .quotaStateBox.err .quotaStateTitle { color: var(--red); }
-.quotaStateBox.muted .quotaStateTitle, .quotaStateBox.loading .quotaStateTitle { color: var(--ink-2); font-weight: 550; }
+.quotaStateBox.muted .quotaStateTitle, .quotaStateBox.loading .quotaStateTitle { color: var(--ink-2); font-weight: var(--fw-medium); }
 .quotaStateDetail { color: var(--muted); line-height: 1.45; }
 .quotaSpinner {
   width: 14px; height: 14px; margin-top: 2px; flex: none; border-radius: 50%;
   border: 1.8px solid var(--line-strong); border-top-color: var(--blue);
-  animation: quotaSpin .8s linear infinite;
+  animation: spin .8s linear infinite;
 }
 .quotaStateActions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: none; }
 .quotaActionBtn {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 28px; padding: 0 10px; border-radius: var(--radius-sm);
-  font-size: var(--fs-xs); font-weight: 550; text-decoration: none; cursor: pointer;
-  background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink-2);
-  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+  height: 28px; padding: 0 11px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); text-decoration: none; cursor: pointer;
+  background: var(--ctrl-grad); border: 1px solid var(--line-strong); color: var(--ink-2);
+  box-shadow: var(--shadow-sm);
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease, box-shadow .12s ease;
 }
-.quotaActionBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); border-color: var(--line-bright); }
+.quotaActionBtn:hover:not(:disabled) { background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright); }
 .quotaActionBtn:disabled { opacity: .55; cursor: default; }
 .quotaActionBtn.primary {
   background: var(--accent-grad); border-color: var(--accent-border); color: var(--accent-fg);
+  box-shadow: var(--shadow-primary);
 }
-.quotaActionBtn.primary:hover:not(:disabled) { background: var(--accent-grad-hover); color: var(--accent-fg); }
+.quotaActionBtn.primary:hover:not(:disabled) {
+  background: var(--accent-grad-hover); color: var(--accent-fg); box-shadow: var(--shadow-primary-hover);
+}
 .quotaFooterNote {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line);
@@ -422,7 +430,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   transition: background-color .13s ease;
 }
-.trendPlot span { margin-bottom: 5px; font-size: var(--fs-xs); font-weight: 550; color: var(--ink-2); }
+.trendPlot span { margin-bottom: 5px; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--ink-2); }
 .trendPlot i {
   flex: none; width: min(44%, 34px); min-height: 2px;
   background: linear-gradient(180deg, var(--blue), color-mix(in srgb, var(--blue) 52%, transparent));
@@ -441,11 +449,20 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   .quotaCardHead { flex-wrap: wrap; }
 }
 
-.tableCard { border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-sm); }
+/* 统一全站数据表格卡片：14px 苹果圆角、柔光浅表头与轻量隔行底色 */
+.tableCard {
+  border: 1px solid var(--glass-border); border-radius: 14px; overflow: hidden;
+  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
+}
 .dataTable { width: 100%; border-collapse: collapse; font-size: var(--fs-control); font-variant-numeric: tabular-nums; }
-.dataTable th, .dataTable td { padding: 9px 13px; border-bottom: 1px solid var(--line); text-align: left; }
-.dataTable th { background: var(--bg-subtle); font-weight: 600; font-size: var(--fs-sm); color: var(--muted); }
-.dataTable tbody tr:hover { background: var(--surface-hover); }
+.dataTable th, .dataTable td { padding: 9.5px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent); text-align: left; }
+.dataTable th {
+  background: color-mix(in srgb, var(--bg-subtle) 82%, var(--surface));
+  font-weight: 600; font-size: var(--fs-xs); letter-spacing: .01em; color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.dataTable tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-subtle) 34%, transparent); }
+.dataTable tbody tr:hover td { background: var(--surface-hover); }
 .dataTable tr:last-child td { border-bottom: none; }
 
 /* ============ Git 变更与工作流大弹窗 ============ */
@@ -464,10 +481,10 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg); pointer-events: none;
 }
-.reviewHead .reviewClose { width: 36px; height: 36px; grid-column: -2; grid-row: 1; }
+.reviewHead .reviewClose { width: 32px; height: 32px; grid-column: -2; grid-row: 1; align-self: center; justify-self: center; }
 .reviewHead .reviewClose:active:not(:disabled) { transform: none; }
-.reviewHead .reviewClose svg { width: 17px; height: 17px; pointer-events: none; }
-.reviewHead .reviewClose:hover { background: var(--red-soft); color: var(--red); }
+.reviewHead .reviewClose svg { width: 15px; height: 15px; pointer-events: none; }
+.reviewHead .reviewClose:hover { background: var(--surface-hover); color: var(--ink); }
 .reviewHead .topRight { gap: 6px; white-space: nowrap; }
 .reviewHead .gitOpsRow { flex-wrap: nowrap; border-left: 1px solid var(--line); padding-left: 8px; }
 .reviewHead .gitCommitCount {
@@ -562,6 +579,33 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .gitSections .reviewListScroll { max-height: 55vh; }
 .gitSections .fileRow { flex-shrink: 0; }
 .gitSections input { min-width: 0; }
+.gitSections:has(.commitHistory) { width: 100%; }
+.commitHistory { container-type: inline-size; overflow: auto; border-top: 1px solid var(--line); }
+.commitRow {
+  width: 100%; min-width: calc(var(--graph-width) + 245px); height: 36px;
+  display: grid; grid-template-columns: var(--graph-width) minmax(0, 1fr) 13% 11ch 9ch;
+  gap: 10px; align-items: center; padding: 0 12px; text-align: left;
+  color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+}
+.commitRow:hover, .commitRow:focus-visible { background: var(--surface-hover); }
+.commitRow span, .commitRow code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.commitMessage { display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.reviewSkippedAlert { border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--amber) 26%, var(--line)); }
+.commitRef {
+  flex: none; max-width: 36%; padding: 2px 6px; border-radius: var(--radius-kbd);
+  color: var(--blue); background: var(--blue-soft);
+}
+.commitRef.head { color: var(--green); background: var(--green-soft); font-weight: var(--fw-semibold); }
+.commitRow .track0 { color: var(--svc-tone-0); }
+.commitRow .track1 { color: var(--svc-tone-1); }
+.commitRow .track2 { color: var(--svc-tone-2); }
+.commitRow .track3 { color: var(--svc-tone-3); }
+.commitRow .track4 { color: var(--svc-tone-5); }
+.commitRow .track5 { color: var(--svc-tone-4); }
+@container (max-width: 680px) {
+  .commitRow { grid-template-columns: var(--graph-width) minmax(0, 1fr) 9ch; }
+  .commitRow time, .commitAuthor { display: none; }
+}
 .patchHead > .rowGap { flex-wrap: wrap; }
 .patchHead > .rowGap:first-child { flex: 1 1 150px; }
 .diffColumns, .diffPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -609,7 +653,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .paletteInputRow:focus-within .searchSm { color: var(--ink-2); }
 .paletteInputRow input {
   flex: 1; min-width: 0; border: none; background: transparent;
-  font-size: calc(var(--fs-base) + 1px); font-weight: 450; letter-spacing: .004em;
+  font-size: calc(var(--fs-base) + 1px); font-weight: var(--fw-normal); letter-spacing: .004em;
   color: var(--ink); caret-color: var(--blue);
 }
 .paletteInputRow input::placeholder { color: var(--muted); }
@@ -632,7 +676,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .paletteRow:active:not(:disabled) { transform: none; }
 .paletteRow:hover { background: var(--surface-hover); color: var(--ink); }
 .paletteRow.chosen {
-  background: var(--selected); color: var(--ink); font-weight: 550;
+  background: var(--selected); color: var(--ink); font-weight: var(--fw-semibold);
   box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
 }
 .paletteLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

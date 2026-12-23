@@ -1,43 +1,44 @@
-/* 文件变更与审批差异列表，采用单层细边卡片与语义变更徽章。 */
+/* 文件变更与审批差异列表，采用苹果圆角卡片与柔和无边框语义胶囊。 */
 .editFiles {
-  margin: 6px 0 8px 20px;
-  display: flex; flex-direction: column; gap: 6px;
+  margin: 7px 0 9px 20px;
+  display: flex; flex-direction: column; gap: 7px;
   font-variant-numeric: tabular-nums;
 }
 .editFiles > .tinyBtn {
-  align-self: flex-start; height: 25px; padding: 0 9px;
+  align-self: flex-start; height: 26px; padding: 0 11px;
+  border-radius: var(--radius-pill);
   color: var(--ink-2); background: var(--ctrl-grad);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
 }
 .editFiles > .tinyBtn:hover:not(:disabled) {
-  background: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
+  background: var(--ctrl-grad-hover); border-color: var(--line-strong); color: var(--ink);
 }
 .editFiles details {
-  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border); border-radius: 12px;
   background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
-  overflow: hidden; transition: border-color .13s ease;
+  overflow: hidden; transition: border-color .16s var(--ease-apple), box-shadow .16s var(--ease-apple);
 }
 .editFiles details:hover, .editFiles details[open] { border-color: var(--line-strong); }
 .editFiles summary {
-  display: flex; align-items: center; gap: 8px; padding: 7px 10px;
-  cursor: pointer; list-style: none; border-radius: var(--radius-sm);
-  transition: background-color .12s ease;
+  display: flex; align-items: center; gap: 9px; padding: 8px 12px;
+  cursor: pointer; list-style: none; border-radius: 12px;
+  transition: background-color .14s ease;
 }
 .editFiles summary::-webkit-details-marker { display: none; }
 .editFiles summary:hover { background: var(--surface-hover); }
 .editFiles details[open] > summary {
-  background: var(--bg-subtle); border-bottom: 1px solid var(--line);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: color-mix(in srgb, var(--bg-subtle) 84%, var(--surface)); border-bottom: 1px solid var(--line);
+  border-radius: 12px 12px 0 0;
 }
 .editFiles .editKind {
-  flex: none; padding: 1px 6px; border-radius: var(--radius-2xs);
-  font-size: var(--fs-xs); font-weight: 600; line-height: 1.45;
-  background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line);
+  flex: none; padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: 600; line-height: 1.45;
+  background: var(--segment-bg); color: var(--ink-2); border: none;
 }
-.editFiles .editKind[data-kind="add"] { background: var(--green-soft); color: var(--green); border-color: color-mix(in srgb, var(--green) 26%, transparent); }
-.editFiles .editKind[data-kind="delete"] { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 26%, transparent); }
-.editFiles .editKind[data-kind="update"] { background: var(--blue-soft); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 26%, transparent); }
-.editFiles .editKind[data-kind="move"] { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 26%, transparent); }
+.editFiles .editKind[data-kind="add"] { background: var(--green-soft); color: var(--green); }
+.editFiles .editKind[data-kind="delete"] { background: var(--red-soft); color: var(--red); }
+.editFiles .editKind[data-kind="update"] { background: var(--blue-soft); color: var(--blue); }
+.editFiles .editKind[data-kind="move"] { background: var(--amber-soft); color: var(--amber); }
 .editFiles .editPath {
   flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 500;
   color: var(--ink); overflow-wrap: anywhere;
@@ -63,7 +64,7 @@
 .approvalCard .editFiles summary .diffWarning {
   margin: 0; padding: 1px 7px; border-radius: var(--radius-pill);
   background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent);
-  font-size: var(--fs-xs); font-weight: 550;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium);
 }
 @container workspace (max-width: 560px) {
   .editFiles { margin-left: 0; }

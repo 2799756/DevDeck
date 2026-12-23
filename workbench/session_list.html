@@ -32,6 +32,7 @@
     <template v-if="providers.has(s.ID)">
       <span v-if="s.Finish || s.TreeApplying" class="sessionSubTag">{{ s.TreeApplying ? '应用中' : '收尾中' }}</span>
       <span v-else-if="testsFailed(s)" class="sessionSubTag" data-status="失败">测试失败</span>
+      <span v-else-if="secretRequests[s.ID]" class="sessionSubTag" data-status="待确认">待授权</span>
       <span v-else-if="!['已完成','已归档'].includes(s.Status)" class="sessionSubTag" :data-status="s.Status">
         {{ s.Status === '待确认' ? (s.AwaitingInput ? '待回答' : '待审批') : s.Status }} <component v-if="s.Status === '进行中' && s.Started" :is="RunTime" :started="s.Started" />
       </span>

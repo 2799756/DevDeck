@@ -28,7 +28,7 @@ func TestShellSplash(t *testing.T) {
 	}
 }
 
-// TestShellBrowserEnv 验证主界面覆盖旧参数、保留其他环境项并使用 V8 默认堆上限。
+// TestShellBrowserEnv 验证主界面覆盖旧参数、保留其他环境项及默认 GPU 和 V8 策略。
 func TestShellBrowserEnv(t *testing.T) {
 	base := []string{
 		"PATH=C:\\Windows",
@@ -45,7 +45,10 @@ func TestShellBrowserEnv(t *testing.T) {
 			if strings.Contains(kv, "--max-old-space-size") {
 				t.Fatalf("unexpected V8 heap limit: %s", kv)
 			}
-			if !strings.Contains(kv, "--disable-gpu") {
+			if strings.Contains(kv, "--disable-gpu") {
+				t.Fatalf("GPU acceleration or compositing disabled: %s", kv)
+			}
+			if !strings.Contains(kv, "--disable-background-networking") {
 				t.Fatalf("missing trim flags: %s", kv)
 			}
 			if strings.Contains(kv, "--old-flag") {
@@ -170,10 +173,14 @@ func TestShellWndProcFrameless(t *testing.T) {
 // TestInitShellVtbls 验证所有 COM 回调与宿主 WndProc 均满足 Windows 回调签名要求。
 func TestInitShellVtbls(t *testing.T) {
 	initShellVtbls()
-	if shellEnvVtbl[3] == 0 || shellCtrlVtbl[3] == 0 || shellMsgVtbl[3] == 0 || shellPermVtbl[3] == 0 || shellNewWVtbl[3] == 0 {
+	if shellEnvVtbl[3] == 0 || shellCtrlVtbl[3] == 0 || shellScriptVtbl[3] == 0 || shellMsgVtbl[3] == 0 || shellPermVtbl[3] == 0 || shellNewWVtbl[3] == 0 {
 		t.Fatal("COM callback vtable entry missing")
 	}
 	if cb := syscall.NewCallback(shellWndProc); cb == 0 {
 		t.Fatal("shellWndProc callback registration failed")
 	}
+	// 初始化脚本回调应安全处理空接收者与幂等导航保护。
+	onInitScriptCompleted(nil, 0, nil)
+	s := &uiShell{navigated: true}
+	onInitScriptCompleted(&shellHandler{shell: s}, 0, nil)
 }

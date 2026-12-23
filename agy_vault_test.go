@@ -706,7 +706,14 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 		}
 		return "", errAgyLogin
 	}
-	loginFn := func(context.Context) error {
+	var waitForCancel atomic.Bool
+	loginStarted := make(chan struct{})
+	loginFn := func(ctx context.Context) error {
+		if waitForCancel.Load() {
+			close(loginStarted)
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		backend.set(makeFakeSnap("loop-blob-B", `{"b":true}`, "proj-b"))
 		return nil
 	}
@@ -816,6 +823,24 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 	missingSnap := await(func(p workspacePacket) bool { return p.CLISeq == 6 && p.CLIBusy == "" })
 	if missingSnap.CLIMessage == "" {
 		t.Fatal("已移除账号的快照未同步清理")
+	}
+
+	// 取消正在等待浏览器授权的请求，回执发出时原凭据必须已恢复。
+	waitForCancel.Store(true)
+	win.commands <- chatCommand{Action: "addAgyAccount", SendID: 70}
+	await(func(p workspacePacket) bool { return p.CLISeq == 70 && p.CLIBusy == "addAgyAccount" })
+	select {
+	case <-loginStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未进入浏览器授权等待")
+	}
+	win.commands <- chatCommand{Action: "cancelAgyLogin", SendID: 70}
+	canceled := await(func(p workspacePacket) bool { return p.CLISeq == 70 && p.CLIBusy == "" })
+	if !canceled.CLICanceled || canceled.CLIMessage != "" || canceled.AgyCurrent != idA || localBusy.Load() {
+		t.Fatal("取消登录后未清除等待状态或错误切换了账号")
+	}
+	if snap := backend.snapshot(); snap == nil || string(snap.Blob) != "loop-blob-A" {
+		t.Fatal("取消登录未恢复原凭据")
 	}
 
 	// 校验落盘 JSON 协议字段中没有旧 AgySwitcher，且包含派生 HasSnapshot/SnapshotAt。

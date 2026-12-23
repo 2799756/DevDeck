@@ -93,7 +93,7 @@
 
       <!-- 历史运行日志横幅 -->
       <div v-if="!pane.terminal && logPrevMode[pane.id === 2 ? 2 : 1]" class="logPrevBanner" role="status">
-        <span>正在查看上次运行日志快照（重启或自动重启前保留）</span>
+        <span>上次运行日志</span>
         <div class="rowGapSm">
           <button class="textBtn brand" @click="togglePrevLog(pane.id === 2 ? 2 : 1)">回到当前</button>
           <button class="textBtn" @click="exportLog(pane.id === 2 ? 2 : 1)">导出 .log</button>
@@ -150,7 +150,7 @@
           @click="pane.handleCanvasClick($event, ev => onLogClick(ev, pane.id === 2), openLocalPort)"
         >
           <div v-if="pane.truncated || pane.more" class="logLimit">
-            <span v-if="pane.truncated">已超过缓冲上限，仅保留最近输出</span>
+            <span v-if="pane.truncated">仅保留最近输出</span>
             <button v-if="pane.more" class="textBtn" @click="pane.showEarlier">查看更早的行（还有 {{ pane.more }} 行）</button>
           </div>
 
@@ -195,7 +195,7 @@
             <span v-else-if="pane.id === 1 && isAllLogs">{{ live.length ? '聚合流已连接，等待服务输出…' : '当前没有运行中的服务' }}</span>
             <span v-else-if="pane.id === 2 && !secondTask">选择一个任务进行对比</span>
             <template v-else-if="!paneTask(pane)">
-              <span>{{ dockProject ? '项目还没有运行命令' : '请先选择项目' }}</span>
+              <span>{{ dockProject ? '暂无运行记录' : '请先选择项目' }}</span>
               <button v-if="dockProject" class="textBtn brand" @click="openProjectSettings(dockProject.ID)">配置命令</button>
             </template>
             <span v-else>{{ paneTask(pane).Info.error || (paneTask(pane).Info.pid ? '运行中，等待输出…' : '启动任务后在这里查看日志') }}</span>

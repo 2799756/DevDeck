@@ -17,6 +17,7 @@ import (
 
 // browserMCPConfig 保存单轮对话透传给外部 CLI 的内置浏览器 MCP 连接参数，绝不写入日志或磁盘历史。
 type browserMCPConfig struct {
+	SecretOnly  bool
 	URL         string
 	Token       string
 	ServiceURLs []string

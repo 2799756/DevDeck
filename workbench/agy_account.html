@@ -22,7 +22,7 @@
           <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
           <span class="detailInlineStatus signedIn"><i class="inlineStatusDot" aria-hidden="true"></i>{{ agyChecking ? '正在检查…' : '已登录' }}</span>
           <span v-if="agySelectedCanSnapshot && selectedAgyAccount?.HasSnapshot" class="agySnapshotBadge saved" :title="agySelectedSnapshotTime ? '快照更新于 ' + agySelectedSnapshotTime : '已保存凭据快照'">已保存快照</span>
-          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved" title="尚未保存凭据快照，点击右上角「保存此账号」即可一键切号">未保存快照</span>
+          <span v-else-if="agySelectedCanSnapshot" class="agySnapshotBadge unsaved" title="保存快照后可切换账号">未保存快照</span>
         </div>
       </div>
 
@@ -52,7 +52,6 @@
       </div>
     </section>
 
-    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
   </template>
 
   <!-- 2. 非活跃已保存账号详情（不展示当前活跃号额度与模型，避免误导） -->
@@ -68,8 +67,6 @@
                  @keydown.esc.stop="if(!$event.isComposing){ agyInactiveName = selectedAgyAccount.Label || ''; $event.target.blur() }"
                  @blur="renameInactiveAgyAccount()">
           <span v-if="agySelectedSourceInfo.kind !== 'google'" class="agySourcePill" :class="agySelectedSourceInfo.kind">{{ agySelectedSourceInfo.label }}</span>
-          <span v-if="selectedAgyAccount.HasSnapshot" class="agySnapshotBadge saved">可一键切换</span>
-          <span v-else class="agySnapshotBadge missing">无可用快照</span>
         </div>
       </div>
 
@@ -82,24 +79,21 @@
       <div v-if="!selectedAgyAccount.HasSnapshot" class="detailAlertBanner warn agyNoSnapshotBanner" role="status">
         <div class="detailAlertText">
           <strong>无可用快照，需重新登录</strong>
-          <span>此账号尚未保存本机凭据快照，无法静默切换。请重新登录该账号以保存快照。</span>
         </div>
         <div class="detailAlertActions">
-          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount()">重新登录添加</button>
+          <button type="button" class="primaryBtn sm" :disabled="agyAddDisabled" :title="agyAddTitle" @click="triggerAddAgyAccount()">重新登录</button>
         </div>
       </div>
       <div v-else-if="agyBusy" class="detailAlertBanner warn agyBusyBanner" role="status">
         <div class="detailAlertText">
-          <strong>Antigravity 任务进行中</strong>
-          <span>请先等待当前 Antigravity 任务结束后，再切换为此账号。</span>
+          <strong>任务结束后可切换账号</strong>
         </div>
       </div>
     </section>
 
-    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
   </template>
 
-  <!-- 3. 未登录空态（若已有保存的快照，紧随其后列出支持一键切换恢复登录） -->
+  <!-- 3. 未登录空态（若已有保存的快照，紧随其后列出支持一键恢复登录） -->
   <template v-else>
     <div class="instanceBlank agyBlankCard">
       <span class="agentIcon md" data-agent="Antigravity" v-html="agentIconSvg('Antigravity')"></span>
@@ -113,16 +107,15 @@
         </div>
       </template>
       <template v-else-if="!cliBusy">
-        <strong>登录后即可开始对话</strong>
-        <span>登录本机 Antigravity 账号后，即可查看额度与可用模型列表。</span>
+        <strong>未登录</strong>
         <button type="button" class="primaryBtn sm" :disabled="hubLocked" @click="connectProvider()">登录 Antigravity</button>
       </template>
     </div>
 
-    <section v-if="agyRecoverableAccounts.length" class="detailSectionCard agyRestoreSection" aria-label="从已保存快照恢复登录">
+    <section v-if="agyRecoverableAccounts.length" class="detailSectionCard agyRestoreSection" aria-label="已保存的账号">
       <div class="detailSectionHead">
-        <strong>从已保存快照恢复登录</strong>
-        <small>{{ agyRecoverableAccounts.length }} 个已保存快照 · 点击即可静默恢复</small>
+        <strong>已保存的账号</strong>
+        <small>{{ agyRecoverableAccounts.length }} 个账号</small>
       </div>
       <div class="agyRestoreList">
         <div v-for="item in agyRecoverableAccounts" :key="item.ID" class="agyRestoreRow">
@@ -134,12 +127,12 @@
                   :disabled="agySwitchDisabled(item)"
                   :title="agySwitchTitle(item)"
                   @click="switchToAgyAccount(item.ID)">
-            {{ cliBusy === 'switchAgyAccount' && agySwitchingId === item.ID ? '恢复中…' : '切换恢复登录' }}
+            {{ cliBusy === 'switchAgyAccount' && agySwitchingId === item.ID ? '恢复中…' : '恢复登录' }}
           </button>
         </div>
       </div>
     </section>
 
-    <p v-if="agyProfileError || agyFeedback" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
   </template>
+  <p v-if="(agyProfileError || agyFeedback) && (agyProfileError || agyFeedback) !== agyVaultError" class="warning" role="status">{{ agyProfileError || agyFeedback }}</p>
 </section>

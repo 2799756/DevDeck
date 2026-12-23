@@ -318,6 +318,43 @@ func TestDashboardLifecycle(t *testing.T) {
 	ln.Close()
 }
 
+// TestDashboardDefaultOpener 验证保存和重新读取时始终返回下拉框需要的值。
+func TestDashboardDefaultOpener(t *testing.T) {
+	d := testDashboard(t)
+	old, dark := currentSettings(), desktopDark.Load()
+	defer func() { storeSettings(old); desktopDark.Store(dark) }()
+	s := defaultGlobalSettings()
+	s.General.Autostart = old.General.Autostart
+	p := Project{Dir: t.TempDir()}
+	for _, key := range []string{"code", ""} {
+		s.General.DefaultOpener = key
+		for _, raw := range [][]byte{callDashboard(t, d, "/api/settings", s, 200), callDashboard(t, d, "/api/settings", nil, 200)} {
+			var res struct {
+				Settings struct {
+					General struct{ DefaultOpener *string }
+				}
+			}
+			if err := json.Unmarshal(raw, &res); err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Settings.General.DefaultOpener; got == nil || *got != key {
+				t.Fatalf("设置响应缺少 defaultOpener 或值与 %q 不符", key)
+			}
+		}
+		saved, err := loadGlobalSettings(filepath.Join(filepath.Dir(d.app.file), "settings.json"))
+		if err != nil || saved.General.DefaultOpener != key {
+			t.Fatalf("读取默认外部打开工具 %q 失败：%v", key, err)
+		}
+		want := key
+		if want == "" {
+			want = "folder"
+		}
+		if got := defaultOpener(p); got != want {
+			t.Fatalf("实际打开工具 %q，期望 %q", got, want)
+		}
+	}
+}
+
 // TestDashboardSettings 验证设置持久化、主题和诊断脱敏。
 func TestDashboardSettings(t *testing.T) {
 	d := testDashboard(t)

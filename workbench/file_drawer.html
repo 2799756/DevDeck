@@ -1,5 +1,6 @@
 <!-- ========== 右侧按需文件浏览抽屉 ========== -->
-<aside class="fileDrawer" v-if="fileDrawerOpen && project">
+<aside class="fileDrawer" v-if="fileDrawerOpen && project" :style="{ '--file-width': fileDrawerWidth ? fileDrawerWidth + 'px' : undefined }">
+  <div class="fileGrip" title="拖动调整项目文件宽度" @pointerdown.prevent="resizeFileDrawer"></div>
   <div class="fileDrawerHead">
     <div class="rowGap minW0">
       <strong class="fileDrawerTitle">项目文件</strong>
@@ -22,7 +23,7 @@
   <div class="fileTreeScroll">
     <div class="fileTreeState" v-if="fileTreeLoading && !visibleFileRows.length">正在读取目录…</div>
     <div class="fileTreeState err" v-else-if="fileTreeError">{{ fileTreeError }}</div>
-    <div class="fileTreeState" v-else-if="!visibleFileRows.length">当前目录暂无可展示文件</div>
+    <div class="fileTreeState" v-else-if="!visibleFileRows.length">暂无文件</div>
     <button
       v-for="row in visibleFileRows"
       :key="row.Path"

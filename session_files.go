@@ -105,6 +105,10 @@ func (s *chatSession) recoverInterrupted() {
 	s.ActiveSubtasks = nil
 	s.Interaction = nil
 	s.Progress = "上次运行已中断"
+	if s.PendingSummary != "" && s.Thread == "" {
+		s.Thread = s.PendingSummary
+	}
+	s.PendingSummary = ""
 	s.Diagnosis = "上次运行已中断。先检查已执行的操作，再决定是否回填问题。"
 	s.Baseline = nil
 	s.ClaudeCost = nil

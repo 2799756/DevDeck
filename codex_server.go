@@ -19,8 +19,9 @@ import (
 
 type rpcFields map[string]any
 type codexRPC struct {
-	scan *bufio.Scanner
-	out  *json.Encoder
+	lastTurn string
+	scan     *bufio.Scanner
+	out      *json.Encoder
 }
 type codexFrame struct {
 	ID             json.RawMessage
@@ -40,9 +41,18 @@ type codexModel struct {
 
 // connectCodex 使用官方 stdio 协议握手，不读取客户端凭据。
 func connectCodex(r io.Reader, w io.Writer) (*codexRPC, error) {
+	return initializeCodex(r, w, false)
+}
+
+// initializeCodex 仅为启用预测的会话协商实验接口。
+func initializeCodex(r io.Reader, w io.Writer, predict bool) (*codexRPC, error) {
 	c := &codexRPC{scan: bufio.NewScanner(r), out: json.NewEncoder(w)}
 	c.scan.Buffer(make([]byte, 65536), 16<<20)
-	err := c.request(1, "initialize", rpcFields{"clientInfo": rpcFields{"name": "devdeck", "title": "DevDeck", "version": "1.0.0"}}, nil)
+	init := rpcFields{"clientInfo": rpcFields{"name": "devdeck", "title": "DevDeck", "version": "1.0.0"}}
+	if predict {
+		init["capabilities"] = rpcFields{"experimentalApi": true}
+	}
+	err := c.request(1, "initialize", init, nil)
 	if err == nil {
 		err = c.out.Encode(rpcFields{"method": "initialized"})
 	}
@@ -177,7 +187,7 @@ func codexTurn(ctx context.Context, r io.Reader, w io.Writer, q agentRequest, di
 
 // openCodexThread 完成握手和权限校验，仅在新建连接时执行。
 func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*codexRPC, agentEvent, error) {
-	c, err := connectCodex(r, w)
+	c, err := initializeCodex(r, w, q.predict)
 	if err != nil {
 		return nil, agentEvent{}, err
 	}
@@ -192,7 +202,6 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 	params["config"] = config
 	role := q.codex.Role
 	if !q.Plan && !q.Compact && q.Lead == "Codex" {
-		role = strings.TrimSpace(role + "\n" + taskGuidance + " 使用 update_plan。")
 		if hint := browserMCPInstruction(q.browserMCP); hint != "" {
 			role = strings.TrimSpace(role + "\n" + hint)
 		}
@@ -237,7 +246,18 @@ func openCodexThread(r io.Reader, w io.Writer, q agentRequest, dir string) (*cod
 		ApprovalPolicy         json.RawMessage
 	}
 	if err = c.request(2, method, params, &started); err != nil {
-		return nil, agentEvent{}, err
+		msg := strings.ToLower(err.Error())
+		if method != "thread/resume" || q.onMissingThread == nil || !strings.HasPrefix(msg, "thread/resume：") ||
+			!(strings.Contains(msg, "no rollout found") || strings.Contains(msg, "thread not found")) {
+			return nil, agentEvent{}, err
+		}
+		delete(params, "threadId")
+		delete(params, "excludeTurns")
+		if err = c.request(5, "thread/start", params, &started); err != nil {
+			return nil, agentEvent{}, err
+		}
+		q.Thread = ""
+		q.onMissingThread()
 	}
 	if len(started.ApprovalPolicy) != 0 && string(started.ApprovalPolicy) != fmt.Sprintf("%q", params["approvalPolicy"]) {
 		return nil, agentEvent{}, fmt.Errorf("Codex 未采用所选审核策略，请检查实例配置")
@@ -343,11 +363,11 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 		}
 		var p struct {
 			codexApproval
-			ItemID, ThreadID, TurnID, Delta string
-			TokenUsage                      *codexTokens
-			WillRetry                       *bool
-			Error                           *struct{ Message, CodexErrorInfo string }
-			Item                            struct {
+			ItemID, ThreadID, TurnID, Delta, ThreadName string
+			TokenUsage                                  *codexTokens
+			WillRetry                                   *bool
+			Error                                       *struct{ Message, CodexErrorInfo string }
+			Item                                        struct {
 				ID, Type, Text, Phase, Status, Command, Cwd, AggregatedOutput, Tool, Server, Query string
 				ExitCode                                                                           *int
 				DurationMs                                                                         *int64
@@ -384,6 +404,10 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			continue
 		}
 		switch f.Method {
+		case "thread/name/updated":
+			if q.firstTurn && q.Helper == "" && p.ThreadName != "" {
+				emit(agentEvent{ID: q.ID, Agent: "Codex", nativeTitle: p.ThreadName})
+			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/plan/delta", "item/fileChange/outputDelta":
 			if p.Delta != "" {
 				q.idle.activity("", false)
@@ -573,6 +597,7 @@ func (c *codexRPC) runTurn(ctx context.Context, meta agentEvent, q agentRequest,
 			}
 			// 兼容只在终帧携带最终答案的服务端，不把进度说明当成结果。
 			if p.Turn.Status == "completed" {
+				c.lastTurn = p.Turn.ID
 				for i := len(p.Turn.Items) - 1; i >= 0; i-- {
 					item := p.Turn.Items[i]
 					if item.Type != "agentMessage" || item.Phase == "commentary" || strings.TrimSpace(item.Text) == "" {

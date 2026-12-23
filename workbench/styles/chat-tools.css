@@ -1,27 +1,25 @@
 /* ============ 对话辅助工具、活动轨迹、附件与灯箱 ============ */
 
 .replyStatus { font-size: var(--fs-sm); color: var(--blue); font-weight: 500; max-width: 18em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.approvalHistory { font-size: var(--fs-sm); color: var(--muted); display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.approvalHistory { font-size: var(--fs-sm); color: var(--muted); display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
 .approvalHistory > div {
-  padding: 8px 12px;
+  padding: 9px 13px;
   border: 1px solid var(--line);
-  border-left: 2.5px solid var(--line-strong);
   background: var(--bg-subtle);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  box-shadow: var(--shadow-rim);
+  border-radius: 12px;
 }
 .approvalHistory pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font: var(--fs-sm)/1.55 var(--font-mono); }
 .approvalHistory button { float: right; margin: -2px -4px 4px 8px; }
-.approvalHistory .highlightJump { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 26%, transparent); border-left-color: var(--amber); }
-.navBadge.danger { background: var(--red-soft); color: var(--red); font-weight: 650; }
+.approvalHistory .highlightJump { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 30%, transparent); }
+.navBadge.danger { background: var(--red-soft); color: var(--red); font-weight: var(--fw-semibold); }
 
-/* 会话内搜索条与定位高亮 */
+/* 会话内搜索条与定位高亮（悬浮轻磨砂胶囊条） */
 .chatSearchBar {
-  display: flex; align-items: center; gap: 8px; padding: 6px 12px;
-  border-radius: var(--radius-md); background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line-strong);
+  display: flex; align-items: center; gap: 8px; padding: 6px 13px;
+  border-radius: 14px; background: var(--popover-glass); background-image: var(--sheen);
+  border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-pop);
-  transition: border-color .13s ease, box-shadow .13s ease;
+  transition: border-color .15s var(--ease-apple), box-shadow .16s var(--ease-apple);
 }
 .chatSearchBar .searchSm { width: 15px; height: 15px; color: var(--muted); flex: none; }
 .chatSearchBar:focus-within { border-color: var(--line-bright); box-shadow: var(--shadow-pop), var(--focus-ring); }
@@ -70,10 +68,11 @@
   display: inline-flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; padding: 0;
   border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 500;
-  background: var(--ctrl-grad); color: var(--ink-2); border: 1px solid var(--line-strong);
+  background: var(--popover-glass); background-image: var(--sheen); color: var(--ink-2); border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-pop);
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease, transform .16s var(--ease-apple);
 }
-.scrollBottomBtn:hover { background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright); transform: translateY(-1px); }
+.scrollBottomBtn:hover { background: var(--surface); color: var(--ink); border-color: var(--line-strong); transform: translateY(-1px); }
 .scrollFloatBar .scrollBottomBtn.locked { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
 .scrollFloatBar .scrollBottomBtn.locked:hover { background: var(--amber-soft); color: var(--amber); border-color: var(--amber); }
 
@@ -141,16 +140,16 @@
 .attachFileChip button svg { width: 10px; height: 10px; }
 .attachFileChip button:hover { background: var(--red-soft); color: var(--red); }
 
-/* 软件全局底部状态栏（全宽 26px）：承接左侧栏垂直收口，静默展示分支、上下文与用量额度。 */
+/* 软件全局底部状态栏（苹果静谧底栏）：承接侧栏视觉收口，以柔和微胶囊收纳分支、上下文、用量与多窗口额度。 */
 .appStatusBar {
   flex: none;
   container-type: inline-size;
-  min-height: 26px;
-  padding: 2px 12px;
+  min-height: 31px;
+  padding: 3px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   border-top: 1px solid var(--line);
   background: var(--side);
   color: var(--muted);
@@ -160,52 +159,53 @@
 }
 .appStatusBar:has(.usageWindow:nth-child(3)) {
   flex-wrap: wrap;
-  row-gap: 2px;
+  row-gap: 3px;
 }
 .appStatusBar svg {
   flex: none;
-  width: 13.5px;
-  height: 13.5px;
+  width: 13px;
+  height: 13px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.75;
+  stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .statusBarLeft, .statusBarRight, .statusQuotaGroup {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
-.statusBarLeft { flex: 1 1 0; }
+.statusBarLeft { flex: 1 1 0; overflow: hidden; }
 .statusBarRight { flex: 0 0 auto; justify-content: flex-end; }
 .statusQuotaGroup { flex: 0 1 auto; max-width: 100%; }
 .statusSep {
   flex: none;
   width: 1px;
-  height: 12px;
+  height: 11px;
   margin: 0 3px;
-  background: var(--line-strong);
+  background: color-mix(in srgb, var(--line) 88%, transparent);
 }
 .appStatusBar button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
-  padding: 0 7px;
+  height: 23px;
+  padding: 0 9px;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: inherit;
   font: inherit;
   white-space: nowrap;
+  transition: background-color .14s ease, color .14s ease;
 }
 .appStatusBar button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .appStatusBar .statusGit { min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-2); }
-.appStatusBar .statusGit svg { color: var(--muted); }
-.appStatusBar .statusGit.err svg { color: var(--red); }
-.appStatusBar .statusGit:hover svg { color: var(--ink); }
+.appStatusBar .statusGit svg { color: var(--muted); opacity: .88; }
+.appStatusBar .statusGit.err svg { color: var(--red); opacity: 1; }
+.appStatusBar .statusGit:hover svg { color: var(--ink); opacity: 1; }
 .appStatusBar .statusGit.err:hover svg { color: var(--red); }
 .statusGitBranch {
   min-width: 0;
@@ -215,23 +215,35 @@
   white-space: nowrap;
   font-family: var(--font-mono);
   font-weight: 500;
+  letter-spacing: -.01em;
 }
 .statusGitCount {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--amber-soft);
   font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--amber);
 }
-.statusGitCount.err { color: var(--red); }
+.statusGitCount.err { background: var(--red-soft); color: var(--red); }
 .statusGitSync {
   flex: none;
   font-family: var(--font-mono);
   color: var(--muted);
 }
-.appStatusBar .ctxMiniChip { flex: none; color: var(--ink-2); }
-.appStatusBar .ctxMiniChip:disabled { opacity: .52; cursor: default; }
-.appStatusBar .ctxMiniChip:is(.tier70, .tier85, .tier95):disabled { opacity: .82; }
-.ctxMiniChip .ctxBarTrack { display: block; width: clamp(36px, 5cqi, 64px); height: 4px; background: var(--line-strong); }
+.appStatusBar .ctxMiniChip { flex: none; gap: 6px; color: var(--ink-2); }
+.appStatusBar .ctxMiniChip strong { font-weight: 600; color: var(--ink-2); }
+.appStatusBar .ctxMiniChip:disabled { opacity: .78; cursor: default; }
+.appStatusBar .ctxMiniChip:is(.tier70, .tier85, .tier95):disabled { opacity: .9; }
+.ctxMiniChip .ctxBarTrack {
+  display: block; width: clamp(38px, 5cqi, 64px); height: 4.5px;
+  border-radius: var(--radius-pill); background: var(--segment-bg); box-shadow: none;
+}
 .ctxMiniChip .ctxBarFill { display: block; }
 .appStatusBar .usageDetails,
 .appStatusBar .quotaSummary {
@@ -247,35 +259,64 @@
 .usageToday { color: var(--ink-2); font-weight: 500; }
 .appStatusBar .usageDetails:hover .usageToday,
 .appStatusBar .quotaSummary:hover .quotaName { color: var(--ink); }
-.usageTotal, .usageUnit { color: var(--muted); font-weight: 450; }
+.usageTotal, .usageUnit { color: var(--muted); font-weight: var(--fw-normal); }
 .usageSession + .usageToday::before,
-.usageTotal::before { content: "·"; color: color-mix(in srgb, var(--muted) 72%, transparent); }
-.appStatusBar .quotaSummary { gap: 10px; }
-.usageWindow { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--muted); }
-.usageWindow + .usageWindow { padding-left: 10px; border-left: 1px solid var(--line); }
+.usageTotal::before { content: "·"; color: color-mix(in srgb, var(--muted) 65%, transparent); }
+/* 额度窗口采用柔和微胶囊平铺展示，替代生硬竖线分割，告警态以淡语义底自然凸显。 */
+.appStatusBar .quotaSummary { gap: 5px; height: auto; min-height: 24px; padding: 1px; border-radius: var(--radius-pill); }
+.appStatusBar .quotaSummary:hover:not(:disabled) { background: transparent; }
+.usageWindow {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  height: 22px; padding: 0 8.5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid var(--glass-border);
+  color: var(--muted);
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.appStatusBar .quotaSummary:hover .usageWindow {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+.usageWindow:has(.low):not(:has(.critical)) {
+  background: color-mix(in srgb, var(--amber-soft) 68%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+.usageWindow:has(.critical) {
+  background: color-mix(in srgb, var(--red-soft) 72%, transparent);
+  border-color: color-mix(in srgb, var(--red) 24%, transparent);
+}
+.appStatusBar .quotaSummary:hover .usageWindow:has(.low):not(:has(.critical)) {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
+}
+.appStatusBar .quotaSummary:hover .usageWindow:has(.critical) {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 36%, transparent);
+}
 .usageWindow .quotaName { color: var(--ink-2); font-weight: 500; }
-.usageWindow.expired .quotaName { color: var(--muted); font-weight: 450; }
-.usageWindow strong { color: var(--green); font-weight: 600; white-space: nowrap; }
+.usageWindow.expired .quotaName { color: var(--muted); font-weight: var(--fw-normal); }
+.usageWindow strong { color: color-mix(in srgb, var(--green) 88%, var(--ink)); font-weight: 600; white-space: nowrap; }
 .quotaRing {
-  width: 12px; height: 12px; border-radius: 50%; color: var(--green); flex: none;
-  background: conic-gradient(currentColor var(--remaining), var(--line-strong) 0);
-  mask: radial-gradient(closest-side, transparent 58%, black 67%);
+  width: 13px; height: 13px; border-radius: 50%; color: var(--green); flex: none;
+  background: conic-gradient(currentColor var(--remaining), color-mix(in srgb, var(--line-bright) 68%, transparent) 0);
+  mask: radial-gradient(closest-side, transparent 62%, black 66%);
 }
 .quotaRing.low { color: var(--amber); }
 .quotaRing.critical {
   color: var(--red);
-  background: conic-gradient(currentColor var(--remaining), color-mix(in srgb, var(--red) 28%, var(--line-strong)) 0);
+  background: conic-gradient(currentColor var(--remaining), color-mix(in srgb, var(--red) 32%, var(--segment-bg)) 0);
 }
 .quotaRing.expired { color: var(--muted); opacity: .45; }
 .quotaSummary .quotaTime {
   display: inline-flex; align-items: center; gap: 4px;
-  color: var(--muted); font-size: var(--fs-xs); font-weight: 400; white-space: nowrap;
+  color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; white-space: nowrap;
 }
-.quotaSummary .quotaTime::before { content: "·"; color: color-mix(in srgb, var(--muted) 72%, transparent); }
-.quotaSummary .quotaExpired { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.quotaSummary .quotaTime::before { content: "·"; color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.quotaSummary .quotaExpired { color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; }
 .quotaSummary .low { color: var(--amber); }
 .quotaSummary .critical { color: var(--red); }
-.appStatusBar .quotaRefresh { flex: none; width: 22px; padding: 0; justify-content: center; color: var(--muted); }
+.appStatusBar .quotaRefresh { flex: none; width: 23px; padding: 0; justify-content: center; color: var(--muted); }
 .appStatusBar .quotaRefresh:disabled { opacity: .5; }
 @media (prefers-reduced-motion: no-preference) {
   .appStatusBar .quotaRefresh.spinning svg { animation: spin 1s linear infinite; }
@@ -287,8 +328,8 @@
   .appStatusBar:has(.usageWindow:nth-child(3)) .statusQuotaGroup {
     flex: 1 0 100%;
     justify-content: flex-end;
-    padding-top: 2px;
-    border-top: 1px solid var(--line);
+    padding-top: 3px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
   }
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
     height: auto;
@@ -296,14 +337,12 @@
     padding-block: 1px;
     flex-wrap: wrap;
     justify-content: flex-end;
-    row-gap: 2px;
-    column-gap: 8px;
+    row-gap: 4px;
+    column-gap: 5px;
   }
-  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 8px; }
 }
 @container (max-width: 1240px) {
-  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary { column-gap: 6px; }
-  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 6px; }
+  .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary { column-gap: 5px; }
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary .quotaTime { display: none; }
 }
 @container (max-width: 1020px) {
@@ -315,12 +354,8 @@
     grid-template-columns: repeat(2, auto);
     justify-items: start;
     align-items: center;
-    gap: 3px 14px;
+    gap: 4px 6px;
     padding-block: 2px;
-  }
-  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow {
-    padding-left: 0;
-    border-left: 0;
   }
 }
 @container (max-width: 900px) {
@@ -334,23 +369,26 @@
 }
 @container (max-width: 540px) {
   .appStatusBar { padding-inline: 8px; gap: 4px; }
-  .appStatusBar button { padding: 0 5px; gap: 4px; }
-  .appStatusBar .quotaSummary { gap: 6px; }
-  .usageWindow + .usageWindow { padding-left: 6px; }
+  .appStatusBar button { padding: 0 6px; gap: 4px; }
+  .appStatusBar .quotaSummary { gap: 4px; padding: 0; }
+  .usageWindow { padding: 0 7px; }
   .usageSession { display: none; }
+  .usageSession + .usageToday::before { display: none; }
   .appStatusBar:has(.usageWindow:nth-child(3)) .quotaSummary {
     grid-template-columns: auto;
-    gap: 3px 0;
+    gap: 4px 0;
   }
-  .appStatusBar:has(.usageWindow:nth-child(3)) .usageWindow + .usageWindow { padding-left: 0; }
 }
 @container (max-width: 440px) {
   .statusBarRight { flex: 0 1 auto; }
 }
 .ctxMiniChip:hover:not(:disabled) { color: var(--ink); }
-.ctxMiniChip.tier70 { background: var(--blue-soft); color: var(--blue); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 24%, transparent); }
-.ctxMiniChip.tier85 { background: var(--amber-soft); color: var(--amber); font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 26%, transparent); }
-.ctxMiniChip.tier95 { background: var(--red-soft); color: var(--red); font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 28%, transparent); }
+.ctxMiniChip.tier70 { background: var(--blue-soft); color: var(--blue); }
+.ctxMiniChip.tier70 strong { color: var(--blue); }
+.ctxMiniChip.tier85 { background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+.ctxMiniChip.tier85 strong { color: var(--amber); }
+.ctxMiniChip.tier95 { background: var(--red-soft); color: var(--red); font-weight: var(--fw-semibold); }
+.ctxMiniChip.tier95 strong { color: var(--red); }
 
 /* 图片放大灯箱，按系统透明度设置启用轻微背景虚化。 */
 .lightboxVeil {
@@ -370,9 +408,9 @@
 
 /* Agent 执行过程可视化时间线详情与单步展开 */
 .activityDetail {
-  margin: 4px 0 0 22px; padding: 8px 11px; border-radius: var(--radius-sm);
-  background: var(--bg-subtle); border: 1px solid var(--line); box-shadow: var(--shadow-inset);
-  font: var(--fs-xs)/1.55 var(--font-mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 5px 0 0 22px; padding: 9px 12px; border-radius: 10px;
+  background: var(--code-bg); border: 1px solid var(--code-line);
+  font: var(--fs-xs)/1.58 var(--font-mono); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 180px; overflow-y: auto;
 }
 /* 展开后各行已有状态，折叠时才在标题汇总。 */
@@ -384,6 +422,6 @@
 .workStep details > summary:hover { color: var(--ink); }
 .workStep details[open] > summary { color: var(--ink); font-weight: 500; }
 .workStep details > .activityDetail { margin: 5px 0 3px; }
-.workStep .workStepStatus[data-status="failed"] { color: var(--red); font-weight: 550; }
-.workStep .workStepStatus[data-status="running"] { color: var(--blue); font-weight: 550; }
-.workStep .workStepStatus[data-status="waiting"] { color: var(--amber); font-weight: 550; }
+.workStep .workStepStatus[data-status="failed"] { color: var(--red); font-weight: var(--fw-medium); }
+.workStep .workStepStatus[data-status="running"] { color: var(--blue); font-weight: var(--fw-medium); }
+.workStep .workStepStatus[data-status="waiting"] { color: var(--amber); font-weight: var(--fw-medium); }

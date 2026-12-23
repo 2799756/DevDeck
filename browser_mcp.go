@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const browserMCPGuidance = "如需预览、交互或调试 Web 页面，请优先使用内置的 devdeck_browser MCP 工具（browser_open / browser_snapshot / browser_click / browser_type / browser_key / browser_scroll / browser_console / browser_screenshot / browser_eval / browser_wait）。用户可以在右侧内置浏览器中与你实时看到并直接点击同一个页面；调用 browser_screenshot 后可直接查看画面，也可将返回的本地截图路径用 Markdown 图片展示给用户。"
+const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 devdeck_browser。"
 
 type mcpRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -186,7 +186,8 @@ func (m *browserMCPServer) matchesToken(header string) bool {
 
 // ServeHTTP 处理 MCP Streamable HTTP 协议请求。
 func (m *browserMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !m.matchesToken(r.Header.Get("Authorization")) {
+	scope, scoped := scopedContext(r)
+	if !scoped && !m.matchesToken(r.Header.Get("Authorization")) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(object{"error": "MCP 认证失败"})
@@ -219,7 +220,11 @@ func (m *browserMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	resp := m.dispatch(r.Context(), req)
+	ctx := r.Context()
+	if scoped {
+		ctx = context.WithValue(ctx, secretScopeKey{}, scope)
+	}
+	resp := m.dispatch(ctx, req)
 	if req.Method == "initialize" {
 		w.Header().Set("Mcp-Session-Id", "devdeck-browser-1")
 	}
@@ -257,7 +262,19 @@ func (m *browserMCPServer) dispatch(ctx context.Context, req mcpRPCRequest) mcpR
 	case "prompts/list":
 		resp.Result = map[string]any{"prompts": []any{}}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": browserMCPTools()}
+		tools := browserMCPTools()
+		if scope, ok := ctx.Value(secretScopeKey{}).(*secretScope); ok {
+			if scope.readOnly {
+				tools = nil
+			}
+			if !scope.historyOnly {
+				tools = append(tools, secretTool())
+			}
+			if scope.history != nil {
+				tools = append(tools, handoffReadTool())
+			}
+		}
+		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var call struct {
 			Name      string          `json:"name"`
@@ -295,6 +312,31 @@ func (m *browserMCPServer) callTool(ctx context.Context, name string, argsRaw js
 	}
 	textResult := func(s string) map[string]any {
 		return map[string]any{"content": []map[string]any{{"type": "text", "text": s}}, "isError": false}
+	}
+	if name == "handoff_read" {
+		scope, ok := ctx.Value(secretScopeKey{}).(*secretScope)
+		if !ok || scope.history == nil || scope.ctx.Err() != nil {
+			return nil, fmt.Errorf("当前任务无法读取交接记录")
+		}
+		body, err := scope.history.read(argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(body), nil
+	}
+	if name == "request_secret" {
+		s, ok := ctx.Value(secretScopeKey{}).(*secretScope)
+		if !ok || s.historyOnly {
+			return nil, fmt.Errorf("当前会话不支持密钥授权")
+		}
+		result, err := s.request(ctx, argsRaw)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(result), nil
+	}
+	if s, ok := ctx.Value(secretScopeKey{}).(*secretScope); ok && s.readOnly {
+		return nil, fmt.Errorf("只读授权连接不能操作浏览器")
 	}
 	jsonText := func(raw json.RawMessage) map[string]any {
 		return textResult(string(raw))

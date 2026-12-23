@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const subtaskIDFloor = 4_000_000_000_000 // 与前端 Date.now() 编号空间完全隔离的子线程起始编号。
@@ -35,56 +35,61 @@ func subtaskTarget(ctx context.Context) int {
 	return id
 }
 
-// extractSubTask 从主 Agent 的分派文本中提取对应协作者的简短子任务标题，提取不到时回退默认分工。
-func extractSubTask(agent, task, fallback string) string {
-	aliases := []string{strings.ToLower(agent)}
-	switch agent {
-	case "Claude Code":
-		aliases = append(aliases, "claude")
-	case "Antigravity":
-		aliases = append(aliases, "agy")
-	}
-	clean := func(s string) string {
-		s = strings.TrimSpace(s)
-		s = strings.TrimLeft(s, "#*-+•>0123456789.、)）[]【】 ")
-		s = strings.Trim(s, "*` ")
-		return strings.TrimSpace(s)
-	}
-	lines := strings.Split(strings.ReplaceAll(task, "\r\n", "\n"), "\n")
-	for i, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		matched := ""
-		pos := -1
-		for _, alias := range aliases {
-			if idx := strings.Index(lower, alias); idx >= 0 {
-				matched = alias
-				pos = idx
+var assignmentSeparator = regexp.MustCompile(`(?i)[；;。][ \t]*((?:claude(?: code)?|codex|antigravity|agy)[ \t]*[：:])`)
+
+// delegatedAssignment 按独立标题拆分分派文本，避免向协作者转发其他人的任务。
+func delegatedAssignment(agent string, names []string, task, fallback string) string {
+	var lines []string
+	owner := ""
+	// 兼容一行多段、Markdown 标题以及列表格式。
+	task = assignmentSeparator.ReplaceAllString(task, "\n$1")
+	for _, raw := range strings.Split(task, "\n") {
+		line := strings.TrimLeft(strings.TrimSpace(raw), "#*-+•>0123456789.、)）[]【】 ")
+		for _, name := range names {
+			aliases := []string{name}
+			switch name {
+			case "Claude Code":
+				aliases = append(aliases, "Claude")
+			case "Antigravity":
+				aliases = append(aliases, "agy")
+			}
+			for _, alias := range aliases {
+				if len(line) < len(alias) || !strings.EqualFold(line[:len(alias)], alias) {
+					continue
+				}
+				tail := strings.TrimLeft(line[len(alias):], "* ]】")
+				if tail != "" && !strings.HasPrefix(tail, "：") && !strings.HasPrefix(tail, ":") {
+					continue
+				}
+				owner = name
+				raw = strings.TrimLeft(tail, "：:* ")
 				break
 			}
 		}
-		if pos < 0 {
-			continue
-		}
-		after := line[pos+len(matched):]
-		after = strings.TrimLeft(after, " \t:：-—–|·)]】》\"'*`")
-		candidate := clean(after)
-		if candidate == "" {
-			for j := i + 1; j < len(lines) && j <= i+2; j++ {
-				if next := clean(lines[j]); next != "" {
-					candidate = next
-					break
-				}
-			}
-		}
-		if candidate != "" && utf8.RuneCountInString(candidate) >= 2 {
-			return truncateRunes(candidate, 36)
+		if owner == agent {
+			lines = append(lines, raw)
 		}
 	}
-	return truncateRunes(strings.TrimSpace(fallback), 36)
+	body := strings.TrimSpace(strings.Join(lines, "\n"))
+	if owner == "" && len(names) > 1 {
+		// 无署名的公共任务只在不含其他助手名时可共用。
+		common := true
+		for _, name := range names {
+			if strings.Contains(strings.ToLower(task), strings.ToLower(name)) {
+				common = false
+			}
+		}
+		if common {
+			body = fallback + "。共同目标：" + strings.TrimSpace(task)
+		}
+	}
+	if owner == "" && len(names) == 1 {
+		body = strings.TrimSpace(task)
+	}
+	if body == "" {
+		body = fallback
+	}
+	return truncateHeadTailBytes(body, 16000)
 }
 
 // familyRoot 返回会话所属家族的主会话编号（主会话返回自身 ID，子线程返回 ParentID）。
@@ -219,7 +224,7 @@ func (store *chatStore) createSubtasks(parentID int, q agentRequest, specs []sub
 	return ids
 }
 
-// syncSubtask 将子线程最新有效结论写入主对话并解除主对话原生线程，供主对话下一轮自动衔接。
+// syncSubtask 将子线程最新有效结论写入主对话并保留主对话原生线程，供主对话下一轮自动衔接。
 func (store *chatStore) syncSubtask(cmd chatCommand, dirs map[string]string) error {
 	child := store.find(cmd.ID)
 	if child == nil || child.ParentID <= 0 {
@@ -268,6 +273,19 @@ func (store *chatStore) syncSubtask(cmd chatCommand, dirs map[string]string) err
 	if len(body) > 16000 {
 		body = truncateHeadTailBytes(body, 16000)
 	}
+	// 双击同步或重复提交同一结论时不再追加相同的上下文。
+	for i := len(parent.Messages) - 1; i >= 0; i-- {
+		m := parent.Messages[i]
+		if m.Role == "subtask-sync" && slices.Contains(m.Subtasks, child.ID) {
+			if m.Context && m.Body == body {
+				return nil
+			}
+			break
+		}
+	}
+	if parent.Thread != "" && parent.NativeProgress == nil {
+		parent.NativeProgress = &nativeProgress{Seen: len(parent.Messages)}
+	}
 	parent.append(chatMessage{
 		Role:     "subtask-sync",
 		Done:     true,
@@ -277,11 +295,6 @@ func (store *chatStore) syncSubtask(cmd chatCommand, dirs map[string]string) err
 		Context:  true,
 		Subtasks: []int{child.ID},
 	})
-	// 重置主会话原生线程与计费基线，确保主会话下一轮通过本地上下文桥接看到新同步的结论。
-	forgetAgent(parent.ID)
-	parent.Thread = ""
-	parent.Baseline = nil
-	parent.ClaudeCost = nil
 	parent.saved = false
 	return nil
 }
@@ -367,6 +380,7 @@ func (store *chatStore) archiveCascade(s *chatSession, action string) error {
 	applyOne := func(item *chatSession) {
 		if action == "archive" && item.Status != "已归档" {
 			forgetAgent(item.ID)
+			item.suggestion = ""
 			item.Previous, item.Status = item.Status, "已归档"
 			item.saved = false
 		}
@@ -399,6 +413,7 @@ func (store *chatStore) relinkChildren(parent *chatSession) {
 		c.Project, c.Dir = parent.Project, parent.Dir
 		c.WorktreeDir, c.ProjectRoot, c.Parallel = "", "", nil
 		c.Steps, c.PlanID, c.ForkOf = nil, "", 0
+		c.Parked, c.NativeProgress = nil, nil
 		c.Baseline, c.ClaudeCost = nil, nil
 		forgetAgent(c.ID)
 		c.Thread, c.Actual, c.Write = "", "", false

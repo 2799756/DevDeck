@@ -1,14 +1,10 @@
 <!-- API 账号整页详情与新建页：选中单个 API 账号直接平铺展示状态与编辑表单，点击 + 整页展示新建表单。 -->
 <section class="instancePane directory relayDirectory">
-  <p v-if="relay.error" class="warning" role="alert">{{ relay.error }}</p>
+  <p v-if="!relay.form && relay.error" class="warning" role="alert">{{ relay.error }}</p>
   <p v-else-if="!relay.form && relay.notice" role="status" class="checkline">{{ relay.notice }}</p>
 
   <!-- 1. 添加 / 复制 API 账号整页表单 -->
   <section v-if="hubView.kind === 'add' && hubView.provider === 'API'" class="detailSectionCard relayDetailCard newRelay" aria-label="添加 API 账号">
-    <div class="detailSectionHead relayFormHead">
-      <strong>{{ relay.formTitle || '添加 API 账号' }}</strong>
-      <small>支持 OpenAI、Anthropic、DeepSeek、OpenRouter 或自定义中转站，API 密钥在本机加密保存</small>
-    </div>
     <template v-if="relay.form && !relay.form.ID" v-for="api in [relay.form]" :key="'new'">
       <!-- include:relay_accounts.html -->
     </template>
@@ -61,7 +57,6 @@
     <section v-if="relay.form && relay.form.ID === selectedRelay.ID" class="detailSectionCard relayDetailCard" :aria-label="selectedRelay.Name + ' 配置'">
       <div class="detailSectionHead">
         <strong>账号配置</strong>
-        <small>修改完成后点击底部保存即刻生效</small>
       </div>
       <template v-for="api in [relay.form]" :key="api.ID">
         <!-- include:relay_accounts.html -->

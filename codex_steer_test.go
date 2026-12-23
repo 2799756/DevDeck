@@ -18,7 +18,7 @@ func TestLiveSteer(t *testing.T) {
 	defer r.Close()
 	defer w.Close()
 	var output strings.Builder
-	c := codexRPC{bufio.NewScanner(r), json.NewEncoder(&output)}
+	c := codexRPC{scan: bufio.NewScanner(r), out: json.NewEncoder(&output)}
 	q := agentRequest{ID: 1, steer: make(chan steerInput)}
 	var ack steerResult
 	read := c.steerReader(ctx, q, "thread", "turn", func(e agentEvent) { ack = *e.steering })

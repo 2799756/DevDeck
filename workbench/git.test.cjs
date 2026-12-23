@@ -6,6 +6,23 @@ const { ref, nextTick } = vue
 const { buildSync } = require('esbuild')
 const { compile } = require('@vue/compiler-dom')
 const { renderToString } = require('vue/server-renderer')
+
+test('提交图在合并处分轨、共同祖先处汇合并保留引用', async () => {
+  const { g } = await fixture()
+  assert.deepEqual(g.commitGraph.value.rows, [])
+  g.review.value.Git.Recent = [
+    { ID:'m', Parents:['a','b'], Refs:'HEAD -> main, tag: v1' },
+    { ID:'a', Parents:['root'] },
+    { ID:'b', Parents:['root'] },
+    { ID:'root', Parents:null },
+  ]
+  const { rows } = g.commitGraph.value
+  assert.deepEqual(rows.map(row => row.lane), [0,0,1,0])
+  assert.deepEqual(rows[0].refs, ['HEAD -> main','tag: v1'])
+  assert.equal(rows[0].merge, true)
+  assert.equal(rows[2].paths.at(-1).lane, 0)
+  assert.equal(rows[3].paths.length, 1)
+})
 const code = buildSync({
   entryPoints: [require.resolve('./git.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
 }).outputFiles[0].text
@@ -347,7 +364,7 @@ test('编译并渲染真实审查模板', async () => {
   g.gitPanel.value = 'pr'
   assert.match(await view(), /未检测到 GitHub CLI/)
   g.gitPanel.value = ''
-  assert.match(html, /文件操作/)
+  assert.doesNotMatch(html, /文件操作/)
   assert.match(html, /差异原文/)
   g.gitMenu.value = 'repo'
   assert.match(await view(), /PR 与检查/)

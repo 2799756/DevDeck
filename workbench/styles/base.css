@@ -1,138 +1,151 @@
 :root {
   color-scheme: light dark;
 
-  /* 主区、侧栏、内容卡片和浮层分别取色，切换系统外观时一起更新。 */
-  --bg: light-dark(#fefefe, #161616);
-  --bg-subtle: light-dark(#f5f5f5, #1c1c1c);
-  --side: light-dark(#f0f0f0, #1c1a1f);
-  --surface: light-dark(#fff, #222);
-  --surface-2: light-dark(#eaeaea, #303030);
-  --surface-hover: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 5%));
-  --selected: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%));
-  --input-bg: light-dark(#fff, #191919);
-  --bubble-bg: light-dark(#f1f1f1, #2b2b2b);
-  --composer-bg: light-dark(#fcfcfc, #343434);
-  --composer-sheen: linear-gradient(light-dark(#fff, #ffffff08), transparent 12px, transparent calc(100% - 12px), light-dark(transparent, #ffffff06));
-  --send-disabled-bg: light-dark(#e1e1e1, #4b4b4b);
-  --send-disabled-fg: light-dark(#777, #b6b6b6);
-  --popover-bg: light-dark(#fafafa, #383838);
-  --popover-glass: light-dark(rgb(250 250 250 / 87%), rgb(54 54 54 / 87%));
-  --popover-danger: light-dark(#b92736, #ff9191);
-  --modal-bg: light-dark(#fcfcfc, #252525);
-  --segment-bg: light-dark(#efeff0, #202020);
-  --segment-active: light-dark(#fff, #3d3d3d);
-  --on-composer: light-dark(#5c5c5c, #c4c4c4);
-  --on-composer-danger: light-dark(#b42332, #ff9999);
-  --scrim: light-dark(rgb(20 18 23 / 24%), rgb(0 0 0 / 48%));
-  --media-scrim: light-dark(rgb(10 10 10 / 70%), rgb(0 0 0 / 84%));
-  --media-badge-bg: rgb(16 16 18 / 80%);
+  /* 主区与侧栏采用 macOS Sequoia 纯净中性色（零彩色背景干扰），卡片/按钮/浮层叠加 Liquid Glass 镜面层次。 */
+  --bg: light-dark(#ffffff, #1c1c1e);
+  --bg-subtle: light-dark(#f5f5f7, #242427);
+  --side: light-dark(#f5f5f7, #222225);
+  --surface: light-dark(#ffffff, #27272b);
+  --surface-2: light-dark(#ececf0, #313137);
+  --surface-hover: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6%));
+  --selected: light-dark(rgb(0 122 255 / 10%), rgb(10 132 255 / 20%));
+  --input-bg: light-dark(#ffffff, #1e1e22);
+  --bubble-bg: light-dark(#eef5ff, rgb(10 132 255 / 18%));
+  --composer-bg: light-dark(#ffffff, #2a2a2f);
+  --composer-sheen: linear-gradient(light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%)), transparent 18px);
+  --send-disabled-bg: light-dark(#e5e5ea, #3a3a40);
+  --send-disabled-fg: light-dark(#8e8e93, #8e8e93);
+  --popover-bg: light-dark(#fcfcfd, #2b2b30);
+  --popover-glass: light-dark(rgb(255 255 255 / 82%), rgb(40 40 46 / 82%));
+  --popover-danger: light-dark(#d1242f, #ff7b74);
+  --modal-bg: light-dark(#fbfbfc, #232327);
+  --segment-bg: light-dark(rgb(118 118 128 / 11%), rgb(255 255 255 / 8%));
+  --segment-active: light-dark(#ffffff, #3a3a40);
+  --on-composer: light-dark(#636368, #b8b8c0);
+  --on-composer-danger: light-dark(#d1242f, #ff827a);
+  --scrim: light-dark(rgb(18 20 26 / 22%), rgb(0 0 0 / 50%));
+  --media-scrim: light-dark(rgb(12 14 18 / 68%), rgb(0 0 0 / 84%));
+  --media-badge-bg: rgb(18 20 24 / 78%);
   --scroll-thumb: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 16%));
-  --scroll-thumb-hover: light-dark(rgb(0 0 0 / 34%), rgb(255 255 255 / 34%));
+  --scroll-thumb-hover: light-dark(rgb(0 0 0 / 32%), rgb(255 255 255 / 32%));
 
-  /* 分隔线比可交互控件更淡，高光只沿控件边缘出现。 */
-  --line: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 7%));
-  --line-strong: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 13%));
-  --line-bright: light-dark(rgb(0 0 0 / 24%), rgb(255 255 255 / 26%));
-  --rim-light: light-dark(rgb(255 255 255 / 95%), rgb(255 255 255 / 8%));
-  --sheen: linear-gradient(light-dark(#ffffff70, #ffffff06), transparent 22px);
-  --ctrl-grad: linear-gradient(light-dark(#fff, #373737), light-dark(#fafafa, #313131));
-  --ctrl-grad-hover: linear-gradient(light-dark(#fff, #434343), light-dark(#f3f3f3, #3b3b3b));
-  --kbd-bg: linear-gradient(light-dark(#fff, #414141), light-dark(#f5f5f5, #363636));
+  /* 卡片、按钮与悬浮弹层的 Liquid Glass 镜面边界与高光令牌 */
+  --glass-border: light-dark(rgb(0 0 0 / 8.5%), rgb(255 255 255 / 10%));
+  --glass-edge: light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 38%));
+  --glass-rim: light-dark(rgb(255 255 255 / 92%), rgb(255 255 255 / 11%));
+  --glass-composer: light-dark(rgb(255 255 255 / 92%), rgb(39 39 44 / 88%));
+  --ease-apple: cubic-bezier(.22, 1, .36, 1);
 
-  --ink: light-dark(#151515, #fafafa);
-  --ink-2: light-dark(#424242, #dedede);
-  --muted: light-dark(#616161, #aaa);
-  --brand: var(--ink);
-  --brand-soft: var(--selected);
+  /* 分隔线克制收敛，靠柔和明暗差与扩散阴影拉开层级。 */
+  --line: light-dark(rgb(0 0 0 / 6.5%), rgb(255 255 255 / 7.5%));
+  --line-strong: light-dark(rgb(0 0 0 / 11%), rgb(255 255 255 / 13%));
+  --line-bright: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 24%));
+  --rim-light: light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 8%));
+  --sheen: linear-gradient(light-dark(rgb(255 255 255 / 50%), rgb(255 255 255 / 4.5%)), transparent 18px);
+  --ctrl-grad: linear-gradient(light-dark(#ffffff, #333339), light-dark(#f8f8fa, #2c2c32));
+  --ctrl-grad-hover: linear-gradient(light-dark(#ffffff, #3d3d45), light-dark(#f2f2f5, #34343c));
+  --kbd-bg: linear-gradient(light-dark(#ffffff, #37373e), light-dark(#f3f3f6, #2d2d33));
 
-  /* 主操作沿用黑白对比，蓝色标识可交互状态，红色保留给错误和危险操作。 */
-  --accent-fg: light-dark(#fff, #161616);
-  --accent-border: light-dark(rgb(0 0 0 / 20%), rgb(255 255 255 / 26%));
-  --accent-grad: linear-gradient(light-dark(#313131, #fff), light-dark(#191919, #ededed));
-  --accent-grad-hover: linear-gradient(light-dark(#404040, #fff), light-dark(#292929, #fafafa));
-  --action-fill: light-dark(#086ada, #0872e0);
-  --action-fg: #fff;
-  --blue: light-dark(#075fba, #70baff);
-  --blue-soft: light-dark(rgb(0 112 232 / 9%), rgb(70 162 255 / 15%));
-  --green: light-dark(#0e6e4d, #59d499);
-  --green-soft: light-dark(rgb(18 135 93 / 10%), rgb(89 212 153 / 13%));
-  --amber: light-dark(#954c00, #ffb347);
-  --amber-soft: light-dark(rgb(183 99 0 / 10%), rgb(255 164 52 / 14%));
-  --star: light-dark(#d97706, #f5b942);
-  --red: light-dark(#b92736, #ff6969);
-  --red-soft: light-dark(rgb(201 44 56 / 9%), rgb(255 99 99 / 13%));
-  --purple: light-dark(#6d3fc4, #c9a7ff);
-  --purple-soft: light-dark(rgb(109 63 196 / 10%), rgb(201 167 255 / 14%));
-  --danger-solid: light-dark(#c72f3c, #c5353d);
-  --danger-solid-hover: light-dark(#b32030, #d43542);
-  --danger-border: color-mix(in srgb, var(--danger-solid) 68%, light-dark(rgb(0 0 0 / 24%), rgb(255 255 255 / 22%)));
+  --ink: light-dark(#1d1d1f, rgb(255 255 255 / 90%));
+  --ink-2: light-dark(#48484d, rgb(235 240 250 / 74%));
+  --muted: light-dark(#76767d, #9898a2);
+  --brand: var(--blue);
+  --brand-soft: var(--blue-soft);
+
+  /* 统一 Apple 系统蓝强调色体系：主操作、发送键、开关与激活态视觉一致。 */
+  --accent-fg: #ffffff;
+  --accent-border: light-dark(rgb(0 92 214 / 20%), rgb(120 190 255 / 26%));
+  --accent-grad: linear-gradient(180deg, light-dark(#248eff, #2a96ff), light-dark(#007aff, #0a84ff));
+  --accent-grad-hover: linear-gradient(180deg, light-dark(#1480f5, #3ea2ff), light-dark(#0068e0, #0077f5));
+  --action-fill: light-dark(#007aff, #0a84ff);
+  --action-fg: #ffffff;
+  --blue: light-dark(#0066d6, #5eb2ff);
+  --blue-soft: light-dark(rgb(0 122 255 / 10%), rgb(10 132 255 / 18%));
+  --green: light-dark(#1c853c, #34d366);
+  --green-soft: light-dark(rgb(40 199 89 / 12%), rgb(52 211 102 / 16%));
+  --amber: light-dark(#b25900, #ffb340);
+  --amber-soft: light-dark(rgb(255 149 0 / 12%), rgb(255 179 64 / 16%));
+  --star: light-dark(#d48806, #e5b34c);
+  --red: light-dark(#d1242f, #ff6961);
+  --red-soft: light-dark(rgb(255 59 48 / 10%), rgb(255 105 97 / 15%));
+  --purple: light-dark(#8944ab, #c89bff);
+  --purple-soft: light-dark(rgb(175 82 222 / 11%), rgb(200 155 255 / 16%));
+  --danger-solid: light-dark(#e03131, #e5484d);
+  --danger-solid-hover: light-dark(#c92a2a, #f2555a);
+  --danger-border: color-mix(in srgb, var(--danger-solid) 68%, light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 22%)));
   /* Windows 原生无边框窗口关闭按钮悬停红 */
-  --win-close-hover: #c42b1c;
+  --win-close-hover: #e03b2d;
   /* 账号色卡内高光、外描边以及 Agent 品牌语义色 */
-  --swatch-sheen: rgb(255 255 255 / 35%);
-  --swatch-ring: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 22%));
+  --swatch-sheen: rgb(255 255 255 / 38%);
+  --swatch-ring: light-dark(rgb(0 0 0 / 14%), rgb(255 255 255 / 22%));
   --brand-claude: light-dark(#d97757, #ee9274);
-  --brand-antigravity: light-dark(#4f52e2, #8b98ff);
+  --brand-antigravity: light-dark(#5856d6, #919aff);
 
-  /* 终端与代码块共用外观，语法色、复制按钮和折叠遮罩跟随主题。 */
+  /* 终端与代码块共用温润外观，语法色、复制按钮和折叠遮罩跟随主题。 */
   --dock-bg: var(--bg);
   --dock-bar: var(--bg-subtle);
   --dock-ink: var(--ink);
   --dock-muted: var(--muted);
-  --code-bg: light-dark(#f1f1f1, #222);
-  --code-bar: var(--code-bg);
-  --code-ink: light-dark(#292929, #e0e0e0);
+  --code-bg: light-dark(#f5f5f7, #222226);
+  --code-bar: light-dark(rgb(242 242 246 / 82%), rgb(255 255 255 / 3%));
+  --code-ink: light-dark(#242730, #e4e8f0);
   --code-muted: var(--muted);
   --code-line: var(--line);
-  --code-btn-bg: light-dark(#ffffffb3, #ffffff0f);
-  --code-btn-hover: var(--selected);
-  --diff-add: light-dark(#e2f2e8, #122b1e);
-  --diff-del: light-dark(#fce8e9, #331414);
+  --code-btn-bg: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%));
+  --code-btn-hover: var(--surface-hover);
+  --diff-add: light-dark(#e4f6eb, #142d20);
+  --diff-del: light-dark(#fdebec, #34161a);
 
-  /* 统一圆角梯度：微徽标/键帽 → 按钮/列表行 → 卡片/浮层 → 弹窗 */
+  /* 统一同心圆角梯度：微徽标/键帽 → 按钮/列表行 → 卡片/浮层 → 弹窗 */
   --radius-2xs: 4px;
-  --radius-kbd: 5px;
-  --radius-xs: 6px;
-  --radius-sm: 8px;
+  --radius-kbd: 6px;
+  --radius-xs: 7px;
+  --radius-sm: 9px;
   --radius-row: 10px;
-  --radius-md: 12px;
-  --radius-pop: 13px;
-  --radius-lg: 18px;
+  --radius-md: 13px;
+  --radius-pop: 15px;
+  --radius-lg: 20px;
   --radius-pill: 999px;
 
-  /* 紧贴背景的卡片只留短阴影，输入框、菜单和弹框依次拉开投影。 */
+  /* 柔和弥散阴影体系：主框架保持平静，小卡片与悬浮浮层自然拉开立体层次。 */
   --shadow-rim: inset 0 1px 0 var(--rim-light);
-  --shadow-sm: inset 0 1px var(--rim-light), 0 1px 2px light-dark(#0000000c, #0003);
-  --shadow-primary: 0 1px 2px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 36%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 18%), rgb(255 255 255 / 95%));
-  --shadow-primary-hover: 0 3px 10px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 36%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 22%), #fff);
-  --shadow-danger: 0 1px 2px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 32%)), inset 0 1px 0 rgb(255 255 255 / 20%);
-  --shadow-danger-hover: 0 2px 6px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 40%)), inset 0 1px 0 rgb(255 255 255 / 22%);
-  --shadow-tool: inset 0 0 0 1px var(--line), inset 0 1px var(--rim-light),
-    inset 0 -1px light-dark(transparent, #ffffff09), 0 1px 4px light-dark(#0001, #0002);
-  --shadow-segment: inset 0 0 0 1px light-dark(#0000000b, #ffffff0d),
-    inset 0 1px var(--rim-light), 0 1px 2px light-dark(#0002, #0004);
-  --shadow-card: inset 0 1px 0 var(--rim-light), 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 18%)), 0 4px 12px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 16%));
-  --shadow-composer: inset 0 1px var(--rim-light), inset 0 -1px light-dark(#fff, #ffffff0c),
-    0 2px 5px light-dark(#00000009, #0002), 0 8px 22px light-dark(#0000000d, #0002);
-  --shadow-pop: inset 0 1px var(--rim-light), 0 0 0 .5px light-dark(#00000012, #0009),
-    0 2px 5px light-dark(#0000000f, #0003), 0 10px 30px light-dark(#00000024, #00000059);
-  --shadow-modal: inset 0 1px var(--rim-light), 0 0 0 .5px light-dark(#0001, #000a),
-    0 4px 12px light-dark(#0001, #0004), 0 20px 60px light-dark(#0003, #0008);
-  --shadow-inset: inset 0 1px 2px light-dark(#00000009, #0002);
-  --shadow-kbd: inset 0 1px var(--rim-light), 0 1px light-dark(#0002, #0007);
-  --shadow-thumb: 0 1px 3px light-dark(rgb(0 0 0 / 28%), rgb(0 0 0 / 48%));
-  --focus-outline: color-mix(in srgb, var(--blue) 78%, transparent);
-  --focus-ring: 0 0 0 3px light-dark(rgb(0 112 232 / 15%), rgb(83 171 255 / 22%));
+  --shadow-sm: 0 1px 2px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 24%)), inset 0 1px 0 var(--rim-light);
+  --shadow-primary: 0 2px 8px light-dark(rgb(0 122 255 / 26%), rgb(10 132 255 / 34%)), inset 0 1px 0 rgb(255 255 255 / 32%);
+  --shadow-primary-hover: 0 4px 14px light-dark(rgb(0 122 255 / 34%), rgb(10 132 255 / 44%)), inset 0 1px 0 rgb(255 255 255 / 40%);
+  --shadow-danger: 0 2px 8px light-dark(rgb(224 49 49 / 22%), rgb(229 72 77 / 32%)), inset 0 1px 0 rgb(255 255 255 / 24%);
+  --shadow-danger-hover: 0 4px 12px light-dark(rgb(224 49 49 / 30%), rgb(229 72 77 / 42%)), inset 0 1px 0 rgb(255 255 255 / 30%);
+  --shadow-tool: 0 1px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%)), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--rim-light);
+  --shadow-segment: 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 34%)), 0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)), inset 0 1px 0 var(--rim-light);
+  --shadow-card: 0 2px 8px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%)), 0 8px 22px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 20%)), inset 0 1px 0 var(--rim-light);
+  --shadow-composer: 0 10px 32px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 42%)), 0 2px 6px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 26%)), inset 0 1px 0 var(--glass-rim);
+  --shadow-pop: 0 14px 38px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 52%)), 0 2px 6px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%)), inset 0 1px 0 var(--glass-rim);
+  --shadow-modal: 0 24px 64px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 62%)), 0 4px 14px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 32%)), inset 0 1px 0 var(--glass-rim);
+  --shadow-inset: inset 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%));
+  --shadow-kbd: inset 0 1px 0 var(--rim-light), 0 1px 1px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 36%));
+  --shadow-thumb: 0 2px 5px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 48%));
+  --shadow-drawer: -6px 0 24px light-dark(rgb(0 0 0 / 7%), rgb(0 0 0 / 36%));
+  --resize-line: linear-gradient(90deg, transparent 2px, color-mix(in srgb, var(--blue) 78%, transparent) 2px 4px, transparent 4px);
+  --resize-line-active: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px);
+  --resize-line-h: linear-gradient(180deg, transparent 1px, color-mix(in srgb, var(--blue) 78%, transparent) 1px 3px, transparent 3px);
+  --focus-outline: color-mix(in srgb, var(--action-fill) 82%, transparent);
+  --focus-ring: 0 0 0 3px light-dark(rgb(0 122 255 / 18%), rgb(10 132 255 / 26%));
 
-  /* 自定义字体优先。默认用 Windows 的可变字重字体，中文和等宽文字独立回退。 */
-  --font-sans: var(--custom-sans, "Segoe UI Variable Text"), "Segoe UI Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: var(--custom-mono, "Cascadia Mono"), "Consolas", "Noto Sans SC", "Microsoft YaHei UI", ui-monospace, monospace;
+  /* 优先现代无衬线与中文字体，保证 500/600 字重层次与光学阅读节奏。 */
+  --font-sans: var(--custom-sans, "SF Pro Text", "Segoe UI Variable Text"), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-display: var(--custom-sans, "SF Pro Display", "Segoe UI Variable Display"), "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", var(--font-sans);
+  --font-mono: var(--custom-mono, "SF Mono", "Cascadia Code", "Cascadia Mono"), "JetBrains Mono", "Consolas", "Noto Sans SC", ui-monospace, monospace;
+  /* 统一 4 档标准字重，避免 Windows 中英混排在非标准字重下错位加粗。 */
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
   --fs-title: 16px;
   --fs-base: 14px;
-  --fs-label: 13px;
+  --fs-label: 13.5px;
   --fs-control: 13px;
-  --fs-sm: 12px;
-  --fs-xs: 12px;
+  --fs-sm: 12.5px;
+  --fs-xs: 11.5px;
+  --fs-2xs: 10.5px;
   --fs-msg: 15px;
   --fs-code: 13px;
   --lh-msg: 1.72;
@@ -141,15 +154,15 @@
   --pad-main: 22px;
   --gap-msg: 18px;
 
-  /* 对话、文件预览与差异视图共用语法色。 */
-  --tok-kw: light-dark(#925200, #ffad42);
-  --tok-str: light-dark(#aa3648, #ff9090);
-  --tok-num: light-dark(#7044a8, #d6adff);
-  --tok-com: light-dark(#646464, #a6a6a6);
-  --tok-fn: light-dark(#165da3, #86c5ff);
-  --tok-type: light-dark(#036e72, #6bd8d3);
-  --tok-op: light-dark(#484848, #d4d4d4);
-  --tok-prop: light-dark(#903f80, #f3a2d0);
+  /* 对话、文件预览与差异视图共用 Xcode 风格高清晰语法色。 */
+  --tok-kw: light-dark(#9b2393, #ff7ab2);
+  --tok-str: light-dark(#c41a16, #ff8170);
+  --tok-num: light-dark(#1c00cf, #d0a8ff);
+  --tok-com: light-dark(#6c7986, #8492a0);
+  --tok-fn: light-dark(#0066d6, #6bdfff);
+  --tok-type: light-dark(#0b6b70, #66e0d0);
+  --tok-op: light-dark(#484d56, #d4d9e2);
+  --tok-prop: light-dark(#7d3c98, #e4a3ff);
   --tok-add: var(--green);
   --tok-del: var(--red);
 
@@ -185,12 +198,12 @@
 :root[data-theme=dark] { color-scheme: dark; }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-font-size=sm] {
-  --fs-title: 15px; --fs-base: 13px; --fs-label: 12px; --fs-control: 12px;
-  --fs-sm: 11px; --fs-xs: 11px; --fs-msg: 13px; --fs-code: 12px;
+  --fs-title: 15px; --fs-base: 13px; --fs-label: 12.5px; --fs-control: 12px;
+  --fs-sm: 11.5px; --fs-xs: 10.5px; --fs-2xs: 10px; --fs-msg: 13.5px; --fs-code: 12px;
 }
 :root[data-font-size=lg] {
-  --fs-title: 17px; --fs-base: 15px; --fs-label: 14px; --fs-control: 14px;
-  --fs-sm: 13px; --fs-xs: 12px; --fs-msg: 16px; --fs-code: 14px;
+  --fs-title: 17.5px; --fs-base: 15px; --fs-label: 14.5px; --fs-control: 14px;
+  --fs-sm: 13.5px; --fs-xs: 12.5px; --fs-2xs: 11.5px; --fs-msg: 16px; --fs-code: 14px;
 }
 :root[data-density=compact] { --row-h: 26px; --pad-main: 14px; --gap-msg: 14px; }
 :root[data-density=comfortable] { --row-h: 34px; --pad-main: 26px; --gap-msg: 24px; }
@@ -200,9 +213,12 @@ html, body, #app { height: 100%; margin: 0; overflow: hidden; }
 body {
   background: var(--bg);
   color: var(--ink);
-  font: var(--fs-base)/1.55 var(--font-sans);
+  font: var(--fs-base)/1.56 var(--font-sans);
+  letter-spacing: -.006em;
   font-synthesis-weight: none;
   font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 ::selection {
   background: color-mix(in srgb, var(--blue) 24%, transparent);
@@ -221,9 +237,9 @@ button {
   border: none;
   cursor: pointer;
   padding: 0;
-  transition: background-color .13s ease, color .13s ease, border-color .13s ease, opacity .13s ease, transform .1s ease, box-shadow .13s ease;
+  transition: background-color .16s var(--ease-apple), color .16s var(--ease-apple), border-color .16s var(--ease-apple), opacity .16s var(--ease-apple), transform .14s var(--ease-apple), box-shadow .18s var(--ease-apple);
 }
-button:active:not(:disabled) { transform: scale(.985); }
+button:active:not(:disabled) { transform: scale(.978); }
 button:disabled { opacity: .4; cursor: not-allowed; }
 svg { display: block; flex: none; }
 input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(--action-fill); }
@@ -270,8 +286,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: var(--radius-pill);
   font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums;
-  color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line);
-  box-shadow: var(--shadow-rim);
+  color: var(--ink-2); background: var(--surface-2); border: 1px solid transparent;
   white-space: nowrap; flex: none;
 }
 
@@ -322,8 +337,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .iconBtn.xs svg { width: 13.5px; height: 13.5px; }
 .iconBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .iconBtn.on {
-  background: var(--selected); color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
+  background: var(--selected); color: var(--blue);
 }
 
 /* 紧凑行内小按钮 */
@@ -352,10 +366,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .textBtn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .textBtn.on { color: var(--blue); background: var(--blue-soft); font-weight: 500; }
 .textBtn.brand {
-  color: var(--ink); background: var(--brand-soft); font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim);
+  color: var(--blue); background: var(--blue-soft); font-weight: var(--fw-medium);
 }
-.textBtn.brand:hover:not(:disabled) { background: var(--selected); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim); }
+.textBtn.brand:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
 .textBtn.danger { color: var(--red); }
 .textBtn.danger:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
 
@@ -403,21 +416,20 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   height: 25px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--fs-xs);
 }
 
-/* 分段控件把选择状态放在内凹槽的亮面胶囊上，文字宽度不因切换而变化。 */
+/* 分段控件采用苹果风内凹胶囊轨道与立体白/灰滑块。 */
 .segTabs, .usageSwitch {
-  display: inline-flex; gap: 2px; padding: 2px;
-  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--segment-bg);
-  box-shadow: var(--shadow-inset);
+  display: inline-flex; gap: 2px; padding: 3px;
+  border: none; border-radius: var(--radius-pill); background: var(--segment-bg);
 }
 .segTabs button, .usageSwitch button {
-  padding: 4px 11px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.45;
+  padding: 4px 12px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.42;
   font-weight: 500; color: var(--muted); white-space: nowrap;
 }
 :is(.segTabs, .usageSwitch) button:active:not(:disabled) { transform: none; }
 .segTabs button:enabled:hover, .usageSwitch button:enabled:hover { color: var(--ink); }
 :is(.segTabs, .usageSwitch) button:focus-visible { outline-offset: -1px; }
 .segTabs button[aria-pressed=true], .usageSwitch button[aria-pressed=true], .serviceFilters button[aria-pressed=true], .termTab.active {
-  background: var(--segment-active); color: var(--ink); box-shadow: var(--shadow-segment);
+  background: var(--segment-active); color: var(--ink); font-weight: var(--fw-semibold); box-shadow: var(--shadow-segment);
 }
 
 /* 统一下拉选择器：描边与次级按钮齐平，非高对比度下以单层焦点光晕替代双轮廓 */
@@ -482,13 +494,14 @@ select option { background: var(--surface); color: var(--ink); }
   position: absolute; top: calc(100% + 6px); right: 0; min-width: 184px;
   padding: 5px; z-index: 40;
   display: flex; flex-direction: column; gap: 2px;
-  animation: popIn .1s cubic-bezier(.16, 1, .3, 1);
+  transform-origin: top right;
+  animation: popIn .18s var(--ease-apple);
 }
 @keyframes popIn {
-  from { opacity: 0; transform: translateY(-3px) scale(.985); }
+  from { opacity: 0; transform: translateY(-4px) scale(.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.menuPopover.leftAlign { right: auto; left: 0; }
+.menuPopover.leftAlign { right: auto; left: 0; transform-origin: top left; }
 .mainTop .menuPopover, .filterPopover { max-height: min(420px, 55vh); max-width: min(360px, 90vw); overflow: auto; }
 .menuItem > span { overflow-wrap: anywhere; }
 .menuItem small { flex: none; }
@@ -521,3 +534,7 @@ select option { background: var(--surface); color: var(--ink); }
 .menuItem.danger:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
 .menuItem small { color: var(--muted); font-size: var(--fs-xs); }
 .menuDivider { height: 1px; background: var(--line); margin: 4px 4px; }
+
+/* 全局共用基础动效 */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }

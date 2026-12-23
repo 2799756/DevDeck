@@ -14,10 +14,29 @@ type gitSummary struct {
 	Branch    string
 	Branches  []string
 	Clean     bool
-	Recent    []string
+	Recent    []gitHistoryCommit
 	Stamp     string
 	Version   string
 	CanCommit bool
+}
+
+type gitHistoryCommit struct {
+	ID, Short, Refs, Author, Date, Subject string
+	Parents                                []string
+}
+
+// parseGitHistory 按固定数量的 NUL 分隔字段读取提交，保留空引用和根提交。
+func parseGitHistory(log []byte) []gitHistoryCommit {
+	fields := strings.Split(string(log), "\x00")
+	var commits []gitHistoryCommit
+	for len(fields) >= 7 {
+		commits = append(commits, gitHistoryCommit{
+			ID: fields[0], Short: fields[1], Parents: strings.Fields(fields[2]),
+			Refs: fields[3], Author: fields[4], Date: fields[5], Subject: fields[6],
+		})
+		fields = fields[7:]
+	}
+	return commits
 }
 
 // startGitOverview 仅展开菜单时读取历史或分支，分支写入仍复核引用清单。
@@ -25,7 +44,8 @@ func startGitOverview(ctx context.Context, dir string, req reviewRequest) func(r
 	statusResult := startGitRead(ctx, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none")
 	var logResult, refsResult func() ([]byte, error)
 	if req.Detail == "history" {
-		logResult = startGitRead(ctx, dir, "log", "-12", "--format=%h %s", "--no-show-signature")
+		logResult = startGitRead(ctx, dir, "log", "-150", "--date-order", "--branches", "--remotes", "--tags", "HEAD",
+			"--no-show-signature", "--no-color", "--decorate=short", "-z", "--format=%H%x00%h%x00%P%x00%D%x00%an%x00%cs%x00%s", "--")
 	}
 	prefixResult := startGitRead(ctx, dir, "rev-parse", "--show-prefix")
 	if req.Detail == "branch" || req.Op == "branch" || req.Op == "switch" {
@@ -55,14 +75,7 @@ func startGitOverview(ctx context.Context, dir string, req reviewRequest) func(r
 				g.Branch += " · " + ab
 			}
 		}
-		if len(log) > 0 {
-			for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
-				if line != "" {
-					r := []rune(line)
-					g.Recent = append(g.Recent, string(r[:min(len(r), 140)]))
-				}
-			}
-		}
+		g.Recent = parseGitHistory(log)
 		if v.Message != "" || strings.Contains(string(status), "\nu ") {
 			return g
 		}

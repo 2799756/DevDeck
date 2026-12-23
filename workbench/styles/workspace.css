@@ -49,7 +49,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .treeProgress.applying svg { animation: spin 1.6s linear infinite; }
 }
-@keyframes spin { to { transform: rotate(360deg); } }
 @container workspace (max-width: 540px) {
   .treeProgress { padding: 4px; }
   .treeProgress span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -141,17 +140,21 @@
 }
 .portTag:hover { background: var(--green); color: var(--bg); }
 
-/* 顶栏操作共用一层底色，与侧栏工具胶囊保持一致的 30px 高度和描边质感。 */
+/* 顶栏右侧操作组采用统一轻玻璃单层胶囊，内部未运行按钮无缝透明融入。 */
 .chatMain .topRightActs:has(> .topBtn) {
-  gap: 2px; padding: 1px;
+  gap: 2px; padding: 2px;
   border-radius: var(--radius-pill);
-  background: var(--ctrl-grad);
-  box-shadow: var(--shadow-tool);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  background-image: var(--sheen);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
 }
 .chatMain .topRightActs:has(> .topBtn) .runSplitPill { margin: 0; }
-.chatMain .topRightActs:has(> .topBtn) .runSplitPill:not(.running) { background: transparent; border-color: transparent; box-shadow: none; }
+.chatMain .topRightActs:has(> .topBtn) .runSplitPill:not(.running) {
+  background: transparent; background-image: none; border-color: transparent; box-shadow: none;
+}
 .topBtn {
-  height: 28px; min-width: 28px; padding: 0 7px; border-radius: var(--radius-pill);
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: var(--radius-pill);
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   font-size: var(--fs-control); color: var(--ink-2); position: relative;
   flex-shrink: 0; white-space: nowrap;
@@ -160,13 +163,13 @@
 .topBtn:hover { background: var(--surface-hover); color: var(--ink); }
 .topBtn:hover svg { color: var(--ink); }
 .topBtn.active {
-  background: var(--selected); color: var(--ink); font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
+  background: var(--segment-active); color: var(--blue); font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-segment);
 }
-.topBtn.active svg { color: var(--ink); }
+.topBtn.active svg { color: var(--blue); }
 .errDot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
 .softTag {
-  font-size: var(--fs-xs); font-weight: 550; padding: 2px 7px; border-radius: var(--radius-xs);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 7px; border-radius: var(--radius-xs);
   background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
   color: var(--muted); flex: none; font-variant-numeric: tabular-nums;
 }
@@ -190,12 +193,12 @@
 .heroBlock { text-align: center; margin-bottom: 24px; max-width: 460px; }
 .heroBlock > :is(.primaryBtn, .subtleBtn) { margin-top: 18px; }
 .heroEmblem {
-  width: 44px; height: 44px; margin: 0 auto 14px;
+  width: 48px; height: 48px; margin: 0 auto 14px;
   display: flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-md); background: var(--ctrl-grad); border: 1px solid var(--line-strong);
+  border-radius: 22.4%; background: var(--glass-composer); border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-card);
-  color: var(--ink);
+  color: var(--blue);
 }
 .heroEmblem svg { width: 22px; height: 22px; }
-.heroTitle { margin: 0 0 6px; font-size: clamp(21px, 2vw, 25px); font-weight: 700; letter-spacing: -.03em; color: var(--ink); }
+.heroTitle { margin: 0 0 6px; font-family: var(--font-display); font-size: clamp(22px, 2.1vw, 26px); font-weight: 700; letter-spacing: -.03em; color: var(--ink); }
 .heroSub { margin: 0; font-size: var(--fs-label); line-height: 1.65; color: var(--muted); }

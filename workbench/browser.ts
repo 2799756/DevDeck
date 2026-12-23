@@ -51,7 +51,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
 
   try {
     const savedW = Number(localStorage.getItem('devdeck.browserWidth'))
-    if (Number.isFinite(savedW) && savedW >= 360 && savedW <= 1080) {
+    if (Number.isFinite(savedW) && savedW >= 240 && savedW <= 1080) {
       browserWidth.value = Math.round(savedW)
     }
   } catch {}
@@ -468,24 +468,28 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   // 拖动左侧分隔条调整内置浏览器面板宽度，拖动期间暂隐原生子窗口防止指针被拦截。
   function resizeBrowserPane(e: PointerEvent) {
     if (!isBrowser || e.button !== 0) return
+    const handle = e.currentTarget as HTMLElement
+    const pane = handle.parentElement!
+    // 从实际显示宽度起拖，沿用当前布局的宽度限制。
     const startX = e.clientX
-    const startW = browserWidth.value
+    const startW = pane.getBoundingClientRect().width
+    const style = getComputedStyle(pane)
+    const parsedMin = parseFloat(style.minWidth)
+    const parsedMax = parseFloat(style.maxWidth)
+    const minW = Number.isFinite(parsedMin) ? parsedMin : 240
+    const maxW = Number.isFinite(parsedMax) ? parsedMax : Math.max(minW, window.innerWidth - 340)
+    handle.setPointerCapture(e.pointerId)
     browserResizing.value = true
     syncBrowserLayout(true)
-    const onMove = (ev: PointerEvent) => {
-      const maxW = Math.max(420, Math.min(1080, window.innerWidth - 360))
-      browserWidth.value = Math.round(Math.min(maxW, Math.max(360, startW + (startX - ev.clientX))))
+    handle.onpointermove = ev => {
+      if (ev.pointerId !== e.pointerId) return
+      browserWidth.value = Math.round(Math.min(maxW, Math.max(minW, startW + startX - ev.clientX)))
     }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+    handle.onlostpointercapture = () => {
+      handle.onpointermove = handle.onlostpointercapture = null
       browserResizing.value = false
       void nextTick(() => syncBrowserLayout(true))
     }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
   }
 
   return {

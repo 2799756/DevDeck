@@ -32,7 +32,7 @@
       <div v-if="treeStep.block" class="treeResolveCode" :key="treeStep.file.Path">
         <div class="treeColumns treeColumnHead">
           <div><b>主目录</b><small :title="treePreview.Base">{{treePreview.Base}}</small></div>
-          <div><b>合并结果</b><small>可直接编辑高亮区域</small></div>
+          <div><b>合并结果</b></div>
           <div><b>工作树</b><small :title="treePreview.Branch">{{treePreview.Branch}}</small></div>
         </div>
         <section v-for="row in treeRows" :key="row.index" :class="{current:treeIndex===row.index,done:row.b.result!==undefined}"
@@ -60,7 +60,7 @@
           <div class="treeColumns treeChanges">
             <pre v-html="row.left || '（此侧为空）'"></pre>
             <textarea v-model="row.b.result" :disabled="treeFinishing" :aria-label="'编辑冲突 '+(row.index+1)" spellcheck="false"
-              :placeholder="row.b.result===undefined?'从两侧采纳代码，或在这里输入合并结果':'此片段将被删除'"></textarea>
+              :placeholder="row.b.result===undefined?'输入合并结果':'此片段将被删除'"></textarea>
             <pre v-html="row.right || '（此侧为空）'"></pre>
           </div>
           <div v-if="row.after" class="treeColumns treeContext">
@@ -73,7 +73,7 @@
     <footer class="modalFoot">
       <progress :value="treeSteps.length-treeRemaining" :max="treeSteps.length" aria-label="处理进度"></progress>
       <span role="status">{{treeError || (treeRemaining?'剩余 '+treeRemaining+' 处未处理':'已处理全部冲突，尚未写入主目录')}}</span>
-      <button class="ghostBtn sm" @click="treePreview=undefined">取消</button>
-      <button class="primaryBtn sm" :disabled="treeFinishing || !!treeRemaining || busy(active)" @click="previewTreeResolution()">{{treeFinishing?'检查中…':'预览合并结果'}}</button>
+      <button class="ghostBtn sm" :disabled="treeFinishing" @click="treePreview=undefined">取消</button>
+      <button class="primaryBtn sm" :disabled="treeFinishing || !!treeRemaining || busy(active)" @click="finishTree(active)">{{treeFinishing?'应用中…':treePreview.Retain?'应用并保留工作树':'应用并清理'}}</button>
     </footer>
   </dialog>

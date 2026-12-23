@@ -1,8 +1,10 @@
 /* ============ 右侧内置交互式浏览器面板 ============ */
 .browserPane {
+  container: browserPane / inline-size;
   position: relative;
   flex: none;
-  width: clamp(320px, var(--browser-w, 540px), max(320px, min(52vw, calc(100vw - 560px), 1080px)));
+  width: var(--browser-w, 540px);
+  max-width: max(320px, min(52vw, calc(100vw - 560px), 1080px));
   min-width: 320px;
   min-height: 0;
   display: flex;
@@ -12,29 +14,48 @@
   overflow: hidden;
 }
 .layoutSplit:not(:has(.sidebar:not([style*="display: none"]))) .browserPane {
-  width: clamp(320px, var(--browser-w, 540px), max(320px, min(62vw, calc(100vw - 380px), 1080px)));
+  max-width: max(320px, min(62vw, calc(100vw - 380px), 1080px));
 }
 @media (max-width: 1120px) {
   .layoutSplit:has(.browserPane) .sidebar {
-    max-width: 210px;
+    max-width: clamp(168px, 22vw, 210px);
   }
   .browserPane {
-    width: clamp(310px, var(--browser-w, 460px), max(310px, calc(100vw - 540px)));
-    min-width: 310px;
+    max-width: max(min(300px, 46vw), calc(100vw - 540px));
+    min-width: min(300px, 46vw);
+  }
+  .layoutSplit:not(:has(.sidebar:not([style*="display: none"]))) .browserPane {
+    max-width: max(min(300px, 48vw), min(60vw, calc(100vw - 340px)));
+    min-width: min(300px, 48vw);
+  }
+}
+@media (max-width: 760px) {
+  .layoutSplit:has(.browserPane) .browserPane {
+    min-width: min(240px, 42vw);
+    max-width: min(260px, 44vw);
+  }
+  .layoutSplit:not(:has(.sidebar:not([style*="display: none"]))) .browserPane {
+    min-width: min(250px, 46vw);
+    max-width: 48vw;
   }
 }
 .browserResize {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -3px;
+  left: 0;
   width: 6px;
+  touch-action: none;
+  user-select: none;
   cursor: col-resize;
   z-index: 20;
+  transition: background-color .15s ease;
 }
-.browserResize:hover,
+.browserResize:hover {
+  background: var(--resize-line);
+}
 .browserResize:active {
-  background: color-mix(in srgb, var(--blue) 35%, transparent);
+  background: var(--resize-line-active);
 }
 
 /* 顶栏 46px 与工作台主顶栏对齐；无边框桌面窗口右侧避让 144px 窗口三键 */
@@ -47,7 +68,7 @@
   gap: 8px;
   padding: 0 10px 0 10px;
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--dock-bar);
   user-select: none;
 }
 .framed .browserTabBar {
@@ -86,11 +107,11 @@
   color: var(--ink);
 }
 .browserTab.active {
-  background: var(--bg);
-  border-color: var(--line-strong);
+  background: var(--segment-active);
+  border-color: transparent;
   color: var(--ink);
-  font-weight: 550;
-  box-shadow: var(--shadow-sm);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-segment);
 }
 .browserTabDot {
   width: 6px;
@@ -138,7 +159,7 @@
 }
 .browserTabEmptyLabel {
   font-size: var(--fs-sm);
-  font-weight: 550;
+  font-weight: var(--fw-medium);
   color: var(--ink-2);
   padding: 0 4px 0 2px;
   white-space: nowrap;
@@ -232,7 +253,11 @@
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  outline: none;
+}
+@media (forced-colors: none) {
+  .browserUrlInput:is(:focus, :focus-visible) {
+    outline: none;
+  }
 }
 .browserToolBtn.active {
   background: var(--blue-soft);
@@ -245,20 +270,55 @@
 .browserLogBtn.hasErr {
   color: var(--red);
 }
+@container browserPane (max-width: 390px) {
+  .browserToolbar {
+    height: auto;
+    min-height: 38px;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 6px;
+  }
+  .browserUrlForm {
+    flex: 1 1 150px;
+    padding: 0 8px;
+  }
+  .browserUrlIcon {
+    display: none;
+  }
+  .browserToolBtns {
+    margin-left: auto;
+    gap: 2px;
+  }
+}
+@container browserPane (max-width: 340px) {
+  .browserTabBar {
+    gap: 4px;
+    padding-left: 6px;
+  }
+  .framed .browserTabBar {
+    padding-right: 138px;
+  }
+  .browserTab {
+    min-width: 52px;
+    padding: 0 4px 0 7px;
+    gap: 4px;
+  }
+}
 .browserErrCount {
   position: absolute;
-  top: -1px;
-  right: -2px;
-  min-width: 13px;
-  height: 13px;
+  top: -2px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
   padding: 0 3px;
   border-radius: var(--radius-pill);
-  background: var(--red);
-  color: #fff;
+  background: var(--danger-solid);
+  color: var(--action-fg);
   box-shadow: 0 0 0 1.5px var(--bg-subtle);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 13px;
+  font-size: calc(var(--fs-2xs) - 1px);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
   text-align: center;
   pointer-events: none;
 }
@@ -278,6 +338,8 @@
 
 /* 视口占位区与空态 */
 .browserViewport {
+  /* 为分隔条留出命中区域，避免原生 WebView2 截走按下事件。 */
+  margin-left: 6px;
   position: relative;
   flex: 1;
   min-height: 120px;
@@ -303,13 +365,13 @@
 .browserEmptyIcon {
   width: 44px;
   height: 44px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   display: grid;
   place-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
+  background: var(--ctrl-grad);
+  border: 1px solid var(--line-strong);
   color: var(--blue);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
 }
 .browserEmptyIcon svg {
   width: 22px;
@@ -369,6 +431,7 @@
 .browserQuickForm {
   width: 100%;
   display: flex;
+  align-items: center;
   gap: 6px;
   margin-top: 6px;
 }
@@ -429,14 +492,14 @@
   gap: 8px;
 }
 .browserFallbackPill {
-  background: rgba(15, 17, 21, .9);
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, .14);
-  border-radius: 999px;
+  background: var(--media-badge-bg);
+  color: var(--action-fg);
+  border: 1px solid color-mix(in srgb, var(--action-fg) 16%, transparent);
+  border-radius: var(--radius-pill);
   padding: 4px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  box-shadow: var(--shadow-pop);
 }
 .browserFallbackDots {
   display: grid;
@@ -458,52 +521,70 @@
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: var(--dock-bg);
 }
 .browserLogsHead {
-  height: 32px;
+  min-height: 34px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 0 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  background: var(--dock-bar);
   border-bottom: 1px solid var(--line);
 }
 .browserLogsTabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  flex: none;
+  background: var(--segment-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-inset);
 }
 .browserLogsTabs button {
-  height: 24px;
+  height: 22px;
   padding: 0 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
   color: var(--muted);
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+}
+.browserLogsTabs button:hover:not(.active) {
+  color: var(--ink);
 }
 .browserLogsTabs button.active {
-  background: var(--selected);
+  background: var(--segment-active);
   color: var(--ink);
-  font-weight: 600;
+  box-shadow: var(--shadow-segment);
 }
 .browserLogsTabs small {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: calc(var(--fs-2xs) - 1px);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .browserLogsActs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 .browserErrFilter {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: none;
+  white-space: nowrap;
   font-size: var(--fs-xs);
   color: var(--muted);
   cursor: pointer;
@@ -514,7 +595,8 @@
   min-height: 0;
   overflow-y: auto;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-term, var(--fs-xs));
+  font-variant-numeric: tabular-nums;
 }
 .browserLogsEmpty {
   padding: 18px 12px;
@@ -539,11 +621,11 @@
 }
 .browserLogTag {
   flex: none;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: calc(var(--fs-2xs) - 1px);
+  font-weight: var(--fw-semibold);
   text-transform: uppercase;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-2xs);
   background: var(--surface-2);
   color: var(--muted);
 }
@@ -557,7 +639,7 @@
 }
 .browserNetMethod {
   flex: none;
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--ink-2);
 }
 .browserLogText {
@@ -569,7 +651,8 @@
 .browserLogLoc {
   flex: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 顶部按钮活跃态的小红点（报错提示） */

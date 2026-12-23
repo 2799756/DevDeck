@@ -11,12 +11,11 @@
          @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
          @keydown.esc.stop="if(!$event.isComposing){ rename = undefined; $event.target.blur() }">
   <span v-if="selectedAccount.authBadge" class="authModePill" :class="selectedAccount.authBadge.kind" :title="selectedAccount.authBadge.title">{{ selectedAccount.authBadge.text }}</span>
-  <span v-if="selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin"
+  <span v-if="!selectedAccount.disabled && selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin"
         class="detailInlineStatus"
-        :class="{ signedIn: selectedAccount.loggedIn && !selectedAccount.disabled && !selectedAccount.missing }"
+        :class="{ signedIn: selectedAccount.loggedIn && !selectedAccount.missing }"
         :title="selectedAccount.info + (instances.health[selectedAccount.id]?.Checked ? ' · 上次检测：' + instances.health[selectedAccount.id].Checked : '')">
-    <i v-if="selectedAccount.loggedIn && !selectedAccount.disabled && !selectedAccount.missing" class="inlineStatusDot" aria-hidden="true"></i>
+    <i v-if="selectedAccount.loggedIn && !selectedAccount.missing" class="inlineStatusDot" aria-hidden="true"></i>
     {{ selectedAccount.authBadge && selectedAccount.info.startsWith('已登录（') ? '已登录' : selectedAccount.info }}
   </span>
-  <small v-if="selectedAccount.disabled" class="accountBadge disabled">已禁用</small>
 </div>

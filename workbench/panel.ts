@@ -1,5 +1,6 @@
 import { isSteer, standaloneChat } from './types'
-import { defineComponent, h } from 'vue'
+import { createStaticVNode, defineComponent, h, type PropType } from 'vue'
+import { confirmOpen } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { createChat } from './chat'
@@ -148,9 +149,9 @@ const workIcons = {
 // 组标题优先提示失败和待确认，不让已结束的首行遮住后续进度。
 const workPriority = { done: 0, running: 1, waiting: 2, failed: 3 }
 
-// 从第一条就按操作类型分组，进度回执只更新对应行，不重排或拆分列表。
-function workGroups(items?:Activity[],live=false){
-  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean,tree?:boolean,open?:boolean,status?:Activity['Status']}[]=[]
+// 按操作类型分组，读取、搜索和命令均由原生 details 默认收起，更新时保留手动展开状态。
+function workGroups(items?:Activity[]){
+  const groups:{key:string,note?:string,steps:Activity[],icon?:string,expandable?:boolean,tree?:boolean,status?:Activity['Status']}[]=[]
   let batch:typeof groups[number] | undefined
   for(const a of items||[]){
     const lookup=a.Kind==='read'||a.Kind==='search'
@@ -170,12 +171,24 @@ function workGroups(items?:Activity[],live=false){
     }
     const icon=thinking ? workIcons.thinking : workIcons[a.Kind as keyof typeof workIcons]
     const tree=lookup || command
-    const group={key:a.ID,steps:[a],icon,tree,status:a.Status,open:live && lookup,expandable:tree || !!a.Detail || !!a.Files?.length}
+    const group={key:a.ID,steps:[a],icon,tree,status:a.Status,expandable:tree || !!a.Detail || !!a.Files?.length}
     groups.push(group)
     if(tree) batch=group
   }
   return groups
 }
+
+// 每个已转义的 Markdown 块对应一个根节点，增量到达时保留未变化的代码块和交互状态。
+const StreamBody = defineComponent({
+  props: { blocks: { type: Array as PropType<string[]>, required: true } },
+  setup(props) {
+    return () => h('div', {class:'mdBody'}, props.blocks.map((html, index) => {
+      const node = createStaticVNode(html, 1)
+      node.key = index + ':' + html
+      return node
+    }))
+  }
+})
 
 // 仅展开时生成差异高亮，单文件审批默认打开，收起后释放长补丁节点。
 const FileDiff = defineComponent({
@@ -254,10 +267,10 @@ function setup() {
   const liveNote = computed(() => timeline.value.live.find(a => a.Kind === 'commentary' && a.Status === 'running'))
   const liveGroups = computed(() => workGroups(timeline.value.live.filter(a =>
     !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
-    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a), true))
+    .map(a => a === liveNote.value ? {...a, Detail: state.active.value?.Partial || ''} : a)))
   // 同一轮更新保留折叠状态，切换会话或开始新一轮时恢复展开。
   const liveExpanded = ref(true)
-  // 整轮开关同时控制引导前后的执行过程，不改变单组命令的默认折叠方式。
+  // 整轮重新展开时只显示分组摘要。
   const hasLiveProcess = computed(() => liveGroups.value.length > 0 ||
     Array.from(timeline.value.before.values()).some(items => workGroups(items).length > 0))
   watch([state.current, () => state.active.value?.Started], () => {
@@ -267,7 +280,7 @@ function setup() {
   const liveStatus = computed(() => {
     const s = state.active.value
     if (!s || !state.busy(s)) return ''
-    if (state.outgoing.value) return '工作中'
+    if (state.outgoing.value) return '发送中'
     if (s.Progress === '正在停止') return s.Progress
     if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
     if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return s.AwaitingInput || s.Interaction?.Questions?.length ? '待回答' : '待确认'
@@ -277,7 +290,10 @@ function setup() {
     if (timeline.value.live.some(a => a.Title === '模型推理处理' && a.Status === 'running')) return '推理中'
     const progress = s.Progress?.replace(s.Lead + ' · ', '')
     if (progress === '正在启动' && !chat.controls.showLiveHead.value) return '正在启动 ' + s.Lead
-    return !progress || progress === '回答' || progress === '正在工作中' ? '工作中' : progress
+    if (progress && progress !== '回答' && progress !== '正在工作中') return progress
+    // CLI 在请求发出后才开始计时，工具执行过后保留通用工作状态。
+    if (timeline.value.live.length) return '工作中'
+    return s.Started ? '等待回复' : '准备中'
   })
   // 执行中展示流光推进轨道，待确认或待回答时暂停，其余状态恢复静态线。
   const liveTrack = computed<'running' | 'waiting' | ''>(() => {
@@ -373,6 +389,7 @@ function setup() {
     forkAt: i => chat.forkAt(i),
     togglePalette: () => chat.togglePalette(),
     openGit: () => void git.openChanges(git.gitEntry.value.mode),
+    openSecrets: () => chat.openSecrets(),
     findMessages: () => chat.controls.toggleFind(true),
     resetSession: () => chat.resetSession(),
     relink: id => { state.targetProject.value = id; chat.relink() },
@@ -382,8 +399,8 @@ function setup() {
   const git = createGit(state, api, settings)
   const usage = createUsage(state, api, settings)
   const services = createServices(state, api, usage, actions, settings)
-  // 菜单始终绑定触发操作的文件。
-  function openGitFileMenu(e:MouseEvent,path:string,button=false){
+  // 在右键位置显示对应文件的操作菜单。
+  function openGitFileMenu(e:MouseEvent,path:string){
     const r=git.review.value
     if(!r || r.Busy || git.waiting.value)return
     const file=r.Files?.find(f=>f.Path===path)
@@ -403,8 +420,7 @@ function setup() {
           items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
       }
     }
-    const rect=button?(e.currentTarget as HTMLElement).getBoundingClientRect():null
-    services.showContextMenu(rect?.left??e.clientX,rect?rect.bottom+4:e.clientY,items,path)
+    services.showContextMenu(e.clientX,e.clientY,items,path)
   }
   // 切换预览时关闭旧菜单。
   watch(()=>[git.review.value?.Session,git.review.value?.Mode,git.review.value?.Path] as const,([session,mode,path],[oldSession,oldMode,oldPath])=>{
@@ -420,7 +436,6 @@ function setup() {
       s.Activities
         .filter(a => !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
         .map(a => a === note ? { ...a, Detail: s.Partial || '' } : a),
-      true,
     )
   }
   const expandedPrompts = ref(new Set<number>())
@@ -466,9 +481,9 @@ function setup() {
   })
   const hub = createAgentHub(state, chat, usage, settings, api)
   chat.setAgentHubCloser(() => { void hub.closeHub() })
-  // 任意全屏弹层、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
+  // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
   const browserObscured = computed(() =>
-    services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
+    confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
     chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
     !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
     services.svcPickerOpen.value || services.filterMenuOpen.value,
@@ -557,7 +572,7 @@ function setup() {
     openGitFileMenu, ...hub, standaloneChat,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
     replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
-    renderMarkdown, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。

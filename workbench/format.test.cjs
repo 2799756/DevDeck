@@ -12,6 +12,19 @@ function loadFormat() {
   return mod.exports
 }
 
+test('流式 Markdown 跨分片与完整渲染一致，切换会话和改写正文不复用旧内容', () => {
+  const { createMarkdownStream, renderMarkdown } = loadFormat()
+  const stream = createMarkdownStream()
+  const text = '## 结果\r\n\r\n第一段\n\n~~~go\nfunc main() {\n\n}\n~~~\n\n甲|乙\n--|--\n1|2\n\n- 一\n- 二\n\n~~~bad lang\n\n<script>安全</script>'
+  for (let i=1;i<=text.length;i++) {
+    const part=text.slice(0,i)
+    assert.equal(stream(part,1).join(''),renderMarkdown(part,1))
+  }
+  for (const [body,id] of [['改写\n\n下一段',1],[text,2],['',2],[text,1]]) {
+    assert.equal(stream(body,id).join(''),renderMarkdown(body,id))
+  }
+})
+
 test('文件图标按目录、特殊文件名和扩展名分色', () => {
   const { fileIconTone } = loadFormat()
   assert.equal(fileIconTone('src', true), 'amber')

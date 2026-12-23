@@ -131,6 +131,11 @@ func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSessio
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
+	SecretHosts                 map[string]string
+	SecretRequests              map[int]*secretRequest
+	SecretNames                 []string
+	SecretError                 string
+	SecretSeq                   int64
 	Relays                      []relayInfo
 	RelayError, RelayNotice     string
 	RelaySeq                    int64
@@ -157,6 +162,7 @@ type workspacePacket struct {
 	CLIBusy, CLIMessage         string
 	CLIAgent                    string
 	CLISeq                      int64
+	CLICanceled                 bool `json:",omitempty"`
 	CLIUpdate                   bool
 	Diagnostics                 []cliDiagnostic
 	Diagnosing                  bool
@@ -344,6 +350,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	syncProfiles()
 
 	dir := filepath.Dir(store.file)
+	// 保险箱与账号配置隔离，快照仅包含名称。
+	var secrets *secretVault
+	if store.file != "" {
+		var loadErr error
+		secrets, loadErr = openSecretVault(filepath.Join(dir, "secrets.dpapi"))
+		if loadErr != nil {
+			packet.SecretError = loadErr.Error()
+		} else {
+			packet.SecretNames = secrets.names()
+		}
+	}
 	agyProfiles := filepath.Join(dir, "agy-accounts.json")
 	vault := newAgyVaultForLoop(filepath.Join(dir, "agy-vault.dpapi"))
 	defer vault.releaseIfHeld()
@@ -386,6 +403,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 	}
 	base := homes()
 	loopCtx, cancelLoop := context.WithCancel(context.Background())
+	var cancelAgyLogin context.CancelFunc
+	var agyLoginDone chan struct{}
+	// 窗口退出只取消本次浏览器授权，进程退出前还要等待凭据回滚。
+	stopAgyLogin := func() {
+		if cancelAgyLogin != nil {
+			cancelAgyLogin()
+		}
+	}
+	defer func() {
+		stopAgyLogin()
+		if agyLoginDone != nil {
+			<-agyLoginDone
+		}
+	}()
 	profileContext := func(h instanceHomes) (context.Context, context.CancelFunc) {
 		return context.WithCancel(withInstances(loopCtx, h.codex, h.claude))
 	}
@@ -1016,6 +1047,18 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 		}
 		store.update(e)
+		if e.Done && e.predict && !e.Failed && e.Body != "" && currentSettings().Agent.PromptSuggestions {
+			if s := store.find(e.ID); s != nil && s.canSuggest() {
+				send, thread := s.SendID, s.Thread
+				startSuggestion(s.ID, thread, func(text string) {
+					dispatch(func() {
+						if store.find(s.ID) == s && s.SendID == send && s.Thread == thread && s.canSuggest() && currentSettings().Agent.PromptSuggestions {
+							s.suggestion = text
+						}
+					})
+				})
+			}
+		}
 		if e.Done && e.Failed && (e.Agent == "Codex" || e.Agent == "Claude Code") && quotaAuthHint(e.Body) {
 			if s := store.find(e.ID); s != nil {
 				target := s.Profile
@@ -1066,9 +1109,15 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			}
 			// 设置保存会推送工作台状态，在调度线程中应用新上限，已启动的任务继续运行。
 			store.limit = currentSettings().Agent.ParallelLimit
+			if !currentSettings().Agent.PromptSuggestions {
+				for _, s := range store.items {
+					s.suggestion = ""
+				}
+			}
 			if state.Activate && done != nil {
 				select {
 				case <-done:
+					stopAgyLogin()
 					win = nil
 					commands = nil
 					done = nil
@@ -1101,6 +1150,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.DailyBuckets = nil
 			}
 		case <-done:
+			stopAgyLogin()
 			reviewer.stopLive()
 			reviewer.close(&packet)
 			win = nil
@@ -1118,6 +1168,22 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				packet.Notice = ""
 			}
 			switch cmd.Action {
+			case "allowSecret", "denySecret":
+				if e := store.jobs[cmd.ID].resolveSecret(cmd, secrets); e != nil {
+					packet.Notice = e.Error()
+				} else if cmd.SaveSecret && secrets != nil {
+					packet.SecretNames = secrets.names()
+				}
+			case "saveSecret", "deleteSecret":
+				packet.SecretSeq = cmd.SendID
+				if secrets == nil {
+					packet.SecretError = "密钥保险箱不可用，已禁止写入"
+				} else if e := secrets.update(cmd.SecretName, cmd.Text, cmd.Action == "deleteSecret"); e != nil {
+					packet.SecretError = e.Error()
+				} else {
+					packet.SecretError = ""
+					packet.SecretNames = secrets.names()
+				}
 			case "saveRelay", "deleteRelay", "probeRelay", "listRelayModels", "testRelay":
 				if packet.RelayBusy {
 					break
@@ -1428,12 +1494,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						}
 					})
 				}()
+			case "cancelAgyLogin":
+				if cmd.SendID == packet.CLISeq {
+					stopAgyLogin()
+				}
 			case "addAgyAccount":
 				if packet.CLIBusy != "" {
 					break
 				}
 				seq := cmd.SendID
 				label := cmd.AgyAccount.Label
+				packet.CLICanceled = false
 				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = "Antigravity", "", false, seq
 				if packet.AgyProfileError != "" {
 					packet.CLIMessage = packet.AgyProfileError
@@ -1458,15 +1529,24 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				lastAgy, packet.AgyChecking = time.Time{}, false
 				packet.CLIBusy = "addAgyAccount"
-				go func() {
-					res, addErr := vault.addAccountOp(loopCtx, dir)
+				loginCtx, cancel := context.WithCancel(loopCtx)
+				cancelAgyLogin = cancel
+				agyLoginDone = make(chan struct{})
+				go func(finished chan struct{}) {
+					res, addErr := vault.addAccountOp(loginCtx, dir)
+					cancel()
+					close(finished)
 					dispatchAgy(release, func() {
+						cancelAgyLogin, agyLoginDone = nil, nil
 						packet.CLIBusy = ""
 						if res.PrevID != "" {
 							_ = packet.ensureAgyAccount(agyProfiles, res.PrevID, "")
 						}
 						if addErr != nil {
-							packet.CLIMessage = addErr.Error()
+							packet.CLICanceled = res.Canceled
+							if !res.Canceled {
+								packet.CLIMessage = addErr.Error()
+							}
 							packet.syncAgyAccounts(vault)
 							return
 						}
@@ -1486,12 +1566,13 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						queryModels(false)
 						refreshUsage("Antigravity", true)
 					})
-				}()
+				}(agyLoginDone)
 			case "switchAgyAccount":
 				if packet.CLIBusy != "" {
 					break
 				}
 				seq := cmd.SendID
+				packet.CLICanceled = false
 				targetID := strings.TrimSpace(cmd.AgyAccount.ID)
 				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = "Antigravity", "", false, seq
 				if packet.AgyProfileError != "" {
@@ -1548,6 +1629,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					break
 				}
 				agent, action := cmd.Request.Lead, cmd.Action
+				packet.CLICanceled = false
+				cliCtx := loopCtx
 				// 回传发起操作的编号，只有对应的安装完成后才能继续登录。
 				packet.CLIAgent, packet.CLIMessage, packet.CLIUpdate, packet.CLISeq = agent, "", false, cmd.SendID
 				if action == "openCLI" {
@@ -1555,6 +1638,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						packet.CLIMessage = "请先结束 Antigravity 正在进行的任务和账号操作"
 						break
 					}
+					cliCtx, cancelAgyLogin = context.WithCancel(loopCtx)
 					lastAgy, packet.AgyChecking = time.Time{}, false
 				}
 				if action == "installCLI" || action == "updateCLI" {
@@ -1569,9 +1653,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				packet.CLIBusy = action
 				go func() {
-					result, err := manageCLI(loopCtx, dir, agent, action)
+					result, err := manageCLI(cliCtx, dir, agent, action)
 					dispatch(func() {
 						packet.CLIBusy = ""
+						if action == "openCLI" {
+							packet.CLICanceled = err != nil && cliCtx.Err() == context.Canceled
+							cancelAgyLogin()
+							cancelAgyLogin = nil
+							if packet.CLICanceled {
+								return
+							}
+						}
 						if err != nil {
 							packet.CLIMessage = err.Error()
 							return
@@ -1688,11 +1780,35 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				reviewer.close(&packet)
 				packet.Selected = cmd.ID
+			case "applyTree":
+				if cmd.treeReply == nil {
+					break
+				}
+				var result treeApplyResult
+				switch {
+				case !writable:
+					result.err = fmt.Errorf("历史读取失败，已暂停修改以保护原文件")
+				case reviewer.writing || cmd.ID != packet.Selected:
+					result.err = fmt.Errorf("当前会话已切换或 Git 操作进行中")
+				default:
+					result = store.applyTreeNow(cmd, packet.State.dirs)
+					if result.err == nil && result.Conflict == nil {
+						reviewer.close(&packet)
+						saveAfterSchedule = true
+					} else if item := store.find(cmd.ID); item != nil && item.Status == "已归档" && !item.saved {
+						saveAfterSchedule = true
+					}
+				}
+				cmd.treeReply <- result
 			case "ready":
 			default:
 				if cmd.Action == "send" {
 					sendStart, sendSession = time.Now(), cmd.ID
 					packet.ProcessedSend = cmd.SendID
+					if cmd.SecretName != "" {
+						packet.Notice = "已停用明文发送，请通过密钥授权卡片操作"
+						break
+					}
 				}
 				if cmd.Action == "send" || cmd.Action == "enqueueFollow" {
 					cmd.Request.AgyModel, cmd.Request.AgyEffort = packet.AgyCatalog.selection(cmd.Request.AgyModel, cmd.Request.AgyEffort)
@@ -1755,7 +1871,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 			}
 		}
-		if packet.CLIBusy != "installCLI" && packet.CLIBusy != "updateCLI" && !reviewer.writing && store.schedule(packet.State.dirs, func(q agentRequest, dir string) error { return store.jobs.start(q, dir, dispatch, publish) }) || saveAfterSchedule {
+		if packet.CLIBusy != "installCLI" && packet.CLIBusy != "updateCLI" && !reviewer.writing && store.schedule(packet.State.dirs, func(q agentRequest, dir string) error {
+			s := store.find(q.ID)
+			q.predict = currentSettings().Agent.PromptSuggestions && s != nil && s.ParentID == 0 && q.Helper == "" && !q.Compact && !q.Plan && (q.Lead == "Codex" || q.Lead == "Claude Code")
+			return store.jobs.start(q, dir, dispatch, publish)
+		}) || saveAfterSchedule {
 			save()
 		}
 		if writable && !reviewer.writing && len(store.treeQueue) > 0 {
@@ -1798,7 +1918,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Running = make(map[string]int)
 		packet.WeekTokens = store.weekTokens(time.Now())
 		packet.TotalTokens = store.totalTokens()
-		for _, job := range store.jobs {
+		if secrets != nil {
+			packet.SecretHosts = secrets.hosts
+		}
+		packet.SecretRequests = make(map[int]*secretRequest)
+		for id, job := range store.jobs {
+			if job.secret != nil && !job.stopping && job.secret.ctx.Err() == nil {
+				packet.SecretRequests[id] = job.secret
+			}
 			if job.profile != "" {
 				packet.Running[job.profile]++
 			}

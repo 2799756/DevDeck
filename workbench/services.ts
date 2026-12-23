@@ -30,7 +30,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   } = usage
   const { visible, select, create, closeDraft, forkAt, togglePalette } = actions
 
-  const shellBridge = isBrowser && typeof window.chrome?.webview?.postMessage === 'function'
+  // 仅原生无边框主壳注入 __devdeckShell 标记，避免内置预览浏览器或其他 WebView2 页面误进入无边框模式。
+  const shellBridge = isBrowser && window.__devdeckShell === true && typeof window.chrome?.webview?.postMessage === 'function'
     ? window.chrome.webview
     : null
   const framed = ref(!!shellBridge)
@@ -128,6 +129,24 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   watch(dockPlacement, mode => { try { localStorage.setItem('devdeck.dockPlacement', mode) } catch {} })
   watch(dockRightSize, width => { try { localStorage.setItem('devdeck.dockRightSize', String(Math.round(width))) } catch {} })
 
+  const fileDrawerWidth = ref(0)
+  try {
+    const width = Number(localStorage.getItem('devdeck.fileDrawerWidth'))
+    if (width >= 200 && width <= 880) fileDrawerWidth.value = Math.round(width)
+  } catch {}
+  watch(fileDrawerWidth, width => {
+    try { localStorage.setItem('devdeck.fileDrawerWidth', String(width)) } catch {}
+  })
+
+  // 文件栏或浏览器占用空间时，按工作区的实际宽度决定能否并排显示日志。
+  const workspaceEl = ref<HTMLElement | null>(null)
+  const canSplitDock = ref(true)
+  watch(workspaceEl, (el, _, cleanup) => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => { canSplitDock.value = el.clientWidth >= 660 })
+    observer.observe(el)
+    cleanup(() => observer.disconnect())
+  })
   const wideWorkspace = ref(typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth >= 1080 : false)
   if (isBrowser) {
     window.addEventListener('resize', () => { wideWorkspace.value = window.innerWidth >= 1080 })
@@ -139,7 +158,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   })
   const focusedProjectID = ref('')
   const effectiveDockPlacement = computed<'bottom' | 'right'>(() => {
-    if (!wideWorkspace.value) return 'bottom'
+    if (!wideWorkspace.value || !canSplitDock.value) return 'bottom'
     return dockPlacement.value === 'right' ? 'right' : 'bottom'
   })
   // 显式切换观测区停靠方向，退出最大化以便立即生效。
@@ -1860,6 +1879,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         },
       },
     ]
+    // 仅在主对话输入框的右键菜单提供保险箱入口。
+    if (el === editor.value) {
+      items.push({ divider: true }, { label: '密钥保险箱', run: actions.openSecrets })
+    }
     showContextMenu(e.clientX, e.clientY, items)
   }
 
@@ -2035,37 +2058,44 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     desktop()
   }
 
-  // 右侧停靠时拖动垂直分隔条调整观测区宽度，保留主区域最小可用宽度。
+  // 从面板实际边界起拖，避开相邻面板和底部状态栏带来的坐标偏差。
+  function resizePanel(e: PointerEvent, size: { value: number }, vertical: boolean, min: number, max: number) {
+    if (e.button !== 0 || !e.isPrimary) return
+    const grip = e.currentTarget as HTMLElement
+    const rect = grip.parentElement!.getBoundingClientRect()
+    const start = vertical ? rect.height + e.clientY : rect.width + e.clientX
+    grip.setPointerCapture(e.pointerId)
+    grip.onpointermove = ev => {
+      if (ev.pointerId !== e.pointerId) return
+      const next = start - (vertical ? ev.clientY : ev.clientX)
+      size.value = Math.round(Math.max(min, Math.min(max, next)))
+    }
+    grip.onlostpointercapture = () => {
+      grip.onpointermove = grip.onlostpointercapture = null
+    }
+  }
+
+  // 文件栏向左展开时为主工作区预留内容宽度。
+  function resizeFileDrawer(e: PointerEvent) {
+    const drawer = (e.currentTarget as HTMLElement).parentElement!
+    const available = drawer.offsetWidth + workspaceEl.value!.clientWidth
+    resizePanel(e, fileDrawerWidth, false, 200, Math.min(880, available - 340))
+  }
+
+  // 右侧日志只使用工作区内可分配的宽度。
   function resizeDockRight(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
-    expanded.value = false
-    el.onpointermove = ev => {
-      const maxWidth = Math.min(880, Math.max(320, window.innerWidth - 420))
-      dockRightSize.value = Math.max(320, Math.min(maxWidth, window.innerWidth - ev.clientX))
-    }
-    el.onlostpointercapture = () => {
-      el.onpointermove = null
-    }
+    resizePanel(e, dockRightSize, false, 320, Math.min(880, workspaceEl.value!.clientWidth - 340))
   }
 
-  // 根据当前停靠方向调整观测区高度或宽度，保持设置中允许的范围。
+  // 底部日志按面板实际高度拖动，遵循当前窗口的高度限制。
   function resizeDock(e: PointerEvent) {
-    if (effectiveDockPlacement.value === 'right') {
-      resizeDockRight(e)
-      return
-    }
-    const el = e.currentTarget as HTMLElement
-    el.setPointerCapture(e.pointerId)
-    expanded.value = false
-    el.onpointermove = ev => {
-      dockSize.value = Math.max(150, Math.min(600, window.innerHeight - 140, window.innerHeight - ev.clientY))
-    }
-    el.onlostpointercapture = () => {
-      el.onpointermove = null
-    }
+    const panel = (e.currentTarget as HTMLElement).parentElement!
+    const style = getComputedStyle(panel)
+    const limit = style.maxHeight.endsWith('%')
+      ? workspaceEl.value!.clientHeight * parseFloat(style.maxHeight) / 100
+      : parseFloat(style.maxHeight)
+    resizePanel(e, dockSize, true, parseFloat(style.minHeight), Math.min(600, limit))
   }
-
   const logFixLinks = ref<Record<string,number>>({})
   // 从会话列表读取实时状态及跳转对象。
   function linkedSession(taskID:string) {
@@ -2963,7 +2993,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   return {
     framed, maximized, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate,
     switchTheme, taskMap, projectMeta, dock, dockVisible, dockProject, dockProjectID, expanded, dockSize,
-    dockRightSize, dockPlacement, effectiveDockPlacement, setDockPlacement, toggleDockPlacement,
+    workspaceEl, fileDrawerWidth, resizeFileDrawer, dockRightSize, dockPlacement, effectiveDockPlacement, setDockPlacement, toggleDockPlacement,
     workspaceView, servicesOpen, focusedProjectID, focusOverviewProject,
     ...overview, serviceAction, syncingScripts, addingProjects,
     pendingTasks, taskPendingOp, pendingShells, isGlobalPending, isTaskPending, isProjectPending, isGroupPending, isShellPending,

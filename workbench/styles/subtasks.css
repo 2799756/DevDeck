@@ -3,21 +3,18 @@
 /* 侧栏主会话上的超紧凑子线程计数徽标（约 24-30px，避免挤压主会话标题） */
 .sessionSubtasksBadge {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: none;
-  height: 17px; min-width: 24px; padding: 0 5px; border-radius: var(--radius-pill);
-  font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap;
-  background: var(--surface-2); color: var(--muted);
-  border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  height: 17px; min-width: 24px; padding: 0 6px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-semibold); line-height: 1; white-space: nowrap;
+  background: var(--segment-bg); color: var(--muted); border: none;
   font-variant-numeric: tabular-nums;
 }
 .sessionSubtasksIcon { width: 10.5px; height: 10.5px; flex: none; opacity: .82; }
 .sessionSubtasksBadge .subtaskLiveDot { width: 5px; height: 5px; }
 .sessionSubtasksBadge.live {
   background: var(--blue-soft); color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 28%, transparent);
 }
 .sessionSubtasksBadge.waiting {
   background: var(--amber-soft); color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
 }
 .subtaskLiveDot {
   width: 6px; height: 6px; border-radius: 50%; flex: none;
@@ -39,7 +36,7 @@
 }
 
 /* 顶栏「子线程 (N)」切换按钮 */
-.topBtn.subtaskTopBtn { padding: 0 10px; gap: 5px; font-size: var(--fs-xs); font-weight: 550; }
+.topBtn.subtaskTopBtn { padding: 0 10px; gap: 5px; font-size: var(--fs-xs); font-weight: var(--fw-medium); }
 .topBtn.subtaskTopBtn.waiting { color: var(--amber); }
 .topBtn.subtaskTopBtn .badgeDot.running { background: var(--blue); }
 .topBtn.subtaskTopBtn .badgeDot.waiting { background: var(--amber); }
@@ -61,26 +58,26 @@
   gap: 8px; margin: 4px 0 10px 32px;
 }
 .subtaskCard {
-  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
-  text-align: left; padding: 10px 12px;
-  border-radius: var(--radius-md);
+  display: flex; flex-direction: column; align-items: stretch; gap: 7px;
+  text-align: left; padding: 11px 13px;
+  border-radius: 14px;
   background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
-  transition: border-color .14s ease, box-shadow .14s ease, background-color .14s ease;
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple), background-color .16s var(--ease-apple);
   min-width: 0;
 }
 .subtaskCard:hover {
-  border-color: var(--line-bright);
-  background-color: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--action-fill) 24%, var(--glass-border));
+  background-color: var(--surface);
   box-shadow: var(--shadow-card);
 }
 .subtaskCard.open {
-  border-color: color-mix(in srgb, var(--blue) 48%, var(--line-strong));
-  background: color-mix(in srgb, var(--blue-soft) 55%, var(--surface));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent), var(--shadow-sm);
+  border-color: color-mix(in srgb, var(--action-fill) 36%, var(--glass-border));
+  background: color-mix(in srgb, var(--selected) 70%, var(--surface));
+  box-shadow: var(--shadow-sm);
 }
 .subtaskCard.waiting {
-  border-color: color-mix(in srgb, var(--amber) 45%, var(--line-strong));
+  border-color: color-mix(in srgb, var(--amber) 38%, var(--glass-border));
 }
 .subtaskCardHead {
   display: flex; align-items: center; gap: 7px; min-width: 0;
@@ -93,27 +90,14 @@
 .subtaskStatusBadge {
   flex: none;
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 1px 7px; border-radius: var(--radius-pill);
-  font-size: 11px; font-weight: 600; line-height: 1.4; white-space: nowrap;
-  background: var(--surface-2); color: var(--muted);
-  border: 1px solid var(--line);
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-semibold); line-height: 1.4; white-space: nowrap;
+  background: var(--segment-bg); color: var(--muted); border: none;
 }
-.subtaskStatusBadge.running {
-  background: var(--blue-soft); color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 28%, transparent);
-}
-.subtaskStatusBadge.waiting {
-  background: var(--amber-soft); color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 32%, transparent);
-}
-.subtaskStatusBadge.done {
-  background: var(--green-soft); color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 26%, transparent);
-}
-.subtaskStatusBadge.failed {
-  background: var(--red-soft); color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 28%, transparent);
-}
+.subtaskStatusBadge.running { background: var(--blue-soft); color: var(--blue); }
+.subtaskStatusBadge.waiting { background: var(--amber-soft); color: var(--amber); }
+.subtaskStatusBadge.done { background: var(--green-soft); color: var(--green); }
+.subtaskStatusBadge.failed { background: var(--red-soft); color: var(--red); }
 .subtaskCardTask {
   font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -121,19 +105,19 @@
 }
 .subtaskCardMeta {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  font-size: var(--fs-xs); color: var(--muted);
+  font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .subtaskCardAction {
-  margin-left: auto; color: var(--blue); font-weight: 550; white-space: nowrap;
+  margin-left: auto; color: var(--blue); font-weight: var(--fw-medium); white-space: nowrap;
 }
 
 /* 同步回主对话的子线程结论卡片（Role === 'subtask-sync'） */
 .subtaskSyncItem { margin: 2px 0; }
 .subtaskSyncCard {
-  background: color-mix(in srgb, var(--blue-soft) 42%, var(--surface));
+  background: color-mix(in srgb, var(--blue-soft) 36%, var(--surface));
   background-image: var(--sheen);
-  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line-strong));
-  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--action-fill) 24%, var(--glass-border));
+  border-radius: 14px;
   box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
@@ -165,7 +149,7 @@
   display: flex; flex-direction: column;
   border-left: 1px solid var(--line-strong);
   background: var(--bg-subtle);
-  box-shadow: -4px 0 18px color-mix(in srgb, #000 6%, transparent);
+  box-shadow: var(--shadow-drawer);
 }
 .subtaskDrawerHead {
   flex: none; display: flex; flex-direction: column; gap: 6px;
@@ -175,8 +159,9 @@
 }
 .subtaskTabBar {
   display: flex; align-items: center; gap: 4px;
-  overflow-x: auto; padding-bottom: 2px;
+  overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
 }
+.subtaskTabBar::-webkit-scrollbar { display: none; }
 .subtaskTab {
   display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 200px;
   height: 26px; padding: 0 9px; border-radius: var(--radius-pill);
@@ -233,7 +218,7 @@
 .subtaskUserBubble { max-width: 90%; padding: 9px 13px; }
 .subtaskOriginBadge {
   display: inline-flex; align-items: center; margin-right: 6px; padding: 1px 6px;
-  border-radius: var(--radius-pill); font-size: 11px; font-weight: 600;
+  border-radius: var(--radius-pill); font-size: var(--fs-2xs); font-weight: var(--fw-semibold);
   background: var(--blue-soft); color: var(--blue);
   border: 1px solid color-mix(in srgb, var(--blue) 26%, transparent);
   vertical-align: 1px;
@@ -262,7 +247,9 @@
   width: 100%; border: none; resize: none; background: transparent;
   font-size: var(--fs-label); line-height: 1.55; min-height: 40px; max-height: 150px;
 }
-.subtaskComposerInput:focus { outline: none; }
+@media (forced-colors: none) {
+  .subtaskComposerInput:is(:focus, :focus-visible) { outline: none; }
+}
 .subtaskComposerInput::placeholder { color: var(--muted); font-size: var(--fs-sm); }
 .subtaskComposerBar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -272,8 +259,16 @@
 .subtaskComposerRight { display: flex; align-items: center; gap: 6px; flex: none; }
 .subtaskPermSelect { height: 24px; padding: 0 8px; font-size: var(--fs-xs); border-radius: var(--radius-sm); }
 .subtaskModeHint { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
-.subtaskModeHint.writable { color: var(--amber); font-weight: 550; }
-.subtaskStopBtn { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+.subtaskModeHint.writable { color: var(--amber); font-weight: var(--fw-medium); }
+.subtaskStopBtn {
+  background: var(--red-soft); color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 32%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+.subtaskStopBtn:hover:enabled {
+  background: var(--danger-solid); color: var(--action-fg);
+  border-color: transparent; box-shadow: var(--shadow-danger);
+}
 
 /* 窄工作区 (< 980px)：抽屉优雅滑覆在右侧，避免双栏同时挤压截断 */
 @container chatSplit (max-width: 979px) {

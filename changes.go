@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -151,12 +152,14 @@ func captureTree(ctx context.Context, dir string) treeImage {
 	var eligible map[string]bool
 	dirs := map[string]bool{}
 	ignored := map[string]bool{}
-	if _, e := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree"); e == nil {
-		raw, e := runGit(ctx, dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
-		if e != nil {
+	// 正常仓库直接取清单，仅在失败时区分非 Git 目录与清单读取异常。
+	raw, listErr := runGit(ctx, dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+	if listErr != nil {
+		if _, e := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree"); e == nil {
 			t.problem = "无法取得 Git 文件清单"
 			return t
 		}
+	} else {
 		if ignoredRaw, e := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--directory", "--exclude-standard", "-z", "--", "."); e == nil {
 			for name := range strings.SplitSeq(string(ignoredRaw), "\x00") {
 				if strings.HasSuffix(name, "/") {
@@ -178,6 +181,29 @@ func captureTree(ctx context.Context, dir string) treeImage {
 				}
 			}
 		}
+	}
+	// 每批最多四个文件并行读取，按遍历顺序计入预算，避免大文件挤掉更早的路径。
+	type candidate struct {
+		path  string
+		image fileImage
+	}
+	var batch [4]candidate
+	var readers sync.WaitGroup
+	count := 0
+	collect := func() {
+		readers.Wait()
+		for _, item := range batch[:count] {
+			img := item.image
+			if !img.present || t.bytes+cap(img.data) > maxRoundBytes {
+				t.limited++
+				t.skipped[item.path] = true
+				continue
+			}
+			t.bytes += cap(img.data)
+			t.files[item.path] = img
+		}
+		clear(batch[:count])
+		count = 0
 	}
 	n := 0
 	err = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, e error) error {
@@ -216,17 +242,21 @@ func captureTree(ctx context.Context, dir string) treeImage {
 			t.skipped[path] = true
 			return nil
 		}
-		img, e := readImage(root, path)
-		if e != nil || !img.present || t.bytes+cap(img.data) > maxRoundBytes {
-			t.limited++
-			t.skipped[path] = true
-			return nil
+		item := &batch[count]
+		item.path = path
+		readers.Go(func() {
+			if ctx.Err() == nil {
+				item.image, _ = readImage(root, path)
+			}
+		})
+		count++
+		if count == len(batch) {
+			collect()
 		}
-		t.bytes += cap(img.data)
-		t.files[path] = img
 		return nil
 	})
-	if err != nil {
+	collect()
+	if err != nil || ctx.Err() != nil {
 		t.problem = "快照不完整（目录不可读、超时或超过 3 万项），已停用本轮撤销"
 	}
 	return t

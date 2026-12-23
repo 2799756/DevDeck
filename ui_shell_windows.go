@@ -39,8 +39,8 @@ const (
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
 
-	// 裁剪 WebView2 后台特性，保留 V8 默认堆上限，避免长会话触发内存不足。
-	webviewTrimArgs = "--disable-gpu --disable-gpu-compositing --renderer-process-limit=1 " +
+	// 裁剪后台特性，保留 WebView2 默认的 GPU 加速、合成策略和 V8 堆上限。
+	webviewTrimArgs = "--renderer-process-limit=1 " +
 		"--disable-extensions --disable-background-networking --disable-sync " +
 		"--disable-component-update --disable-default-apps --disable-translate " +
 		"--disable-features=msEdgeSmartScreen,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion"
@@ -331,6 +331,7 @@ type uiShell struct {
 	origin        string
 	dpi           int32
 	viewHidden    bool
+	navigated     bool
 	splash        w.HICON
 	splashTimeout *time.Timer
 	createEnvProc uintptr
@@ -342,6 +343,7 @@ type uiShell struct {
 	webview19     *shellComObj
 	envHandler    *shellHandler
 	ctrlHandler   *shellHandler
+	scriptHandler *shellHandler
 	msgHandler    *shellHandler
 	permHandler   *shellHandler
 	newWinHandl   *shellHandler
@@ -350,12 +352,13 @@ type uiShell struct {
 var currentShell *uiShell
 
 var (
-	shellEnvVtbl  [4]uintptr
-	shellCtrlVtbl [4]uintptr
-	shellMsgVtbl  [4]uintptr
-	shellPermVtbl [4]uintptr
-	shellNewWVtbl [4]uintptr
-	shellVtblOnce sync.Once
+	shellEnvVtbl    [4]uintptr
+	shellCtrlVtbl   [4]uintptr
+	shellScriptVtbl [4]uintptr
+	shellMsgVtbl    [4]uintptr
+	shellPermVtbl   [4]uintptr
+	shellNewWVtbl   [4]uintptr
+	shellVtblOnce   sync.Once
 )
 
 func initShellVtbls() {
@@ -369,10 +372,29 @@ func initShellVtbls() {
 		ref := syscall.NewCallback(func(this *shellHandler) uintptr { return 1 })
 		shellEnvVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onEnvCompleted)}
 		shellCtrlVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onControllerCompleted)}
+		shellScriptVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onInitScriptCompleted)}
 		shellMsgVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onWebMessageReceived)}
 		shellPermVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onPermissionRequested)}
 		shellNewWVtbl = [4]uintptr{qi, ref, ref, syscall.NewCallback(onNewWindowRequested)}
 	})
+}
+
+// navigateInitial 在主壳初始化脚本就绪后发起首次导航并聚焦工作台。
+func (s *uiShell) navigateInitial() {
+	if s == nil || s.webview == nil || s.controller == nil || s.navigated {
+		return
+	}
+	s.navigated = true
+	syscall.SyscallN(s.webview.vtbl[5], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(s.url))))
+	syscall.SyscallN(s.controller.vtbl[12], uintptr(unsafe.Pointer(s.controller)), 0) // MoveFocus(PROGRAMMATIC)
+}
+
+// onInitScriptCompleted 在文档初始化脚本注册完成后再导航，避免竞态漏注入原生壳标记。
+func onInitScriptCompleted(this *shellHandler, hr uintptr, id *uint16) uintptr {
+	if this != nil && this.shell != nil {
+		this.shell.navigateInitial()
+	}
+	return 0
 }
 
 // onEnvCompleted 创建窗口控制器，同步和异步初始化错误均通知消息循环退出。
@@ -450,8 +472,12 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 		hwnd := s.hwnd
 		s.splashTimeout = time.AfterFunc(10*time.Second, func() { w.PostMessage(hwnd, shellPaintedMsg, 0, 0) })
 	}
-	syscall.SyscallN(wv.vtbl[5], wvPtr, uintptr(unsafe.Pointer(u(s.url))))
-	syscall.SyscallN(ctrl.vtbl[12], ctrlPtr, 0) // MoveFocus(PROGRAMMATIC)
+	// 仅在无边框主窗口注入宿主标记，避免内置预览浏览器中的页面误判为桌面主壳。
+	initScript := "window.__devdeckShell=true;"
+	hrScript, _, _ := syscall.SyscallN(wv.vtbl[27], wvPtr, uintptr(unsafe.Pointer(u(initScript))), uintptr(unsafe.Pointer(s.scriptHandler)))
+	if int32(hrScript) < 0 {
+		s.navigateInitial()
+	}
 	return 0
 }
 
@@ -633,9 +659,9 @@ func (s *uiShell) px(v int32) int32 {
 // backgroundGray 让启动画面和 WebView2 底色与工作台的 --bg 保持一致。
 func (s *uiShell) backgroundGray() byte {
 	if s.dark {
-		return 0x16
+		return 0x1C
 	}
-	return 0xFE
+	return 0xFF
 }
 
 // applyWebViewBg 在页面首帧和切换主题时同步浏览器底色。
@@ -656,10 +682,10 @@ func (s *uiShell) applyDwm() {
 	round := uint32(2) // DWMWCP_ROUND
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 33, uintptr(unsafe.Pointer(&round)), 4)
 	darkVal := uint32(0)
-	border := uint32(0x00D8D8D8) // 浅色窗口外框
+	border := uint32(0x00DCDCE0) // 浅色窗口外框
 	if s.dark {
 		darkVal = 1
-		border = 0x003A3A3A // 深色窗口外框
+		border = 0x0038383C // 深色窗口外框
 	}
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
@@ -1082,6 +1108,7 @@ func runUIShell() error {
 	}
 	s.envHandler = &shellHandler{vtbl: &shellEnvVtbl, shell: s}
 	s.ctrlHandler = &shellHandler{vtbl: &shellCtrlVtbl, shell: s}
+	s.scriptHandler = &shellHandler{vtbl: &shellScriptVtbl, shell: s}
 	s.msgHandler = &shellHandler{vtbl: &shellMsgVtbl, shell: s}
 	s.permHandler = &shellHandler{vtbl: &shellPermVtbl, shell: s}
 	s.newWinHandl = &shellHandler{vtbl: &shellNewWVtbl, shell: s}

@@ -10,44 +10,34 @@ import (
 
 const hintMarker = "<!--devdeck:"
 
-// hintInstruction 让主模型随最终回答提供侧栏标题和下一句建议。
-func hintInstruction(first bool) string {
-	title := "title 留空"
-	if first {
-		title = "title 用 6 至 16 个字概括用户的核心目标，保留关键技术名，不照抄开头"
-	}
-	return "\n\n[DevDeck 界面] 正常回答后在最后单独一行附加界面数据。" + title +
-		"。next 用用户口吻预测最可能输入的一句具体追问，限 40 字，无自然下一步时留空。不要包含凭证、命令或授权。用户要求严格输出格式时省略此行。否则按以下模板填写，勿加代码围栏或其他字符。\n" +
-		hintMarker + `{"title":"","next":""}-->`
-}
+// titleInstruction 仅在首轮请求侧栏标题。
+const titleInstruction = "\n\n[DevDeck 界面] 仅在回答末尾另起一行按模板填写会话标题。用用户的语言概括核心目标，突出对象和动作或问题，保留关键技术名，中文 6 至 16 字。省略寒暄、编号、引号和凭据。严格输出格式时跳过。\n" + hintMarker + `{"title":""}-->`
 
-// splitChatHints 只提取末行的界面数据，异常字段分别回退。
-func splitChatHints(answer string) (body, title, next string) {
+// splitChatTitle 提取末行标题，兼容旧会话返回的界面数据。
+func splitChatTitle(answer string) (body, title string) {
 	i := strings.LastIndex(answer, "\n"+hintMarker)
 	if i < 0 || strings.TrimSpace(answer[:i]) == "" {
-		return answer, "", ""
+		return answer, ""
 	}
 	raw := strings.TrimSpace(answer[i+1+len(hintMarker):])
 	if strings.ContainsAny(raw, "\r\n") {
-		return answer, "", ""
+		return answer, ""
 	}
 	body = strings.TrimRight(answer[:i], "\r\n")
-	var data struct{ Title, Next string }
+	var data struct{ Title string }
 	if len(raw) > 1024 || json.Unmarshal([]byte(strings.TrimSuffix(raw, "-->")), &data) != nil {
-		return body, "", ""
+		return body, ""
 	}
-	clean := func(value string, limit int) string {
-		value = strings.TrimSpace(value)
-		if utf8.RuneCountInString(value) > limit || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-			return ""
-		}
-		return value
+	return body, cleanChatTitle(data.Title)
+}
+
+// cleanChatTitle 统一校验原生标题与首轮生成标题，拒绝多行内容和敏感信息。
+func cleanChatTitle(title string) string {
+	title = strings.Trim(strings.TrimSpace(title), "“”\"《》`。！？， ")
+	if title == "" || utf8.RuneCountInString(title) > 48 || strings.IndexFunc(title, unicode.IsControl) >= 0 || redactExcerpt(title) != title || strings.Contains(title, hintMarker) || strings.HasPrefix(title, "[DevDeck") {
+		return ""
 	}
-	title, next = clean(data.Title, 24), clean(data.Next, 60)
-	if strings.HasPrefix(next, "/") || strings.Contains(next, "@") {
-		next = ""
-	}
-	return
+	return title
 }
 
 // visibleDelta 缓存跨片段的标记前缀，防止界面数据闪入流式正文。
@@ -69,6 +59,8 @@ func visibleDelta(pending *string, delta string) string {
 }
 
 var (
+	titleBullet  = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+] |#{1,6} |[0-9]+(?:[.)、][ \t]+|、))+`)
+	titleImage   = regexp.MustCompile(`(?i)\[image:[^\]\r\n]*\]`)
 	titleBreak   = regexp.MustCompile("[，。！？；、\\r\\n]+|[.,!?;]([ \\t]+|$)")
 	titleIntro   = regexp.MustCompile("^(麻烦你|麻烦|能不能|可以帮我|请帮我|帮我|我想要|我想|请你|请问|这个|这块|这里|每次我|你好)+")
 	titleFiller  = regexp.MustCompile("^(修改|调整|优化|改|看|检查|处理)一下$")
@@ -79,11 +71,14 @@ var (
 
 // chatTitle 从用户原文中选取首个有内容的短句，保留文件名和版本号。
 func chatTitle(prompt string) string {
+	prompt = titleBullet.ReplaceAllString(titleImage.ReplaceAllString(redactExcerpt(prompt), ""), "")
 	for _, part := range titleBreak.Split(prompt, -1) {
 		part = strings.Join(strings.Fields(part), " ")
-		part = strings.TrimPrefix(part, "# ")
+		if strings.HasPrefix(part, "<") || strings.HasPrefix(part, "```") || strings.HasPrefix(part, "[项目固定上下文]") {
+			continue
+		}
 		topic := strings.TrimSpace(titleIntro.ReplaceAllString(part, ""))
-		if topic == "" || titleFiller.MatchString(topic) {
+		if topic == "" || titleFiller.MatchString(topic) || topic == "看一下" {
 			continue
 		}
 		topic = strings.ReplaceAll(titleSuffix.ReplaceAllString(topic, ""), "的的", "的")
@@ -114,9 +109,14 @@ func shortChatTitle(topic string) string {
 			return strings.TrimSpace(first)
 		}
 	}
-	// 与手动命名的长度上限一致，避免整段无标点内容进入会话索引。
-	if len(chars) > 80 {
-		return string(chars[:79]) + "…"
+	// 长句优先在分词处结束，避免侧栏展示过长的原始请求。
+	if len(chars) > 36 {
+		for i := 35; i >= 18; i-- {
+			if unicode.IsSpace(chars[i]) {
+				return string(chars[:i]) + "…"
+			}
+		}
+		return string(chars[:35]) + "…"
 	}
 	return topic
 }

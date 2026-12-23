@@ -73,7 +73,7 @@
       <input
         class="browserUrlInput"
         v-model="browserUrlInput"
-        placeholder="输入本地端口或网址，例如 localhost:5173"
+        placeholder="端口或网址"
         aria-label="浏览器地址栏"
         spellcheck="false"
         @focus="browserUrlFocused = true; ($event.target as HTMLInputElement).select()"
@@ -152,7 +152,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
       </div>
       <strong>内置调试浏览器</strong>
-      <p>你和 Agent 共用同一个实时页面：Agent 可自动浏览、点击、读报错并截图，你也可以随时直接点击和登录。</p>
 
       <div v-if="browserQuickPorts.length" class="browserQuickGroup">
         <span class="browserQuickLabel">运行中的本地服务</span>
@@ -173,7 +172,7 @@
 
       <form class="browserQuickForm" @submit.prevent="browserNavigate()">
         <input
-          class="modelSearchInput"
+          class="textField xs flex1"
           v-model="browserUrlInput"
           placeholder="输入网址，如 http://localhost:5173"
           aria-label="快速打开网址"
@@ -189,10 +188,9 @@
 
     <div v-else-if="!framed" class="browserWebFallback">
       <div class="browserFallbackCard">
-        <span class="softTag">桌面端原生 WebView2 预览区</span>
+        <span class="softTag">仅桌面端可预览</span>
         <strong>{{ browserActiveTab.title || browserActiveTab.url }}</strong>
         <code class="monoText">{{ browserActiveTab.url }}</code>
-        <p>在 DevDeck 桌面窗口中，此处直接嵌入可实时交互的原生 Edge WebView2 页面，支持点击、点选元素、Console/Network 监控与 Agent MCP 联动。</p>
       </div>
       <div v-if="browserState.agentBusy" class="browserFallbackFloat" aria-hidden="true">
         <span class="browserFallbackPill">{{ browserState.agentLabel || 'Thinking...' }}</span>

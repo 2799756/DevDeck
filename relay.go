@@ -25,6 +25,7 @@ type relayInfo struct {
 	KeyCount                        int
 }
 type relayAccount struct {
+	grant func(context.Context, json.RawMessage) (string, error)
 	relayInfo
 	Key       string
 	ExtraKeys []string `json:",omitempty"`
@@ -402,7 +403,8 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 			Total      int64 `json:"total_tokens"`
 		}
 	}
-	if err := a.call(ctx, path, payload, &r); err != nil {
+	prior, callErr := a.callWithSecret(ctx, path, payload, &r)
+	if err := callErr; err != nil {
 		if _, retry := err.(relayUnavailable); retry && a.backup != nil && ctx.Err() == nil {
 			stat.Model = a.backup.Model
 			backup := *a.backup
@@ -453,6 +455,14 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 	}
 	if u.Total > 0 {
 		stat.Tokens = &tokenCount{Input: max(u.Input, u.Prompt), Output: max(u.Output, u.Completion), Total: u.Total}
+	}
+	if prior.Total > 0 {
+		if stat.Tokens == nil {
+			stat.Tokens = &tokenCount{}
+		}
+		stat.Tokens.Input += prior.Input
+		stat.Tokens.Output += prior.Output
+		stat.Tokens.Total += prior.Total
 	}
 	return strings.ReplaceAll(answer, a.Key, "[已隐藏]"), nil
 }

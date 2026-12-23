@@ -2,12 +2,42 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestCaptureTreeBatches 验证跨批次、尾批、二进制跳过及取消处理。
+func TestCaptureTreeBatches(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 19; i++ {
+		name := fmt.Sprintf("file%02d.go", i)
+		body := name
+		if i == 5 {
+			body = "\x00"
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree := captureTree(t.Context(), dir)
+	if tree.problem != "" || len(tree.files) != 18 || tree.limited != 1 || !tree.skipped["file05.go"] || tree.bytes != 18*len("file00.go") {
+		t.Fatal(tree.problem, len(tree.files), tree.limited, tree.skipped, tree.bytes)
+	}
+	for path, img := range tree.files {
+		if string(img.data) != path {
+			t.Fatal("文件内容错位", path)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if captureTree(ctx, dir).problem == "" {
+		t.Fatal("已取消快照不能用于撤销")
+	}
+}
 
 // TestMultiRoundCheckpoints 验证检查点淘汰、归属和跨轮文件冲突保护。
 func TestMultiRoundCheckpoints(t *testing.T) {

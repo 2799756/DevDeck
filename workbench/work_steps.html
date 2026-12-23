@@ -1,5 +1,5 @@
 <div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note, active.ID)"></div>
-<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :open="group.open" :data-status="group.status">
+<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.status">
   <component :is="group.expandable ? 'summary' : 'div'" class="workHeading" :class="{ treeHeading: group.tree }">
     <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path v-if="group.icon" :d="group.icon"/>

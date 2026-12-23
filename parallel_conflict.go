@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,6 +84,13 @@ func (p *treeApplication) conflictBlobs(ctx context.Context, root string) (map[s
 			return nil, err
 		}
 	}
+	// 冲突草稿绑定全部冲突路径和主目录对应版本，忽略无关文件变更。
+	h := sha256.New()
+	for _, name := range p.conflictPaths {
+		entry := entries[0][name]
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", name, entry.mode, entry.hash)
+	}
+	p.Stamp += fmt.Sprintf(":%x", h.Sum(nil))
 	merged := entries[2]
 	var paths []string
 	for name, obj := range merged {
@@ -158,12 +166,15 @@ func parseTreeConflict(name string, obj conflictBlob) (treeConflict, string) {
 
 // resolve 只允许替换本次预合并中的冲突块，使用临时索引生成待确认结果。
 func (p *treeApplication) resolve(ctx context.Context, root string, r *treeResolution) error {
-	if r != nil && (r.Stamp != p.Stamp || len(p.conflictPaths) == 0 || len(r.Results) != len(p.conflictPaths)) {
+	if r != nil && (len(p.conflictPaths) == 0 || len(r.Results) != len(p.conflictPaths)) {
 		return fmt.Errorf("冲突或文件已变化，请重新预览")
 	}
 	objects, err := p.conflictBlobs(ctx, root)
 	if err != nil {
 		return err
+	}
+	if r != nil && r.Stamp != p.Stamp {
+		return fmt.Errorf("冲突或文件已变化，请重新预览")
 	}
 	var entries bytes.Buffer
 	for _, name := range p.conflictPaths {
@@ -220,8 +231,8 @@ func (p *treeApplication) resolve(ctx context.Context, root string, r *treeResol
 		return err
 	}
 	p.result = strings.TrimSpace(string(raw))
-	p.Stamp += ":" + p.result
 	p.Blocked = ""
 	p.patch, err = parallelPatch(ctx, root, p.target, p.result)
+	p.Stamp += fmt.Sprintf(":%x", sha256.Sum256(p.patch))
 	return err
 }

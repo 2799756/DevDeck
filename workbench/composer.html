@@ -1,4 +1,9 @@
               <!-- include:chat_alerts.html -->
+              <div v-if="secretRequest" :key="secretRequest.ID" class="secretCard" role="status">
+                <div><b>{{secretRequest.Mode==='https'?'请求代调 · '+secretHost:'请求读取密钥 · AI 可见明文'}}</b><span>{{secretRequest.Reason}}</span></div>
+                <button class="textBtn" :disabled="secretSending" @click="resolveSecret(false)">拒绝</button>
+                <button class="primaryBtn sm" :disabled="secretSending" @click="openSecrets(true)">查看并授权</button>
+              </div>
               <div v-if="unavailable.length" class="composerNote info">{{unavailable[0]}} 尚未连接 <button type="button" class="textBtn" @click="connectFromChat(unavailable[0])">开始使用</button></div>
               <div v-else-if="accountIssue" class="composerNote" :class="[accountIssue.tone || 'info', { accountIssueNote: !!(accountIssue.switchAgyId || accountIssue.adoptAgyId || accountIssue.relogin || accountIssue.manageId) }]" role="status"><span>{{accountIssue.message}}</span>
                 <template v-if="accountIssue.relogin && accountIssue.login!==undefined">
@@ -53,7 +58,7 @@
                     <span class="followPaused">{{ testsFailed(active) ? '测试失败，已暂停' : '已暂停' }}</span>
                     <button class="textBtn brand" :disabled="busy(active)" @click="resumeFollow(current)">继续发送</button>
                   </template>
-                  <span v-else>排队中 · 本轮成功后依次发送</span>
+                  <span v-else>排队中</span>
                 </div>
                 <div v-for="(item,index) in follow[current]" :key="item.ID" class="followRow">
                   <span v-if="follow[current].length === 1 && !item.Paused" class="followBadge" title="本轮成功后自动发送">排队中 · 等待本轮完成</span>
@@ -89,7 +94,7 @@
                     <button v-if="suffix && paths?.includes(v)" :disabled="draft.files.length>=maxTextFiles||draft.files.includes(v)" class="textBtn" @click.stop="attachFile(v);draft.text=draft.text.slice(0,draft.text.lastIndexOf('@'))">附文件</button>
                   </div>
                 </template>
-                <div v-else class="suggestEmpty">暂无匹配 · 输入关键字搜索项目文件和目录</div>
+                <div v-else class="suggestEmpty">无匹配项</div>
               </div>
 
               <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" :style="pickerStyle"
@@ -137,7 +142,6 @@
                 <div v-if="activeLead==='API' && !pickerFavoritesOnly" class="pickerBody pickerApiPane">
                   <div class="pickerApiTitle">{{ currentAccount.name }}</div>
                   <div class="pickerApiModel">{{ currentAccount.modelHint || '未指定默认模型' }}</div>
-                  <p class="pickerApiHint">API 账号使用账号配置中的固定模型，可在 Agent 管理中调整接口与模型。</p>
                   <button type="button" class="subtleBtn sm" @click="agentPopover=false; openHubAccount('API', currentAccount.id)">在 Agent 管理中修改…</button>
                 </div>
                 <div v-else class="pickerBody">
@@ -176,7 +180,7 @@
                       </button>
                     </div>
                     <div v-if="!pickerRows.length" class="pickerEmptyState">
-                      <p>{{ pickerFavoritesOnly ? '暂无收藏模型，可在 Agent 管理或模型旁点星标收藏' : (activeLead==='Antigravity' && agyChecking ? '正在读取 Antigravity 模型…' : '暂无可用模型') }}</p>
+                      <p>{{ pickerFavoritesOnly ? '暂无收藏模型' : (activeLead==='Antigravity' && agyChecking ? '正在读取 Antigravity 模型…' : '暂无可用模型') }}</p>
                       <button v-if="pickerFavoritesOnly" type="button" class="subtleBtn xs" @click="openAgentHubFromPicker()">前往 Agent 管理收藏…</button>
                     </div>
                   </div>
@@ -262,7 +266,7 @@
                   maxlength="4000"
                   rows="2"
                   aria-label="消息输入框"
-                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : nextPrompt ? nextPrompt + '  ·  Tab 填入' : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
+                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : promptSuggestion ? 'Tab  ·  ' + promptSuggestion : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
                   @input="suggest()"
                   @paste="pasteImage"
                   @dragover.prevent
@@ -352,7 +356,7 @@
                       <button type="button" class="iconBtn xs" title="添加附件" aria-label="添加附件" :aria-expanded="filePicker" :disabled="draft.loading" @click="pickFiles()">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-9.3 9.3a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7l-10 10a2 2 0 0 1-2.8-2.8l9.2-9.2"/></svg>
                       </button>
-                      <div v-if="filePicker" class="menuPopover" style="top:auto;bottom:calc(100% + 6px);min-width:132px">
+                      <div v-if="filePicker" class="menuPopover">
                         <button type="button" class="menuItem" @click="filePicker=false;attachment?.click()">上传文件</button>
                         <button type="button" class="menuItem" @click="filePicker=false;folderInput?.click()">上传文件夹</button>
                       </div>

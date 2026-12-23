@@ -9,7 +9,6 @@
         </div>
         <p class="modalSub" v-if="filePreviewData">
           {{ filePreviewData.Lines }} 行 · {{ (filePreviewData.Size / 1024).toFixed(1) }} KiB
-          <span v-if="filePreviewData.Truncated" style="color:var(--amber)">（已按上限安全截断，完整内容请用编辑器打开）</span>
         </p>
       </div>
       <div class="rowGap">
@@ -42,7 +41,7 @@
     </div>
 
     <footer class="modalFoot">
-      <span class="mutedText">只读 · {{ previewProject === project?.ID ? '点击行号引用代码' : '切换到文件所属项目后可引用' }}</span>
+      <span class="mutedText">只读</span>
       <span v-if="filePreviewData?.Truncated" class="mutedText">仅显示前 {{ filePreviewLines.length }} 行</span>
     </footer>
   </section>

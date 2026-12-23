@@ -193,8 +193,12 @@ export type Stat = {
 export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number; WindowMins?: number }
 export type QuotaProviderStatus = { Checking?: boolean; UpdatedAt?: number; Error?: string }
 export type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
+export type GitHistoryCommit = {
+  ID:string; Short:string; Parents:string[]|null; Refs:string; Author:string; Date:string; Subject:string
+}
+
 export type Review = ReviewRound & {
-  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:string[]|null; Stamp:string; Version?:string; CanCommit:boolean}
+  Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:GitHistoryCommit[]|null; Stamp:string; Version?:string; CanCommit:boolean}
   Skipped?: number
   Before?: string | null
   After?: string | null
@@ -211,6 +215,7 @@ export type Review = ReviewRound & {
 }
 export type Relay={Effort?:string;FallbackID?:string;Rotate?:boolean;KeyCount?:number;ExtraKeys?:string[];ID:string;Name:string;Model:string;Base:string;Protocol:string}
 export type Session = {
+  Suggestion?: string
   Verification?: Verification
   RelayID?:string
   AwaitingInput?:boolean
@@ -245,7 +250,6 @@ export type Session = {
   ID: number
   Project: string
   Title: string
-  NextPrompt?: string
   Status: Status
   Lead: string
   Helper: string
@@ -366,7 +370,11 @@ export type CodexProviderInput = {
 }
 
 export type AgyAccount={ID:string;Label:string;Model:string;Effort:string;HasSnapshot?:boolean;SnapshotAt?:number}
+export type SecretRequest = { ID:string; Mode:'https'|'file'; Reason:string; URL:string; Method:string; Auth:string; Body:string }
 export type Packet = {
+  SecretHosts?:Record<string,string>
+  SecretRequests?:Record<number,SecretRequest>
+  SecretNames?:string[]; SecretError?:string; SecretSeq?:number
   AgyAccounts?:AgyAccount[];AgyCurrent?:string;AgyProfileError?:string;AgyVaultError?:string
  RelayModels?:string[]; Relays?:Relay[]; RelaySeq?:number;RelayNotice?:string;RelayError?:string;RelayBusy?:boolean
  InstanceReady?:boolean; Catalogs?:Record<string,{Models:Model[]|null; Error:string}>
@@ -376,7 +384,7 @@ export type Packet = {
   DailyBuckets?: DailyBucket[] | null
   WeekTokens?: number[]
   TotalTokens?: number
-  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number
+  CLIUpdate?:boolean;CLIBusy?:string; CLIMessage?:string; CLIAgent?:string; CLISeq?:number; CLICanceled?:boolean
   Diagnostics?: CLIDiagnostic[] | null
   Diagnosing?: boolean
   Dark?: boolean
@@ -480,6 +488,12 @@ export type ContextMenuState = {
 }
 
 export type WorkbenchCmd = {
+  SecretName?:string
+  SecretLabel?:string
+  AllowSecretFile?:boolean
+  SecretResponse?:boolean
+  SaveSecret?:boolean
+  BindSecret?:boolean
   Force?: boolean
   AgyAccount?:Partial<AgyAccount>
  Relay?:Partial<Relay>&{Key?:string;ExtraKeys?:string[]}
@@ -587,6 +601,7 @@ declare global {
     receiveBrowserState?: (s: BrowserState) => void
     receiveBrowserPicked?: (el: BrowserPickedElement) => void
     receiveWindowState?: (maximized: boolean) => void
+    __devdeckShell?: boolean
     chrome?: { webview?: { postMessage(msg: string): void } }
     workbenchCommand(cmd: WorkbenchCmd): Promise<void>
     receiveWorkspace(packet: Packet): void
@@ -625,6 +640,7 @@ export interface ChatActions {
   forkAt(index: number): Promise<void>
   togglePalette(): void
   openGit(): void
+  openSecrets(): void
   findMessages(): void
   resetSession(): void
   relink(id: string): void
@@ -642,11 +658,11 @@ export type GitRemoteStatus = { Merging?:boolean; Branch: string; Upstream: stri
 export type PRCheck = { Name: string; State: string; Conclusion: string; URL: string }
 export type PRInfo = { GHAvailable: boolean; Number: number; Title: string; URL: string; State: string; Draft: boolean; ChecksSummary: string; Checks: PRCheck[] | null; Error: string }
 export type GlobalSettings = {
-  general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener?: string }
+  general: { autostart: boolean; trayResident: boolean; closeBehavior: string; startView: string; defaultOpener: string }
   appearance: { theme: string; fontSize: string; fontSans: string; fontMono: string; density: string }
   workbench: { projectSort?: ProjectSort; sidebarOpen: boolean; sidebarWidth: number; dockOpen: boolean; dockHeight: number; fileDrawerOpen: boolean; windowW: number; windowH: number; windowX: number; windowY: number; rememberLayout: boolean }
   agent: { modelOrder?:Record<string,string[]>; modelEfforts?:Record<string,string>; modelFast?:Record<string,boolean>; permissions?:Record<string,string>
-    cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
+    cliPaths?:Record<string,string>; defaultLead: string; defaultModels: Record<string, string>; defaultEfforts: Record<string, string>; defaultFast?: string; sendKey?: string; defaultWrite: boolean; defaultFull: boolean; steerByDefault: boolean; promptSuggestions?: boolean; parallelLimit: number; customPrompts: CustomPrompt[]; recentModels: Record<string, string[]> }
   context: { warn70: number; warn85: number; warn95: number; autoCompactHint: boolean; detectRuleFiles: boolean }
   usage: { defaultRange: string; dailyTokenWarn: number; monthlyUSDWarn: number; quotaLowPercent: number }
   git: { developmentMode:string; branchPrefix: string; commitTemplate: string; worktreeDir: string }

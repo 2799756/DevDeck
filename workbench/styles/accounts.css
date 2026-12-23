@@ -16,7 +16,7 @@
 }
 .hubMaster .hubSideHead {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: var(--page-head); padding: 0 16px;
+  min-height: var(--page-head); padding: 0 20px;
 }
 .hubMaster .hubSideHead h3 { min-height: 0; padding: 0; }
 
@@ -25,12 +25,12 @@
   margin: 0 10px 8px;
 }
 .railSearch > svg {
-  position: absolute; left: 9px; width: 13.5px; height: 13.5px;
+  position: absolute; left: 10px; width: 13.5px; height: 13.5px;
   color: var(--muted); pointer-events: none;
 }
 .railSearch input[type=search] {
-  width: 100%; height: 30px; min-width: 0; padding: 0 10px 0 29px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  width: 100%; height: 28px; min-width: 0; padding: 0 10px 0 30px;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-strong);
   background: var(--input-bg); color: var(--ink); box-shadow: var(--shadow-inset);
   font-size: var(--fs-sm);
   transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
@@ -45,7 +45,7 @@
   padding: 2px 10px 14px;
 }
 .railGroup { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.railGroup + .railGroup { padding-top: 8px; border-top: 1px solid var(--line); }
+.railGroup + .railGroup { padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
 
 .railGroupHead { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; }
 .railGroupBtn {
@@ -57,8 +57,8 @@
 .railGroupBtn:active:not(:disabled) { transform: none; }
 .railGroupBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
 .railGroupBtn:is([aria-pressed=true], .active) {
-  background: var(--selected); color: var(--ink);
-  border-color: var(--line-strong); box-shadow: var(--shadow-rim);
+  background: var(--selected); color: light-dark(var(--blue), var(--ink));
+  border-color: transparent;
 }
 .railGroupBtn .agentIcon.sm { width: 18px; height: 18px; border-radius: var(--radius-2xs); flex: none; }
 .railGroupBtn .agentIcon.sm svg { width: 12px; height: 12px; }
@@ -75,7 +75,8 @@
 }
 .railGroupTag {
   flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
-  font-size: calc(var(--fs-xs) - 1px); font-weight: 550; line-height: 1.35; white-space: nowrap;
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.35; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   background: var(--surface-2); border: 1px solid var(--line); color: var(--muted);
 }
 .railGroupTag.err {
@@ -87,20 +88,14 @@
   border-color: color-mix(in srgb, var(--amber) 26%, transparent);
 }
 
-.railAddBtn {
-  width: 24px; height: 24px; flex: none;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-xs); border: 1px solid transparent;
-  background: transparent; color: var(--muted);
+.hubSideHead .railAddSelect {
+  flex: none; width: 5.2em; min-width: 0; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
+  background: var(--ctrl-grad); color: var(--ink-2); font: 500 var(--fs-sm)/1.4 var(--font-sans);
+  box-shadow: var(--shadow-sm);
 }
-.railAddBtn svg { width: 13px; height: 13px; }
-.railAddBtn:hover:enabled {
-  background: var(--surface-hover); color: var(--ink); border-color: var(--line-strong);
-}
-.railAddBtn:is([aria-pressed=true], .active) {
-  background: var(--selected); color: var(--ink);
-  border-color: var(--line-strong); box-shadow: var(--shadow-rim);
-}
+.hubSideHead .railAddSelect:hover:enabled { background: var(--surface-hover); color: var(--ink); }
+.hubSideHead .railAddSelect option[hidden] { display: none; }
 
 .railAccountList { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .railAccountItem {
@@ -112,20 +107,16 @@
 .railAccountItem:active:not(:disabled) { transform: none; }
 .railAccountItem:hover:enabled { background: var(--surface-hover); color: var(--ink); }
 .railAccountItem:is([aria-pressed=true], .active) {
-  background: var(--selected); color: var(--ink);
-  border-color: var(--line-strong); box-shadow: var(--shadow-rim);
+  background: var(--selected); color: light-dark(var(--blue), var(--ink));
+  border-color: transparent;
 }
-.railAccountItem:is([aria-pressed=true], .active) .railAccountName { font-weight: 600; color: var(--ink); }
+.railAccountItem:is([aria-pressed=true], .active) .railAccountName { font-weight: 600; color: inherit; }
 .railAccountItem.disabled { opacity: .62; }
 .railAccountItem.disabled:hover:enabled { opacity: .84; }
 
 .railAccountDotWrap {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
   flex: none; min-width: 10px;
-}
-.railAccountColor {
-  display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: none;
-  box-shadow: 0 0 0 1px var(--swatch-ring);
 }
 /* 状态圆点扩展 ok / saved 态与柔和外晕 */
 .badgeDot.ok { background: var(--green); }
@@ -142,32 +133,16 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .railAccountSub {
-  font-size: calc(var(--fs-xs) - 1px); line-height: 1.3; color: var(--muted);
+  font-size: var(--fs-2xs); line-height: 1.3; color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.railAccountSub.warn { color: var(--amber); font-weight: 500; }
-.railAccountSub.err { color: var(--red); font-weight: 500; }
+.railAccountSub.warn { color: var(--amber); font-weight: var(--fw-medium); }
+.railAccountSub.err { color: var(--red); font-weight: var(--fw-medium); }
 
 .railCurrentMark {
-  flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
-  font-size: calc(var(--fs-xs) - 1px); font-weight: 550; line-height: 1.35; white-space: nowrap;
+  flex: none; padding: 2px 7px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-semibold); line-height: 1.3; white-space: nowrap;
   color: var(--blue); background: var(--blue-soft);
-  border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent);
-}
-/* 左侧账号项状态轻标签（未保存快照 / 当前活跃登录） */
-.railAccountTag {
-  flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
-  font-size: calc(var(--fs-xs) - 1px); font-weight: 550; line-height: 1.35; white-space: nowrap;
-  color: var(--muted); background: var(--surface-2);
-  border: 1px solid var(--line);
-}
-.railAccountTag.unsaved {
-  color: var(--amber); background: var(--amber-soft);
-  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
-}
-.railAccountTag.active {
-  color: var(--green); background: var(--green-soft);
-  border-color: color-mix(in srgb, var(--green) 24%, transparent);
 }
 
 .railEmptyBtn {
@@ -183,8 +158,8 @@
   border-color: var(--line-bright); border-style: solid;
 }
 .railEmptyBtn:is([aria-pressed=true], .active) {
-  background: var(--selected); color: var(--ink);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-rim);
+  background: var(--selected); color: light-dark(var(--blue), var(--ink));
+  border: 1px solid transparent;
 }
 
 .railSearchEmpty {
@@ -195,7 +170,7 @@
 
 /* ============ 右侧页头与整页滚动容器 ============ */
 .hubPageTitle { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.hubPageTitle > span:not(.agentIcon):not(.hubApiTitleIcon):not(.hubPageSubBadge) {
+.hubPageTitle > span:not(.agentIcon):not(.hubApiTitleIcon) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .hubPageTitle .agentIcon.md { border-radius: var(--radius-sm); flex: none; }
@@ -206,33 +181,6 @@
   display: inline-flex; align-items: center; justify-content: center; flex: none;
 }
 .hubApiTitleIcon svg { width: 15px; height: 15px; }
-
-.hubPageSubBadge {
-  display: inline-flex; align-items: center; flex: none;
-  padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap;
-  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
-  box-shadow: var(--shadow-rim);
-}
-.hubPageSubBadge.chatgpt {
-  background: var(--green-soft); color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 24%, transparent);
-}
-.hubPageSubBadge.apikey,
-.hubPageSubBadge.chat {
-  background: var(--blue-soft); color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
-}
-.hubPageSubBadge.relay,
-.hubPageSubBadge.responses {
-  background: var(--purple-soft); color: var(--purple);
-  border-color: color-mix(in srgb, var(--purple) 24%, transparent);
-}
-.hubPageSubBadge.custom,
-.hubPageSubBadge.messages {
-  background: var(--amber-soft); color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
-}
 
 .hubLayout .modalPageActions .selectCtrl { height: 28px; }
 .hubLayout .modalPageActions .removeAccount { height: 28px; }
@@ -298,11 +246,11 @@
   .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
-  .railGroupBtn, .railAddBtn, .railAccountItem, .railEmptyBtn
+  .railGroupBtn, .railAccountItem, .railEmptyBtn
 )) {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  height: 30px; padding: 0 12px; border-radius: var(--radius-sm);
-  font-size: var(--fs-control); font-weight: 500; line-height: 1.2; white-space: nowrap;
+  height: 28px; padding: 0 11px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
   border: 1px solid var(--line-strong); background: var(--ctrl-grad); color: var(--ink-2);
   box-shadow: var(--shadow-sm);
 }
@@ -312,7 +260,7 @@
   .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
-  .railGroupBtn, .railAddBtn, .railAccountItem, .railEmptyBtn
+  .railGroupBtn, .railAccountItem, .railEmptyBtn
 )) svg { width: 13.5px; height: 13.5px; }
 .instancePane button:where(:not(
   .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
@@ -320,7 +268,7 @@
   .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
-  .railGroupBtn, .railAddBtn, .railAccountItem, .railEmptyBtn
+  .railGroupBtn, .railAccountItem, .railEmptyBtn
 )):hover:enabled {
   background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright);
 }
@@ -330,7 +278,7 @@
   .relayModelDropBtn, .relayModelOption,
   .addModeCard, .codexModelOption,
   .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
-  .railGroupBtn, .railAddBtn, .railAccountItem, .railEmptyBtn
+  .railGroupBtn, .railAccountItem, .railEmptyBtn
 ))[aria-expanded=true] {
   background: var(--selected); color: var(--ink); border-color: var(--line-bright);
 }
@@ -378,8 +326,8 @@
 .agentPage .rowLink,
 .instancePane .rowLink {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  height: 30px; padding: 0 9px; border-radius: var(--radius-sm);
-  font-size: var(--fs-control); font-weight: 500; line-height: 1.2; white-space: nowrap;
+  height: 28px; padding: 0 9px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
   color: var(--ink-2); background: transparent; border: 0; box-shadow: none;
 }
 .agentPage .rowLink:hover:enabled,
@@ -387,16 +335,16 @@
 .agentPage .rowLink[aria-expanded=true],
 .instancePane .rowLink[aria-expanded=true] { background: var(--selected); color: var(--ink); }
 
-/* 页头与行内移除钮：直白文字，额外密钥行内图标移除钮自动保持 30px 正方尺寸。 */
+/* 页头与行内移除钮：直白文字，额外密钥行内图标移除钮自动保持 28px 正方尺寸。 */
 .agentPage .removeAccount,
 .instancePane .removeAccount {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 30px; padding: 0 9px; border-radius: var(--radius-sm);
-  font-size: var(--fs-control); font-weight: 500; line-height: 1.2; white-space: nowrap;
+  height: 28px; padding: 0 9px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
   color: var(--muted); background: transparent; border: 0; box-shadow: none; flex: none;
 }
 .agentPage .removeAccount:has(> svg),
-.instancePane .removeAccount:has(> svg) { width: 30px; padding: 0; }
+.instancePane .removeAccount:has(> svg) { width: 28px; padding: 0; }
 .agentPage .removeAccount svg,
 .instancePane .removeAccount svg { width: 15px; height: 15px; }
 .agentPage .removeAccount:hover:enabled,
@@ -426,12 +374,12 @@
   font-size: var(--fs-sm); color: var(--ink-2); margin: 0;
 }
 
-/* ============ 右侧 Detail 整页分段卡片体系（本地 CLI / Antigravity / API 共用） ============ */
+/* ============ 右侧 Detail 整页分段卡片体系（macOS 圆角分组卡片与轻玻璃描边） ============ */
 .detailHeroCard,
 .detailSectionCard {
-  position: relative; padding: 18px 20px; border-radius: var(--radius-md);
+  position: relative; padding: 18px 20px; border-radius: 14px;
   background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
   display: flex; flex-direction: column; gap: 14px;
   min-width: 0; overflow-wrap: anywhere;
 }
@@ -459,7 +407,7 @@
 .agentPage input.accountLabel.detailTitleInput[type=text] {
   field-sizing: content; min-width: 56px; max-width: 100%; min-height: 32px;
   margin-left: -6px; padding: 2px 8px;
-  font-size: calc(var(--fs-title) + 1px); font-weight: 650; letter-spacing: -.015em;
+  font-size: calc(var(--fs-title) + 1px); font-weight: var(--fw-semibold); letter-spacing: -.015em;
   color: var(--ink); text-overflow: ellipsis;
   border-radius: var(--radius-xs); border: 1px solid transparent;
   background: transparent; box-shadow: none;
@@ -476,33 +424,21 @@
 
 .accountBadge {
   display: inline-flex; align-items: center; gap: 3px;
-  padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap; flex: none;
-  color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.4; white-space: nowrap; flex: none;
+  color: var(--ink-2); background: var(--segment-bg);
 }
-.accountBadge.current {
-  color: var(--blue); background: var(--blue-soft);
-  border-color: color-mix(in srgb, var(--blue) 26%, transparent);
-}
-.accountBadge.default { color: var(--ink-2); background: var(--surface-2); border-color: var(--line); }
-.accountBadge.activeLogin {
-  color: var(--green); background: var(--green-soft);
-  border-color: color-mix(in srgb, var(--green) 26%, transparent);
-}
-.accountBadge.saved {
-  color: var(--blue); background: var(--blue-soft);
-  border-color: color-mix(in srgb, var(--blue) 24%, transparent);
-}
-.accountBadge.disabled { color: var(--muted); background: var(--bg-subtle); border-color: var(--line); }
+.accountBadge.current { color: var(--blue); background: var(--blue-soft); }
+.accountBadge.default { color: var(--ink-2); background: var(--segment-bg); }
+.accountBadge.activeLogin { color: var(--green); background: var(--green-soft); }
+.accountBadge.saved { color: var(--blue); background: var(--blue-soft); }
 .accountBadge.running {
   color: var(--green); background: var(--green-soft);
-  border-color: color-mix(in srgb, var(--green) 24%, transparent);
   font-variant-numeric: tabular-nums;
 }
 .accountBadge.roleTag {
-  padding: 1px 7px; border-radius: var(--radius-xs); font-weight: 550;
+  padding: 2px 8px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
   color: var(--purple); background: var(--purple-soft);
-  border-color: color-mix(in srgb, var(--purple) 24%, transparent);
 }
 
 /* 状态行：登录状态、套餐、模型、端点、并发与测通结果一页平铺 */
@@ -554,7 +490,7 @@
 .authModePill {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
   max-width: 260px; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
 }
@@ -577,7 +513,7 @@
 .codexProbeBadge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
   font-variant-numeric: tabular-nums; max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
@@ -597,7 +533,7 @@
 .unmanagedTag {
   display: inline-flex; align-items: center; flex: none;
   padding: 2px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap;
   background: var(--amber-soft); color: var(--amber);
   border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
 }
@@ -662,8 +598,9 @@
 .autoSwitchRow {
   display: flex; align-items: center; justify-content: space-between;
   gap: 6px 14px; flex-wrap: wrap;
-  padding: 9px 14px; border-radius: var(--radius-row);
-  background: var(--bg-subtle); border: 1px solid var(--line);
+  padding: 12px 18px; border-radius: 14px;
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
 }
 .autoSwitchLabel {
   display: inline-flex; align-items: center; gap: 8px;
@@ -699,11 +636,11 @@
   background: var(--surface); border: 1px solid var(--line);
 }
 .configSwitchRow.compact {
-  min-height: 30px; padding: 0 10px; gap: 10px;
-  border-radius: var(--radius-pill); background: var(--bg-subtle);
+  min-height: 28px; padding: 0; gap: 9px;
+  border: none; border-radius: 0; background: transparent;
 }
 .configSwitchRow > span {
-  font-size: var(--fs-sm); font-weight: 450; color: var(--ink-2);
+  font-size: var(--fs-sm); font-weight: var(--fw-normal); color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -826,7 +763,7 @@
 /* ============ Antigravity 多账号详情、快照状态、告警与一键恢复 ============ */
 .agySourcePill {
   display: inline-flex; align-items: center; padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
 }
 .agySourcePill.google {
@@ -867,7 +804,7 @@
 .agySnapshotBadge {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
   padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
   box-shadow: var(--shadow-rim);
 }
@@ -878,10 +815,6 @@
 .agySnapshotBadge.unsaved {
   background: var(--amber-soft); color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 26%, transparent);
-}
-.agySnapshotBadge.missing {
-  background: var(--red-soft); color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 26%, transparent);
 }
 .agySnapshotMeta {
   display: inline-flex; align-items: center; gap: 5px;
@@ -968,13 +901,13 @@
   box-shadow: var(--shadow-card);
 }
 .relayName {
-  font-size: calc(var(--fs-title) + 1px); font-weight: 650; letter-spacing: -.015em;
+  font-size: calc(var(--fs-title) + 1px); font-weight: var(--fw-semibold); letter-spacing: -.015em;
   color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
 }
 .relayMeta { gap: 6px 8px; }
 .relayPill {
   display: inline-flex; align-items: center; padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
 }
 .relayProtoPill[data-proto="chat"] {
@@ -1000,7 +933,7 @@
 .relayProbeBadge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1.5px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 550; line-height: 1.45;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
   font-variant-numeric: tabular-nums; max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
@@ -1024,7 +957,7 @@
 
 .relayForm .fields { min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px 16px; }
 .relayForm .fields label { min-width: 0; }
-.relayForm .fields .accountOption { display: flex; margin-top: 0; font-weight: 450; }
+.relayForm .fields .accountOption { display: flex; margin-top: 0; font-weight: var(--fw-normal); }
 .relayForm .fields input:not([type=checkbox]), .relayForm .fields select { width: 100%; min-width: 0; }
 .relayForm .apiHost { font: var(--fs-xs) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 
@@ -1059,7 +992,7 @@
 }
 .relayModelListHead {
   padding: 4px 8px 5px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
-  font-size: var(--fs-xs); font-weight: 550; color: var(--muted);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted);
 }
 .relayModelOption {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1083,13 +1016,13 @@
 }
 .relayAdvanced > summary {
   display: flex; align-items: center; gap: 8px; padding: 9px 13px;
-  cursor: pointer; list-style: none; font-size: var(--fs-control); font-weight: 550;
+  cursor: pointer; list-style: none; font-size: var(--fs-control); font-weight: var(--fw-medium);
   color: var(--ink-2); user-select: none;
 }
 .relayAdvanced > summary::-webkit-details-marker { display: none; }
 .relayAdvanced > summary:hover { background: var(--surface-hover); color: var(--ink); }
 .relayAdvanced > summary small {
-  margin-left: auto; font-size: var(--fs-xs); font-weight: 450; color: var(--muted);
+  margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .relayAdvanced > summary::after {
@@ -1126,7 +1059,7 @@
 .relayExtraKeyRow input { flex: 1; min-width: 0; }
 .instancePane .relayAddKeyBtn {
   align-self: flex-start; height: 26px; padding: 0 8px;
-  font-size: var(--fs-sm); font-weight: 550; color: var(--blue);
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--blue);
 }
 .instancePane .relayAddKeyBtn:hover:enabled { background: var(--blue-soft); color: var(--blue); }
 
@@ -1140,11 +1073,11 @@
 .relayFormStatus.err { color: var(--red); }
 .relayActions button { flex: none; }
 
-/* ============ 新版「可用模型与收藏」卡片（复用全站 .capBadge 不覆盖 inspectors.css） ============ */
+/* ============ 新版「可用模型与收藏」卡片（统一 14px 圆角、柔和模型胶囊行与去噪计数标） ============ */
 .modelCatalogCard {
-  padding: 18px 20px; border-radius: var(--radius-md);
+  padding: 18px 20px; border-radius: 14px;
   background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
   display: flex; flex-direction: column; gap: 14px; min-width: 0;
 }
 .modelCatalogHead {
@@ -1154,12 +1087,12 @@
 .modelCatalogTitleGroup {
   display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; min-width: 0;
 }
-.modelCatalogTitle { font-size: var(--fs-base); font-weight: 600; color: var(--ink); white-space: nowrap; }
+.modelCatalogTitle { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--ink); white-space: nowrap; }
 .modelCatalogCount {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 22px; height: 19px; padding: 0 7px; border-radius: var(--radius-pill);
-  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
-  font-size: var(--fs-xs); font-weight: 550; color: var(--muted); font-variant-numeric: tabular-nums;
+  background: var(--segment-bg);
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .modelCatalogHint { font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
 .modelCatalogTools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
@@ -1167,39 +1100,42 @@
 .modelFavFilterBtn {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 30px; height: 30px; padding: 0; border-radius: var(--radius-pill);
-  color: var(--muted); background: var(--ctrl-grad);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  color: var(--muted); background: var(--segment-bg);
+  border: 1px solid transparent;
 }
 .modelFavFilterBtn svg { width: 14px; height: 14px; color: currentColor; }
 .modelFavFilterBtn:hover:enabled {
-  background: var(--ctrl-grad-hover); color: var(--star); border-color: var(--line-bright);
+  background: var(--surface-hover); color: var(--star);
 }
 .modelFavFilterBtn[aria-pressed=true] {
   background: var(--amber-soft); color: var(--star);
-  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
-  box-shadow: var(--shadow-rim);
 }
 .modelFavFilterBtn[aria-pressed=true] svg { color: var(--star); fill: currentColor; }
 
 .modelCatalogGrid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 6px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 8px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
 }
 .modelCatalogRow {
   display: flex; align-items: center; gap: 6px;
   min-width: 0; min-height: 38px; padding: 5px 12px 5px 6px;
-  border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--line);
+  border-radius: 10px;
+  background: light-dark(#f5f5f7, rgb(255 255 255 / 4.2%));
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   cursor: pointer; user-select: none;
-  transition: background-color .13s ease, border-color .13s ease, box-shadow .13s ease;
+  transition: background-color .15s var(--ease-apple), border-color .15s var(--ease-apple), box-shadow .16s var(--ease-apple);
 }
-.modelCatalogRow:hover { background: var(--surface-hover); border-color: var(--line-strong); }
+.modelCatalogRow:hover {
+  background: light-dark(#eef0f4, rgb(255 255 255 / 7.5%));
+  border-color: var(--line-strong);
+}
 .modelCatalogRow.starred {
-  background: color-mix(in srgb, var(--amber-soft) 28%, var(--surface));
-  border-color: color-mix(in srgb, var(--amber) 34%, var(--line));
+  background: color-mix(in srgb, var(--star) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--star) 28%, transparent);
 }
 .modelCatalogRow.starred:hover {
-  background: color-mix(in srgb, var(--amber-soft) 42%, var(--surface));
-  border-color: color-mix(in srgb, var(--amber) 48%, var(--line-strong));
+  background: color-mix(in srgb, var(--star) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--star) 42%, transparent);
 }
 
 .modelStarBtn {
@@ -1217,7 +1153,7 @@
 
 .modelCatalogName {
   flex: 1; min-width: 0;
-  font-size: var(--fs-control); font-weight: 550; line-height: 1.35; color: var(--ink);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.35; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .modelCatalogCtx {
@@ -1261,12 +1197,12 @@
 .cliFooterLinks .textBtn:hover:enabled { color: var(--ink); }
 .cliFooterLinks .cliUpdateBtn {
   background: var(--action-fill); color: var(--action-fg);
-  border-color: color-mix(in srgb, var(--action-fill) 78%, var(--ink));
-  box-shadow: var(--shadow-danger);
+  border-color: transparent;
+  box-shadow: var(--shadow-primary);
 }
 .cliFooterLinks .cliUpdateBtn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--action-fill) 88%, var(--ink));
-  box-shadow: var(--shadow-danger-hover);
+  box-shadow: var(--shadow-primary-hover);
 }
 
 /* ============ 玻璃质感、界面密度与动效支持 ============ */
@@ -1275,7 +1211,8 @@
     .relayModelList, .codexModelDrop {
       background: var(--popover-glass);
       background-image: var(--sheen);
-      backdrop-filter: blur(20px) saturate(145%);
+      border-color: var(--glass-border);
+      backdrop-filter: blur(24px) saturate(185%);
     }
   }
 }
@@ -1291,16 +1228,11 @@
 :root[data-density=compact] .cliFooterWrap { margin-top: 2px; padding-top: 9px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .refreshAccounts[aria-busy=true] svg { animation: accountRefresh 1s linear infinite; }
-  @keyframes accountRefresh { to { transform: rotate(1turn); } }
+  .refreshAccounts[aria-busy=true] svg { animation: spin 1s linear infinite; }
 
   .relayModelList, .codexModelDrop { animation: popIn .1s cubic-bezier(.16, 1, .3, 1); }
 
-  .relayProbeBadge.checking, .codexProbeBadge.checking { animation: relayPulse 1.3s ease-in-out infinite; }
-  @keyframes relayPulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: .58; }
-  }
+  .relayProbeBadge.checking, .codexProbeBadge.checking { animation: pulse 1.3s ease-in-out infinite; }
 }
 
 /* ============ 容器响应式断点 ============ */
@@ -1331,8 +1263,7 @@
 }
 @container settingsDialog (max-width: 760px) {
   .modalCard.agentPage .hubLayout { --page-inset: 16px; grid-template-columns: 196px minmax(0, 1fr); }
-  .hubMaster .railCurrentMark,
-  .hubMaster .railAccountTag { display: none; }
+  .hubMaster .railCurrentMark { display: none; }
   .hubMaster .railAccountItem { padding: 5px 7px; gap: 6px; }
   .hubLayout .modalPageHead { display: flex; flex-wrap: wrap; }
   .hubLayout .modalPageActions { flex: 1 1 auto; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
@@ -1355,6 +1286,5 @@
   .providerBody { padding-top: 14px; }
 }
 @container settingsDialog (max-width: 530px) {
-  .modalCard.agentPage .hubMaster .hubSideHead { display: none; }
   .modalCard.agentPage .hubMaster .railSearch { margin: 8px var(--page-inset) 4px; }
 }

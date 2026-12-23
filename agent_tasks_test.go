@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestLiveTasksCodex 验证计划按轮次更新，与引导、并行提示和历史保存共存。
+// TestLiveTasksCodex 验证不注入清单提示词时仍能更新和保存原生计划。
 func TestLiveTasksCodex(t *testing.T) {
 	const frames = `{"id":1,"result":{}}
 {"id":4,"result":{"config":{}}}
@@ -22,7 +22,10 @@ func TestLiveTasksCodex(t *testing.T) {
 	store := chatStore{items: []*chatSession{s}, file: filepath.Join(dir, "agent-sessions.json")}
 	var out strings.Builder
 	_, err := codexTurn(t.Context(), strings.NewReader(frames), &out, agentRequest{ID: 1, Lead: "Codex"}, dir, "请求", nil, store.update)
-	if err != nil || !strings.Contains(out.String(), "update_plan") || len(s.Tasks) != 2 || s.Tasks[0].Status != "completed" {
+	if strings.Contains(out.String(), "update_plan") || strings.Contains(out.String(), "原生任务清单工具") {
+		t.Fatal("不应额外要求模型使用任务清单")
+	}
+	if err != nil || len(s.Tasks) != 2 || s.Tasks[0].Status != "completed" {
 		t.Fatal(err, s.Tasks)
 	}
 	store.update(agentEvent{ID: 1, steering: &steerResult{steerInput: steerInput{id: 3, text: "补充"}}})

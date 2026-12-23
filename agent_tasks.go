@@ -41,11 +41,11 @@ func emitTasks(id int, agent string, tasks []agentTask, emit func(agentEvent)) {
 func claudeTaskStream(r io.Reader, q agentRequest, stat *callStat, emit func(agentEvent)) (string, error) {
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 65536), 4<<20)
-	return readClaudeTurn(scan, q, stat, emit, false)
+	return readClaudeTurn(&claudeStream{Scanner: scan}, q, stat, emit, false)
 }
 
 // readClaudeTurn 保留流式连接的预读数据，在本轮顶层结果处结束。
-func readClaudeTurn(scan *bufio.Scanner, q agentRequest, stat *callStat, emit func(agentEvent), persistent bool) (string, error) {
+func readClaudeTurn(scan *claudeStream, q agentRequest, stat *callStat, emit func(agentEvent), persistent bool) (string, error) {
 	var ids []string
 	var tasks []agentTask
 	var result string

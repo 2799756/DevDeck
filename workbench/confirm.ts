@@ -1,3 +1,8 @@
+import { ref } from 'vue'
+
+// 跟踪原生模态确认框开启状态，便于在桌面壳中自动暂隐右侧原生 WebView2。
+export const confirmOpen = ref(false)
+
 // 使用模态对话框隔离底层快捷键，只有明确点击确认才放行。
 export async function confirmAction(title: string, message: string, danger = false): Promise<boolean> {
   const dialog = window.document.getElementById('confirmDialog') as HTMLDialogElement | null
@@ -11,8 +16,16 @@ export async function confirmAction(title: string, message: string, danger = fal
   return new Promise(resolve => {
     dialog.onclose = () => {
       dialog.onclose = null
+      confirmOpen.value = false
       resolve(dialog.returnValue === 'accept')
     }
-    dialog.showModal()
+    confirmOpen.value = true
+    try {
+      dialog.showModal()
+    } catch {
+      dialog.onclose = null
+      confirmOpen.value = false
+      resolve(false)
+    }
   })
 }

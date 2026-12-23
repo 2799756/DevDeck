@@ -13,7 +13,7 @@
     <div class="mergeColumns" :key="mergeDraft.index">
       <section><button class="ghostBtn sm" @click="mergeBlock.result=mergeBlock.left;mergeBlock.done=true">采用左侧 · {{mergeBlock.leftName}} →</button><pre>{{mergeBlock.left}}</pre></section>
       <section><button class="ghostBtn sm" @click="mergeBlock.result=mergeBlock.left+mergeBlock.right;mergeBlock.done=true">保留双方（先左后右）</button>
-        <textarea spellcheck="false" aria-label="合并结果" placeholder="选择一侧或在这里编辑合并结果" v-model="mergeBlock.result" @input="mergeBlock.done=true"></textarea>
+        <textarea spellcheck="false" aria-label="合并结果" placeholder="编辑合并结果" v-model="mergeBlock.result" @input="mergeBlock.done=true"></textarea>
       </section>
       <section><button class="ghostBtn sm" @click="mergeBlock.result=mergeBlock.right;mergeBlock.done=true">← 采用右侧 · {{mergeBlock.rightName}}</button><pre>{{mergeBlock.right}}</pre></section>
     </div>
@@ -94,7 +94,7 @@
           <input class="textField xs" style="flex:1" v-model="branchName" :placeholder="(globalSettings.git.branchPrefix || 'feat/') + '新分支名'">
           <button class="ghostBtn sm" type="button" :disabled="waiting || review.Busy || !review.Git.Clean || !branchName.trim()" @click="gitAction('branch', branchName.trim())">新建并切换</button>
         </div>
-        <div class="mutedText" v-if="!review.Git.Clean" style="font-size:var(--fs-xs)">工作区存在未提交修改，切分支前请先提交或清理。</div>
+        <div class="mutedText" v-if="!review.Git.Clean" style="font-size:var(--fs-xs)">切换前请提交或清理修改</div>
         <div class="reviewListScroll">
           <button
             class="fileRow"
@@ -114,12 +114,24 @@
 
     <!-- 近期提交（点击复制短哈希） -->
     <details open class="reviewSection" v-if="gitPanel === 'history' && review.Git">
-      <summary @click.prevent>提交记录 · 点击复制编号</summary>
-      <div class="reviewSectionBody">
-        <div class="reviewListScroll">
-          <span v-if="!review.Git.Recent?.length">{{ waiting || review.Busy ? '正在读取提交…' : '暂无提交记录' }}</span>
-          <button v-for="line in review.Git.Recent" :key="line" class="fileRow" type="button" :title="line" @click="copyPlainText(line.split(' ')[0], '已复制提交编号')">
-            <span class="filePath monoText">{{ line }}</span>
+      <summary @click.prevent>提交记录 · 各分支最近 {{ commitGraph.rows.length }} 条</summary>
+      <div class="commitHistory">
+        <div v-if="!commitGraph.rows.length" class="reviewSectionBody">{{ waiting || review.Busy ? '正在读取提交…' : '暂无提交记录' }}</div>
+        <div v-else :style="{'--graph-width':commitGraph.width+'px'}">
+          <button v-for="row in commitGraph.rows" :key="row.ID" type="button" class="commitRow"
+            :title="[row.Subject,row.Refs,row.Author+' · '+row.Date,row.ID].filter(Boolean).join('\n')" @click="copyPlainText(row.Short, '已复制提交编号')">
+            <svg :width="commitGraph.width" height="36" aria-hidden="true">
+              <path v-for="edge in row.paths" :d="edge.d" :class="'track'+edge.lane%6" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle :cx="row.cx" cy="18" :r="row.merge ? 5 : 3.5" :class="'track'+row.lane%6" stroke="currentColor" stroke-width="2" :fill="row.merge ? 'var(--surface)' : 'currentColor'"/>
+            </svg>
+            <span class="commitMessage">
+              <span v-if="row.refs.length" class="commitRef" :class="{head:row.refs[0].startsWith('HEAD')}">{{ row.refs[0] }}</span>
+              <small v-if="row.refs.length > 1">+{{ row.refs.length-1 }}</small>
+              <span>{{ row.Subject || '（无标题）' }}</span>
+            </span>
+            <span class="commitAuthor">{{ row.Author }}</span>
+            <time>{{ row.Date }}</time>
+            <code>{{ row.Short }}</code>
           </button>
         </div>
       </div>
@@ -156,7 +168,7 @@
           未检测到 GitHub CLI (<code>gh</code>)，安装并登录后可在此查看和创建 PR。
         </div>
         <div v-else-if="prInfo" class="formStack" style="gap:7px">
-          <div class="mutedText" style="font-size:var(--fs-xs)">{{ prInfo.Error || '当前分支尚未关联 PR，可直接创建：' }}</div>
+          <div class="mutedText" style="font-size:var(--fs-xs)">{{ prInfo.Error || '未关联 PR' }}</div>
           <input class="textField xs" v-model="prForm.title" placeholder="PR 标题">
           <textarea class="textField xs" v-model="prForm.body" rows="2" placeholder="PR 变更说明（可选）"></textarea>
           <div class="rowBetween">
@@ -294,7 +306,7 @@
         </template>
         <div class="emptyBox" v-if="!visibleFiles.length" style="padding:16px">{{ findPath ? '没有匹配的文件' : '当前视图暂无变更文件' }}</div>
       </div>
-      <div v-if="review.Skipped" class="inlineAlert warn" style="border-radius:8px;border:1px solid var(--line)">快照跳过 {{ review.Skipped }} 项</div>
+      <div v-if="review.Skipped" class="inlineAlert warn reviewSkippedAlert">快照跳过 {{ review.Skipped }} 项</div>
 
 
 
@@ -357,7 +369,6 @@
             <button type="button" v-if="review.After != null" :aria-pressed="side === 'After'" @click="side = 'After'">修改后</button>
           </div>
           <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work' && review.Path && review.Git?.Stamp && !gitQuickStatus?.Conflicts?.includes(review.Path)" :disabled="waiting || review.Busy" @click="gitAction('stage')">暂存文件</button>
-          <button class="ghostBtn sm" v-if="review.Path" type="button" aria-label="文件操作" @click.stop="openGitFileMenu($event,review.Path,true)">文件<span class="gitMenuArrow" aria-hidden="true"></span></button>
           <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('unstage')">取消暂存</button>
           <button class="dangerBtn xs" type="button" v-if="review.Mode === 'round' && review.Token && !confirming" :disabled="waiting || review.Busy" @click="confirming = review.Token">
             {{ selectedFile?.Undone ? '重做该文件' : '撤销该文件' }}

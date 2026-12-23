@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+var errAgySessionMissing = fmt.Errorf("Antigravity 原会话不存在，请检查登录账号或切换到本地历史")
+
 // ACP 会话编号由服务端分配，允许非 UUID 的不透明编号，不接受路径或命令行选项。
 var acpSessionID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$`)
 
@@ -182,7 +184,17 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 		s.SessionID = q.Thread
 	}
 	if err := c.request(method, params, &s); err != nil {
-		return s, err
+		if err != errAgySessionMissing || method == "session/new" || q.onMissingThread == nil {
+			return s, err
+		}
+		delete(params, "sessionId")
+		s = acpSession{}
+		method = "session/new"
+		if err := c.request(method, params, &s); err != nil {
+			return s, err
+		}
+		q.Thread = ""
+		q.onMissingThread()
 	}
 	if !acpSessionID.MatchString(s.SessionID) || method != "session/new" && s.SessionID != q.Thread {
 		return s, fmt.Errorf("Antigravity ACP 原会话编号不匹配")

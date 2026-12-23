@@ -1,5 +1,5 @@
 /* ============ 模型选项、Agent 诊断、上下文、文件树与审查辅助区 ============ */
-.modelPicker :focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
+.modelPicker :focus-visible { outline: 1.5px solid color-mix(in srgb, var(--action-fill) 52%, transparent); outline-offset: -1.5px; }
 .modelSearchInput {
   width: 100%; height: 30px; padding: 0 10px; border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong); background: var(--input-bg); color: var(--ink);
@@ -62,15 +62,24 @@
 .ctxBarFill.tier95 { background: var(--red); }
 
 /* 右侧按需项目文件树 */
+/* 窗口缩小时优先压缩文件栏，放大后恢复用户设定的宽度。 */
+.layoutSplit:has(.fileDrawer):not(:has(.servicesPage)) .workspace { flex: 1 0 340px; }
+.layoutSplit:has(.fileDrawer):has(.browserPane) .workspace { flex-shrink: 1; }
 .fileDrawer {
-  width: 284px; flex: none; border-left: 1px solid var(--line); background: var(--side);
+  position: relative; width: var(--file-width, 284px); flex: 0 1 auto; min-width: 200px;
+  border-left: 1px solid var(--line); background: var(--side);
   display: flex; flex-direction: column; min-height: 0;
 }
+.fileGrip {
+  position: absolute; inset: 0 auto 0 -3px; width: 7px; z-index: 6;
+  cursor: col-resize; touch-action: none; user-select: none;
+}
+.fileGrip:hover, .fileGrip:active { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
 .fileDrawerHead {
   height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.fileDrawerTitle { font-size: var(--fs-label); font-weight: 650; flex: none; color: var(--ink); }
+.fileDrawerTitle { font-size: var(--fs-label); font-weight: var(--fw-semibold); flex: none; color: var(--ink); }
 .fileDrawerProj { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fileTreeFilterWrap { padding: 8px; border-bottom: 1px solid var(--line); }
 .fileTreeScroll { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--side); }
@@ -122,8 +131,9 @@
 /* 终端标签栏与收藏命令条（预留 2px 内边距防止选中阴影被横向滚动裁剪） */
 .termTabBar {
   display: flex; align-items: center; gap: 3px; min-width: 0; padding: 2px;
-  overflow-x: auto; scrollbar-width: thin;
+  overflow-x: auto; scrollbar-width: none;
 }
+.termTabBar::-webkit-scrollbar { display: none; }
 .termTab {
   display: inline-flex; align-items: center; gap: 3px; height: 25px; padding: 0 7px; flex: none;
   border-radius: var(--radius-pill); font-size: var(--fs-xs); color: var(--dock-muted); white-space: nowrap;

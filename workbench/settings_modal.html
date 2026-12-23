@@ -69,7 +69,6 @@
             <div v-if="visibleSettings.has('defaultOpener')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认外部打开</strong>
-                <small>项目未单独指定时使用</small>
               </div>
               <select class="selectCtrl" aria-label="默认外部打开" v-model="globalDraft.general.defaultOpener">
                 <option value="">自动（按项目类型）</option>
@@ -130,17 +129,20 @@
                   :aria-label="'自定义'+field.label" placeholder="输入已安装的字体名称">
               </div>
             </div>
+            <div v-if="hasVisibleSettings('fontSans','fontMono')" class="fontPreviewCard" aria-label="字体实时预览">
+              <p class="fontPreviewSample">DevDeck 工作台 · 中英混排清晰自然，0123456789 清晰易读。</p>
+              <code class="fontPreviewCode">func renderGlass(alpha float64) error { return nil }</code>
+            </div>
           </section>
         </div>
 
         <!-- 2. Agent -->
         <div class="formStack" v-if="globalTab === 'agent'">
-          <section v-if="hasVisibleSettings('sendKey','steerByDefault','parallelLimit')" class="settingGroupCard">
+          <section v-if="hasVisibleSettings('sendKey','steerByDefault','promptSuggestions','parallelLimit')" class="settingGroupCard">
             <h5 class="settingCardTitle">对话与并发 <button type="button" class="textBtn" @click="openAgentHubFromSettings()">打开 Agent 管理</button></h5>
             <div v-if="visibleSettings.has('sendKey')" class="settingRow">
               <div class="settingLabel">
                 <strong>发送快捷键</strong>
-                <small>{{ globalDraft.agent.sendKey === 'ctrl+enter' ? 'Ctrl + Enter 发送，Enter 换行' : 'Enter 发送，Shift + Enter 换行' }}</small>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="globalDraft.agent.sendKey !== 'ctrl+enter'" @click="globalDraft.agent.sendKey = 'enter'">Enter</button>
@@ -150,12 +152,18 @@
             <div v-if="visibleSettings.has('steerByDefault')" class="settingRow">
               <div class="settingLabel">
                 <strong>运行中点击发送</strong>
-                <small>Alt + 点击可临时切换</small>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="!globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = false">排队</button>
                 <button type="button" :aria-pressed="globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = true">立即补充</button>
               </div>
+            </div>
+            <div v-if="visibleSettings.has('promptSuggestions')" class="settingRow">
+              <div class="settingLabel">
+                <strong id="setting-agent-promptSuggestions">下一句建议</strong>
+                <small>Codex 和 Claude Code 在回答后预测下一句，会额外消耗额度。按 Tab 或 → 填入，Esc 忽略。</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-agent-promptSuggestions" v-model="globalDraft.agent.promptSuggestions"><span class="toggleTrack"></span></label>
             </div>
             <div v-if="visibleSettings.has('parallelLimit')" class="settingRow">
               <div class="settingLabel"><strong>并行任务上限</strong></div>
@@ -170,7 +178,6 @@
             <div class="rowBetween">
               <div class="settingLabel">
                 <strong>常用提示词</strong>
-                <small>输入 <code>/</code> 搜索并插入</small>
               </div>
               <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
@@ -199,7 +206,6 @@
             <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认开发模式</strong>
-                <small>{{ globalDraft.git.developmentMode === 'local' ? '直接在当前项目目录修改' : globalDraft.git.developmentMode === 'parallel' ? '新建独立工作树，完成后手动应用' : '写入任务自动建工作树，完成后合并回主目录' }}</small>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'smart'" @click="globalDraft.git.developmentMode = 'smart'">自动</button>
@@ -242,7 +248,6 @@
             <div class="rowBetween">
               <div class="settingLabel">
                 <strong>常用命令收藏</strong>
-                <small>显示在终端顶部快捷条</small>
               </div>
               <button class="ghostBtn sm" type="button" @click="addFavoriteCommand()">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
@@ -265,7 +270,6 @@
             <div v-if="visibleSettings.has('flashTaskbar')" class="settingRow">
               <div class="settingLabel">
                 <strong id="setting-notifications-flashTaskbar">后台任务栏闪烁</strong>
-                <small>窗口不在前台时提醒</small>
               </div>
               <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-flashTaskbar" v-model="globalDraft.notifications.flashTaskbar"><span class="toggleTrack"></span></label>
             </div>
@@ -364,7 +368,6 @@
             <div v-if="visibleSettings.has('pollIntervalMs')" class="settingRow">
               <div class="settingLabel">
                 <strong>前台采样间隔</strong>
-                <small>窗口隐藏时自动暂停</small>
               </div>
               <div class="settingNumWrap">
                 <input class="textField xs settingNum" aria-label="前台采样间隔" type="number" min="500" max="5000" step="100" v-model.number="globalDraft.advanced.pollIntervalMs">
@@ -382,7 +385,6 @@
             <div v-if="visibleSettings.has('report')" class="settingRow">
               <div class="settingLabel">
                 <strong>脱敏诊断报告</strong>
-                <small>不含路径隐私与凭据</small>
               </div>
               <button class="ghostBtn sm" type="button" :disabled="diagExportBusy" @click="exportDiagnosticReport()">
                 {{ diagExportBusy ? '生成中…' : '复制报告' }}
@@ -391,7 +393,6 @@
             <div v-if="visibleSettings.has('cleanup')" class="dangerZone">
               <div>
                 <strong>清理本地数据</strong>
-                <p>不影响项目源码</p>
               </div>
               <div class="rowGap">
                 <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('history')">清空终端历史</button>

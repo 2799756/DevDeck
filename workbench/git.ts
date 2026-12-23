@@ -1,7 +1,7 @@
 import { confirmAction } from './confirm'
 import { standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Change, GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
+import type { GitHistoryCommit, Change, GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
 import type { createSettings } from './settings'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -18,6 +18,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
 
   // ============ 变更审查（Diff） ============
   const review = ref<Review | null>(null)
+  const commitGraph = computed(() => historyGraph(review.value?.Git?.Recent || []))
   const recentWork = ref<Review | null>(null)
   const reviewDismissed = ref(false)
   const side = ref<'Patch' | 'Before' | 'After'>('Patch')
@@ -828,7 +829,35 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, reviewDismissed, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
-    gitMenu, gitPanel, toggleGitDetail, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
+    commitGraph, gitMenu, gitPanel, toggleGitDetail, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,
     quoteLine,
   }
+}
+
+// 第一父提交沿用原轨，已有的父提交直接汇入对应轨道。
+export function historyGraph(commits: GitHistoryCommit[]) {
+  const lanes: string[] = []
+  const x = (lane: number) => 10 + lane * 14
+  const freeLane = () => lanes.includes('') ? lanes.indexOf('') : lanes.length
+  const rows = commits.map(commit => {
+    const incoming = lanes.indexOf(commit.ID)
+    const lane = incoming >= 0 ? incoming : freeLane()
+    const paths: { lane:number; d:string }[] = []
+    lanes.forEach((id, i) => {
+      if (id) paths.push({ lane:i, d:`M${x(i)} 0V${i === lane ? 18 : 36}` })
+    })
+    lanes[lane] = ''
+    const parents = commit.Parents || []
+    parents.forEach((id, index) => {
+      let target = lanes.indexOf(id)
+      if (target < 0) {
+        target = index === 0 ? lane : freeLane()
+        lanes[target] = id
+      }
+      paths.push({ lane:target, d:`M${x(lane)} 18C${x(lane)} 29 ${x(target)} 25 ${x(target)} 36` })
+    })
+    const refs = commit.Refs ? commit.Refs.split(', ') : []
+    return { ...commit, refs, paths, lane, cx:x(lane), merge:parents.length > 1 }
+  })
+  return { rows, width:x(lanes.length - 1) + 10 }
 }

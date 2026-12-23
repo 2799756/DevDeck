@@ -240,12 +240,42 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		q.idle = newAgentIdle(time.Duration(q.timeout)*time.Minute, cancelCause)
 		defer q.idle.stop()
 		var changes *roundChanges
+		// 登录、CLI 初始化与只读快照可重叠，缓冲结果允许启动失败时直接退出。
+		var snapshot <-chan treeImage
+		startSnapshot := func(ctx context.Context, dir string, id int) <-chan treeImage {
+			result := make(chan treeImage, 1)
+			go func() {
+				start := time.Now()
+				tree := boundedTree(ctx, dir)
+				logSlowAgentStep(id, "准备项目快照", start)
+				result <- tree
+			}()
+			return result
+		}
 		var pendingHint string
+		var mask secretMask
 		emit := func(event agentEvent) {
 			if event.Done && event.ID == q.ID {
 				q.idle.stop()
 			} else {
 				q.idle.observe(event)
+			}
+			// 密钥可能跨增量分片，等完整回复脱敏后再展示。
+			if mask.active() {
+				if event.Delta != "" && !event.Done && event.ActivityItem == nil && event.Stat == nil && event.Interaction == nil && event.Approval == "" {
+					return
+				}
+				event.Delta = ""
+				event.Body = mask.clean(event.Body)
+				event.title = mask.clean(event.title)
+				event.nativeTitle = mask.clean(event.nativeTitle)
+				event.Activity = mask.clean(event.Activity)
+				if event.ActivityItem != nil {
+					item := *event.ActivityItem
+					item.Title = mask.clean(item.Title)
+					item.Detail = mask.clean(item.Detail)
+					event.ActivityItem = &item
+				}
 			}
 			// 过程说明结束后释放本段的界面标记，避免吞掉真正的最终回答。
 			if event.ID == q.ID && event.Agent == q.Lead && event.ActivityItem != nil && event.ActivityItem.Kind == "commentary" {
@@ -273,6 +303,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					if job.stopping {
 						event = agentEvent{ID: q.ID, Agent: event.Agent, Stage: "已停止", Done: true}
 					}
+					event.predict = q.predict && !mask.active()
 					event.changes = changes
 					delete(sessions, q.ID)
 				} else if event.Done && job.stopping {
@@ -283,6 +314,24 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		}
 		// 每个阶段独立记账，协作时只有最终汇总的主 Agent 继承写入权限。
 		assigned := false
+		// 同一会话只允许一个待处理请求，取消时回收对应的空闲计时。
+		askSecret := func(r *secretRequest) {
+			dispatch(func() {
+				if sessions[q.ID] != job || job.stopping || r.ctx.Err() != nil {
+					if job.secret == r {
+						job.secret = nil
+					}
+					q.idle.activity(r.ID, false)
+					return
+				}
+				if job.secret != nil {
+					r.reply <- secretGrant{}
+					return
+				}
+				job.secret = r
+				q.idle.activity(r.ID, true)
+			})
+		}
 		// 在协议返回时截断模型耗时，进程回收和文件核对仍占用原任务槽位。
 		call := func(ctx context.Context, name, dir, prompt string) (answer string, callErr error) {
 			childID := subtaskTarget(ctx)
@@ -310,9 +359,15 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			started := time.Now()
 			// 每个并行调用单独记录协议起点，避免把进程启动和握手计入工作耗时。
 			forward := emit
+			var firstText time.Time
 			emit := func(e agentEvent) {
 				if !e.workStart.IsZero() {
 					started = e.workStart
+					firstText = started
+				}
+				if e.Delta != "" && !firstText.IsZero() {
+					logSlowAgentStep(targetID, name+" 请求发出至首段文本", firstText)
+					firstText = time.Time{}
 				}
 				forward(e)
 			}
@@ -349,7 +404,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						stat.ContextUsed = meter.Last.Total
 					}
 					if meter.Total != nil {
-						if !resumed {
+						if !stat.resumed {
 							stat.Tokens = meter.Total.difference(tokenCount{})
 						} else if q.baseline != nil {
 							stat.Tokens = meter.Total.difference(*q.baseline)
@@ -361,6 +416,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			if name == "API" {
 				relay := q.relay
 				relay.idle = q.idle
+				if q.secretAPI {
+					relay.grant = (&secretScope{ctx: ctx, ask: askSecret, api: true}).request
+					relay.backup = nil
+				}
 				return finish(relay.turn(ctx, prompt, &stat))
 			}
 			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
@@ -393,10 +452,16 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if !turn.Write {
 					turn.Permission = ""
 				}
-				if turn.Write && !q.Compact && !q.Plan && name == q.Lead {
+				if (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
 					turn.browserMCP = currentBrowserMCP(q.Project)
 					if turn.browserMCP != nil {
-						defer setBrowserAgentOverlay(false, "")
+						if !childMode {
+							scope := &secretScope{history: q.history, historyOnly: stage == "汇总", readOnly: !turn.Write, ctx: ctx, mask: &mask, ask: askSecret}
+							defer bindSecretScope(turn.browserMCP, q.ID, scope)()
+						}
+						if turn.Write {
+							defer setBrowserAgentOverlay(false, "")
+						}
 					}
 				}
 			}
@@ -410,7 +475,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						stat.USD = nil
 						return
 					}
-					if turn.Thread != "" && turn.Thread != stat.nativeID {
+					if turn.Thread != "" && turn.Thread != stat.nativeID && !stat.recovered {
 						stat.USD = nil
 						stat.Tokens = nil
 						answer = ""
@@ -422,22 +487,40 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
+			keep := turn.Helper == "" && !turn.Compact
 			if turn.Write {
 				// 原生工具回执只用于核实来源，整轮预览和撤销仍以本地快照为准。
-				snapshotStart := time.Now()
-				before := boundedTree(ctx, dir)
-				var base string
-				if q.autoStart != "" {
-					base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
+				if snapshot == nil {
+					snapshot = startSnapshot(ctx, dir, targetID)
 				}
+				var before treeImage
+				var base string
 				reports, record := changeReports(dir)
-				logSlowAgentStep(targetID, "准备项目快照", snapshotStart)
 				turn.report = record
-				if ctx.Err() != nil {
-					return "", ctx.Err()
+				ready := false
+				turn.beforePrompt = func() error {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case before = <-snapshot:
+						snapshot = nil
+					}
+					if q.autoStart != "" {
+						base = roundBase(ctx, dir, q.autoStart, q.autoPrevious)
+					}
+					ready = ctx.Err() == nil
+					return ctx.Err()
+				}
+				if !keep {
+					if err := turn.beforePrompt(); err != nil {
+						return "", err
+					}
 				}
 				started = time.Now()
 				defer func() {
+					if !ready {
+						return
+					}
 					changes = compareRound(dir, q, before, boundedTree(context.Background(), dir))
 					if q.autoStart != "" && callErr == nil {
 						check, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -449,7 +532,6 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					}
 				}()
 			}
-			keep := turn.Helper == "" && !turn.Compact
 			if keep {
 				started = time.Time{}
 			}
@@ -502,14 +584,20 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 					if mcpFile, cleanup, err := writeClaudeBrowserMCPConfig(turn.browserMCP); err == nil && mcpFile != "" {
 						release = cleanup
 						args = append(args, "--mcp-config", mcpFile)
+						if turn.browserMCP.SecretOnly {
+							tools := "mcp__devdeck_browser__handoff_read"
+							if stage != "汇总" {
+								tools += ",mcp__devdeck_browser__request_secret"
+							}
+							args = append(args, "--allowedTools", tools)
+						}
+					} else {
+						turn.browserMCP = nil
 					}
 				}
 				role := q.claude.Role
-				if turn.Write && !turn.Plan && name == turn.Lead {
-					role = strings.TrimSpace(role + "\n" + taskGuidance)
-					if hint := browserMCPInstruction(turn.browserMCP); hint != "" {
-						role = strings.TrimSpace(role + "\n" + hint)
-					}
+				if hint := browserMCPInstruction(turn.browserMCP); hint != "" {
+					role = strings.TrimSpace(role + "\n" + hint)
 				}
 				// 只读任务也接收流式进度，避免长回复被当作空闲。
 				for i, arg := range args {
@@ -576,6 +664,10 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 		if q.canReuseAgyLogin() {
 			q.checkAgyOnStart = currentAgyAccount
 		} else if job.agy {
+			// 单人可写回答并行读取登录和项目基线，两者就绪后才向模型发出请求。
+			if !q.Compact && q.canWrite("Antigravity", "回答") {
+				snapshot = startSnapshot(ctx, dir, q.ID)
+			}
 			start := time.Now()
 			current, err := currentAgyAccount(ctx, dir)
 			logSlowAgentStep(q.ID, "Antigravity 登录检查", start)

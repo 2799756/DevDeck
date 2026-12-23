@@ -95,7 +95,7 @@ func (t *acpTurn) finish() (string, error) {
 
 // commentary 将实际工具调用前的说明固定在时间线上，普通连续文本仍拼为一条。
 func (t *acpTurn) commentary() {
-	body, _, _ := splitChatHints(t.answer.String())
+	body, _ := splitChatTitle(t.answer.String())
 	if body = strings.TrimSpace(body); body != "" {
 		a := beginActivity(id(), "commentary", "进展")
 		a.StartedAt, a.Detail = t.messageStart, activityText(body, 2048)
@@ -105,6 +105,8 @@ func (t *acpTurn) commentary() {
 	t.warningStart = 0
 	t.sent, t.last = 0, time.Time{}
 }
+
+const acpTextInterval = 50 * time.Millisecond
 
 // flush 合并相邻文本增量，审批或轮次结束时立即补齐最后一段。
 func (t *acpTurn) flush() {
@@ -120,12 +122,12 @@ func (t *acpTurn) update(params json.RawMessage) error {
 	var p struct {
 		SessionID string
 		Update    struct {
-			SessionUpdate, CurrentModeID string
-			Content                      json.RawMessage
-			Entries                      []struct{ Content, Status string }
-			Used, Size                   int64
-			ConfigOptions                []acpOption
-			Meta                         struct {
+			SessionUpdate, CurrentModeID, Title string
+			Content                             json.RawMessage
+			Entries                             []struct{ Content, Status string }
+			Used, Size                          int64
+			ConfigOptions                       []acpOption
+			Meta                                struct {
 				Antigravity struct{ TurnUsage *acpUsage }
 			} `json:"_meta"`
 		}
@@ -142,6 +144,10 @@ func (t *acpTurn) update(params json.RawMessage) error {
 		t.thinking = nil
 	}
 	switch u.SessionUpdate {
+	case "session_info_update":
+		if t.q.firstTurn && t.q.Helper == "" && u.Title != "" {
+			t.emit(agentEvent{ID: t.q.ID, Agent: "Antigravity", nativeTitle: u.Title})
+		}
 	case "agent_thought_chunk":
 		// 只显示推理状态，不把思考文本拼入回复或落盘。
 		t.q.idle.activity("", false)
@@ -191,7 +197,7 @@ func (t *acpTurn) update(params json.RawMessage) error {
 			t.warningStart = 0
 		}
 		t.q.idle.activity("", false)
-		if time.Since(t.last) >= 80*time.Millisecond {
+		if time.Since(t.last) >= acpTextInterval {
 			t.flush()
 		}
 	case "tool_call", "tool_call_update":
@@ -316,12 +322,22 @@ func (c *acpClient) prompt(t *acpTurn, prompt string, decisions <-chan string) (
 		t.emit(agentEvent{ID: q.ID, steering: &steerResult{steerInput: pending, ready: true, problem: problem}})
 		pending, steerID, steer = steerInput{}, "", q.steer
 	}
+	// 只在有待发文字时计时，后续分片停顿也能刷新，疑似错误前缀仍需等候判定。
+	var flushAt <-chan time.Time
 	for {
+		if t.sent == t.answer.Len() || t.warningStart != 0 {
+			flushAt = nil
+		} else if flushAt == nil {
+			flushAt = time.After(acpTextInterval - time.Since(t.last))
+		}
 		var decision <-chan string
 		if len(waiting) > 0 {
 			decision = decisions
 		}
 		select {
+		case <-flushAt:
+			flushAt = nil
+			t.flush()
 		case <-c.ctx.Done():
 			return "", c.ctx.Err()
 		case choice := <-decision:

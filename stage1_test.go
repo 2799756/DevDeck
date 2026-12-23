@@ -205,7 +205,7 @@ func TestCodexServiceHost(t *testing.T) {
 		{`{"model_provider":"openai"}`, "Codex 默认服务"},
 		{`{"model_provider":"unknown"}`, ""},
 	} {
-		c := &codexRPC{bufio.NewScanner(strings.NewReader(`{"id":21,"result":{"config":` + tt.config + `}}`)), json.NewEncoder(io.Discard)}
+		c := &codexRPC{scan: bufio.NewScanner(strings.NewReader(`{"id":21,"result":{"config":` + tt.config + `}}`)), out: json.NewEncoder(io.Discard)}
 		if got := codexServiceHost(c); got != tt.want {
 			t.Errorf("服务主机不匹配，期望 %q", tt.want)
 		}

@@ -738,8 +738,21 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		} else if err := decodeBody(r, &q); err != nil {
 			return nil, err
 		}
+		if q.Action == "applyTree" {
+			q.treeReply = make(chan treeApplyResult, 1)
+		}
 		select {
 		case d.window.commands <- q:
+			if q.treeReply != nil {
+				select {
+				case result := <-q.treeReply:
+					return result, result.err
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				case <-d.window.done:
+					return nil, fmt.Errorf("工作台已关闭")
+				}
+			}
 			return ok, nil
 		case <-r.Context().Done():
 			return nil, r.Context().Err()

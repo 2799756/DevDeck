@@ -13,7 +13,7 @@
 .settingsSearch {
   display: flex; align-items: center; gap: 7px; flex: 1 1 116px; min-width: 116px; max-width: 216px;
   container: settingsSearch / inline-size;
-  height: 31px; padding: 0 10px;
+  height: 28px; padding: 0 10px;
   background: var(--input-bg); border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-inset);
   border-radius: var(--radius-pill); color: var(--muted);

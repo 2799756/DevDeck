@@ -36,6 +36,8 @@ type callStat struct {
 	nativeID                 string
 	fallback                 string
 	resumed                  bool
+	recovered                bool
+	missingThread            bool
 	OriginProject            string `json:",omitempty"`
 	Agent, Model, Stage      string
 	At, Millis               int64
@@ -110,6 +112,10 @@ func parseClaude(body string, stat *callStat) (string, error) {
 	sort.Strings(names)
 	if len(names) > 0 {
 		stat.Model = strings.Join(names, ", ")
+	}
+	if r.IsError && claudeMissingSession(r.Result) {
+		stat.missingThread = true
+		return "", fmt.Errorf("Claude Code 原会话不存在，下次发送将使用本地历史")
 	}
 	if r.IsError || strings.TrimSpace(r.Result) == "" {
 		return "", fmt.Errorf("Claude Code 未完成请求，请检查授权与模型")
@@ -266,4 +272,10 @@ func (s *chatSession) dailyUsage() dailyUsage {
 		d.add(s.Stats[i])
 	}
 	return d
+}
+
+// claudeMissingSession 只识别 CLI 明确报告会话不存在的错误，不将登录失败视为历史失效。
+func claudeMissingSession(message string) bool {
+	msg := strings.ToLower(message)
+	return strings.Contains(msg, "no conversation found with session id") || strings.Contains(msg, "no session found with session id")
 }

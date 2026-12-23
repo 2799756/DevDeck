@@ -261,15 +261,15 @@ func TestSubtaskDirectFollowupAndSync(t *testing.T) {
 	if err := store.handle(chatCommand{Action: "syncSubtask", ID: child.ID}, dirs); err != nil {
 		t.Fatal("syncSubtask 失败:", err)
 	}
-	if parent.Thread != "" || parent.Baseline != nil || parent.ClaudeCost != nil {
-		t.Fatalf("同步后未重置主对话原生线程与基线: thread=%q baseline=%v", parent.Thread, parent.Baseline)
+	if parent.Thread != "parent-thread-1" || parent.Baseline == nil || parent.Baseline.Total != 800 || parent.ClaudeCost != nil {
+		t.Fatalf("同步后未保留主对话原生线程与基线: thread=%q baseline=%v", parent.Thread, parent.Baseline)
 	}
 	syncMsg := parent.Messages[len(parent.Messages)-1]
 	if syncMsg.Role != "subtask-sync" || !syncMsg.Done || !syncMsg.Context || syncMsg.User || syncMsg.Label != "子线程同步 · Claude Code" || !slices.Equal(syncMsg.Subtasks, []int{child.ID}) || !strings.Contains(syncMsg.Body, "ON CONFLICT DO NOTHING") {
 		t.Fatalf("同步消息字段异常: %+v", syncMsg)
 	}
 
-	// 3. 主对话下一轮自动通过 buildLocalContextPrompt 桥接新同步的结论。
+	// 3. 主对话下一轮自动通过增量交接补入新同步的结论。
 	if err := store.handle(chatCommand{
 		Action: "send", ID: 1, SendID: 20,
 		Request: agentRequest{Project: "p", Lead: "Codex", Profile: "codex-a", Prompt: "按最新索引方案落地改动"},
@@ -278,7 +278,7 @@ func TestSubtaskDirectFollowupAndSync(t *testing.T) {
 	}
 	qParent := store.queue[0]
 	store.queue = nil
-	if qParent.Thread != "" || !strings.Contains(qParent.Prompt, "子线程同步 · Claude Code") || !strings.Contains(qParent.Prompt, "ON CONFLICT DO NOTHING") {
+	if qParent.Thread != "parent-thread-1" || !strings.Contains(qParent.Prompt, "子线程同步 · Claude Code") || !strings.Contains(qParent.Prompt, "ON CONFLICT DO NOTHING") {
 		t.Fatalf("主对话下一轮未衔接子线程同步结论:\n%s", qParent.Prompt)
 	}
 	parent.Status = "已完成"

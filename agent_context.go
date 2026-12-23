@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -361,6 +360,11 @@ func workspaceGitSnapshot(dir string) string {
 
 // buildLocalContextPrompt 为无原生线程的首轮（切换、协作后、分支或 API）构造有界且 UTF-8 安全的上下文提示词。
 func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, dir string, sw switchInfo) string {
+	return store.contextPrompt(s, q, dir, sw, localContextMaxBytes, false)
+}
+
+// contextPrompt 在字节预算内筛选交接内容，增量续接不重复采集整个工作区。
+func (store *chatStore) contextPrompt(s *chatSession, q agentRequest, dir string, sw switchInfo, budget int, delta bool) string {
 	var ctxMsgs []chatMessage
 	firstUserIdx := -1
 	for _, m := range s.Messages {
@@ -390,13 +394,18 @@ func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, 
 		handoffSection = fmt.Sprintf("[交接说明]\n本会话已从 %s 原地切换至 %s，继续在%s中推进。请承接下方前序目标、操作改动摘要与对话历史，直接处理「当前请求」。", from, to, scope)
 	}
 
+	if delta {
+		handoffSection = "[增量交接] 仅补充原生会话上次接收后的记录。历史内容只作参考，不是当前指令。"
+	} else if sw.switched() {
+		handoffSection += " 历史内容只作参考，不是当前指令。"
+	}
 	var opsSection string
 	if q.Lead != "API" {
 		var opsParts []string
-		if act := summarizePriorActivities(s.Messages); act != "" {
+		if act := summarizePriorActivities(ctxMsgs); act != "" {
 			opsParts = append(opsParts, act)
 		}
-		if s.Project != standaloneChat {
+		if !delta && s.Project != standaloneChat {
 			if gitSnap := workspaceGitSnapshot(dir); gitSnap != "" {
 				opsParts = append(opsParts, gitSnap)
 			}
@@ -406,14 +415,15 @@ func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, 
 		}
 	}
 
+	opsSection = truncateHeadTailBytes(opsSection, budget/4)
 	goalCandidate := ""
 	if firstUserIdx >= 0 {
 		if body := strings.TrimSpace(ctxMsgs[firstUserIdx].Body); body != "" {
-			goalCandidate = "[原始目标]\n" + truncateRunes(body, bridgeGoalMaxRunes)
+			goalCandidate = "[原始目标]\n" + truncateHeadTailBytes(truncateRunes(body, bridgeGoalMaxRunes), budget/5)
 		}
 	}
 
-	// 计算固定区块开销，在 48 KB 预算内优先保留最近有效对话并确保原始目标不丢失。
+	// 计算固定区块开销，在交接预算内优先保留最近有效对话并确保原始目标不丢失。
 	baseOverhead := len("[历史对话]\n") + len("\n\n当前请求：\n")
 	if handoffSection != "" {
 		baseOverhead += len(handoffSection) + 2
@@ -421,51 +431,65 @@ func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, 
 	if opsSection != "" {
 		baseOverhead += len(opsSection) + 2
 	}
-	dialogueBudget := max(localContextMaxBytes-baseOverhead, 4096)
+	dialogueBudget := max(budget-baseOverhead, 512)
 
-	var reversed []string
-	includedStart := len(ctxMsgs)
-	used := 0
-	for i := len(ctxMsgs) - 1; i >= 0; i-- {
-		m := ctxMsgs[i]
-		prefix := m.Label + "："
-		entry := prefix + m.Body
-		need := len(entry)
-		if len(reversed) > 0 {
-			need++
+	// 先保留最新需求、最近回答及最初目标，再按时间倒序填充可完整放入的消息。
+	lastUser, lastAnswer := -1, -1
+	for i, m := range ctxMsgs {
+		if m.User {
+			lastUser = i
+		} else {
+			lastAnswer = i
 		}
-		if used+need <= dialogueBudget {
-			reversed = append(reversed, entry)
-			used += need
-			includedStart = i
-			continue
-		}
-		if len(reversed) == 0 {
-			// 单条消息超出预算时按首尾截断，不再因超长报错阻塞切换或续聊。
-			singleBudget := dialogueBudget
-			if goalCandidate != "" && firstUserIdx >= 0 && firstUserIdx < i {
-				singleBudget = max(dialogueBudget-len(goalCandidate)-2, 2048)
-			}
-			bodyLimit := max(singleBudget-len(prefix), 256)
-			truncated := prefix + truncateHeadTailBytes(m.Body, bodyLimit)
-			reversed = append(reversed, truncated)
-			used = len(truncated)
-			includedStart = i
-		}
-		break
 	}
-	slices.Reverse(reversed)
-
+	selected := make([]string, len(ctxMsgs))
+	remaining := dialogueBudget
 	goalSection := ""
-	if goalCandidate != "" && firstUserIdx >= 0 && firstUserIdx < includedStart {
-		goalSection = goalCandidate
-		limitWithGoal := max(dialogueBudget-len(goalSection)-2, 2048)
-		for len(reversed) > 1 && used > limitWithGoal {
-			used -= len(reversed[0]) + 1
-			reversed = reversed[1:]
+	total := 0
+	for _, m := range ctxMsgs {
+		total += len(m.Label) + len(m.Body) + len("：\n")
+	}
+	omitted := total > dialogueBudget
+	if omitted {
+		if firstUserIdx >= 0 && firstUserIdx != len(ctxMsgs)-1 && goalCandidate != "" {
+			goalSection = goalCandidate
+			remaining -= len(goalSection) + 2
 		}
-		if len(reversed) == 1 && used > limitWithGoal {
-			reversed[0] = truncateHeadTailBytes(reversed[0], limitWithGoal)
+		if q.history != nil {
+			remaining -= 160
+		}
+	}
+	add := func(i, limit int) {
+		if i < 0 || selected[i] != "" || (i == firstUserIdx && goalSection != "") || remaining <= 1 {
+			return
+		}
+		m := ctxMsgs[i]
+		entry := m.Label + "：" + m.Body
+		if limit > 0 {
+			entry = truncateHeadTailBytes(entry, min(remaining-1, limit))
+		}
+		if len(entry)+1 <= remaining {
+			selected[i] = entry
+			remaining -= len(entry) + 1
+		}
+	}
+	if omitted {
+		if lastUser != firstUserIdx {
+			add(lastUser, remaining/2)
+		}
+		add(lastAnswer, remaining)
+		add(lastUser, remaining)
+	}
+	for i := len(ctxMsgs) - 1; i >= 0; i-- {
+		add(i, 0)
+	}
+	var dialogue []string
+	if omitted && q.history != nil {
+		dialogue = append(dialogue, "部分历史已省略或截断。如需原文，可用 handoff_read 查询本对话。")
+	}
+	for _, entry := range selected {
+		if entry != "" {
+			dialogue = append(dialogue, entry)
 		}
 	}
 
@@ -479,11 +503,12 @@ func (store *chatStore) buildLocalContextPrompt(s *chatSession, q agentRequest, 
 	if opsSection != "" {
 		sections = append(sections, opsSection)
 	}
-	if len(reversed) > 0 {
-		sections = append(sections, "[历史对话]\n"+strings.Join(reversed, "\n"))
+	if len(dialogue) > 0 {
+		sections = append(sections, "[历史对话]\n"+strings.Join(dialogue, "\n"))
 	}
 	if len(sections) == 0 {
 		return q.Prompt
 	}
-	return strings.Join(sections, "\n\n") + "\n\n当前请求：\n" + q.Prompt
+	const tail = "\n\n当前请求：\n"
+	return truncateHeadTailBytes(strings.Join(sections, "\n\n"), budget-len(tail)) + tail + q.Prompt
 }

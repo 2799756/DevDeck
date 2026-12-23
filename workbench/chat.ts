@@ -7,7 +7,7 @@ import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, ref, shallowReactive, watch } from 'vue'
 import type { AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
-import { agentIconSvg, renderMarkdown, highlightCode } from './format'
+import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
 import type { createGit } from './git'
@@ -52,6 +52,80 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   } = services
 
   let serial = Date.now()
+  const secretNames = ref<string[]>([]), secretBusy = ref(0), secretError = ref('')
+  const secretOpen = ref(false), secretName = ref(''), secretFilter = ref('')
+  const secretRequests = ref<Record<number,import('./types').SecretRequest>>({})
+  const secretRequest = computed(()=>secretRequests.value[current.value])
+  const secretHost = computed(()=>secretRequest.value?.URL ? new URL(secretRequest.value.URL).hostname.replace(/^\[|\]$/g,'') : '')
+  const secretHosts=ref<Record<string,string>>(Object.create(null)), secretBind=ref(false)
+
+  // 仅提供未绑定或与本次域名匹配的项，优先排列已匹配的名称。
+  const secretEligible=computed(()=>secretNames.value.filter(name=>!secretReview.value || !Object.hasOwn(secretHosts.value,name) || secretHosts.value[name]===secretHost.value)
+    .sort((a,b)=>Number(secretHosts.value[b]===secretHost.value)-Number(secretHosts.value[a]===secretHost.value)))
+  const secretReview = ref(''), secretChoice = ref(''), secretSave = ref(false), secretResponse = ref(false)
+  // 改选其他密钥时重新确认域名绑定。
+  watch(secretChoice,()=>{secretBind.value=false})
+  const secretSending = ref(false), secretInput = ref(false)
+  const secretMatches = computed(()=>secretEligible.value.filter(n=>n.toLowerCase().includes(secretFilter.value.trim().toLowerCase())))
+  // 关闭和切换会话时销毁密码输入，禁止跨请求沿用选择。
+  function closeSecrets() {
+    secretOpen.value = false
+    secretName.value = secretFilter.value = secretReview.value = secretChoice.value = ''
+    secretBind.value = secretSave.value = secretResponse.value = secretInput.value = false
+    const dialog = window.document.getElementById('secretDialog') as HTMLDialogElement
+    if (dialog?.open) dialog.close()
+  }
+  watch(()=>secretRequest.value?.ID, id=>{
+    if (secretReview.value && id!==secretReview.value) closeSecrets()
+  },{flush:'sync'})
+  // 右键只打开管理页，授权卡片才允许本次使用。
+  function openSecrets(review=false) {
+    if(secretNames.value.length) secretError.value=''
+    secretReview.value = review ? secretRequest.value?.ID || '' : ''
+    secretInput.value = !secretReview.value || !secretEligible.value.length
+    if (review && secretHost.value) {
+      const matches=secretEligible.value.filter(name=>secretHosts.value[name]===secretHost.value)
+      if(matches.length===1) secretChoice.value=matches[0]
+    }
+    secretOpen.value = true
+    const dialog = document.getElementById('secretDialog') as HTMLDialogElement
+    dialog.showModal()
+  }
+  // 对照当前请求，临时输入仅传递给本地授权命令。
+  async function resolveSecret(allow:boolean) {
+    const r=secretRequest.value, id=current.value
+    if (!r || secretSending.value || (allow && secretReview.value!==r.ID)) return
+    const name=secretInput.value ? '' : secretChoice.value
+    const input=window.document.getElementById('secretValue') as HTMLInputElement|null
+    const text=allow && secretInput.value ? input?.value || '' : ''
+    if (allow && !text.trim() && !secretNames.value.includes(name)) {showToast('请选择或输入密钥');return}
+    if (allow && secretInput.value && secretSave.value && (!secretName.value.trim() || secretNames.value.includes(secretName.value.trim()))) {secretError.value='请输入未使用的名称';return}
+    secretSending.value=true
+    try {
+      if (allow && r.Mode==='file' && !await confirmAction('允许读取密钥','本轮 AI 执行的命令能读取、复制或外发密钥。临时文件最长保留 5 分钟，已复制的内容无法撤回。',true)) return
+      if (id!==current.value || r.ID!==secretRequest.value?.ID) return
+      await window.workbenchCommand({Action:allow?'allowSecret':'denySecret', ID:id, ApprovalID:r.ID,
+        ...(allow ? {SecretName:name,Text:text,AllowSecretFile:r.Mode==='file',SecretResponse:secretResponse.value,
+          BindSecret:!!name && secretBind.value,SaveSecret:secretInput.value && secretSave.value,SecretLabel:secretName.value.trim()} : {})})
+      if(secretReview.value===r.ID) closeSecrets()
+    } catch {showToast('授权提交失败，请重试')}
+    finally {secretSending.value=false}
+  }
+  // 保存和删除使用独立回执，避免旧快照清除表单。
+  async function changeSecret(remove?:string) {
+    if (secretBusy.value) return
+    const name = remove || secretName.value.trim()
+    if (remove && !await confirmAction('删除密钥', '确定删除「'+name+'」？', true)) return
+    const input = document.getElementById('secretValue') as HTMLInputElement
+    if (!remove && (!name || !input.value.trim())) {secretError.value='请填写名称和密钥';return}
+    secretBusy.value = ++serial
+    try {
+      await window.workbenchCommand({Action:remove?'deleteSecret':'saveSecret',ID:0,SendID:secretBusy.value,SecretName:name,Text:remove?'':input.value})
+    } catch {
+      secretBusy.value=0
+      secretError.value='密钥操作失败，请重试'
+    }
+  }
   const cliUpdate=ref(false),cliBusy=ref(''),cliAgent=ref(''),cliMessage=ref(''),cliPicking=ref(false),cliSeq=ref(0)
 
   type PendingAgyAction = {
@@ -91,6 +165,28 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const agySavingAction=ref<''|'saveAgyAccount'|'saveAgySnapshot'|'removeAgyAccount'>('')
   const agySwitchingId=ref('')
   const pendingAgyAction=ref<PendingAgyAction|null>(null)
+  const agyLoginCanceling = ref(false)
+  let pendingAgyLoginSeq = 0
+  let cancelPendingLogin = false
+
+  // 取消指定的浏览器登录，等待后端还原凭据后再解除忙碌状态。
+  async function cancelAgyLogin() {
+    const activeLogin = cliAgent.value === 'Antigravity' && ['addAgyAccount', 'openCLI'].includes(cliBusy.value)
+    // 发起和取消走独立 HTTP 请求，等登录进入后台队列后再取消，避免请求乱序。
+    if (!activeLogin) {
+      cancelPendingLogin = !!pendingAgyLoginSeq
+      return
+    }
+    if (agyLoginCanceling.value) return
+    const seq = cliSeq.value
+    agyLoginCanceling.value = true
+    try {
+      await window.workbenchCommand({ Action: 'cancelAgyLogin', ID: 0, SendID: seq })
+    } catch {
+      agyLoginCanceling.value = false
+      showToast('取消登录失败，请检查工作台连接后重试')
+    }
+  }
 
   // 判断 Antigravity 标识是否属于可保存凭据快照的 Google OAuth 账号。
   function isAgyGoogleAccount(id = '') {
@@ -227,6 +323,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const rawLabel = (label || '').trim()
     agyFeedback.value = ''
     pendingAgyAction.value = { action: 'addAgyAccount', seq }
+    cancelPendingLogin = false
+    pendingAgyLoginSeq = seq
     try {
       await window.workbenchCommand({
         Action: 'addAgyAccount',
@@ -236,6 +334,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       })
       return true
     } catch {
+      if (pendingAgyLoginSeq === seq) pendingAgyLoginSeq = 0
       if (pendingAgyAction.value?.seq === seq) pendingAgyAction.value = null
       agyFeedback.value = '添加账号失败，请检查工作台连接'
       showToast(agyFeedback.value)
@@ -369,9 +468,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   ]
   const developmentLabel = computed(() => developmentModes.find(m => m.value === developmentChoice.value)?.label || worktreeLabel(active.value?.WorktreeDir))
 
-  // 仅展示会话已记录的分支，手动绑定时可直接查看目录。
+  // 区分待应用与已应用后保留的工作树，显示记录的分支和目录。
   function worktreeHint(s: Session) {
-    const state = s.TreeApplying ? '正在应用到主目录' : s.TreeWaiting ? '等待应用到主目录' : s.Parallel && s.Status === '已完成' ? '独立工作树 · 待应用' : '独立工作树'
+    const state = s.TreeApplying ? '正在应用到主目录' : s.TreeWaiting ? '等待应用到主目录' : s.Parallel && s.TreeApplied ? '独立工作树 · 已保留' : s.Parallel && s.Status === '已完成' ? '独立工作树 · 待应用' : '独立工作树'
     return [state, s.Parallel?.Branch, s.WorktreeDir].filter(Boolean).join('\n')
   }
 
@@ -803,10 +902,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (!request?.prompt || request.seq === c.SendID) return undefined
     return { text: request.prompt }
   })
+  // 子线程与主对话分别维护流式解析进度。
+  const subtaskStream = createMarkdownStream()
   const subtaskPartialHTML = computed(() => {
     const c = activeSubtask.value
-    if (!c?.Partial || pageHidden.value) return ''
-    return renderMarkdown(c.Partial, c.ID)
+    return subtaskStream(pageHidden.value ? '' : c?.Partial || '', c?.ID || 0)
   })
   // 在右侧抽屉直接向子线程续聊发送标准 Action: 'send'，绝不改动主对话草稿。
   function sendSubtask(c = activeSubtask.value) {
@@ -2145,7 +2245,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }, 1500)
     cleanup(() => window.clearTimeout(retry))
   })
-  const partialHTML = computed(() => pageHidden.value ? '' : renderMarkdown(active.value?.Partial || '', current.value))
+  const replyStream = createMarkdownStream()
+  const partialHTML = computed(() => replyStream(pageHidden.value ? '' : active.value?.Partial || '', current.value))
   const matchingMessages=computed(()=>{
     const needle=messageQuery.value.trim().toLowerCase()
     const rows: {m: NonNullable<Session['Messages']>[number]; i: number}[] = []
@@ -2595,6 +2696,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     agyAccounts.value=packet.AgyAccounts||[]
     agyProfileError.value=packet.AgyProfileError||''
     agyVaultError.value=packet.AgyVaultError||''
+    secretHosts.value=Object.assign(Object.create(null),packet.SecretHosts||{})
+    secretRequests.value=packet.SecretRequests||{}
+    secretNames.value=packet.SecretNames||[]
+    if (secretBusy.value && packet.SecretSeq===secretBusy.value) {
+      secretBusy.value=0
+      secretError.value=packet.SecretError||''
+      if (!secretError.value) {
+        secretName.value=secretFilter.value=''
+        const input=isBrowser && document.getElementById('secretValue') as HTMLInputElement
+        if(input) input.value=''
+      }
+    } else if (!packet.SecretSeq && packet.SecretError) secretError.value=packet.SecretError
     if(agyCurrent.value!==(packet.AgyCurrent||'')){
       agyCurrent.value=packet.AgyCurrent||''
       resetAgyForm()
@@ -2641,6 +2754,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     cliAgent.value=packet.CLIAgent||''
     cliSeq.value=packet.CLISeq||0
     cliMessage.value=packet.CLIMessage||''
+    if (pendingAgyLoginSeq && cliSeq.value === pendingAgyLoginSeq) {
+      pendingAgyLoginSeq = 0
+      if (cancelPendingLogin && cliBusy.value) void cancelAgyLogin()
+      cancelPendingLogin = false
+    }
+    if (!cliBusy.value) agyLoginCanceling.value = false
     diagnostics.value = Diagnostics ?? []
     diagnosing.value = !!Diagnosing
     rows.value = Rows ?? []
@@ -2816,7 +2935,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       first = false
       filter.value = '全部'
       const last = Chats.find(s => !s.ParentID && s.ID === Selected && s.Status !== '已归档')
-      const id = ids.has(State.Select) ? State.Select : (last?.Project ?? State.Projects[0]?.ID)
+      // 启动时按侧栏顺序选择首个项目，显式打开请求优先，无项目时仍可恢复独立对话。
+      const id = ids.has(State.Select) ? State.Select : (services.groupProjects(State.Projects)[0]?.projects[0]?.ID ?? last?.Project)
       if (!id) {
         reconcile()
         return
@@ -2856,7 +2976,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
             showToast(errMsg)
           }
         } else if (pendingAgy.action === 'addAgyAccount') {
-          if (!cliMessage.value) {
+          if (packet.CLICanceled) {
+            showToast('已取消登录')
+          } else if (!cliMessage.value) {
             showToast('已添加并登录 Antigravity 账号')
           } else {
             agyFeedback.value = cliMessage.value
@@ -3029,8 +3151,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
   }
 
-  // 分批接收剪贴板图片。
+  // 拦截独立粘贴的常见密钥，避免误入聊天草稿和历史。
   function pasteImage(e: ClipboardEvent) {
+    const pasted=e.clipboardData?.getData?.('text/plain')?.trim() || ''
+    const key=pasted.match(/^(?:([\w.-]*(?:API_KEY|TOKEN|PASSWORD|SECRET))\s*=\s*([^\s]+)|((?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w-]{16,}))$/i)
+    if (key) {
+      e.preventDefault()
+      openSecrets(!!secretRequest.value)
+      secretInput.value=true
+      secretName.value=key[1]||''
+      nextTick(()=>{
+        const input=document.getElementById('secretValue') as HTMLInputElement|null
+        if(input) input.value=key[2]||key[3]
+      })
+      return
+    }
     const file = e.clipboardData?.files
     if (file?.length) {
       e.preventDefault()
@@ -3641,13 +3776,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     scrollBottom()
   }
 
-  // 仅在已完成会话的空草稿中显示追问建议。
-  const nextPrompt = computed(() => {
-    const s = active.value
-    return s?.Status === '已完成' && !busy(s) && !s.Detached && !draft.value?.text ? s.NextPrompt || '' : ''
+  // 只显示当前轮建议，接受或忽略后即使清空草稿也不重复出现。
+  const dismissedSuggestions = ref(new Map<number, number>())
+  const promptSuggestion = computed(() => {
+    const s = active.value, d = draft.value
+    if (!globalSettings.value.agent.promptSuggestions || !s?.Suggestion || !d || s.Status !== '已完成' ||
+        !['Codex', 'Claude Code'].includes(s.Lead) || s.ParentID || s.Helper || s.Detached || s.Interaction || s.Approval ||
+        s.Follows?.length || busy(s) || d.text || d.images.length || d.files.length || d.loading || d.pendingSwitch ||
+        d.plan || options.value.length || dismissedSuggestions.value.get(s.ID) === s.SendID) return ''
+    return s.Suggestion
   })
 
-  // Tab 优先接受菜单候选，追问建议只填入草稿。
   // 输入法确认不发送，普通回车优先选择候选，运行中回车排队，Ctrl+回车立即补充。
   function keydown(e: KeyboardEvent) {
     if (e.isComposing || dashboard.value || review.value || settingsOpen.value) return
@@ -3666,9 +3805,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       else cursor.value = (cursor.value + (e.key === 'ArrowUp' ? -1 : 1) + menu.length) % menu.length
       return
     }
-    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && nextPrompt.value) {
+    if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && ['Tab', 'ArrowRight', 'Escape'].includes(e.key) && promptSuggestion.value) {
       e.preventDefault()
-      draft.value.text = nextPrompt.value
+      e.stopPropagation?.()
+      const text = promptSuggestion.value
+      const s = active.value!
+      dismissedSuggestions.value.set(s.ID, s.SendID)
+      if (e.key !== 'Escape') draft.value.text = text
       return
     }
     if (
@@ -3876,7 +4019,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function paletteKey(e: KeyboardEvent) {
     if (e.isComposing) return
     if(treeOpening.value){if(e.key==='Escape')treeOpening.value=false;return}
-    if(treePicker.value || treePreview.value){if(e.key==='Escape' && !treeDraft.value){treePicker.value=false;treePreview.value=undefined}return}
+    if(treePicker.value || treePreview.value){if(e.key==='Escape' && !treePreview.value){treePicker.value=false;treePreview.value=undefined}return}
     if (services.filePreviewOpen.value) {
       if (e.key === 'Escape') services.filePreviewOpen.value = false
       return
@@ -3983,9 +4126,15 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if(cliBusy.value || cliPicking.value)return false
     try {
+      if (action === 'openCLI' && agent === 'Antigravity') {
+        request ??= ++serial
+        cancelPendingLogin = false
+        pendingAgyLoginSeq = request
+      }
       await window.workbenchCommand({Action:action,ID:0,Request:{Lead:agent,Profile:instances.selected},SendID:request})
       return true
     } catch {
+      if (action === 'openCLI') pendingAgyLoginSeq = 0
       notice.value='连接中断，请重试'
       return false
     }
@@ -4160,11 +4309,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   type TreeBlock={Left:string;Right:string;Before:string;After:string;Line:number;result?:string;undo?:(string|undefined)[]}
   type TreeConflict={Path:string;Issue:string;Blocks:TreeBlock[]|null}
-  type TreePreview={Branch:string;Base:string;Stamp:string;Summary:string;Patch:string;Blocked:string;Conflicts?:TreeConflict[]}
+  type TreePreview={Branch:string;Base:string;Stamp:string;Blocked:string;Retain?:string;Conflicts?:TreeConflict[]}
   const treePreview=ref<TreePreview>()
-  const treeDraft=ref<TreePreview>(), treeIndex=ref(0), treeError=ref('')
+  const treeIndex=ref(0), treeError=ref('')
   const treeOpening=ref(false), treeFilesVisible=ref(true)
-  const treeSteps=computed(()=>treeDraft.value?.Conflicts?.flatMap(file=>
+  const treeSteps=computed(()=>treePreview.value?.Conflicts?.flatMap(file=>
     (file.Blocks?.length ? file.Blocks : [undefined]).map(block=>({file,block}))) || [])
   const treeStep=computed(()=>treeSteps.value[treeIndex.value])
   const treeRemaining=computed(()=>treeSteps.value.filter(step=>step.block?.result===undefined).length)
@@ -4226,56 +4375,56 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 只传递冲突片段，其他内容由后端从预合并对象还原。
   function treeResolution(){
-    const draft=treeDraft.value
+    const draft=treePreview.value
     if(!draft?.Conflicts?.length || treeRemaining.value)return
     return {Stamp:draft.Stamp,Results:Object.fromEntries(draft.Conflicts.map(f=>[f.Path,f.Blocks!.map(b=>b.result!)]))}
   }
-  // 复核双方快照并预览最终补丁，保留草稿以便返回调整。
-  async function previewTreeResolution(){
-    const s=active.value,draft=treeDraft.value,resolution=treeResolution()
-    if(!s?.Parallel || !draft || !resolution || treeFinishing.value || busy(s))return
+  // 冲突面板直接编辑本次预合并中的片段。
+  function showTreeConflicts(p:TreePreview){
+    treeIndex.value=0
     treeError.value=''
-    treeFinishing.value=true
-    try{
-      const p=await apiRequest<TreePreview>('/api/git/worktrees','POST',{project:s.Project,op:'preview',targetDir:s.WorktreeDir,resolution})
-      if(current.value!==s.ID || treePreview.value!==draft)return
-      if(p.Base!==draft.Base || p.Branch!==draft.Branch)throw Error('分支已变化，请重新预览')
-      treePreview.value=p
-    }catch(err){treeError.value=String(err)}
-    finally{treeFinishing.value=false}
+    treePreview.value=p
+    goTreeStep(0)
   }
-  // 关闭窗口后释放冲突代码和编辑草稿。
-  watch(treePreview,p=>{if(!p)treeDraft.value=undefined},{flush:'sync'})
-  // 应用前展示来源、目标和预演差异，确认后交给后端复核两端版本。
-  async function finishTree(s:Session,reviewOnly=false){
-    if(!s.Parallel || busy(s) || treeFinishing.value) return
+  // 查看改动复用 Git 审查，仅在明确查看冲突时读取预合并结果。
+  async function reviewTree(s:Session){
+    if(!s.Parallel || busy(s) || treeFinishing.value)return
+    const status=git.gitQuickStatus.value
+    if(!s.TreeIssue?.includes('冲突'))return openChanges(status?.Staged && !status.Dirty?'index':'work')
     treeFinishing.value=true
     treeOpening.value=true
     try{
       const p=await apiRequest<TreePreview>('/api/git/worktrees','POST',{project:s.Project,op:'preview',targetDir:s.WorktreeDir})
       if(current.value!==s.ID || !treeOpening.value)return
-      if(p.Base!==s.Parallel.Base || p.Branch!==s.Parallel.Branch)return showToast('分支已变化，请确认目标为 '+s.Parallel.Base+'，来源为 '+s.Parallel.Branch)
-      if(reviewOnly && !p.Blocked && !p.Conflicts?.length && (git.gitQuickStatus.value?.Dirty || git.gitQuickStatus.value?.Staged)){
-        void openChanges(git.gitQuickStatus.value.Dirty?'work':'index')
-        return
-      }
-      treeIndex.value=0
-      treeError.value=''
-      treeDraft.value=p.Conflicts?.length?p:undefined
-      treePreview.value=p
-      if(treeDraft.value)goTreeStep(0)
+      if(p.Base!==s.Parallel.Base || p.Branch!==s.Parallel.Branch)return showToast('工作树分支已变化，请重新检查')
+      if(p.Conflicts?.length)showTreeConflicts(p)
+      else showToast(p.Blocked || '当前没有冲突，可以直接应用')
     }catch(err){if(treeOpening.value)showToast(String(err))}
     finally{treeOpening.value=false;treeFinishing.value=false}
   }
-  // 确认仅消费一次预览版本，切换会话后不可沿用。
-  function confirmTreeMerge(){
-    const p=treePreview.value,s=active.value
-    if(!p || p.Blocked || p.Conflicts?.length || !s?.Parallel || busy(s) || treeFinishing.value)return
+  // 一次请求完成比对和应用，冲突时保留编辑内容供修正或重试。
+  async function finishTree(s:Session){
+    if(!s.Parallel || !s.WorktreeDir || busy(s) || treeFinishing.value || current.value!==s.ID)return
     const Resolution=treeResolution()
-    treePreview.value=undefined
-    if(Resolution){
-      void window.workbenchCommand({Action:'finishTree',ID:s.ID,ApprovalID:p.Stamp,Resolution}).catch(err=>showToast(String(err)))
-    }else void command('finishTree',s.ID,undefined,p.Stamp)
+    if(treePreview.value && !Resolution)return
+    treeFinishing.value=true
+    treeError.value=''
+    try{
+      const r=await apiRequest<{Files:number;Retained:string;Conflict?:TreePreview}>('/api/command','POST',{
+        Action:'applyTree',ID:s.ID,Request:{Project:s.Project,WorktreeDir:s.WorktreeDir},Resolution,
+      })
+      if(r.Conflict){
+        if(current.value===s.ID && active.value?.WorktreeDir===s.WorktreeDir)showTreeConflicts(r.Conflict)
+        else showToast('工作树存在冲突，尚未应用')
+        return
+      }
+      if(current.value===s.ID)treePreview.value=undefined
+      const summary=r.Files ? '已应用 '+r.Files+' 个文件' : '没有新增改动'
+      showToast(summary+(r.Retained?'，已保留工作树。'+r.Retained:'，已清理工作树并归档会话'))
+    }catch(err){
+      if(treePreview.value && current.value===s.ID)treeError.value=String(err)
+      else showToast(String(err))
+    }finally{treeFinishing.value=false}
   }
   watch(current, () => { treeChoices.value = []; treePicker.value=false; treeOpening.value=false; treePreview.value=undefined },{flush:'sync'})
 
@@ -4323,13 +4472,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     return canSteer.value ? 'Enter 排队 · Ctrl + Enter 立即补充' : 'Enter 排队 · Shift + Enter 换行'
   })
+  // 输入时仅提示发送进度或阻塞原因，快捷键保留在空输入框和发送按钮上。
   const followHint = computed(() => {
     const s = active.value
     if (!s || !busy(s) || s.Detached || s.Progress === '正在停止') return ''
     const request = submitting.get(s.ID)
     if (request) return request.steer ? '正在发送给当前任务…' : '正在加入队列…'
     if (!draft.value?.text.trim()) return ''
-    return followBlock.value || followKeys.value
+    return followBlock.value
   })
   // 键盘和鼠标共用发送规则，显式引导不可用时保留草稿。
   function appendDuringTurn(s: Session, steer: boolean) {
@@ -4682,9 +4832,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   return {
+    secretNames,secretName,secretFilter,secretBusy,secretError,secretOpen,openSecrets,closeSecrets,changeSecret,
+    secretRequests,secretHosts,secretBind,secretEligible,
+    secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
     pendingView, maxTextFiles, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
-    instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq,
+    instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
     dismissCollaborator, childrenByParent, subtaskById, parentSubtaskStats, activeSubtasks, activeSubtaskStats, openSubtaskId, activeSubtask, activeSubtaskDraft, subtaskBodyEl, subtaskInputEl, syncingSubtaskId, subtaskHistoryLoading, subtaskHistoryError, subtaskCardsFor, subtaskDraft, subtaskPermissionOptions, subtaskMode, setSubtaskMode, openSubtask, closeSubtaskDrawer, toggleSubtaskDrawer, loadSubtaskHistory, subtaskOutgoing, subtaskPartialHTML, sendSubtask, subtaskKeydown, canSyncSubtask, syncSubtask, subtaskReplies, subtaskCheckedReplies, subtaskQuestions, subtaskFileApproval, subtaskAnswersComplete, answerSubtaskQuestions,
@@ -4698,10 +4851,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
-    choose, send, keydown, nextPrompt, unavailable, accountIssue, diagnosisNotice, palette, search,
+    choose, send, keydown, promptSuggestion, unavailable, accountIssue, diagnosisNotice, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
-    treeDraft, treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, previewTreeResolution,
+    treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, confirmTreeMerge, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
+    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
   }
 }

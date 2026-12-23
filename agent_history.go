@@ -82,6 +82,8 @@ type turnFinish struct {
 }
 
 type chatSession struct {
+	suggestion                                    string
+	Suggestion                                    string `json:",omitempty"` // 仅在界面快照填充，不写入历史。
 	ParentID                                      int    `json:",omitempty"`
 	SubTask                                       string `json:",omitempty"`
 	ActiveSubtasks                                []int  `json:",omitempty"`
@@ -130,6 +132,9 @@ type chatSession struct {
 	Second, ClaudeModel, AgyModel                 string
 	Stats                                         []callStat
 	Baseline                                      *tokenCount
+	PendingSummary                                string          `json:",omitempty"`
+	Parked                                        []parkedThread  `json:",omitempty"`
+	NativeProgress                                *nativeProgress `json:",omitempty"`
 	stream                                        *strings.Builder
 	lazy, saved                                   bool
 	Previous                                      string
@@ -138,46 +143,52 @@ type chatSession struct {
 	SendID                                        int64
 	ID                                            int
 	Project, Title, Status                        string
-	NextPrompt                                    string `json:",omitempty"`
-	awaitingTitle                                 bool
-	Lead, Helper, Model, Effort                   string
-	Actual, Progress, Approval, Partial           string
-	Write                                         bool
-	Messages                                      []chatMessage
-	HistoryKey                                    string `json:",omitempty"`
-	HistoryCount                                  int    `json:",omitempty"`
-	historyKey                                    string
-	historyCount                                  int
-	historyDir                                    string
-	Thread                                        string
-	Dir                                           string
-	Pinned                                        bool  `json:",omitempty"`
-	LastMessageAt                                 int64 `json:",omitempty"`
+
+	awaitingTitle                       bool
+	nativeTitle                         string
+	Lead, Helper, Model, Effort         string
+	Actual, Progress, Approval, Partial string
+	Write                               bool
+	Messages                            []chatMessage
+	HistoryKey                          string `json:",omitempty"`
+	HistoryCount                        int    `json:",omitempty"`
+	historyKey                          string
+	historyCount                        int
+	historyDir                          string
+	Thread                              string
+	Dir                                 string
+	Pinned                              bool  `json:",omitempty"`
+	LastMessageAt                       int64 `json:",omitempty"`
 }
 
 type chatCommand struct {
-	Force          bool   `json:",omitempty"`
-	AllowSwitch    bool   `json:",omitempty"`
-	Text           string `json:",omitempty"`
-	AgyAccount     agyAccount
-	Relay          relayAccount
-	CodexProvider  codexProviderInput
-	Answers        []string
-	Config         agentProfile
-	FollowID       int64
-	QueuedID       int64
-	NextPermission string
-	Desktop        *desktopRequest
-	Index, ForkID  int
-	PlanID         string
-	Review         reviewRequest
-	IDs            []int
-	ApprovalID     string
-	Resolution     *treeResolution `json:",omitempty"`
-	SendID         int64
-	Action         string
-	Request        agentRequest
-	ID             int
+	treeReply                                   chan treeApplyResult
+	BindSecret                                  bool
+	AllowSecretFile, SecretResponse, SaveSecret bool
+	SecretLabel                                 string
+	SecretName                                  string `json:",omitempty"`
+	Force                                       bool   `json:",omitempty"`
+	AllowSwitch                                 bool   `json:",omitempty"`
+	Text                                        string `json:",omitempty"`
+	AgyAccount                                  agyAccount
+	Relay                                       relayAccount
+	CodexProvider                               codexProviderInput
+	Answers                                     []string
+	Config                                      agentProfile
+	FollowID                                    int64
+	QueuedID                                    int64
+	NextPermission                              string
+	Desktop                                     *desktopRequest
+	Index, ForkID                               int
+	PlanID                                      string
+	Review                                      reviewRequest
+	IDs                                         []int
+	ApprovalID                                  string
+	Resolution                                  *treeResolution `json:",omitempty"`
+	SendID                                      int64
+	Action                                      string
+	Request                                     agentRequest
+	ID                                          int
 }
 
 type chatStore struct {
@@ -316,6 +327,7 @@ func (s *chatSession) append(m chatMessage) {
 			size += len(a.Title) + len(a.Detail) + len(a.ID) + 96
 		}
 		if i < len(s.Messages)-1 && (size > 2<<20 || len(s.Messages)-i > 200) {
+			s.trimNativeProgress(i + 1)
 			s.Messages = append([]chatMessage(nil), s.Messages[i+1:]...)
 			break
 		}
@@ -347,6 +359,9 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 			}
 		}
 		item := *s
+		if s.Status == "已完成" && s.Thread != "" && visible {
+			item.Suggestion = s.suggestion
+		}
 		item.ActiveSubtasks = slices.Clone(s.ActiveSubtasks)
 		if separate {
 			item.HistoryKey, item.HistoryCount = s.historyKey, s.historyCount
@@ -382,6 +397,8 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		if visible {
 			item.Steps = slices.Clone(s.Steps)
 		}
+		item.PendingSummary = ""
+		item.Parked, item.NativeProgress = nil, nil
 		item.Baseline = nil
 		item.ClaudeCost = nil
 		if r := store.findRound(s.ID, s.Project, s.Dir); r != nil {
@@ -471,13 +488,23 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		return
 	}
+	if e.nativeTitle != "" {
+		if s.awaitingTitle && e.Agent == s.Lead {
+			if title := cleanChatTitle(e.nativeTitle); title != "" {
+				s.nativeTitle = title
+			}
+		}
+		return
+	}
 	if e.Done {
-		if !e.Failed && e.Body != "" {
-			if s.awaitingTitle && e.title != "" {
+		if !e.Failed && e.Body != "" && s.awaitingTitle {
+			if s.nativeTitle != "" {
+				s.Title = s.nativeTitle
+			} else if e.title != "" {
 				s.Title = e.title
 			}
-			s.NextPrompt = e.next
 		}
+		s.nativeTitle = ""
 		s.awaitingTitle = false
 		s.CanSteer, s.steering, s.steeringQueued = false, 0, 0
 	}
@@ -520,6 +547,10 @@ func (store *chatStore) update(e agentEvent) {
 		s.Started = e.workStart.UnixMilli()
 	}
 	if e.Activity != "" {
+		// 工具标题只保留在步骤中，避免步骤结束后命令或路径回显到回复标题。
+		if e.ActivityItem != nil {
+			e.Activity = "正在工作中"
+		}
 		s.Progress = e.Agent + " · " + e.Activity
 		return
 	}
@@ -527,6 +558,9 @@ func (store *chatStore) update(e agentEvent) {
 		s.saved = false
 	}
 	if e.Thread != "" {
+		if s.Thread != e.Thread && s.PendingSummary != e.Thread {
+			s.NativeProgress = &nativeProgress{}
+		}
 		s.Thread = e.Thread
 	}
 	if e.Stat != nil {
@@ -535,6 +569,19 @@ func (store *chatStore) update(e agentEvent) {
 			s.turnMillis = stat.Millis
 		}
 		stat.OriginProject = s.Project
+		// Claude CLI 的错误可能晚于发送，不重放本轮。下一次请求从本地历史继续。
+		if stat.missingThread && stat.resumed && stat.Agent == "Claude Code" && s.Lead == stat.Agent {
+			s.Thread, s.PendingSummary = "", ""
+			s.NativeProgress = nil
+			s.Baseline, s.ClaudeCost = nil, nil
+			forgetAgent(s.ID)
+		}
+		if stat.Agent == s.Lead && (s.Helper == "" || stat.Stage == "汇总") && stat.ContextSize > 0 {
+			if s.NativeProgress == nil {
+				s.NativeProgress = &nativeProgress{Seen: len(s.Messages)}
+			}
+			s.NativeProgress.Size, s.NativeProgress.Used, s.NativeProgress.Model = stat.ContextSize, stat.ContextUsed, stat.Model
+		}
 		if stat.Agent == "Claude Code" && (s.Helper == "" || stat.Stage == "汇总") {
 			total := stat.USD
 			if stat.resumed {
@@ -667,11 +714,19 @@ func (store *chatStore) update(e agentEvent) {
 		if e.Stage == "已停止" || e.Stage == "超时" {
 			s.Status = e.Stage
 		}
-		if e.Failed || e.Body == "" {
-			if s.Helper != "" {
-				s.Thread = ""
-				forgetAgent(s.ID)
+		if s.PendingSummary != "" {
+			if s.Thread == "" && (e.Failed || e.Body == "") {
+				s.Thread = s.PendingSummary
 			}
+			s.PendingSummary = ""
+		}
+		if !e.Failed && e.Body != "" && s.Thread != "" && e.Stage != "压缩上下文" {
+			if s.NativeProgress == nil {
+				s.NativeProgress = &nativeProgress{}
+			}
+			s.NativeProgress.Seen = len(s.Messages)
+		}
+		if e.Failed || e.Body == "" {
 			// 中断时无法确认最后一帧计数，避免把未观察到的费用归给下一轮。
 			s.Baseline = nil
 			s.ClaudeCost = nil
@@ -679,7 +734,7 @@ func (store *chatStore) update(e agentEvent) {
 		}
 		// 测试失败保留有效回复和原生线程，但不自动继续排队任务或合并工作树。
 		if s.testsFailed() && s.Status == "已完成" {
-			s.Progress, s.NextPrompt = "测试失败", ""
+			s.Progress = "测试失败"
 		}
 		canContinue := s.Status == "已完成" && !s.testsFailed()
 		s.verifiedTree = ""
@@ -772,12 +827,14 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			s.Follows = nil
 			s.Verification, s.testsPassed = nil, false
+			s.Parked, s.NativeProgress = nil, nil
 			s.Project, s.Dir = cmd.Request.Project, dir
 			forgetAgent(s.ID)
 			s.WorktreeDir, s.ProjectRoot, s.Parallel = "", "", nil
 			s.Steps, s.PlanID, s.ForkOf = nil, "", 0
 			s.Baseline = nil
 			s.ClaudeCost = nil
+			s.suggestion = ""
 			s.Thread, s.Actual, s.Write = "", "", false
 			for i := range s.Messages {
 				s.Messages[i].Context = false
@@ -922,6 +979,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			}
 			forgetAgent(s.ID)
 			s.Thread, s.Actual, s.Write = "", "", false
+			s.NativeProgress = nil
 			s.Baseline, s.ClaudeCost = nil, nil
 			if len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
@@ -1027,6 +1085,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	q := cmd.Request
 	q.ID = cmd.ID
+	// 文本 API 仅在当前消息明确提及保险箱时启用工具，避免改变普通聊天兼容性。
+	q.secretAPI = q.Lead == "API" && (strings.Contains(q.Prompt, "保险箱") || strings.Contains(q.Prompt, "request_secret"))
 	q.AllowSwitch = cmd.AllowSwitch || cmd.Request.AllowSwitch
 	// 审核通过后可能写入，与自动模式共用变更记录和撤销保护。
 	if q.Review {
@@ -1068,13 +1128,6 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	if s != nil && cmd.SendID != 0 && s.SendID >= cmd.SendID {
 		return fmt.Errorf("该请求已处理，请勿重复发送")
-	}
-	if s != nil && s.Thread != "" && !sw.switched() {
-		for _, other := range store.items {
-			if other != s && other.Thread == s.Thread && s.Lead == other.Lead {
-				return fmt.Errorf("多个会话引用了同一原生线程，请新开会话")
-			}
-		}
 	}
 	if len(q.images()) > 0 {
 		total := 0
@@ -1195,16 +1248,16 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		if s.Status == "已归档" && store.activeCount(dirs) >= maxSessions {
 			return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 		}
-		if !sw.switched() && s.Thread != "" {
-			q.baseline = s.Baseline
-			if q.Helper == "" {
-				q.Thread = s.Thread
-			} else {
-				q.summaryThread, q.summaryPrompt = s.Thread, q.Prompt
-				q.Prompt = store.buildLocalContextPrompt(s, q, dir, sw)
-			}
-		} else {
-			q.Prompt = store.buildLocalContextPrompt(s, q, dir, sw)
+		if q.Lead != "API" && !q.Compact {
+			q.history = newHandoffHistory(s.Messages)
+		}
+		target, err := store.selectNative(s, q, sw)
+		if err != nil {
+			return err
+		}
+		store.prepareNativePrompt(s, &q, sw, target)
+		if sw.switched() || target.Thread != s.Thread {
+			s.switchNative(target)
 		}
 	} else {
 		if store.file != "" {
@@ -1220,6 +1273,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			s.ProjectRoot = dirs[q.Project]
 		}
 		q.firstTurn, s.awaitingTitle = true, true
+		if q.Lead != "API" {
+			q.history = newHandoffHistory(nil)
+		}
 		store.items = append([]*chatSession{s}, store.items...)
 	}
 	s.saved = false
@@ -1230,16 +1286,8 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			s.append(chatMessage{Role: "switch", Done: true, Label: "模型交接", Body: change})
 		}
 	}
-	if sw.switched() {
-		forgetAgent(s.ID)
-		// 原地切换主 Agent 或账号时清空旧原生线程与计费基线，首轮完成后建立新原生线程。
-		s.Lead = q.Lead
-		s.Thread = ""
-		s.Baseline = nil
-		s.ClaudeCost = nil
-		if sw.leadChanged && q.Lead == "Antigravity" && q.agyProfile == "" {
-			s.AgyProfile = ""
-		}
+	if sw.leadChanged && q.Lead == "Antigravity" && q.agyProfile == "" {
+		s.AgyProfile = ""
 	}
 	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact && q.Lead != "API" {
 		chars := []rune(fixed)
@@ -1260,7 +1308,6 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = 0
-	s.NextPrompt = ""
 	if s.Parallel != nil && !q.Compact {
 		const scope = "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
 		q.Prompt += scope
@@ -1273,9 +1320,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 		q.autoPrevious = s.verifiedTree
 	}
 	store.queue = append(store.queue, q)
-	// 分派失败或中途退出时不续接缺少本轮内容的线程，由汇总阶段重新确认编号。
-	if q.Helper != "" {
-		s.Thread, s.Baseline = "", nil
+	// 汇总回写前保留原生编号，仅用于异常恢复，不将未确认的线程用于下一轮。
+	if q.summaryThread != "" {
+		s.PendingSummary, s.Thread, s.Baseline = q.summaryThread, "", nil
 	}
 	s.Helper, s.Second = q.Helper, q.Second
 	s.ActiveSubtasks = nil
@@ -1289,6 +1336,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	}
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
+	s.suggestion = ""
 	s.SendID = cmd.SendID
 	s.SharedFile = ""
 	s.CanSteer, s.SteerID, s.SteerError, s.steering, s.steeringQueued = false, 0, "", 0, 0

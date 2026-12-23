@@ -65,7 +65,7 @@
     </div>
     <template v-else>
       <div v-if="!activeSubtask.Messages?.length && !busy(activeSubtask)" class="subtaskEmptyState">
-        子线程已就绪，可直接发送追问或查看结果。
+        暂无消息
       </div>
 
       <template v-for="(m, idx) in (activeSubtask.Messages || [])" :key="activeSubtask.ID + '-m-' + idx">
@@ -133,7 +133,7 @@
         <template v-for="list in [{ tasks: activeSubtask.Tasks, live: busy(activeSubtask) }]" :key="'st-live-' + activeSubtask.ID">
           <!-- include:task_list.html -->
         </template>
-        <div v-if="activeSubtask.Partial && !activeSubtask.Activities?.some(a => a.Kind === 'commentary' && a.Status === 'running')" class="mdBody subtaskMdBody" v-html="subtaskPartialHTML"></div>
+        <component v-if="activeSubtask.Partial && !activeSubtask.Activities?.some(a => a.Kind === 'commentary' && a.Status === 'running')" :is="StreamBody" class="subtaskMdBody" :blocks="subtaskPartialHTML"/>
       </article>
 
       <!-- 子线程独立交互提问与权限审批卡 -->
@@ -189,7 +189,7 @@
         maxlength="4000"
         rows="2"
         :aria-label="'继续与 ' + agentDisplayName(activeSubtask.Lead) + ' 子线程对话'"
-        :placeholder="busy(activeSubtask) ? '子线程正在执行，可点击右侧按钮停止…' : '继续追问 ' + agentDisplayName(activeSubtask.Lead) + '，Enter 发送，Shift+Enter 换行'"
+        :placeholder="busy(activeSubtask) ? '执行中…' : '继续追问 ' + agentDisplayName(activeSubtask.Lead) + ''"
         @keydown="subtaskKeydown($event, activeSubtask)"
       ></textarea>
       <div class="subtaskComposerBar">
@@ -208,7 +208,7 @@
             </select>
           </label>
           <span class="subtaskModeHint" :class="{ writable: subtaskMode(activeSubtask) !== 'read' }">
-            {{ subtaskMode(activeSubtask) === 'read' ? '只读 · 不改文件' : subtaskMode(activeSubtask) === 'review' ? '写入前询问' : '允许修改工作区' }}
+            {{ subtaskMode(activeSubtask) === 'read' ? '只读' : subtaskMode(activeSubtask) === 'review' ? '写入前询问' : '允许修改工作区' }}
           </span>
         </div>
         <div class="subtaskComposerRight">

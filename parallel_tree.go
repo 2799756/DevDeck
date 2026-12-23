@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -72,7 +73,19 @@ func newParallelTree(root string, id int) (*parallelTree, error) {
 	return t, nil
 }
 
-// parallelIgnoredNotice 列出需保留的忽略项，仅放行有同级包清单的依赖目录。
+// devDeckBuildFile 仅识别本项目本地编译生成的普通文件。
+func devDeckBuildFile(dir, name string) bool {
+	switch name {
+	case "workbench/assets/ui.css", "workbench/assets/ui.js",
+		"build/DevDeck-Lite.exe", "build/WebView2Loader.dll",
+		"build/run/DevDeck-Lite.exe", "build/run/WebView2Loader.dll":
+		info, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil && info.Mode().IsRegular()
+	}
+	return false
+}
+
+// parallelIgnoredNotice 列出需保留的忽略项，跳过已确认的依赖和本项目构建产物。
 func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 	raw, err := runGit(ctx, dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 	if err != nil {
@@ -80,6 +93,38 @@ func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 	}
 	var paths []string
 	count := 0
+	devDeck := false
+	if strings.Contains(string(raw), "build/") || strings.Contains(string(raw), "workbench/assets/ui.") {
+		mod, e := os.ReadFile(filepath.Join(dir, "go.mod"))
+		line, _, _ := strings.Cut(string(mod), "\n")
+		devDeck = e == nil && strings.TrimSpace(line) == "module devdeck"
+	}
+	var checkIgnored func(string)
+	checkIgnored = func(name string) {
+		if devDeck && devDeckBuildFile(dir, name) {
+			return
+		}
+		// Git 会折叠整个忽略目录，仅展开已知层级，未知内容仍阻止清理。
+		if devDeck && (name == "build/" || name == "build/run/") {
+			path := filepath.Join(dir, name)
+			if info, e := os.Lstat(path); e == nil && info.IsDir() {
+				if entries, e := os.ReadDir(path); e == nil {
+					for _, entry := range entries {
+						child := name + entry.Name()
+						if entry.IsDir() {
+							child += "/"
+						}
+						checkIgnored(child)
+					}
+					return
+				}
+			}
+		}
+		count++
+		if len(paths) < 5 {
+			paths = append(paths, name)
+		}
+	}
 	for name := range strings.SplitSeq(string(raw), "\x00") {
 		if name == "" {
 			continue
@@ -92,10 +137,7 @@ func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 				continue
 			}
 		}
-		count++
-		if len(paths) < 5 {
-			paths = append(paths, name)
-		}
+		checkIgnored(name)
 	}
 	if count == 0 {
 		return "", nil
@@ -149,8 +191,28 @@ func (t *parallelTree) discardUnused(root string) {
 }
 
 type treePreview struct {
-	Base, Branch, Stamp, Summary, Patch, Blocked string
-	Conflicts                                    []treeConflict `json:",omitempty"`
+	Base, Branch, Stamp, Summary, Patch, Blocked, Retain string
+	Conflicts                                            []treeConflict `json:",omitempty"`
+}
+
+type treeApplyResult struct {
+	Files    int
+	Retained string
+	Conflict *treePreview `json:",omitempty"`
+	err      error
+}
+
+// applyTreeNow 绑定点击时的工作树，直接返回应用结果或待编辑的冲突。
+func (store *chatStore) applyTreeNow(cmd chatCommand, dirs map[string]string) (out treeApplyResult) {
+	s := store.find(cmd.ID)
+	if s == nil || s.Parallel == nil || s.WorktreeDir == "" || s.WorktreeDir != cmd.Request.WorktreeDir || s.Project != cmd.Request.Project {
+		out.err = fmt.Errorf("会话或工作树已变化，请重新检查")
+		return
+	}
+	if out.err = store.ensureBody(s); out.err == nil {
+		out.err = store.applyParallelResult(s, dirs, "", nil, cmd.Resolution, &out)
+	}
+	return
 }
 
 // finishParallel 串行复核会话和预览版本，仅应用预览中的内容，失败保留现场。
@@ -160,6 +222,11 @@ func (store *chatStore) finishParallel(s *chatSession, dirs map[string]string, s
 
 // applyParallel 复用手动与自动应用的分支、版本和冲突检查，子线程不得直接应用工作树。
 func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion, resolution *treeResolution) error {
+	return store.applyParallelResult(s, dirs, stamp, completion, resolution, nil)
+}
+
+// applyParallelResult 共用归属、预合并和清理校验，直接应用时复用本次生成的完整补丁。
+func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]string, stamp string, completion *treeCompletion, resolution *treeResolution, out *treeApplyResult) error {
 	if s.ParentID > 0 {
 		return fmt.Errorf("子线程不支持应用工作树，请在主会话操作")
 	}
@@ -169,12 +236,18 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	if t == nil || t.Start == "" || t.Path != s.Dir || t.Path != s.WorktreeDir || !s.belongsTo(dirs) || s.Status == "已归档" || len(s.Follows) > 0 {
 		return fmt.Errorf("会话归属已变化或仍有待发送消息")
 	}
+	if store.targetRunning(root) {
+		return fmt.Errorf("请等待主目录写入任务结束")
+	}
 	for _, other := range store.items {
-		if other != s && other.ParentID != s.ID && strings.EqualFold(other.Dir, t.Path) {
-			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动检查")
+		if !strings.EqualFold(other.Dir, t.Path) {
+			continue
 		}
-		if (strings.EqualFold(other.Dir, root) || strings.EqualFold(other.Dir, t.Path)) && (other.interrupted() || store.jobs[other.ID] != nil) {
-			return fmt.Errorf("请等待源目录和目标目录的任务结束")
+		if other.interrupted() || store.jobs[other.ID] != nil || len(other.Follows) > 0 {
+			return fmt.Errorf("请等待工作树任务结束")
+		}
+		if other != s && other.ParentID != s.ID && (other.Parallel != nil || other.Project != s.Project || (other.Status != "已完成" && other.Status != "已归档")) {
+			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动检查")
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -182,6 +255,16 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	p, err := prepareApplication(ctx, root, t.Path)
 	if err != nil {
 		return err
+	}
+	if out != nil && (p.Base != t.Base || p.Branch != t.Branch) {
+		return fmt.Errorf("工作树分支已变化，请重新检查")
+	}
+	if out != nil && resolution == nil && len(p.conflictPaths) > 0 {
+		if err = p.resolve(ctx, root, nil); err != nil {
+			return err
+		}
+		out.Conflict = &p.treePreview
+		return nil
 	}
 	if !automatic && resolution != nil {
 		if err = p.resolve(ctx, root, resolution); err != nil {
@@ -199,7 +282,7 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	} else if t.Snapshot != p.initial || p.legacy {
 		return fmt.Errorf("初始快照已变化，请检查工作树")
 	}
-	if (!automatic && p.Stamp != stamp) || p.Base != t.Base || p.Branch != t.Branch {
+	if (!automatic && out == nil && p.Stamp != stamp) || p.Base != t.Base || p.Branch != t.Branch {
 		return fmt.Errorf("分支或文件已变化，请重新预览")
 	}
 	if automatic && p.initial != p.source {
@@ -242,10 +325,32 @@ func (store *chatStore) applyParallel(s *chatSession, dirs map[string]string, st
 	if err = applyPatch(ctx, root, p.patch); err != nil {
 		return fmt.Errorf("主目录已变化，未能应用，请重新预览：%w", err)
 	}
-	if err = clearAppliedTree(ctx, root, t, p); err != nil {
+	if out != nil && len(p.patch) > 0 {
+		// --no-renames 补丁中每个文件各有一行独立的 diff 头。
+		out.Files = 1 + bytes.Count(p.patch, []byte("\ndiff --git "))
+	}
+	err = clearAppliedTree(ctx, root, t, p)
+	if retained, ok := err.(*retainedTree); ok {
+		// 保留工作树时推进已核实的基线，后续只应用新增改动。
+		old := p.initial
+		if p.legacy {
+			old = ""
+		}
+		if _, e := runGit(ctx, t.Path, "update-ref", "refs/worktree/devdeck-base", p.source, old); e != nil {
+			return fmt.Errorf("已应用，工作树保留，更新任务基线失败：%w", e)
+		}
+		t.Snapshot = p.source
+		s.TreeApplied, s.saved = true, false
+		s.TreeIssue = "已应用到主目录，已保留工作树。" + retained.notice
+		if out != nil {
+			out.Retained = retained.notice
+		}
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("已应用，工作树保留：%w", err)
 	}
-	s.TreeApplied = p.source != p.initial
+	s.TreeApplied = s.TreeApplied || p.source != p.initial
 	return store.releaseParallel(ctx, s, root, automatic)
 }
 
@@ -258,12 +363,18 @@ func (store *chatStore) releaseParallel(ctx context.Context, s *chatSession, roo
 	s.saved, s.TreeIssue = false, ""
 	s.verifiedTree = ""
 	s.Dir, s.ProjectRoot, s.WorktreeDir, s.Thread, s.Parallel = root, "", "", "", nil
+	s.Parked, s.NativeProgress = nil, nil
 	s.Baseline, s.ClaudeCost = nil, nil
-	for _, c := range store.childSessions(s.ID) {
-		if !automatic && c.Status != "已归档" {
+	for _, c := range store.items {
+		// 清理后解除同项目历史会话的失效目录绑定，保留其归档状态。
+		if c.ParentID != s.ID && !strings.EqualFold(c.Dir, t.Path) {
+			continue
+		}
+		if c.ParentID == s.ID && !automatic && c.Status != "已归档" {
 			c.Status, c.Previous = "已归档", c.Status
 		}
 		c.Dir, c.ProjectRoot, c.WorktreeDir, c.Thread = root, "", "", ""
+		c.Parked, c.NativeProgress = nil, nil
 		c.Baseline, c.ClaudeCost = nil, nil
 		c.saved = false
 	}

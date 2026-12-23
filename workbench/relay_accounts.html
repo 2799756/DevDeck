@@ -47,7 +47,7 @@
                    :aria-expanded="relay.modelMenuOpen && relay.models.length > 0"
                    aria-autocomplete="list"
                    :value="api.Model"
-                   placeholder="输入模型 ID，或点击“获取模型”后搜索选择"
+                   placeholder="输入或选择模型 ID"
                    @input="relay.onModelInput(api, $event.target.value)"
                    @focus="relay.onModelFocus()"
                    @blur="relay.onModelBlur()"
@@ -69,13 +69,13 @@
                     @mousedown.prevent="relay.pickModel(api, m)">
               <code>{{ m }}</code>
             </button>
-            <div v-if="!relay.filteredModels.length" class="relayModelEmpty">无匹配模型，可直接保留手填的模型 ID</div>
+            <div v-if="!relay.filteredModels.length" class="relayModelEmpty">无匹配模型</div>
             <div v-else-if="relay.filteredModels.length > 150" class="relayModelEmpty">仅显示前 150 项，请输入关键词缩小范围</div>
           </div>
         </div>
       </label>
       <small v-if="relay.modelUnlisted" class="relayFieldHint" role="status">
-        当前模型 ID 未在目录中列出，若站点实际支持仍可直接保存
+        模型未列出，仍可保存
       </small>
       <div class="relayTestBar">
         <button type="button"
@@ -90,7 +90,7 @@
                 @click="relay.submit('testRelay', api)">
           {{ relay.checkingAction === 'testRelay' && relay.checkingId === (api.ID || '__new__') ? '测试中…' : '测试调用' }}
         </button>
-        <small class="relayTestHint">测试调用会发 1 条极短消息，可能产生少量费用</small>
+        <small class="relayTestHint">测试可能产生费用</small>
       </div>
     </div>
 
@@ -98,7 +98,6 @@
       <summary>
         <span>高级设置</span>
         <small v-if="relay.advancedSummary(api)">{{ relay.advancedSummary(api) }}</small>
-        <small v-else>推理强度 · 备用账号 · 多密钥轮询</small>
       </summary>
       <div class="relayAdvancedBody">
         <div class="relayAdvancedGrid">
