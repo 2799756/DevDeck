@@ -2,6 +2,8 @@
 
 > 超轻量 Windows 原生本地开发控制台 —— 纯 Go + Win32 / GDI+ 实现，无 WebView2 / Electron 运行时开销，单文件约 4 MB，常驻托盘随叫随到。
 
+> A lightweight native Windows dev console built with pure Go + Win32/GDI+ — no WebView2 or Electron, a single ~4 MB executable that lives in your system tray. DevDeck auto-detects Maven, Gradle, Node.js and Go projects, starts them in one click, manages whole process trees with Windows Job Objects, and shows live CPU/memory/port telemetry with a real-time log console.
+
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Language](https://img.shields.io/badge/Go-Native%20Win32%20%2F%20GDI%2B-00ADD8?style=flat-square)
 ![Runtime](https://img.shields.io/badge/WebView2%20%2F%20Electron-Zero-16A34A?style=flat-square)
@@ -113,3 +115,7 @@ go build -trimpath -ldflags "-s -w -H windowsgui" -o build/DevDeck-Lite.exe .
   - 项目命令通过 `cmd.exe` 在项目目录执行，请仅导入并运行你信任的本地项目。
   - 项目自定义环境变量以明文保存在本地 `%APPDATA%\DevDeck\projects.json` 中，请妥善保护本机用户目录。
   - DevDeck 专注本地开发运行与日志排查，不包含远程部署、Git 客户端或 MCP 功能。
+
+## License
+
+[MIT](LICENSE)
