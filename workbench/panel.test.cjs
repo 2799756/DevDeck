@@ -118,6 +118,103 @@ test('Codex 文件审批在决定前显示脱敏差异，缺失内容明确提�
   assert.doesNotMatch(fallback,/src\/a\.go/)
 })
 
+test('项目偏好只记录已发送消息的明确首行，不额外调用模型',async()=>{
+  let data={Version:0}
+  const {vm,actions,push}=panel(async(url,opts)=>{
+    if(url.startsWith('/api/plan?') && opts.body)data=JSON.parse(opts.body)
+    return {ok:true,text:async()=>JSON.stringify(data)}
+  })
+  vm.draft.text='记住：常用操作直接平铺\n这次调整菜单'
+  vm.send(vm.active)
+  const sent=actions.at(-1)
+  assert.equal(data.Preferences,undefined)
+  push([{...vm.active,SendID:sent.SendID,Status:'进行中'}],sent.SendID)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(data.Preferences,['常用操作直接平铺'])
+  assert.equal(actions.filter(a=>a.Action==='send').length,1)
+  assert.equal(vm.workspaceView,'chat')
+})
+
+test('需求管理重新进入同步外部更新，保留原筛选',async()=>{
+  let data={Version:0,Items:[],Preferences:[]}
+  const {vm}=panel(async()=>({ok:true,text:async()=>JSON.stringify(data)}))
+  const w=vm.workflow
+  await w.open()
+  w.stage='待处理'
+  vm.workspaceView='chat'
+  data={...data,Version:1,Items:[{ID:'1',Text:'另一窗口新增',State:'待处理'}]}
+  await w.open()
+  assert.equal(w.stage,'待处理')
+  assert.equal(w.rows[0]?.Text,'另一窗口新增')
+})
+
+test('需求管理已合并记录不依赖原会话是否存在',async()=>{
+  const data={Version:1,Preferences:[],Items:[{ID:'1',Text:'已应用',Session:123,State:'已合并'}]}
+  const {vm}=panel(async()=>({ok:true,text:async()=>JSON.stringify(data)}))
+  const w=vm.workflow
+  await w.open()
+  assert.equal(w.rows.length,0)
+  w.tab='归档'
+  assert.equal(w.status(w.rows[0]),'已合并')
+})
+
+test('需求管理仅在明确启动后发送，探索只读、开发独立、重复点击不重发',async()=>{
+  let data={Version:0}, fail=false
+  const {vm,actions,sandbox}=panel(async(url,opts)=>{
+    if(!url.startsWith('/api/plan?'))return {ok:true,text:async()=>'{}'}
+    if(fail)throw new Error('保存失败')
+    if(opts.body)data=JSON.parse(opts.body)
+    return {ok:true,text:async()=>JSON.stringify(data)}
+  })
+  sandbox.crypto=require('node:crypto')
+  const w=vm.workflow
+  await w.open()
+  w.text='切换列表'
+  await w.record()
+  await w.update(w.rows[0],{State:'待执行'})
+  assert.equal(actions.filter(a=>a.Action==='send').length,0)
+  fail=true
+  await w.launch(w.rows[0],true)
+  assert.equal(w.visible,true)
+  assert.match(w.error,/保存失败/)
+  fail=false
+  await w.launch(w.rows[0],true)
+  const first=actions.at(-1)
+  assert.equal(first.Request.Plan,true)
+  assert.equal(first.Request.Write,false)
+  assert.equal(first.Request.DevelopmentMode,'local')
+  await w.open()
+  await Promise.all([w.launch(w.rows[0]),w.launch(w.rows[0])])
+  const last=actions.at(-1)
+  assert.equal(last.Request.DevelopmentMode,'parallel')
+  assert.equal(last.Request.Plan,false)
+  assert.equal(last.ID,data.Items[0].Session)
+  assert.equal(first.ID,data.Items[0].Exploration)
+  assert.notEqual(last.ID,first.ID)
+  assert.equal(actions.filter(a=>a.Action==='send').length,2)
+  await w.capture('p','保留键盘操作')
+  assert.equal(vm.workspaceView,'chat')
+  assert.deepEqual(data.Preferences,['保留键盘操作'])
+  await w.revert()
+  assert.deepEqual(data.Preferences,[])
+  await w.open()
+  w.text='直接开发'
+  await w.start()
+  assert.equal(actions.at(-1).ID,data.Items[0].Session)
+  assert.equal(actions.filter(a=>a.Action==='send').length,3)
+  assert.equal(vm.workspaceView,'chat')
+  await w.open()
+  w.text='未完成草稿'
+  vm.servicesOpen=true
+  await w.open()
+  assert.equal(vm.workspaceView,'workflow')
+  assert.equal(w.text,'未完成草稿')
+  vm.active.TreeApplied=true
+  assert.equal(w.rows.some(i=>i.Session===vm.active.ID),false)
+  w.tab='归档'
+  assert.equal(w.status(w.rows[0]),'已合并')
+})
+
 test('侧栏收尾和应用期间优先显示单个状态，结束后恢复测试失败', async () => {
   const {vm,push}=panel()
   const s={...vm.active,Status:'已完成',Verification:{Status:'failed'}}
@@ -3949,16 +4046,16 @@ test('续聊立即反馈，排队和启动期间不计时，协议就绪后按�
   push([{...running,Status:'等待中'}],SendID)
   assert.equal(vm.liveStatus,'排队中')
   push([{...running,Progress:'Codex · 回答'}],SendID)
-  assert.equal(vm.liveStatus,'准备中')
+  assert.equal(vm.liveStatus,'正在准备')
   push([running],SendID)
   assert.doesNotMatch(await renderPanel(vm),/class="replyTime live"/)
   const start=Date.now()
   push([{...running,Started:start,Progress:'Codex · 正在工作中'}],SendID)
   assert.equal(vm.timeline.started,start)
-  assert.match(await renderPanel(vm),/class="replyStatus"[^>]*>等待回复<\/span>\s*<small class="replyTime live"[^>]*>\d+:\d\d<\/small>/)
+  assert.match(await renderPanel(vm),/class="replyStatus"[^>]*>等待模型响应<\/span>\s*<small class="replyTime live"[^>]*>\d+:\d\d<\/small>/)
 })
 
-test('回复标题区分启动和工作，正文出现后仅保留必要提醒',()=>{
+test('回复标题区分启动、模型等待和工具结束，确认与停止优先',()=>{
   for (const Lead of ['Codex','Antigravity']) {
     const {vm,push}=panel()
     const s={...vm.active,Lead,Status:'进行中',Messages:[{Label:Lead,Body:'上轮回复'}]}
@@ -3966,9 +4063,9 @@ test('回复标题区分启动和工作，正文出现后仅保留必要提醒',
     assert.equal(vm.liveStatus,'正在启动 '+Lead)
     for (const stage of ['回答','正在工作中']) {
       push([{...s,Started:Date.now(),Progress:Lead+' · '+stage}])
-      assert.equal(vm.liveStatus,'等待回复')
+      assert.equal(vm.liveStatus,'等待模型响应')
       push([{...s,Started:Date.now(),Progress:Lead+' · '+stage,Activities:[{ID:'cmd',Kind:'command',Title:'git status',Status:'done'}]}])
-      assert.equal(vm.liveStatus,'工作中')
+      assert.equal(vm.liveStatus,'等待模型响应')
     }
     push([{...s,Partial:'正文',Approval:'允许操作？'}])
     assert.equal(vm.liveStatus,'待确认')
@@ -3977,15 +4074,34 @@ test('回复标题区分启动和工作，正文出现后仅保留必要提醒',
   }
 })
 
+test('运行状态跟随工具、进展、等待用户和收尾，折叠步骤不影响提示',()=>{
+  const {vm,push}=panel()
+  const s={...vm.active,Status:'进行中',Started:Date.now(),Partial:'已输出部分内容'}
+  for (const [Kind,label] of Object.entries({command:'正在执行命令',read:'正在读取文件',image:'正在查看图片',edit:'正在修改文件',search:'正在搜索',tool:'正在调用工具',commentary:'正在更新进展'})) {
+    push([{...s,Activities:[{ID:'a',Kind,Status:'running',Title:'操作'}]}])
+    vm.liveExpanded=false
+    assert.equal(vm.liveStatus,label)
+    assert.equal(vm.liveTrack,'running')
+  }
+  push([{...s,AwaitingInput:true}])
+  assert.equal(vm.liveStatus,'待回答')
+  assert.equal(vm.liveTrack,'waiting')
+  push([{...s,Finish:{At:Date.now(),Millis:1200}}])
+  assert.equal(vm.liveStatus,'正在整理结果')
+  push([{...s,Status:'已完成'}])
+  assert.equal(vm.liveStatus,'')
+  assert.equal(vm.liveTrack,'')
+})
+
 test('流式回复标题保留计时，步骤直接显示在下方',async()=>{
   const {vm,push}=panel()
   const s={...vm.active,Status:'进行中',Started:Date.now(),Messages:[{Label:'权限审批',Body:'已允许一次'}],
     Activities:[{ID:'1',Kind:'read',Status:'done',Title:'读取'},{ID:'2',Kind:'stage',Status:'running',Title:'模型推理处理'}]}
   push([s])
-  assert.equal(vm.liveStatus,'推理中')
+  assert.equal(vm.liveStatus,'正在推理')
   push([{...s,Partial:'流式正文',Progress:'模型推理中',Actual:'Codex · gpt 6.3 Astra medium'}])
   const html=await renderPanel(vm)
-  assert.doesNotMatch(html,/class="replyStatus"/)
+  assert.match(html,/class="replyStatus"[^>]*>正在生成回复<\/span>/)
   assert.match(html,/replyTime live.*replyToggle.*aria-expanded="true".*<div class="workProcess">.*workSteps.*流式正文/s)
   vm.liveExpanded=false
   push([{...s,Partial:'继续输出'}])
@@ -4091,6 +4207,25 @@ test('快捷提示点击发送和回车都执行高亮项',()=>{
   assert.match(vm.draft.text,/项目结构/)
   assert.equal(vm.draft.plan,true)
  }
+})
+
+test('图片与文本共享 100 个名额，超限和解码失败保留原草稿',async()=>{
+  const {vm,window,sandbox}=panel()
+  window.receiveWorkspace({State:{Projects:[{ID:'p',Name:'项目'}]},Models:[{Model:'m',InputModalities:['image']}],Chats:[{...vm.active}]})
+  Object.assign(vm.draft,{model:'m',files:['a.txt']})
+  Object.assign(sandbox,{TextEncoder,createImageBitmap:async file=>{
+    if(!file.size)throw Error()
+    return {width:1,height:1,close(){}}
+  },FileReader:class {readAsDataURL(){this.result='data:image/png;base64,AAAA';this.onload()}}})
+  const file={type:'image/png',size:3}
+  assert.equal(await vm.attachFiles([file,{...file,size:0}]),false)
+  assert.equal(vm.draft.images.length,0)
+  assert.match(vm.notice,/解码/)
+  assert.equal(await vm.attachFiles(Array(99).fill(file)),true)
+  assert.equal(await vm.attach(file),false)
+  assert.equal(vm.draft.images.length,99)
+  assert.match(vm.notice,/100/)
+  assert.equal(vm.draft.loading,false)
 })
 
 test('运行中图片支持引导、排队和移回，确认只移除已发图片',async()=>{
@@ -4549,7 +4684,11 @@ test('过程说明隔开工具组，单条命令也折叠，普通回复不显�
  push([s]);vm.select(s)
  const html=await renderPanel(vm)
  assert.match(html,/先核对配置.*检查命令.*测试通过.*接着读取结果.*读取文件/s)
- assert.equal((html.match(/<details class="workSteps"/g)||[]).length,1)
+ // 命令和读取各自折叠，说明文字留在两组之间。
+ const steps=html.match(/<details class="workSteps"[^>]*>/g)||[]
+ assert.equal(steps.length,2)
+ assert.ok(steps.every(tag=>!tag.includes(' open')))
+ assert.match(html,/<details class="workSteps"[^>]*>.*检查命令.*<\/details>.*接着读取结果.*<details class="workSteps"[^>]*>.*读取文件/s)
  assert.doesNotMatch(html,/生成回复|模型推理处理|查找本会话消息|跟随滚动/)
  vm.liveExpanded=false
  const folded=await renderPanel(vm)
@@ -9509,4 +9648,83 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
   assert.match(browserCSS, /container:\s*browserPane\s*\/\s*inline-size;/)
   assert.match(browserCSS, /@container browserPane \(max-width:\s*390px\)/)
   assert.match(layoutCSS, /@container workspaceStage \(max-width:\s*480px\)/)
+})
+
+
+test('原生桌面壳失焦后收到聚焦、点击或按键应立即恢复激活态并同步宿主', () => {
+  const code = require('esbuild').buildSync({
+    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
+  }).outputFiles[0].text
+  const listeners = new Map()
+  const posted = []
+  const classSet = new Set()
+  const doc = {
+    ...mockDialog(() => true),
+    visibilityState: 'visible',
+    hidden: false,
+    documentElement: {
+      dataset: {},
+      style: { setProperty() {}, removeProperty() {} },
+      classList: {
+        toggle(name, force) {
+          if (force) classSet.add(name)
+          else classSet.delete(name)
+        },
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const win = {
+    __devdeckShell: true,
+    document: doc,
+    devicePixelRatio: 1,
+    innerWidth: 1280,
+    innerHeight: 800,
+    setInterval() { return 1 },
+    clearInterval() {},
+    setTimeout() { return 1 },
+    clearTimeout() {},
+    requestAnimationFrame(fn) { fn(); return 1 },
+    cancelAnimationFrame() {},
+    matchMedia() { return { matches: false, addEventListener() {}, removeEventListener() {} } },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, [])
+      listeners.get(type).push(fn)
+    },
+    removeEventListener() {},
+    workbenchCommand: async () => {},
+    chrome: { webview: { postMessage: raw => posted.push(JSON.parse(raw)) } },
+  }
+  const runtime = { ...vue, createApp: ({ setup }) => ({ mount() { vue.proxyRefs(setup()) } }) }
+  runInNewContext(code, {
+    window: win,
+    document: doc,
+    requestAnimationFrame(fn) { fn(); return 1 },
+    cancelAnimationFrame() {},
+    fetch: async () => ({ ok: true, status: 200, text: async () => '{}' }),
+    module: { exports: {} },
+    render() {},
+    require(name) { assert.equal(name, 'vue'); return runtime },
+  })
+  const emit = (type, ev = { isComposing: false, key: 'a', preventDefault() {} }) => (listeners.get(type) || []).forEach(fn => fn(ev))
+
+  // 模拟启动同步或弹出子窗口把窗口标记为失焦。
+  win.receiveWindowActive(false)
+  assert.equal(classSet.has('windowInactive'), true)
+
+  // 窗口内收到点击、按键或聚焦时必须立刻解除失焦态，并回告宿主同步外框。
+  emit('pointerdown')
+  assert.equal(classSet.has('windowInactive'), false)
+  assert.ok(posted.some(msg => msg.op === 'active'))
+
+  win.receiveWindowActive(false)
+  assert.equal(classSet.has('windowInactive'), true)
+  emit('keydown')
+  assert.equal(classSet.has('windowInactive'), false)
+
+  win.receiveWindowActive(false)
+  assert.equal(classSet.has('windowInactive'), true)
+  emit('focus')
+  assert.equal(classSet.has('windowInactive'), false)
 })

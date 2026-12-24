@@ -1,0 +1,20 @@
+<aside v-if="desk.split" class="deskSides" aria-label="分屏对话">
+  <div class="deskGrip" role="separator" aria-label="调整分屏宽度" @pointerdown.prevent="desk.resize" @dblclick="desk.width=42"></div>
+  <section v-for="s in desk.sides" :key="s.ID">
+    <header><button class="deskTitle" :title="'切换到 '+s.Title" @click="desk.jump(s)">{{s.Title || s.Lead}}</button>
+      <button class="iconBtn xs" title="移出分屏" aria-label="移出分屏" @click="desk.remove(s.ID)">×</button>
+    </header>
+    <div class="deskStream" @scroll="$event.target.dataset.freeze=($event.target.scrollHeight-$event.target.scrollTop-$event.target.clientHeight>36?'yes':'')"
+      @vue:mounted="$event.el.scrollTop=$event.el.scrollHeight" @vue:updated="!$event.el.dataset.freeze && ($event.el.scrollTop=$event.el.scrollHeight)">
+      <button class="planLink" v-if="desk.errors.has(s.ID)" @click="desk.load(s)">加载失败，重试</button>
+      <button class="planLink" v-else-if="desk.cache.get(s.ID)?.Start" @click="$event.target.parentElement.dataset.freeze='yes';desk.load(s,true)">更早消息</button>
+      <article v-for="(m,i) in desk.messages(s)" :key="i" :class="{deskMine:m.User}"><small>{{m.User?'你':m.Label||s.Lead}}</small><div>{{m.Body}}</div></article>
+      <article v-if="s.Partial"><small>{{s.Lead}}</small><div>{{s.Partial}}</div></article>
+      <p v-if="!s.Partial && !desk.messages(s).length">{{s.Progress || s.Status}}</p>
+    </div>
+    <footer><span>{{desk.projectName(s)}} · {{s.Progress || s.Status}}</span>
+      <button class="planLink" v-if="s.ID>0" @click="desk.open('quote',s)">引用</button>
+      <button class="planLink" @click="desk.jump(s)">{{s.Status==='待确认'?'去处理':'切换回复'}}</button>
+    </footer>
+  </section>
+</aside>

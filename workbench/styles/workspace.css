@@ -54,8 +54,8 @@
   .treeProgress span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .crumbProj { font-size: var(--fs-control); color: var(--muted); white-space: nowrap; flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.crumbSlash { color: var(--muted); opacity: .55; font-size: var(--fs-sm); flex: none; }
-.crumbTitle, .pageTitle { font-size: var(--fs-base); font-weight: 500; letter-spacing: -.012em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.crumbSlash { color: var(--muted-soft); opacity: .7; font-size: var(--fs-sm); flex: none; }
+.crumbTitle, .pageTitle { font-family: var(--font-display); font-size: var(--fs-base); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
 .crumbMuted { font-size: var(--fs-sm); color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topRightActs { display: flex; align-items: center; gap: 4px; flex: none; }
 
@@ -99,7 +99,7 @@
   padding: 0 8px; border-radius: var(--radius-sm); text-align: left;
   font-size: var(--fs-control); color: var(--ink);
 }
-.taskMenuRow.checked .taskMenuSelect { font-weight: 600; }
+.taskMenuRow.checked .taskMenuSelect { font-weight: var(--fw-medium); }
 .taskMenuIcon {
   width: 14px; height: 14px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -163,7 +163,7 @@
 .topBtn:hover { background: var(--surface-hover); color: var(--ink); }
 .topBtn:hover svg { color: var(--ink); }
 .topBtn.active {
-  background: var(--segment-active); color: var(--blue); font-weight: var(--fw-semibold);
+  background: var(--segment-active); color: var(--blue); font-weight: var(--fw-medium);
   box-shadow: var(--shadow-segment);
 }
 .topBtn.active svg { color: var(--blue); }
@@ -200,5 +200,5 @@
   color: var(--blue);
 }
 .heroEmblem svg { width: 22px; height: 22px; }
-.heroTitle { margin: 0 0 6px; font-family: var(--font-display); font-size: clamp(22px, 2.1vw, 26px); font-weight: 700; letter-spacing: -.03em; color: var(--ink); }
+.heroTitle { margin: 0 0 6px; font-family: var(--font-display); font-size: clamp(22px, 2.1vw, 26px); font-weight: var(--fw-semibold); letter-spacing: var(--ls-display); color: var(--ink); }
 .heroSub { margin: 0; font-size: var(--fs-label); line-height: 1.65; color: var(--muted); }

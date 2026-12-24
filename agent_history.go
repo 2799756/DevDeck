@@ -192,6 +192,7 @@ type chatCommand struct {
 }
 
 type chatStore struct {
+	observed           []int // 分屏只订阅额外主会话，不改变编辑焦点。
 	db                 *sql.DB
 	agyLabels          map[string]string
 	relays             []relayAccount
@@ -315,7 +316,7 @@ func (s *chatSession) append(m chatMessage) {
 		previewBudget = limitActivityFiles(msg.Activities, previewBudget)
 		imageBytes += msg.ImageBytes
 		// 单独限制图片容量，保留较早消息的文字。
-		if imageBytes > 32<<20 && len(msg.ImageIDs) > 0 {
+		if imageBytes > maxEncodedImages && len(msg.ImageIDs) > 0 {
 			msg.setImages(nil)
 			msg.Label += "（图片已清理）"
 		}
@@ -351,7 +352,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		if !s.belongsTo(dirs) {
 			continue
 		}
-		visible := s.ID == selected || (selected > 0 && s.ParentID == selected)
+		visible := s.ID == selected || (selected > 0 && s.ParentID == selected) || (s.ParentID == 0 && slices.Contains(store.observed, s.ID))
 		separate := paged && s.canPageHistory() && s.ParentID == 0
 		if visible && !separate {
 			if store.ensureBody(s) != nil {
@@ -565,6 +566,10 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if e.Stat != nil {
 		stat := *e.Stat
+		// 新会话成功回答并完成绑定后才显示交接提示，不把提示传回模型。
+		if stat.Agent == "Antigravity" && stat.recovered && !stat.Failed && stat.nativeID != "" && s.Thread == stat.nativeID {
+			s.append(chatMessage{Role: "switch", Done: true, Label: "上下文交接", Body: "已自动新建会话，接续本地对话记录"})
+		}
 		if stat.Agent == s.Lead || s.Helper == "" {
 			s.turnMillis = stat.Millis
 		}
@@ -1139,7 +1144,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 				total += len(url)
 			}
 		}
-		if total > 12<<20 {
+		if total > 2*maxEncodedImages {
 			return fmt.Errorf("待发送图片过多，请等待队列释放")
 		}
 	}
@@ -1289,9 +1294,14 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	if sw.leadChanged && q.Lead == "Antigravity" && q.agyProfile == "" {
 		s.AgyProfile = ""
 	}
-	if fixed := strings.TrimSpace(store.fixed[q.Project]); fixed != "" && !q.Compact && q.Lead != "API" {
+	// 普通对话和需求开发共用项目偏好，固定上下文的额度保持独立。
+	if !q.Compact && q.Lead != "API" {
+		fixed := strings.TrimSpace(store.fixed[q.Project])
 		chars := []rune(fixed)
-		prefix := "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n"
+		prefix := preferenceContext(store.file, q.Project)
+		if fixed != "" {
+			prefix = "[项目固定上下文]\n" + string(chars[:min(len(chars), 4000)]) + "\n\n" + prefix
+		}
 		q.Prompt = prefix + q.Prompt
 		if q.summaryThread != "" {
 			q.summaryPrompt = prefix + q.summaryPrompt
@@ -1412,7 +1422,7 @@ func (store *chatStore) loadFollowAttachments(s *chatSession, f followEntry, q *
 	q.AttachedFiles, q.UploadedFiles = f.AttachedFiles, f.UploadedFiles
 	q.ImageURLs = f.images
 	if len(f.ImageIDs) > 0 && len(q.ImageURLs) == 0 {
-		if store.db == nil || len(f.ImageIDs) > 4 {
+		if store.db == nil || len(f.ImageIDs)+q.fileCount() > maxAttachments {
 			return fmt.Errorf("追加图片不可用")
 		}
 		for _, id := range f.ImageIDs {
@@ -1462,7 +1472,7 @@ func (store *chatStore) sendFollow(s *chatSession) error {
 	return nil
 }
 
-const maxTextFiles = 100
+const maxAttachments = 100
 const maxTextKiB = 8 * 1024
 
 // fileLabel 仅在历史消息中显示附件名称。

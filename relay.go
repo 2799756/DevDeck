@@ -386,6 +386,17 @@ func (a relayAccount) turn(ctx context.Context, prompt string, stat *callStat) (
 			payload["reasoning_effort"] = a.Effort
 		}
 	}
+	// 只给面向用户的回答传递独立指令，连通性探测保持原样。
+	if stat.Stage == "回答" || stat.Stage == "汇总" {
+		switch a.Protocol {
+		case "responses":
+			payload["instructions"] = replyGuidance
+		case "messages":
+			payload["system"] = replyGuidance
+		default:
+			payload["messages"] = []rpcFields{{"role": "system", "content": replyGuidance}, {"role": "user", "content": prompt}}
+		}
+	}
 	var r struct {
 		Choices []struct {
 			Message struct{ Content string }

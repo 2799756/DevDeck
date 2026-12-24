@@ -1,4 +1,5 @@
 <!-- Master-Detail Agent 管理中心：左列按 4 类提供商逐账户导航，右侧整页专注展示当前选中账户、配置与模型收藏。 -->
+<Transition name="veil">
 <div v-if="agentHubOpen" class="modalVeil" @click.self="closeHub()">
 <section class="modalCard agentPage" role="dialog" aria-modal="true" aria-label="Agent 管理" ref="hubRoot" tabindex="-1" @keydown="hubKey">
   <div class="hubLayout">
@@ -230,3 +231,4 @@
   </div>
 </section>
 </div>
+</Transition>

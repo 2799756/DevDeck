@@ -1,0 +1,47 @@
+.planBoard { display:flex; flex:1; flex-direction:column; min-height:0; color:var(--ink); background:var(--bg) }
+.planBoard :is(header,nav,footer,.planTools,.planInfo) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.planBoard .planHeader { height:auto; min-height:46px; flex:none; justify-content:flex-start; padding:6px 18px; border-bottom:1px solid var(--line) }
+/* 需求页与其他工作面共用可拖动顶栏，桌面窗口右上角留出三键操作区。 */
+.framed .planBoard .planHeader { padding-right:144px }
+.planHeader h2 { font-family:var(--font-display); font-size:calc(var(--fs-title) + 1px); font-weight:var(--fw-semibold); margin:0 6px 0 0; letter-spacing:var(--ls-heading) }
+.planBody { flex:1; min-height:0; overflow:auto; padding:18px clamp(16px,3cqw,48px) 36px }
+.planBoard :is(select,input) { font:inherit; background:var(--bg-subtle); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:6px 10px; max-width:100% }
+.planHeader select { max-width:45% }
+.planBoard button,.planUndo button { padding:7px 11px; border-radius:8px; background:transparent; color:var(--ink-body); border:0; cursor:pointer }
+.planBoard button:enabled:hover { background:var(--surface-hover); color:var(--ink) }
+.planBoard .planBack { display:inline-flex; align-items:center; gap:4px; flex:none; white-space:nowrap }
+.planTools input { margin-left:auto }
+.planBoard button[aria-pressed=true],.planBoard .planLink,.planInfo span { color:var(--blue); background:var(--selected) }
+.planBoard nav { gap:16px; border-bottom:1px solid var(--line); margin-bottom:22px }
+.planBoard nav button { border-radius:0; padding:8px 4px 12px; border-bottom:2px solid transparent; font-size:var(--fs-base) }
+.planBoard nav button[aria-pressed=true] { background:transparent; border-color:var(--blue); font-weight:var(--fw-medium) }
+.planBoard .planPrimary,.planBoard .planPrimary:enabled:hover { background:var(--blue); color:var(--bg); font-weight:var(--fw-medium) }
+.planBoard fieldset { margin:0; padding:0; min-width:0; border:0; display:grid; gap:10px }
+.planBoard .planEditor { padding:16px; border:1px solid var(--glass-border); border-radius:14px; box-shadow:0 2px 10px #00000006; margin-bottom:24px; background:var(--surface) }
+.planEditor:focus-within { border-color:var(--accent-border) }
+.planBoard textarea { box-sizing:border-box; width:100%; color:var(--ink); background:transparent; border:0; outline:none; padding:2px; resize:vertical; max-height:45vh; line-height:1.65; font-size:var(--fs-base); user-select:text }
+.planBoard footer { justify-content:flex-end; gap:4px }
+.planEditor footer :is(select,small) { margin-right:auto }
+.planBoard small,.planRows p,.planTools span,.planEditor label { color:var(--muted); font-size:var(--fs-xs) }
+.planBoard .planTools { gap:4px; padding-bottom:12px }
+.planTools span { font-variant-numeric:tabular-nums; margin-left:3px }
+.planTools input { width:190px }
+.planRows { border-top:1px solid var(--line) }
+.planRows fieldset { padding:18px 2px; border-bottom:1px solid var(--line) }
+.planBoard .planInfo { align-items:baseline; gap:12px; user-select:text }
+.planInfo span { padding:3px 7px; font-size:var(--fs-xs); font-weight:var(--fw-medium); border-radius:6px }
+.planInfo div { flex:1; min-width:120px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; font-size:var(--fs-base) }
+.planRows p { text-align:center; padding:32px 0 }
+.planBoard [role=alert] { color:var(--danger-solid); overflow-wrap:anywhere }
+.toastBubble.planUndo { pointer-events:auto }
+.planUndo button { color:var(--blue); font-weight:var(--fw-medium) }
+@container workspaceStage (min-width:1040px) {
+  .planRows fieldset { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+}
+@container workspaceStage (max-width:590px) {
+  .planBoard .planHeader { padding:10px 12px }
+  .planBoard nav { gap:10px }
+  .planBoard button { padding:7px }
+  .planTools input { margin:6px 0 0; width:100% }
+  .planBoard .planEditor { padding:10px }
+}

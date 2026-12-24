@@ -76,7 +76,7 @@ func newParallelTree(root string, id int) (*parallelTree, error) {
 // devDeckBuildFile 仅识别本项目本地编译生成的普通文件。
 func devDeckBuildFile(dir, name string) bool {
 	switch name {
-	case "workbench/assets/ui.css", "workbench/assets/ui.js",
+	case "workbench/assets/heic.js", "workbench/assets/ui.css", "workbench/assets/ui.js",
 		"build/DevDeck-Lite.exe", "build/WebView2Loader.dll",
 		"build/run/DevDeck-Lite.exe", "build/run/WebView2Loader.dll":
 		info, err := os.Lstat(filepath.Join(dir, name))
@@ -342,6 +342,7 @@ func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]stri
 		t.Snapshot = p.source
 		s.TreeApplied, s.saved = true, false
 		s.TreeIssue = "已应用到主目录，已保留工作树。" + retained.notice
+		store.archiveAppliedPlan(s)
 		if out != nil {
 			out.Retained = retained.notice
 		}
@@ -351,7 +352,11 @@ func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]stri
 		return fmt.Errorf("已应用，工作树保留：%w", err)
 	}
 	s.TreeApplied = s.TreeApplied || p.source != p.initial
-	return store.releaseParallel(ctx, s, root, automatic)
+	if err = store.releaseParallel(ctx, s, root, automatic); err != nil {
+		return err
+	}
+	store.archiveAppliedPlan(s)
+	return nil
 }
 
 // releaseParallel 工作树移除后解除主会话及其子线程绑定，自动模式保留对话。

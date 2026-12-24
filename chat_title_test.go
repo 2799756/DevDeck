@@ -44,6 +44,31 @@ func TestChatHints(t *testing.T) {
 	}
 }
 
+// TestReplyGuidance 验证回复偏好与用户正文分离，分派、协作和压缩不受影响。
+func TestReplyGuidance(t *testing.T) {
+	for _, lead := range []string{"Codex", "Claude Code", "Antigravity"} {
+		q := agentRequest{Lead: lead}
+		q.codex.Role, q.claude.Role = "原有角色", "原有角色"
+		for _, stage := range []string{"回答", "汇总", "分派", "协作", "压缩上下文"} {
+			turn := q
+			prompt := turn.prepareReply(stage, "原始请求")
+			want := stage == "回答" || stage == "汇总"
+			for name, value := range map[string]string{"Codex": turn.codex.Role, "Claude Code": turn.claude.Role, "Antigravity": prompt} {
+				expected := "原有角色"
+				if name == "Antigravity" {
+					expected = "原始请求"
+				}
+				if want && name == lead {
+					expected += "\n\n" + replyGuidance
+				}
+				if value != expected {
+					t.Fatal(lead, stage, name, value)
+				}
+			}
+		}
+	}
+}
+
 // TestChatHintsFallback 验证缺少提示、错误格式和旧版数据时的回退。
 func TestChatHintsFallback(t *testing.T) {
 	for _, suffix := range []string{"", "\n<!--devdeck:bad-->", "\n<!--devdeck:" + `{"next":"/review"}-->`} {

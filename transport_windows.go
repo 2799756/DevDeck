@@ -434,6 +434,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 			// 分派和协作阶段一律只读，持久子线程以独立只读会话运行并保留原生线程供后续直接追问。
 			turn := q
 			turn.ID = targetID
+			prompt = turn.prepareReply(stage, prompt)
 			turn.verifyTests = !childMode && name == q.Lead && (stage == "回答" || stage == "汇总")
 			decisions := job.decisions
 			if childMode {
@@ -591,7 +592,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						turn.browserMCP = nil
 					}
 				}
-				role := q.claude.Role
+				role := turn.claude.Role
 				if hint := browserMCPInstruction(turn.browserMCP); hint != "" {
 					role = strings.TrimSpace(role + "\n" + hint)
 				}

@@ -4,6 +4,8 @@ import { confirmOpen } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { createChat } from './chat'
+import { createDesk } from './desk'
+import { createWorkflow } from './workflow'
 import { createServices } from './services'
 import { createUsage, type QuotaAction } from './usage'
 import { createAgentHub } from './agentHub'
@@ -14,7 +16,8 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, SubtaskDraft, ChatActions, ContextMenuItem, Packet, WorkbenchCmd } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
-import { createApp } from 'vue'
+import { createApp, onMounted } from 'vue'
+import { mountSegmentThumbs } from './motion'
 declare function render(): unknown
 
 // 在元素插入 DOM 前同步挂入 selectedcontent 按钮，既能单独裁剪长名称避免覆盖箭头，又避免 Chromium base-select 挂载后补插导致重复文本。
@@ -236,6 +239,12 @@ function workLabel(steps:Activity[]){
   return [searches && '搜索 '+searches+' 次', reads && '读取 '+reads+' 次'].filter(Boolean).join('，')
 }
 
+// 只显示工具类别，避免在计时栏重复命令、路径和执行参数。
+const runningLabels: Partial<Record<Activity['Kind'], string>> = {
+  command: '正在执行命令', read: '正在读取文件', image: '正在查看图片',
+  edit: '正在修改文件', search: '正在搜索', tool: '正在调用工具',
+}
+
 // 组合工作台状态与操作。
 function setup() {
   const state = createState()
@@ -287,32 +296,40 @@ function setup() {
   watch([state.current, () => state.active.value?.Started], () => {
     liveExpanded.value = true
   }, {flush:'sync'})
-  // 正文出现后仍显示收尾、停止和确认提示。
+  // 等待用户时，标题与进度条使用同一个状态来源。
+  const waitingStatus = computed(() => {
+    const s = state.active.value
+    if (s?.AwaitingInput || s?.Interaction?.Questions?.length) return '待回答'
+    return s?.Status === '待确认' || s?.Approval || s?.Activities?.some(a => a.Status === 'waiting') ? '待确认' : ''
+  })
+  // 按真实活动切换阶段；工具可能跨越补充消息，不能只看最后一段时间线。
   const liveStatus = computed(() => {
     const s = state.active.value
     if (!s || !state.busy(s)) return ''
     if (state.outgoing.value) return '发送中'
     if (s.Progress === '正在停止') return s.Progress
-    if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在收尾…'
-    if (s.Status === '待确认' || s.Approval || timeline.value.live.some(a => a.Status === 'waiting')) return s.AwaitingInput || s.Interaction?.Questions?.length ? '待回答' : '待确认'
-    if (s.Partial) return ''
+    if (s.Finish) return s.Finish.Checking ? '正在检查文件改动…' : '正在整理结果'
+    if (waitingStatus.value) return waitingStatus.value
     if (s.Status === '等待中') return '排队中'
-    if (liveGroups.value.some(g => g.steps.some(a => a.Status === 'running'))) return '执行中'
-    if (timeline.value.live.some(a => a.Title === '模型推理处理' && a.Status === 'running')) return '推理中'
+    const activities = s.Activities || []
+    for (let i = activities.length - 1; i >= 0; i--) {
+      const a = activities[i]
+      const label = runningLabels[a.Kind]
+      if (a.Status === 'running' && label) return label
+    }
+    if (s.Partial) return liveNote.value ? '正在更新进展' : '正在生成回复'
+    if (activities.some(a => a.Title === '模型推理处理' && a.Status === 'running')) return '正在推理'
     const progress = s.Progress?.replace(s.Lead + ' · ', '')
     if (progress === '正在启动' && !chat.controls.showLiveHead.value) return '正在启动 ' + s.Lead
+    if (progress === '汇总') return '正在汇总结果'
     if (progress && progress !== '回答' && progress !== '正在工作中') return progress
-    // CLI 在请求发出后才开始计时，工具执行过后保留通用工作状态。
-    if (timeline.value.live.length) return '工作中'
-    return s.Started ? '等待回复' : '准备中'
+    return s.Started ? '等待模型响应' : '正在准备'
   })
   // 执行中展示流光推进轨道，待确认或待回答时暂停，其余状态恢复静态线。
   const liveTrack = computed<'running' | 'waiting' | ''>(() => {
     const s = state.active.value
     if (!s || !state.busy(s) || s.Progress === '正在停止') return ''
-    if (s.Status === '待确认' || s.Approval || s.AwaitingInput || s.Interaction?.Questions?.length || timeline.value.live.some(a => a.Status === 'waiting')) {
-      return 'waiting'
-    }
+    if (!state.outgoing.value && !s.Finish && waitingStatus.value) return 'waiting'
     if (s.Status === '等待中') return ''
     return 'running'
   })
@@ -402,6 +419,7 @@ function setup() {
     openGit: () => void git.openChanges(git.gitEntry.value.mode),
     openSecrets: () => chat.openSecrets(),
     findMessages: () => chat.controls.toggleFind(true),
+    rememberPreference: (id,text) => void workflow.capture(id,text),
     resetSession: () => chat.resetSession(),
     relink: id => { state.targetProject.value = id; chat.relink() },
   }
@@ -439,6 +457,9 @@ function setup() {
   },{flush:'sync'})
   const ready = settings.initSettings(services)
   const chat = createChat(state, api, git, usage, services, settings, ready)
+  const desk = createDesk(state,api,chat,services)
+  const workflow = createWorkflow(state,api,chat,settings,services)
+  chat.setPreferenceRecorder(workflow.capture)
   // 为子线程抽屉过滤正在运行的默认推理阶段并复用统一执行步骤分组。
   function liveWorkGroups(s?: Session) {
     if (!s?.Activities?.length) return []
@@ -494,12 +515,13 @@ function setup() {
   chat.setAgentHubCloser(() => { void hub.closeHub() })
   // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
   const browserObscured = computed(() =>
-    confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
+    !!desk.mode || !!desk.markup.src || services.workspaceView.value==='inbox' || workflow.visible || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
     chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
     !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
     services.svcPickerOpen.value || services.filterMenuOpen.value,
   )
   const browser = createBrowser(state, api, {
+    attach: chat.attach,
     framed: services.framed,
     frameAction: services.frameAction,
     obscured: browserObscured,
@@ -574,13 +596,22 @@ function setup() {
   const { controls, ...chatBindings } = chat
   // 输入框可见时就近显示反馈，弹窗或其他页面使用居中浮层。
   const chatToast=computed(()=>!chat.controls.lightbox.value && state.active.value && state.draft.value && !state.active.value.Detached &&
-    !services.servicesOpen.value && !services.expanded.value && !services.filePreviewOpen.value &&
+    services.workspaceView.value==='chat' && !services.expanded.value && !services.filePreviewOpen.value &&
     !settings.globalSettingsOpen.value && !usage.agentHubOpen.value &&
     !chat.palette.value && !usage.dashboard.value && !git.review.value && !services.settingsOpen.value)
+  if (typeof document !== 'undefined') {
+    let disposeThumbs: (() => void) | undefined
+    onMounted(() => {
+      disposeThumbs = mountSegmentThumbs(document.getElementById('app') || document.body)
+    })
+    onScopeDispose(() => {
+      disposeThumbs?.()
+    })
+  }
   return {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, ...hub, standaloneChat,
+    openGitFileMenu, ...hub, standaloneChat, workflow, desk, mark:desk.markup,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
     replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,

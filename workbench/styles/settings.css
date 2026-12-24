@@ -15,8 +15,8 @@
 /* 搜索时收起空分组，保留当前分类的编辑和撤销入口。 */
 .settingsBody .twoCol:empty, .settingsBody .settingGroupCard:empty { display: none; }
 .settingCardTitle {
-  margin: 0 0 2px; font-size: var(--fs-xs); font-weight: 600;
-  color: var(--muted); letter-spacing: .02em;
+  margin: 0 0 2px; font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  color: var(--muted); letter-spacing: var(--ls-caption);
 }
 .settingCardTitle + .settingRow { padding-top: 2px; }
 .settingRow + .settingFontRow { border-top: 1px solid var(--line); padding-top: 13px; }
@@ -54,7 +54,7 @@
   color: var(--muted);
 }
 .settingsTabBtn[aria-current=page] .settingsCount {
-  background: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 12%)); color: light-dark(var(--blue), var(--ink));
+  background: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 14%)); color: light-dark(#005ec4, #ffffff);
 }
 .settingsTabBtn .settingsCount.low,
 .settingsTabBtn[aria-current=page] .settingsCount.low {
@@ -94,21 +94,26 @@
   padding: 3px 0;
 }
 .settingRow + .settingRow { border-top: 1px solid var(--line); padding-top: 13px; }
-/* 外观设置实时中英与代码排版预览卡 */
+/* 外观设置实时排版与配色预览卡：同步呈现标题、对话正文、行内代码与语法高亮。 */
 .fontPreviewCard {
-  padding: 12px 14px; border-radius: var(--radius-row);
+  padding: 10px 13px; border-radius: var(--radius-row);
   background: var(--bg-subtle); border: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.fontPreviewHead {
+  margin: 0; font-family: var(--font-display); font-size: var(--fs-base); font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-heading); line-height: var(--lh-heading); color: var(--ink);
 }
 .fontPreviewSample {
-  margin: 0; font-family: var(--font-sans); font-size: var(--fs-msg); line-height: var(--lh-msg);
-  color: var(--ink);
+  margin: 0; font-family: var(--font-sans); font-size: var(--fs-msg); line-height: 1.62;
+  letter-spacing: var(--ls-prose); color: var(--ink-body);
 }
 .fontPreviewCode {
-  display: inline-block; align-self: flex-start;
-  padding: 3px 9px; border-radius: var(--radius-xs);
+  display: block; align-self: stretch;
+  padding: 6px 10px; border-radius: var(--radius-sm);
   background: var(--code-bg); border: 1px solid var(--line);
-  font-family: var(--font-mono); font-size: var(--fs-code); line-height: 1.5; color: var(--blue);
+  font-family: var(--font-mono); font-size: var(--fs-code); line-height: 1.55;
+  color: var(--code-ink); overflow-x: auto; white-space: pre;
 }
 .settingLabel { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .settingLabel strong { font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink); }
@@ -195,7 +200,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 .projGroupSection + .projGroupSection { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .projGroupHead {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 8px 3px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: .04em;
+  padding: 6px 8px 3px; font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: .04em;
   text-transform: uppercase; color: var(--muted);
 }
 
@@ -208,7 +213,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 }
 .prCheckPill {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
   background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim); color: var(--ink-2);
 }
 .prCheckPill.pass { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 26%, transparent); color: var(--green); }
@@ -222,13 +227,13 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 .checkpointRow {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 7px 9px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg-subtle);
-  font-size: var(--fs-xs); color: var(--ink-2);
+  font-size: var(--fs-xs); color: var(--ink-body);
 }
 .checkpointRow:active:not(:disabled) { transform: none; }
 .checkpointRow:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--line-strong); color: var(--ink); }
 .checkpointRow.active {
   background: var(--selected); border-color: var(--line-strong); box-shadow: var(--shadow-rim);
-  color: var(--ink); font-weight: 600;
+  color: var(--ink); font-weight: var(--fw-medium);
 }
 
 /* 侧栏项目排序与服务标签 */
@@ -249,7 +254,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 .svcAutoTag {
   font-size: var(--fs-xs); padding: 1px 6px; border-radius: var(--radius-kbd);
   background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent);
-  color: var(--amber); font-weight: 600;
+  color: var(--amber); font-weight: var(--fw-medium);
 }
 .logFixBadge {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--radius-pill);
@@ -298,7 +303,7 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 }
 .statusPill {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; flex: none;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; flex: none;
   background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim); color: var(--muted);
 }
 .statusPill.urgent { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 24%, transparent); color: var(--amber); }

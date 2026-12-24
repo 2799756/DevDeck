@@ -1,4 +1,5 @@
 <!-- ========== 右侧分栏：交互式子线程抽屉 ========== -->
+<Transition name="drawerRight">
 <aside v-if="activeSubtask" class="subtaskDrawer" role="complementary" aria-label="协作子线程详情" @click.stop>
   <header class="subtaskDrawerHead">
     <div v-if="activeSubtasks.length > 1" class="subtaskTabBar" role="tablist" aria-label="切换子线程">
@@ -241,3 +242,4 @@
     </div>
   </footer>
 </aside>
+</Transition>

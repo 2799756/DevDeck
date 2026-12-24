@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -366,6 +367,33 @@ func TestCompactReceipt(t *testing.T) {
 	}
 }
 
+// TestImageByteLimits 验证单图和整条消息按解码后的字节数限制。
+func TestImageByteLimits(t *testing.T) {
+	raw := make([]byte, maxImageBytes+1)
+	header, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(raw, header)
+	const prefix = "data:image/png;base64,"
+	if err := checkAttachment(prefix + base64.StdEncoding.EncodeToString(raw)); err == nil || !strings.Contains(err.Error(), "10 MiB") {
+		t.Fatalf("单图超限校验异常：%v", err)
+	}
+	pic := prefix + base64.StdEncoding.EncodeToString(raw[:maxImageBytes])
+	q := agentRequest{ID: 1, Project: "p", Lead: "Codex", Model: "m", Prompt: "图"}
+	for range 8 {
+		q.ImageURLs = append(q.ImageURLs, pic)
+	}
+	dir := t.TempDir()
+	if err := q.validate(dir); err != nil {
+		t.Fatal(err)
+	}
+	q.ImageURLs = append(q.ImageURLs, prefix+base64.StdEncoding.EncodeToString(header))
+	if err := q.validate(dir); err == nil || !strings.Contains(err.Error(), "80 MiB") {
+		t.Fatalf("总量超限校验异常：%v", err)
+	}
+}
+
 // TestImageTier 验证图片格式和模型能力，Fast 仅用于当前轮次。
 func TestImageTier(t *testing.T) {
 	pic := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
@@ -375,7 +403,19 @@ func TestImageTier(t *testing.T) {
 	if err := q.validate(dir); err != nil {
 		t.Fatal(err)
 	}
-	q.ImageURLs = []string{pic, pic, pic, pic, pic}
+	q.ImageURLs = make([]string, maxAttachments)
+	for i := range q.ImageURLs {
+		q.ImageURLs[i] = pic
+	}
+	if err := q.validate(dir); err != nil {
+		t.Fatal(err)
+	}
+	q.AttachedFiles = []string{"a.txt"}
+	if q.validate(dir) == nil {
+		t.Fatal("混合附件数量超限")
+	}
+	q.AttachedFiles = nil
+	q.ImageURLs = append(q.ImageURLs, pic)
 	if q.validate(dir) == nil {
 		t.Fatal("图片数量超限")
 	}

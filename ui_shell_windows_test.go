@@ -168,6 +168,37 @@ func TestShellWndProcFrameless(t *testing.T) {
 	if hit := hitAt((rc.Left+rc.Right)/2, (rc.Top+rc.Bottom)/2); hit != w.HTCLIENT {
 		t.Fatalf("center hit = %d, want HTCLIENT (%d)", hit, w.HTCLIENT)
 	}
+
+	// WM_ACTIVATE 失焦与激活应同步更新宿主失焦标志，供前端与 DWM 外框柔化。
+	shellWndProc(hwnd, w.WM_ACTIVATE, 0, nil)
+	if !currentShell.inactive {
+		t.Fatal("WM_ACTIVATE(WA_INACTIVE) did not mark shell inactive")
+	}
+	shellWndProc(hwnd, w.WM_ACTIVATE, 1, nil)
+	if currentShell.inactive {
+		t.Fatal("WM_ACTIVATE(WA_ACTIVE) did not restore shell active")
+	}
+
+	// 同属本窗口的子弹层/附属窗口激活时（如 WebView2 下拉框或系统对话框），不应误标为主窗口失焦。
+	owned := w.CreateWindowEx(0, u("STATIC"), u(""), w.WS_POPUP, 0, 0, 120, 80, hwnd, 0, inst, nil)
+	if owned == 0 {
+		t.Fatal("CreateWindowEx owned popup failed")
+	}
+	defer w.DestroyWindow(owned)
+	shellWndProc(hwnd, w.WM_ACTIVATE, 0, unsafe.Pointer(owned))
+	if currentShell.inactive {
+		t.Fatal("WM_ACTIVATE(WA_INACTIVE, ownedPopup) should keep shell active")
+	}
+
+	// 前端交互自愈回告 shellMarkActiveMsg 时，宿主失焦标志应立即复位。
+	shellWndProc(hwnd, w.WM_ACTIVATE, 0, nil)
+	if !currentShell.inactive {
+		t.Fatal("expected shell inactive before shellMarkActiveMsg")
+	}
+	shellWndProc(hwnd, shellMarkActiveMsg, 0, nil)
+	if currentShell.inactive {
+		t.Fatal("shellMarkActiveMsg did not restore shell active")
+	}
 }
 
 // TestInitShellVtbls 验证所有 COM 回调与宿主 WndProc 均满足 Windows 回调签名要求。

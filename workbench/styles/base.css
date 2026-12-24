@@ -7,10 +7,10 @@
   --side: light-dark(#f5f5f7, #222225);
   --surface: light-dark(#ffffff, #27272b);
   --surface-2: light-dark(#ececf0, #313137);
-  --surface-hover: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6%));
-  --selected: light-dark(rgb(0 122 255 / 10%), rgb(10 132 255 / 20%));
+  --surface-hover: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6.5%));
+  --selected: light-dark(rgb(0 122 255 / 13%), rgb(10 132 255 / 32%));
   --input-bg: light-dark(#ffffff, #1e1e22);
-  --bubble-bg: light-dark(#eef5ff, rgb(10 132 255 / 18%));
+  --bubble-bg: light-dark(#edf4ff, rgb(10 132 255 / 17%));
   --composer-bg: light-dark(#ffffff, #2a2a2f);
   --composer-sheen: linear-gradient(light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%)), transparent 18px);
   --send-disabled-bg: light-dark(#e5e5ea, #3a3a40);
@@ -21,7 +21,7 @@
   --modal-bg: light-dark(#fbfbfc, #232327);
   --segment-bg: light-dark(rgb(118 118 128 / 11%), rgb(255 255 255 / 8%));
   --segment-active: light-dark(#ffffff, #3a3a40);
-  --on-composer: light-dark(#636368, #b8b8c0);
+  --on-composer: light-dark(#525258, #c7c7d0);
   --on-composer-danger: light-dark(#d1242f, #ff827a);
   --scrim: light-dark(rgb(18 20 26 / 22%), rgb(0 0 0 / 50%));
   --media-scrim: light-dark(rgb(12 14 18 / 68%), rgb(0 0 0 / 84%));
@@ -46,33 +46,40 @@
   --ctrl-grad-hover: linear-gradient(light-dark(#ffffff, #3d3d45), light-dark(#f2f2f5, #34343c));
   --kbd-bg: linear-gradient(light-dark(#ffffff, #37373e), light-dark(#f3f3f6, #2d2d33));
 
-  --ink: light-dark(#1d1d1f, rgb(255 255 255 / 90%));
-  --ink-2: light-dark(#48484d, rgb(235 240 250 / 74%));
-  --muted: light-dark(#76767d, #9898a2);
+  --ink: light-dark(#1d1d1f, #f8f8fc);
+  --ink-body: light-dark(#222226, rgb(255 255 255 / 92%));
+  --ink-2: light-dark(#44444a, rgb(244 244 249 / 78%));
+  --muted: light-dark(#6b6b72, #a2a2ab);
+  --muted-soft: light-dark(#86868b, #82828c);
   --brand: var(--blue);
   --brand-soft: var(--blue-soft);
 
-  /* 统一 Apple 系统蓝强调色体系：主操作、发送键、开关与激活态视觉一致。 */
+  /* 统一 Apple 系统蓝强调色体系：主操作、发送键、开关、侧栏通透蓝图标与亮蓝选中胶囊视觉一致。 */
   --accent-fg: #ffffff;
   --accent-border: light-dark(rgb(0 92 214 / 20%), rgb(120 190 255 / 26%));
   --accent-grad: linear-gradient(180deg, light-dark(#248eff, #2a96ff), light-dark(#007aff, #0a84ff));
   --accent-grad-hover: linear-gradient(180deg, light-dark(#1480f5, #3ea2ff), light-dark(#0068e0, #0077f5));
   --action-fill: light-dark(#007aff, #0a84ff);
   --action-fg: #ffffff;
-  --blue: light-dark(#0066d6, #5eb2ff);
-  --blue-soft: light-dark(rgb(0 122 255 / 10%), rgb(10 132 255 / 18%));
+  --blue: light-dark(#0066cc, #4da8ff);
+  --blue-soft: light-dark(rgb(0 122 255 / 12%), rgb(10 132 255 / 22%));
+  --side-icon: light-dark(#007aff, #3ca0ff);
+  --side-icon-hover: light-dark(#0062d6, #69b9ff);
+  --side-active-bg: light-dark(rgb(0 122 255 / 13%), rgb(18 138 255 / 34%));
+  --side-active-sheen: light-dark(rgb(255 255 255 / 68%), rgb(255 255 255 / 16%));
+  --side-active-rim: light-dark(rgb(0 122 255 / 18%), rgb(118 192 255 / 32%));
   --notice-bg: light-dark(#eff6ff, var(--blue-soft));
-  --notice-fg: light-dark(#2563eb, var(--blue));
+  --notice-fg: light-dark(#0066cc, var(--blue));
   --notice-border: color-mix(in srgb, var(--notice-fg) 22%, transparent);
-  --green: light-dark(#1c853c, #34d366);
-  --green-soft: light-dark(rgb(40 199 89 / 12%), rgb(52 211 102 / 16%));
-  --amber: light-dark(#b25900, #ffb340);
-  --amber-soft: light-dark(rgb(255 149 0 / 12%), rgb(255 179 64 / 16%));
+  --green: light-dark(#1a7f37, #32d74b);
+  --green-soft: light-dark(rgb(40 199 89 / 12%), rgb(50 215 75 / 16%));
+  --amber: light-dark(#ad5300, #ff9f0a);
+  --amber-soft: light-dark(rgb(255 149 0 / 12%), rgb(255 159 10 / 16%));
   --star: light-dark(#d48806, #e5b34c);
-  --red: light-dark(#d1242f, #ff6961);
+  --red: light-dark(#cf222e, #ff6961);
   --red-soft: light-dark(rgb(255 59 48 / 10%), rgb(255 105 97 / 15%));
-  --purple: light-dark(#8944ab, #c89bff);
-  --purple-soft: light-dark(rgb(175 82 222 / 11%), rgb(200 155 255 / 16%));
+  --purple: light-dark(#8250df, #bf8bff);
+  --purple-soft: light-dark(rgb(130 80 223 / 11%), rgb(191 139 255 / 16%));
   --danger-solid: light-dark(#e03131, #e5484d);
   --danger-solid-hover: light-dark(#c92a2a, #f2555a);
   --danger-border: color-mix(in srgb, var(--danger-solid) 68%, light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 22%)));
@@ -89,9 +96,9 @@
   --dock-bar: var(--bg-subtle);
   --dock-ink: var(--ink);
   --dock-muted: var(--muted);
-  --code-bg: light-dark(#f5f5f7, #222226);
-  --code-bar: light-dark(rgb(242 242 246 / 82%), rgb(255 255 255 / 3%));
-  --code-ink: light-dark(#242730, #e4e8f0);
+  --code-bg: light-dark(#f6f6f8, #202024);
+  --code-bar: light-dark(rgb(243 243 247 / 88%), rgb(255 255 255 / 3.5%));
+  --code-ink: light-dark(#1f2328, #e6eaf2);
   --code-muted: var(--muted);
   --code-line: var(--line);
   --code-btn-bg: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%));
@@ -133,15 +140,20 @@
   --focus-outline: color-mix(in srgb, var(--action-fill) 82%, transparent);
   --focus-ring: 0 0 0 3px light-dark(rgb(0 122 255 / 18%), rgb(10 132 255 / 26%));
 
-  /* 优先现代无衬线与中文字体，保证 500/600 字重层次与光学阅读节奏。 */
-  --font-sans: var(--custom-sans, "SF Pro Text", "Segoe UI Variable Text"), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  --font-display: var(--custom-sans, "SF Pro Display", "Segoe UI Variable Display"), "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", var(--font-sans);
-  --font-mono: var(--custom-mono, "SF Mono", "Cascadia Code", "Cascadia Mono"), "JetBrains Mono", "Consolas", "Noto Sans SC", ui-monospace, monospace;
-  /* 统一 4 档标准字重，避免 Windows 中英混排在非标准字重下错位加粗。 */
+  /* 优先现代无衬线与中文字体，结合光学字距与标准字重兼顾 Windows / macOS 中英混排质感。 */
+  --font-sans: var(--custom-sans, "SF Pro Text", "Inter", "Segoe UI Variable Text"), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Source Han Sans SC", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-display: var(--custom-sans, "SF Pro Display", "Inter", "Segoe UI Variable Display"), "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Source Han Sans SC", var(--font-sans);
+  --font-mono: var(--custom-mono, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Cascadia Code"), "Consolas", "Noto Sans SC", "Microsoft YaHei UI", ui-monospace, monospace;
+  /* 统一 4 档标准字重与光学字距阶梯，区分大标题、界面正文、对话长文与小号标签。 */
   --fw-normal: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
   --fw-bold: 700;
+  --ls-display: -.022em;
+  --ls-heading: -.014em;
+  --ls-body: -.003em;
+  --ls-prose: .003em;
+  --ls-caption: .012em;
   --fs-title: 16px;
   --fs-base: 14px;
   --fs-label: 13.5px;
@@ -151,21 +163,22 @@
   --fs-2xs: 10.5px;
   --fs-msg: 15px;
   --fs-code: 13px;
-  --lh-msg: 1.72;
-  --lh-code: 1.7;
+  --lh-heading: 1.36;
+  --lh-msg: 1.74;
+  --lh-code: 1.68;
   --row-h: 31px;
   --pad-main: 22px;
   --gap-msg: 18px;
 
-  /* 对话、文件预览与差异视图共用 Xcode 风格高清晰语法色。 */
+  /* 对话、文件预览与差异视图共用 Xcode 16 风格高清晰语法色，数值与属性清晰区隔。 */
   --tok-kw: light-dark(#9b2393, #ff7ab2);
   --tok-str: light-dark(#c41a16, #ff8170);
-  --tok-num: light-dark(#1c00cf, #d0a8ff);
-  --tok-com: light-dark(#6c7986, #8492a0);
-  --tok-fn: light-dark(#0066d6, #6bdfff);
-  --tok-type: light-dark(#0b6b70, #66e0d0);
+  --tok-num: light-dark(#1c54b2, #d9c97c);
+  --tok-com: light-dark(#6c7986, #7f8c98);
+  --tok-fn: light-dark(#0b63c5, #6bdfff);
+  --tok-type: light-dark(#0b6b70, #78e0d0);
   --tok-op: light-dark(#484d56, #d4d9e2);
-  --tok-prop: light-dark(#7d3c98, #e4a3ff);
+  --tok-prop: light-dark(#6c36a9, #cda1ff);
   --tok-add: var(--green);
   --tok-del: var(--red);
 
@@ -217,11 +230,15 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: var(--fs-base)/1.56 var(--font-sans);
-  letter-spacing: -.006em;
+  letter-spacing: var(--ls-body);
+  font-optical-sizing: auto;
   font-synthesis-weight: none;
   font-kerning: normal;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+:is(h1, h2, h3, h4, .heroTitle, .modalHead h3, .modalSide h3, .modalPageHead :is(h4, h2)) {
+  text-wrap: balance;
 }
 ::selection {
   background: color-mix(in srgb, var(--blue) 24%, transparent);
@@ -245,6 +262,11 @@ button {
 button:active:not(:disabled) { transform: scale(.978); }
 button:disabled { opacity: .4; cursor: not-allowed; }
 svg { display: block; flex: none; }
+/* 激活态闭环图标采用 Apple SF Symbols 风格轻量双色填充，未激活保持纯净线框。 */
+.duotoneFill { transition: fill .18s var(--ease-apple); }
+:is(.navItem.active, .topBtn.active, .settingsTabBtn[aria-current=page], .iconBtn.on, .projRow.current) .duotoneFill {
+  fill: color-mix(in srgb, currentColor 18%, transparent);
+}
 input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(--action-fill); }
 
 /* 保留原生表单语义和高对比度外观，独立开关由设置页绘制。 */
@@ -272,7 +294,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 
 .mono, .monoText { font-family: var(--font-mono); }
 :is(pre, code, kbd, .mono, .monoText, .inlineCode) {
-  letter-spacing: normal; font-variant-ligatures: none;
+  letter-spacing: normal; font-optical-sizing: auto; font-variant-ligatures: none; font-variant-numeric: tabular-nums;
 }
 .flex1 { flex: 1; min-width: 0; }
 .minW0 { min-width: 0; }
@@ -419,7 +441,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   height: 25px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--fs-xs);
 }
 
-/* 分段控件采用苹果风内凹胶囊轨道与立体白/灰滑块。 */
+/* 分段控件采用苹果风内凹胶囊轨道与滑动立体白/灰滑块（未测得尺寸时自动回退为按钮实底）。 */
 .segTabs, .usageSwitch {
   display: inline-flex; gap: 2px; padding: 3px;
   border: none; border-radius: var(--radius-pill); background: var(--segment-bg);
@@ -428,11 +450,42 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   padding: 4px 12px; border-radius: var(--radius-pill); font-size: var(--fs-control); line-height: 1.42;
   font-weight: 500; color: var(--muted); white-space: nowrap;
 }
-:is(.segTabs, .usageSwitch) button:active:not(:disabled) { transform: none; }
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs) {
+  position: relative;
+  isolation: isolate;
+}
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs) > button:active:not(:disabled) {
+  transform: none;
+}
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs):is([data-thumb="init"], [data-thumb="ready"])::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: var(--thumb-y, 3px);
+  left: 0;
+  width: var(--thumb-w, 0px);
+  height: var(--thumb-h, calc(100% - 6px));
+  border-radius: var(--radius-pill);
+  background: var(--segment-active);
+  box-shadow: var(--shadow-segment);
+  transform: translate3d(var(--thumb-x, 0px), 0, 0);
+  pointer-events: none;
+}
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs)[data-thumb="ready"]::before {
+  transition: transform .24s var(--ease-apple), width .24s var(--ease-apple), height .24s var(--ease-apple), top .24s var(--ease-apple);
+}
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs):is([data-thumb="init"], [data-thumb="ready"]) > button {
+  position: relative;
+  z-index: 1;
+}
+:is(.segTabs, .usageSwitch, .workspaceSwitch, .serviceFilters, .dockModeSwitch, .browserLogsTabs):is([data-thumb="init"], [data-thumb="ready"]) > button:is([aria-pressed=true], [aria-selected=true], .active) {
+  background: transparent;
+  box-shadow: none;
+}
 .segTabs button:enabled:hover, .usageSwitch button:enabled:hover { color: var(--ink); }
 :is(.segTabs, .usageSwitch) button:focus-visible { outline-offset: -1px; }
 .segTabs button[aria-pressed=true], .usageSwitch button[aria-pressed=true], .serviceFilters button[aria-pressed=true], .termTab.active {
-  background: var(--segment-active); color: var(--ink); font-weight: var(--fw-semibold); box-shadow: var(--shadow-segment);
+  background: var(--segment-active); color: var(--ink); font-weight: var(--fw-medium); box-shadow: var(--shadow-segment);
 }
 
 /* 统一下拉选择器：描边与次级按钮齐平，非高对比度下以单层焦点光晕替代双轮廓 */
@@ -478,7 +531,7 @@ select option { background: var(--surface); color: var(--ink); }
     select option {
       display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 5px 10px;
       white-space: normal; overflow-wrap: anywhere; border-radius: var(--radius-sm);
-      background: transparent; color: var(--ink-2);
+      background: transparent; color: var(--ink-body);
     }
     select option::checkmark { order: 1; margin-left: auto; color: inherit; font-weight: 600; }
     select option:checked { font-weight: 500; }
@@ -498,7 +551,6 @@ select option { background: var(--surface); color: var(--ink); }
   padding: 5px; z-index: 40;
   display: flex; flex-direction: column; gap: 2px;
   transform-origin: top right;
-  animation: popIn .18s var(--ease-apple);
 }
 @keyframes popIn {
   from { opacity: 0; transform: translateY(-4px) scale(.97); }
@@ -518,7 +570,7 @@ select option { background: var(--surface); color: var(--ink); }
 }
 .projectTree .menuItem, .projectTree .menuDivider, .menuSearch { flex: none; }
 .projectTree .menuItem { font-weight: 400; }
-.projectTree .menuItem.checked { font-weight: 600; }
+.projectTree .menuItem.checked { font-weight: var(--fw-medium); }
 .menuSearch {
   width: 100%; border: 1px solid var(--line-strong); background: var(--input-bg); color: var(--ink);
   border-radius: var(--radius-pill); padding: 6px 11px; font-size: var(--fs-sm); margin-bottom: 3px;
@@ -532,12 +584,70 @@ select option { background: var(--surface); color: var(--ink); }
   padding: 5px 9px; border-radius: var(--radius-sm); font-size: var(--fs-control); color: var(--ink); text-align: left;
 }
 .menuItem:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.menuItem.checked { background: var(--selected); color: var(--ink); font-weight: 600; }
+.menuItem.checked { background: var(--selected); color: var(--ink); font-weight: var(--fw-medium); }
 .menuItem.danger { color: var(--red); }
 .menuItem.danger:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
 .menuItem small { color: var(--muted); font-size: var(--fs-xs); }
 .menuDivider { height: 1px; background: var(--line); margin: 4px 4px; }
 
-/* 全局共用基础动效 */
+/* 全局共用基础动效与对称入离场过渡（离场期间禁用指针事件，确保交互零阻塞）。 */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+.veil-enter-active { transition: opacity .24s var(--ease-apple); }
+.veil-leave-active { transition: opacity .16s ease-out; pointer-events: none; }
+.veil-enter-from, .veil-leave-to { opacity: 0; }
+.veil-enter-active > .modalCard { transition: opacity .22s var(--ease-apple), transform .24s var(--ease-apple); }
+.veil-leave-active > .modalCard { transition: opacity .15s ease-out, transform .16s ease-out; }
+.veil-enter-from > .modalCard { opacity: 0; transform: translateY(10px) scale(.975); }
+.veil-leave-to > .modalCard { opacity: 0; transform: translateY(6px) scale(.98); }
+
+.pop-enter-active { transition: opacity .18s var(--ease-apple), transform .2s var(--ease-apple); }
+.pop-leave-active { transition: opacity .13s ease-out, transform .14s ease-out; pointer-events: none; }
+.pop-enter-from, .pop-leave-to { opacity: 0; transform: translateY(-4px) scale(.965); }
+
+.popUp-enter-active { transition: opacity .19s var(--ease-apple), transform .22s var(--ease-apple); }
+.popUp-leave-active { transition: opacity .14s ease-out, transform .15s ease-out; pointer-events: none; }
+.popUp-enter-from, .popUp-leave-to { opacity: 0; transform: translateY(6px) scale(.965); }
+
+.ctxPop-enter-active { transition: opacity .16s var(--ease-apple), transform .18s var(--ease-apple); }
+.ctxPop-leave-active { transition: opacity .12s ease-out, transform .13s ease-out; pointer-events: none; }
+.ctxPop-enter-from, .ctxPop-leave-to { opacity: 0; transform: scale(.96); }
+
+.drawerRight-enter-active { transition: opacity .2s var(--ease-apple), transform .24s var(--ease-apple); }
+.drawerRight-leave-active { transition: opacity .16s ease-out, transform .18s ease-out; pointer-events: none; }
+.drawerRight-enter-from, .drawerRight-leave-to { opacity: 0; transform: translateX(18px); }
+
+.toast-enter-active { transition: opacity .2s var(--ease-apple), transform .24s var(--ease-apple); }
+.toast-leave-active { transition: opacity .16s ease-out, transform .18s ease-out; pointer-events: none; }
+.toast-enter-from { opacity: 0; transform: translateY(10px) scale(.96); }
+.toast-leave-to { opacity: 0; transform: translateY(6px) scale(.97); }
+
+.fade-enter-active { transition: opacity .18s var(--ease-apple); }
+.fade-leave-active { transition: opacity .14s ease-out; pointer-events: none; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+
+/* 窗口失焦态轻柔收敛（macOS Inactive State）：后台窗口保持清晰可读，仅温和降低强调色饱和度。 */
+.sideTop, .sideQuickNav, .projectTree, .sideFooter, .mainTop, .windowButtons, .appStatusBar {
+  transition: opacity .22s ease;
+}
+:root.windowInactive {
+  --selected: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 9%));
+  --blue-soft: light-dark(rgb(0 0 0 / 5.5%), rgb(255 255 255 / 8%));
+  --side-icon: light-dark(color-mix(in srgb, #007aff 48%, #6b6b72), color-mix(in srgb, #3ca0ff 48%, #a2a2ab));
+  --side-icon-hover: var(--side-icon);
+  --side-active-bg: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 11%));
+  --side-active-rim: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 11%));
+}
+:root.windowInactive :is(.sideTop, .sideQuickNav, .projectTree, .sideFooter, .mainTop, .windowButtons, .appStatusBar) {
+  opacity: .92;
+}
+:root.windowInactive :is(.primaryBtn, .sendBtn, .toggleSwitch input:checked + .toggleTrack) {
+  filter: saturate(.58) opacity(.9);
+}
+:root.windowInactive :is(.navItem.active, .sessionItem.active .sessionTitle, .settingsTabBtn[aria-current=page], .railAccountItem:is([aria-pressed=true], .active)) {
+  color: var(--ink);
+}
+:root.windowInactive :is(.navItem.active svg, .sessionItem.active .sessionDone[data-unread="false"], .topBtn.active, .topBtn.active svg, .projRow.current .projectFolder, .settingsTabBtn[aria-current=page] svg) {
+  color: var(--ink-2);
+}

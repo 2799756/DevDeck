@@ -13,3 +13,6 @@ buildSync({
     __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false'
   }, format: 'iife', legalComments: 'inline'
 })
+
+// 保留独立解码模块，仅在上传 HEIC / HEIF 时加载。
+fs.copyFileSync(require.resolve('heic-to/csp'), 'assets/heic.js')

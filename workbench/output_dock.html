@@ -243,6 +243,7 @@
     </button>
     <button type="submit" class="subtleBtn xs" :disabled="isShellPending() || (!shellRunning && !shellInput[shellKey]?.trim())" title="执行命令 (Enter)">执行</button>
     <button v-if="shellRunning" type="button" class="textBtn danger" :disabled="isShellPending()" title="结束此终端及其子进程，保留输出" @click="desktop('stopShell', dockProject.ID)">结束</button>
+    <Transition name="popUp">
     <div v-if="historyOpen" class="shellHistory" @click.stop>
       <div class="historyHeader">
         <input ref="historyField" v-model="historyQuery" aria-label="搜索命令历史" placeholder="搜索历史，Enter 回填" autocomplete="off" @keydown.stop="historyKeydown">
@@ -253,5 +254,6 @@
         <span v-if="!commandRows.length">{{ historyQuery ? '没有匹配的命令' : '暂无命令历史' }}</span>
       </div>
     </div>
+    </Transition>
   </form>
 </section>

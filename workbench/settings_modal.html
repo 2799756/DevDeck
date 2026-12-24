@@ -1,4 +1,5 @@
 <!-- ========== 弹窗：统一全局设置中心（6 分类） ========== -->
+<Transition name="veil">
 <div class="modalVeil" v-if="globalSettingsOpen" @click.self="requestCloseSettings()">
   <section class="modalCard globalSettingsModal" role="dialog" aria-modal="true" aria-label="全局设置中心">
     <div class="globalSettingsLayout">
@@ -13,12 +14,12 @@
             type="button"
             @click="globalTab = cat.key"
           >
-            <svg v-if="cat.key==='general'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>
-            <svg v-if="cat.key==='agent'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v4M4 7h16v13H4zM9 12v3m6-3v3"/></svg>
-            <svg v-if="cat.key==='git'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM5 7v10m2 2a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm13-14a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-2 2c0 9-13 2-13 10"/></svg>
-            <svg v-if="cat.key==='notifications'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0"/></svg>
-            <svg v-if="cat.key==='shortcuts'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h20v14H2zM6 9h1m4 0h1m4 0h1M7 15h10"/></svg>
-            <svg v-if="cat.key==='system'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-4"/></svg>
+            <svg v-if="cat.key==='general'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle class="duotoneFill" cx="11" cy="7" r="2"/><circle class="duotoneFill" cx="15" cy="17" r="2"/></svg>
+            <svg v-if="cat.key==='agent'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="4" y="7" width="16" height="13" rx="2"/><path d="M12 3v4M9 12v3m6-3v3"/></svg>
+            <svg v-if="cat.key==='git'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="5" cy="5" r="2"/><circle class="duotoneFill" cx="5" cy="19" r="2"/><circle class="duotoneFill" cx="18" cy="5" r="2"/><path d="M5 7v10m13-10c0 9-13 2-13 10"/></svg>
+            <svg v-if="cat.key==='notifications'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z"/><path d="M10 20q2 2 4 0"/></svg>
+            <svg v-if="cat.key==='shortcuts'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M7 15h10"/></svg>
+            <svg v-if="cat.key==='system'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
             {{ cat.label }}
             <span class="settingsCount" v-if="settingsQuery || modifiedOnly">{{ cat.fields.size }}</span>
             <span v-if="changedTabs.has(cat.key)" class="settingsChanged" role="img" aria-label="未保存"></span>
@@ -32,7 +33,7 @@
         <div class="modalPageActions">
           <button v-if="framed" type="button" class="ghostBtn sm" :disabled="globalSaving" @click="restartForUpdate()">重启并更新</button>
           <label class="settingsSearch">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" v-model="settingsQuery" placeholder="搜索设置" aria-label="搜索设置" aria-keyshortcuts="Control+F">
             <span class="kbd" aria-hidden="true">Ctrl+F</span>
           </label>
@@ -130,8 +131,9 @@
               </div>
             </div>
             <div v-if="hasVisibleSettings('fontSans','fontMono')" class="fontPreviewCard" aria-label="字体实时预览">
-              <p class="fontPreviewSample">DevDeck 工作台 · 中英混排清晰自然，0123456789 清晰易读。</p>
-              <code class="fontPreviewCode">func renderGlass(alpha float64) error { return nil }</code>
+              <div class="fontPreviewHead">DevDeck 工作台 · Apple 排版预览</div>
+              <p class="fontPreviewSample">中英混排清晰自然，支持 <code class="inlineCode">tabular-nums</code> 与 <strong style="color:var(--ink)">0123456789</strong> 视觉对齐。</p>
+              <code class="fontPreviewCode"><span class="tok-kw">func</span> <span class="tok-fn">renderTypography</span>(scale <span class="tok-type">float64</span>) <span class="tok-type">string</span> { <span class="tok-kw">return</span> <span class="tok-str">"清爽可读"</span> } <span class="tok-com">// 1.74x</span></code>
             </div>
           </section>
         </div>
@@ -418,3 +420,4 @@
     </div>
   </section>
 </div>
+</Transition>

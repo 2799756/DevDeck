@@ -22,12 +22,13 @@
 }
 .brandMark { display: flex; align-items: center; gap: 9px; user-select: none; min-width: 0; }
 .brandLogo { width: 24px; height: 24px; flex: none; color: var(--ink); }
-.brandText { font-family: var(--font-display); font-weight: var(--fw-bold); font-size: var(--fs-title); letter-spacing: -.026em; color: var(--ink); }
+.brandText { font-family: var(--font-display); font-weight: var(--fw-semibold); font-size: var(--fs-title); letter-spacing: var(--ls-display); color: var(--ink); }
 
 /* 侧栏右上角快捷图标保持轻盈无外框，悬停时浮出柔和圆底（macOS 原生侧栏手感） */
 .sideTools {
   display: flex; align-items: center; gap: 2px; margin-left: auto;
 }
+.sideTools .iconBtn { color: var(--ink-2); }
 @container sidebar (max-width: 320px) {
   .sideTools { gap: 1px; }
   .sideTools .iconBtn.sm { width: 26px; height: 26px; }
@@ -45,25 +46,28 @@
 .navItem {
   min-height: calc(var(--row-h) + 5px);
   width: 100%; display: flex; align-items: center; gap: 10px;
-  padding: 6px 9px; font-size: var(--fs-label); color: var(--ink-2);
+  padding: 6px 9px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
 }
-.navItem svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
-.navItem:hover { background: var(--surface-hover); color: var(--ink); }
-.navItem:hover svg { color: var(--ink); }
+/* 原生 macOS 侧栏功能图标采用通透苹果蓝，提亮整条侧栏层次与光泽感。 */
+.navItem svg { width: 16px; height: 16px; color: var(--side-icon); flex: none; transition: color .14s ease; }
+.navItem:not(.active):hover { background: var(--surface-hover); color: var(--ink); }
+.navItem:not(.active):hover svg { color: var(--side-icon-hover); }
 .navItem, .sessionItem, .projRow { border-radius: var(--radius-row); }
-.navItem.newChat { border: 1px solid transparent; color: var(--ink); font-weight: var(--fw-medium); }
-.navItem.newChat svg { color: var(--ink); }
-/* 选中导航项采用 Apple 柔和浅蓝胶囊，去除冗余硬描边。 */
+/* 选中导航项采用通透苹果蓝玻璃胶囊配微顶高光，统一 500 中等字重避免中文字重跳阶。 */
 .navItem.active {
-  background: var(--side-active); color: light-dark(var(--blue), var(--ink)); font-weight: 600;
+  background: var(--side-active-bg);
+  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
+  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
+  color: light-dark(#005ec4, #ffffff);
+  font-weight: var(--fw-medium);
 }
-.navItem.active svg { color: var(--blue); }
+.navItem.active svg { color: light-dark(#007aff, #74beff); }
 .navItem small { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .navItem:not(.newChat) small {
   background: var(--segment-bg); border: none; border-radius: var(--radius-pill);
   padding: 2px 7px; font-size: var(--fs-xs); line-height: 1.25;
 }
-.navItem.active small { background: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 12%)); color: light-dark(var(--blue), var(--ink)); }
+.navItem.active small { background: light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 12%)); color: light-dark(var(--blue), #ffffff); }
 .navIssueBadge {
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill);
   display: inline-flex; align-items: center; justify-content: center;
@@ -77,7 +81,7 @@
 
 .sideSectionHead {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 8px 5px 10px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: .02em; color: var(--muted);
+  padding: 10px 8px 5px 10px; font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: var(--ls-caption); color: var(--muted);
 }
 /* 避免分区标题右侧的轻量动作按钮继承分区标题的加粗字重 */
 .sideSectionHead :is(.tinyBtn, .textBtn) { font-weight: var(--fw-normal); }
@@ -106,9 +110,9 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .sideEmpty p { margin: 0 0 12px; }
 
 .projGroup { margin-bottom: 5px; }
-.projectFolder, .sessionPin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; color: var(--muted); }
+.projectFolder, .sessionPin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; color: light-dark(#6c6c74, rgb(235 235 245 / 62%)); }
 .projectFolder svg, .sessionPin svg { width: 14px; height: 14px; }
-.sessionPin { width: 13px; color: var(--blue); }
+.sessionPin { width: 13px; color: var(--side-icon); }
 .sessionPin svg { width: 12px; height: 12px; }
 .projRow {
   display: flex; align-items: center; gap: 5px;
@@ -121,8 +125,9 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
   background: transparent;
 }
 .projRow.current:hover { background: var(--surface-hover); }
-/* 当前激活项目文件夹统一复用语义蓝令牌 */
-.projRow.current .projectFolder { color: var(--blue); }
+/* 当前激活项目文件夹采用通透苹果蓝双色填充 */
+.projRow:hover .projectFolder { color: var(--ink-2); }
+.projRow.current .projectFolder, .projRow.current:hover .projectFolder { color: var(--side-icon); }
 .caretBtn { width: 16px; height: 20px; border-radius: var(--radius-2xs); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .caretBtn svg { width: 11px; height: 11px; transition: transform .13s ease; }
 .caretBtn svg.rotated { transform: rotate(90deg); }
@@ -131,10 +136,10 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .projLamp.on { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .projLamp.err { background: var(--red); box-shadow: 0 0 0 2.5px var(--red-soft); }
 .projName {
-  flex: 1; min-width: 0; text-align: left; font-size: var(--fs-label); font-weight: 600; color: var(--ink);
+  flex: 1; min-width: 0; text-align: left; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px; border-radius: var(--radius-xs);
 }
-.projectAdd { height: 24px; font-size: var(--fs-xs); gap: 4px; color: var(--ink-2); }
+.projectAdd { height: 24px; font-size: var(--fs-xs); gap: 4px; color: var(--muted); }
 .projectAdd svg { width: 13.5px; height: 13.5px; }
 .projectNewChat { width: 24px; height: 24px; opacity: 0; pointer-events: none; transition: opacity .12s ease, background-color .13s ease, color .13s ease; }
 .projectNewChat svg { width: 14px; height: 14px; }
@@ -148,9 +153,11 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
   display: flex; flex-direction: column; gap: 2px;
 }
 .sessionItem { position: relative; min-height: calc(var(--row-h) + 1px); display: flex; align-items: center; padding-right: 4px; }
-.sessionItem:hover { background: var(--surface-hover); }
+.sessionItem:not(.active):hover { background: var(--surface-hover); }
 .sessionItem.active {
-  background: var(--side-active);
+  background: var(--side-active-bg);
+  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
+  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
 }
 .sessionWorktree { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .sessionRename {
@@ -179,15 +186,19 @@ button.sideSectionHead:hover { color: var(--ink); background: var(--surface-hove
 .sessionRow .sessionDone[data-unread="true"] { display: inline-flex; color: var(--action-fill); }
 .sessionDone[data-unread="true"] circle { fill: currentColor; }
 .sessionDone[data-unread="true"] path { stroke: var(--action-fg); stroke-width: 2; }
-.sessionDone[data-unread="true"] ~ .sessionTitle { font-weight: 600; }
+.sessionDone[data-unread="true"] ~ .sessionTitle { color: var(--ink); font-weight: var(--fw-semibold); }
 .sessionDot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .sessionDot[data-status="进行中"] { background: var(--green); box-shadow: 0 0 0 2.5px var(--green-soft); }
 .sessionDot[data-status="等待中"], .sessionDot[data-status="待确认"] { background: var(--amber); }
 .sessionDot[data-status="失败"], .sessionDot[data-status="超时"] { background: var(--red); }
-.sessionTitle { flex: 1; min-width: 0; font-size: var(--fs-label); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sessionItem.active .sessionTitle { color: light-dark(var(--blue), var(--ink)); font-weight: var(--fw-semibold); }
+/* 会话标题采用高亮通透正文墨色，与次级时间戳拉开清晰主次；选中态用苹果蓝微光玻璃胶囊配纯白/苹果蓝 500 字重。 */
+.sessionTitle { flex: 1; min-width: 0; font-size: var(--fs-label); color: var(--ink-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessionItem:hover .sessionTitle { color: var(--ink); }
+.sessionItem:hover .sessionDone[data-unread="false"] { color: var(--ink-2); }
+.sessionItem.active .sessionTitle { color: light-dark(#005ec4, #ffffff); font-weight: var(--fw-medium); }
+.sessionItem.active .sessionDone[data-unread="false"] { color: light-dark(color-mix(in srgb, #0066cc 78%, var(--ink)), rgb(255 255 255 / 82%)); }
 .sessionSubTag { font-size: var(--fs-xs); color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
-.sessionItem.active .sessionSubTag:not([data-status]) { color: light-dark(color-mix(in srgb, var(--blue) 76%, var(--ink)), rgb(255 255 255 / 68%)); }
+.sessionItem.active .sessionSubTag:not([data-status]) { color: light-dark(color-mix(in srgb, #0066cc 78%, var(--ink)), rgb(255 255 255 / 78%)); }
 .sessionSubTag[data-status="草稿"] { color: var(--amber); }
 .sessionSubTag[data-status="进行中"] { color: var(--green); white-space: nowrap; }
 .sessionSubTag[data-status="待确认"], .sessionSubTag[data-status="等待中"] { color: var(--amber); font-weight: 500; }

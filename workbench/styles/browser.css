@@ -110,7 +110,7 @@
   background: var(--segment-active);
   border-color: transparent;
   color: var(--ink);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   box-shadow: var(--shadow-segment);
 }
 .browserTabDot {
@@ -181,7 +181,7 @@
   border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
   color: var(--blue);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-medium);
   white-space: nowrap;
 }
 .browserAgentDot {
@@ -595,7 +595,7 @@
   min-height: 0;
   overflow-y: auto;
   font-family: var(--font-mono);
-  font-size: var(--fs-term, var(--fs-xs));
+  font-size: var(--fs-term, var(--fs-code));
   font-variant-numeric: tabular-nums;
 }
 .browserLogsEmpty {
@@ -622,7 +622,7 @@
 .browserLogTag {
   flex: none;
   font-size: calc(var(--fs-2xs) - 1px);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   text-transform: uppercase;
   padding: 0 5px;
   border-radius: var(--radius-2xs);
@@ -639,8 +639,8 @@
 }
 .browserNetMethod {
   flex: none;
-  font-weight: var(--fw-semibold);
-  color: var(--ink-2);
+  font-weight: var(--fw-medium);
+  color: var(--ink-body);
 }
 .browserLogText {
   flex: 1;

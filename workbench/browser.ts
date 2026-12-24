@@ -11,6 +11,7 @@ import type { PanelState } from './panel'
 import type { createApi } from './api'
 
 type BrowserDeps = {
+  attach: (file: Blob) => Promise<boolean>
   framed: Ref<boolean>
   frameAction: (op: string, extra?: Record<string, unknown>) => boolean
   obscured: Ref<boolean>
@@ -372,7 +373,8 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   // 一键截取内置浏览器当前画面并直接附到当前对话输入框。
-  async function browserCaptureToChat() {
+  async function browserCaptureToChat(annotate?: (url:string, page:string)=>void) {
+    const owner=draft.value
     const tab = browserActiveTab.value
     if (!tab || !tab.url || tab.url === 'about:blank') {
       showToast('请先在内置浏览器中打开页面')
@@ -384,15 +386,15 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
         op: 'screenshot',
         tabId: tab.id,
       })
-      if (!res?.dataUrl) return
+      if (!res?.dataUrl || owner!==draft.value) return
+      if(annotate){annotate(res.dataUrl,res.url || tab.url);return}
       const d = draft.value
       const lead = active.value?.Lead
       if (d && (lead === 'Codex' || lead === 'Antigravity') && !active.value?.Helper) {
-        if (d.images.length >= 4) {
-          showToast('最多附加 4 张图片')
-          return
-        }
-        d.images.push(res.dataUrl)
+        // 截图与粘贴共用缩放和容量检查。
+        const bytes = Uint8Array.from(atob(res.dataUrl.split(',')[1]), c => c.charCodeAt(0))
+        const blob = new Blob([bytes], {type: 'image/png'})
+        if (draft.value !== d || !await deps.attach(blob)) return
         showToast('已将当前浏览器截图附加到输入框')
         void nextTick(() => editor.value?.focus())
       } else if (d && res.path) {

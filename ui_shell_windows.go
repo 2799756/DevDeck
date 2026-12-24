@@ -24,17 +24,18 @@ import (
 )
 
 const (
-	uiShellFlag      = "--ui-shell"
-	shellActivateMsg = 0x8021
-	shellThemeMsg    = 0x8022
-	shellCloseMsg    = 0x8023
-	shellDragMsg     = 0x8024
-	shellMinMsg      = 0x8025
-	shellToggleMsg   = 0x8026
-	shellSyncMsg     = 0x8027
-	shellPaintedMsg  = 0x8028
-	shellResizeMsg   = 0x8029
-	shellFlashMsg    = 0x802a
+	uiShellFlag        = "--ui-shell"
+	shellActivateMsg   = 0x8021
+	shellThemeMsg      = 0x8022
+	shellCloseMsg      = 0x8023
+	shellDragMsg       = 0x8024
+	shellMinMsg        = 0x8025
+	shellToggleMsg     = 0x8026
+	shellSyncMsg       = 0x8027
+	shellPaintedMsg    = 0x8028
+	shellResizeMsg     = 0x8029
+	shellFlashMsg      = 0x802a
+	shellMarkActiveMsg = 0x802c
 
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
@@ -59,6 +60,8 @@ var (
 	procFillRectShell       = user32.NewProc("FillRect")
 	procFlashWindowEx       = user32.NewProc("FlashWindowEx")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procGetAncestor         = user32.NewProc("GetAncestor")
+	procIsChild             = user32.NewProc("IsChild")
 	procCreateSolidBrushSh  = gdi32DLL.NewProc("CreateSolidBrush")
 )
 
@@ -327,6 +330,7 @@ type uiShell struct {
 	parent        w.HWND
 	hwnd          w.HWND
 	dark          bool
+	inactive      bool
 	url           string
 	origin        string
 	dpi           int32
@@ -634,6 +638,8 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		w.PostMessage(s.parent, localUpdateMsg, 0, 0)
 	case "sync":
 		w.PostMessage(s.hwnd, shellSyncMsg, 0, 0)
+	case "active":
+		w.PostMessage(s.hwnd, shellMarkActiveMsg, 0, 0)
 	case "theme":
 		if q.Dark != nil {
 			val := uintptr(0)
@@ -682,10 +688,16 @@ func (s *uiShell) applyDwm() {
 	round := uint32(2) // DWMWCP_ROUND
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 33, uintptr(unsafe.Pointer(&round)), 4)
 	darkVal := uint32(0)
-	border := uint32(0x00DCDCE0) // 浅色窗口外框
+	border := uint32(0x00D6D6D6) // 浅色激活窗口外框
+	if s.inactive {
+		border = 0x00E4E4E4 // 浅色失焦窗口外框
+	}
 	if s.dark {
 		darkVal = 1
-		border = 0x0038383C // 深色窗口外框
+		border = 0x003E3E3E // 深色激活窗口外框
+		if s.inactive {
+			border = 0x002C2C2C // 深色失焦窗口外框
+		}
 	}
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 20, uintptr(unsafe.Pointer(&darkVal)), 4)
 	procDwmSetWindowAttr.Call(uintptr(s.hwnd), 34, uintptr(unsafe.Pointer(&border)), 4)
@@ -720,6 +732,44 @@ func (s *uiShell) notifyMaximized() {
 		flag = "true"
 	}
 	script := "window.receiveWindowState && window.receiveWindowState(" + flag + ")"
+	syscall.SyscallN(s.webview.vtbl[29], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(script))), 0)
+}
+
+// isShellWindowOrOwned 判断目标窗口是否就是本宿主窗口，或其子窗口与附属弹层。
+func isShellWindowOrOwned(shellHWND, target w.HWND) bool {
+	if shellHWND == 0 || target == 0 {
+		return false
+	}
+	if target == shellHWND {
+		return true
+	}
+	if child, _, _ := procIsChild.Call(uintptr(shellHWND), uintptr(target)); child != 0 {
+		return true
+	}
+	if procGetAncestor.Find() == nil {
+		const gaRootOwner = 3
+		if owner, _, _ := procGetAncestor.Call(uintptr(target), gaRootOwner); w.HWND(owner) == shellHWND {
+			return true
+		}
+	}
+	return false
+}
+
+// notifyActive 同步窗口激活/失焦状态到前端与 DWM 外框，实现 macOS 风格后台柔化效果。
+func (s *uiShell) notifyActive(active bool) {
+	nextInactive := !active
+	if s.inactive != nextInactive {
+		s.inactive = nextInactive
+		s.applyDwm()
+	}
+	if s.webview == nil {
+		return
+	}
+	flag := "false"
+	if active {
+		flag = "true"
+	}
+	script := "window.receiveWindowActive && window.receiveWindowActive(" + flag + ")"
 	syscall.SyscallN(s.webview.vtbl[29], uintptr(unsafe.Pointer(s.webview)), uintptr(unsafe.Pointer(u(script))), 0)
 }
 
@@ -932,8 +982,15 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		}
 		return 0
 	case w.WM_ACTIVATE:
-		if a&0xFFFF != 0 && s != nil && s.controller != nil {
+		active := a&0xFFFF != 0
+		if !active && b != nil && isShellWindowOrOwned(h, w.HWND(uintptr(b))) {
+			active = true
+		}
+		if active && s != nil && s.controller != nil {
 			syscall.SyscallN(s.controller.vtbl[12], uintptr(unsafe.Pointer(s.controller)), 0) // MoveFocus
+		}
+		if s != nil {
+			s.notifyActive(active)
 		}
 		return 0
 	case shellActivateMsg:
@@ -943,6 +1000,9 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			w.ShowWindow(h, w.SW_SHOW)
 		}
 		w.SetForegroundWindow(h)
+		if s != nil {
+			s.notifyActive(true)
+		}
 		return 0
 	case shellDragMsg:
 		if st, _, _ := procGetAsyncKeyState.Call(uintptr(w.VK_LBUTTON)); st&0x8000 != 0 {
@@ -976,11 +1036,21 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 				s.browser.syncLayout()
 			}
 			w.InvalidateRect(h, nil, false)
+			fg, _, _ := procGetForegroundWindow.Call()
+			s.notifyActive(isShellWindowOrOwned(h, w.HWND(fg)))
 		}
 		return 0
 	case shellSyncMsg:
 		if s != nil {
 			s.notifyMaximized()
+			fg, _, _ := procGetForegroundWindow.Call()
+			s.notifyActive(isShellWindowOrOwned(h, w.HWND(fg)))
+		}
+		return 0
+	case shellMarkActiveMsg:
+		if s != nil && s.inactive {
+			s.inactive = false
+			s.applyDwm()
 		}
 		return 0
 	case shellThemeMsg:

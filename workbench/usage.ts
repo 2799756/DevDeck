@@ -802,7 +802,6 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     }
     allLive.sort((a, b) => a.w.remaining - b.w.remaining)
     const tightest = allLive[0]
-    const fastBurn = allLive.find(item => item.w.pace?.tone === 'warn')
     let summaryTone: 'danger' | 'warn' | 'ok' | 'idle' = 'idle'
     let summaryText = '显示官方接口最近一次返回的订阅额度'
     if (tightest && tightest.w.critical) {
@@ -813,9 +812,9 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       summaryTone = 'warn'
       summaryText = `低余量提醒：${tightest.accountLabel} · ${tightest.w.name} 余 ${tightest.w.remainingText}%` +
         (tightest.w.countdown ? `（${tightest.w.countdown}重置）` : '')
-    } else if (fastBurn && fastBurn.w.pace) {
-      summaryTone = 'warn'
-      summaryText = `消耗偏快：${fastBurn.accountLabel} · ${fastBurn.w.name} 余 ${fastBurn.w.remainingText}%（${fastBurn.w.pace.detail}）`
+    } else if (allLive.some(item => item.w.pace?.tone === 'warn')) {
+      // 消耗节奏只在账号卡片展示，避免顶部重复提醒。
+      summaryText = ''
     } else if (allLive.length) {
       summaryTone = 'ok'
       summaryText = `已监测 ${liveAccountCount} 个订阅账号、${allLive.length} 个有效窗口，整体余量充足` +

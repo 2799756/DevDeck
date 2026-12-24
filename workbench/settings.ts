@@ -177,8 +177,8 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
       return width === ctx.measureText('WiM0123').width
     }
     return [
-      {key:'fontSans' as const, label:'正文字体', options:['SF Pro Text','PingFang SC','HarmonyOS Sans SC','MiSans','Noto Sans SC','思源黑体 CN','Segoe UI Variable Text','Segoe UI Variable','Segoe UI','Inter','微软雅黑','Microsoft YaHei UI','等线','宋体','楷体','Arial','Calibri','Verdana'].filter(available)},
-      {key:'fontMono' as const, label:'等宽代码字体', options:['SF Mono','Cascadia Code','Cascadia Mono','JetBrains Mono','Fira Code','Maple Mono','Sarasa Mono SC','Source Code Pro','Consolas','Lucida Console','Courier New'].filter(available)}
+      {key:'fontSans' as const, label:'正文字体', options:['SF Pro Text','Inter','PingFang SC','HarmonyOS Sans SC','MiSans','Noto Sans SC','思源黑体 CN','Segoe UI Variable Text','Segoe UI Variable','Segoe UI','微软雅黑','Microsoft YaHei UI','等线','宋体','楷体','Arial','Calibri','Verdana'].filter(available)},
+      {key:'fontMono' as const, label:'等宽代码字体', options:['SF Mono','JetBrains Mono','Cascadia Mono','Cascadia Code','Fira Code','Maple Mono','Sarasa Mono SC','Source Code Pro','Consolas','Lucida Console','Courier New'].filter(available)}
     ]
   })
   // 自定义模式保留当前值，避免输入过程中切回预设。

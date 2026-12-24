@@ -2,6 +2,7 @@
 .tools/
 workbench/node_modules/
 workbench/assets/ui.js
+workbench/assets/heic.js
 workbench/assets/ui.css
 build/
 *.exe

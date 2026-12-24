@@ -1,0 +1,49 @@
+<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" @vue:mounted="$event.el.showModal()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
+  <header>
+    <strong>{{mark.src?(mark.page?'网页多点批注':'标注图片'):desk.mode==='stash'?'暂存草稿':desk.mode==='quote'?'引用其他对话':'分屏查看对话'}}</strong>
+    <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''">×</button>
+  </header>
+  <template v-if="mark.src">
+    <nav><button v-for="t in mark.tools" :aria-pressed="mark.tool===t" @click="mark.tool=t">{{t}}</button>
+      <input type="color" v-model="mark.color" aria-label="标注颜色">
+      <button :disabled="!mark.marks.length||mark.saving" @click="mark.undo()">撤销</button>
+    </nav>
+    <div class="deskDrawing"><canvas id="deskCanvas" @pointerdown.prevent="mark.start" @pointermove="mark.move" @pointerup="mark.stop" @lostpointercapture="mark.stop"></canvas></div>
+    <div class="deskNotes">
+      <template v-for="(item,i) in mark.marks" :key="i">
+        <button v-if="item.kind==='批注'||item.kind==='文字'" :aria-pressed="mark.selected===i" @click="mark.selected=i">{{item.kind==='文字'?'文':mark.marks.slice(0,i+1).filter(x=>x.kind==='批注').length}}</button>
+      </template>
+    </div>
+    <input v-if="['文字','批注'].includes(mark.marks[mark.selected]?.kind)" id="deskNote" v-model="mark.marks[mark.selected].note" :disabled="mark.saving" maxlength="500" placeholder="输入说明，继续点击图片可添加下一处">
+    <footer><small>{{mark.error || '点选位置添加编号，拖动绘制图形'}}</small><button class="deskPrimary" :disabled="!mark.ready||!mark.marks.length||mark.saving" @click="mark.apply()">放入草稿</button></footer>
+  </template>
+  <template v-else-if="desk.mode==='stash'">
+    <small>当前项目 · 恢复为副本，原稿保留至手动删除</small>
+    <div class="deskList">
+      <p v-if="!desk.entries.length">暂无暂存，输入内容后按 Ctrl+S 保存。</p>
+      <div class="deskLine" v-for="row in desk.entries" :key="row.ID">
+        <button class="deskRow" :disabled="desk.saving" @click="desk.stash('read',row.ID)"><span>{{row.Text || '仅附件'}}<small>{{new Date(row.At).toLocaleString()}} · {{row.Count}} 个附件</small></span></button>
+        <button class="planLink" :disabled="desk.saving" @click="desk.stash('delete',row.ID)">删除</button>
+      </div>
+    </div><small>{{desk.error}}</small>
+  </template>
+  <template v-else-if="desk.target">
+    <strong>{{desk.projectName(desk.target)}} / {{desk.target.Title}}</strong>
+    <small>预填最近 12 条可见消息（最多 24000 字符），请核对后引用。仅包含下方文字。</small>
+    <button v-if="desk.errors.has(desk.target.ID)" class="planLink" @click="desk.load(desk.target)">读取失败，重试</button>
+    <small role="alert" v-if="desk.quoteError">{{desk.quoteError}}</small>
+    <textarea v-model="desk.excerpt" @input="desk.edited=true" rows="12" aria-label="引用内容" placeholder="暂无可引用的消息"></textarea>
+    <footer><button class="planLink" @click="desk.open('quote')">重新选择</button><button class="deskPrimary" :disabled="!desk.excerpt.trim()||draft?.loading" @click="desk.quote()">加入草稿</button></footer>
+  </template>
+  <template v-else>
+    <input type="search" v-model="desk.query" placeholder="搜索项目或会话" autofocus>
+    <small v-if="desk.mode==='split'&&desk.panes.length===3">最多同时查看四个对话，先移出一个再加入。</small>
+    <div class="deskList">
+      <p v-if="!desk.candidates.length">没有其他匹配的对话</p>
+      <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" :disabled="desk.mode==='split'&&desk.panes.length===3&&!desk.panes.includes(s.ID)" @click="desk.mode==='split'?desk.pin(s):desk.open('quote',s)">
+        <span>{{s.Title || s.Lead}}<small>{{desk.projectName(s)}} · {{s.Status}}</small></span>
+        <small v-if="desk.mode==='split'">{{desk.panes.includes(s.ID)?'移出':'加入'}}</small>
+      </button>
+    </div>
+  </template>
+</dialog>

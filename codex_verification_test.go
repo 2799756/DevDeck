@@ -52,6 +52,26 @@ func TestCodexVerification(t *testing.T) {
 	}
 }
 
+// 扩大筛选范围的复测应覆盖原失败，其他文件、目录和不相交的筛选不能清除失败。
+func TestCodexVerificationBroaderRetry(t *testing.T) {
+	dir, ok, fail := t.TempDir(), 0, 1
+	for _, tc := range []struct{ failed, retry, unrelated string }{
+		{`D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestShellWndProcFrameless" D:\DevDeck`, `D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestShell|TestDashboardWallpaper" D:\DevDeck`, `D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestDashboardWallpaper" D:\DevDeck`},
+		{`node --test --test-name-pattern "窗口聚焦" panel.test.cjs`, `node --test --test-name-pattern "回调|窗口聚焦|无边框" panel.test.cjs`, `node --test --test-name-pattern "窗口聚焦" other.test.cjs`},
+		{`go test -run 'TestA|TestB' .`, "go test .", "go test -run TestA ."},
+	} {
+		var tests codexTests
+		failed := tests.record(dir, dir, tc.failed, "failed", "", &fail)
+		if failed == nil || tests.record(dir, dir, tc.unrelated, "completed", "", &ok) != failed ||
+			tests.record(dir, filepath.Join(dir, "sub"), tc.retry, "completed", "", &ok) != failed {
+			t.Fatal("无关复测清除了失败", tc.failed)
+		}
+		if v := tests.record(dir, dir, tc.retry, "completed", "", &ok); v == nil || v.Status != "passed" {
+			t.Errorf("扩大范围复测后仍失败 %s: %+v", tc.retry, v)
+		}
+	}
+}
+
 // TestCodexVerificationPipeline 验证过滤后的摘要、失败复测和自动合并边界。
 func TestCodexVerificationPipeline(t *testing.T) {
 	dir := t.TempDir()
@@ -142,6 +162,12 @@ func TestCodexVerificationQueue(t *testing.T) {
 	}
 	if s.Verification != nil || len(store.queue) != 1 || store.queue[0].Thread != "t" || len(s.Follows) != 0 {
 		t.Fatal("手动恢复失败")
+	}
+	store.queue = nil
+	s.Status = "进行中"
+	store.update(agentEvent{ID: 1, Agent: "Codex", Done: true, Body: "正常回复", Stage: "回答"})
+	if s.Status != "已完成" || s.Verification != nil || s.Messages[len(s.Messages)-1].Verification != nil || answer.Verification.Status != "failed" {
+		t.Fatal("正常续聊应清除会话失败标记并保留旧回复的失败记录")
 	}
 }
 

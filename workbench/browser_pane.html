@@ -94,6 +94,7 @@
       >
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h4M3 3v4M13 3h-4M13 3v4M3 13h4M3 13v-4"/><path d="m8.5 8.5 4.8 1.8-2 .9-.9 2-1.9-4.7Z"/></svg>
       </button>
+      <button type="button" class="iconBtn xs browserToolBtn" title="网页多点批注" aria-label="网页多点批注" :disabled="browserBusy || !draft || !browserActiveTab?.url || browserActiveTab.url==='about:blank'" @click="browserCaptureToChat(mark.open)">✎</button>
       <button
         type="button"
         class="iconBtn xs browserToolBtn"

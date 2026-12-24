@@ -22,8 +22,50 @@ func (s *chatSession) testsFailed() bool {
 
 // codexTests 只在本轮暂存未解决的失败，命令和目录的原文不进入历史。
 type codexTests struct {
-	failures map[[32]byte]*testVerification
+	failures map[[32]byte]failedTest
 	overflow *testVerification
+}
+
+type failedTest struct {
+	result *testVerification
+	scope  [32]byte
+	names  []string
+}
+
+var testSelector = regexp.MustCompile(`^([^\s'"]+ (?:test|--test)(?: -v)?) (-run|--test-name-pattern)[ =](?:"([\pL\pN_ |]+)"|'([\pL\pN_ |]+)'|([\pL\pN_]+))((?: [^\s'"]+)*)$`)
+
+// 只推断纯文本名称和简单分支的包含关系，复杂正则仍要求原命令复测。
+func testScope(root, name, cmd string) ([32]byte, []string) {
+	var names []string
+	if name == "go" || name == "node" {
+		m := testSelector.FindStringSubmatch(cmd)
+		if m != nil && (name == "go" && m[2] == "-run" || name == "node" && m[2] == "--test-name-pattern") &&
+			!strings.Contains(m[6], " -") {
+			names = strings.Split(m[3]+m[4]+m[5], "|")
+			cmd = m[1] + m[6]
+		}
+	}
+	return sha256.Sum256([]byte(root + "\x00" + cmd)), names
+}
+
+// Go 和 Node 的未锚定筛选按子串匹配，复测必须覆盖原筛选的每个分支。
+func (f failedTest) coveredBy(scope [32]byte, names []string) bool {
+	if f.scope != scope || len(f.names) == 0 {
+		return false
+	}
+	for _, old := range f.names {
+		covered := len(names) == 0
+		for _, name := range names {
+			if strings.Contains(old, name) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
 }
 
 // verify 使用同一调用的命令和目录更新结果，严格区分显示用的摘要与直接测试。
@@ -60,7 +102,7 @@ func verificationCommand(command string) (string, bool) {
 	return cmd, cmd != body
 }
 
-// record 根据退出码或测试摘要更新结果。只有原目录、原命令复测通过才消除对应失败。
+// record 根据退出码或测试摘要更新结果，只清除同目录内被复测覆盖的失败。
 func (tests *codexTests) record(dir, cwd, command, status, output string, exitCode *int) *testVerification {
 	cmd, filtered := verificationCommand(command)
 	program, args, ok := strings.Cut(cmd, " ")
@@ -108,10 +150,11 @@ func (tests *codexTests) record(dir, cwd, command, status, output string, exitCo
 			result.Hint = "测试进程可能受到 Windows 沙箱限制。请检查实例的沙箱配置，或切换到审核模式后仅重试测试。"
 		}
 		if tests.failures == nil {
-			tests.failures = make(map[[32]byte]*testVerification)
+			tests.failures = make(map[[32]byte]failedTest)
 		}
-		if len(tests.failures) < 64 || tests.failures[key] != nil {
-			tests.failures[key] = result
+		if _, exists := tests.failures[key]; len(tests.failures) < 64 || exists {
+			scope, names := testScope(root, name, cmd)
+			tests.failures[key] = failedTest{result, scope, names}
 		} else {
 			tests.overflow = result
 		}
@@ -119,9 +162,17 @@ func (tests *codexTests) record(dir, cwd, command, status, output string, exitCo
 	case root != "" && exitCode != nil && *exitCode == 0 && (status == "completed" || status == ""):
 		result.Status = "passed"
 		delete(tests.failures, key)
+		if len(tests.failures) > 0 {
+			scope, names := testScope(root, name, cmd)
+			for k, failed := range tests.failures {
+				if failed.coveredBy(scope, names) {
+					delete(tests.failures, k)
+				}
+			}
+		}
 	}
 	for _, failed := range tests.failures {
-		return failed
+		return failed.result
 	}
 	if tests.overflow != nil {
 		return tests.overflow

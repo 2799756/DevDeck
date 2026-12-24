@@ -164,6 +164,10 @@ func (d *dashboard) publish(p workspacePacket) {
 	if p.Delta != "" {
 		d.latest.appendDelta(p.Selected, p.Delta)
 		d.broadcastLocked("delta", object{"id": p.Selected, "delta": p.Delta})
+		for id, delta := range p.otherDeltas {
+			d.latest.appendDelta(id, delta)
+			d.broadcastLocked("delta", object{"id": id, "delta": delta})
+		}
 	} else {
 		d.latest = p
 		d.broadcastLocked("workspace", p)
@@ -525,7 +529,7 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
-	case "/", "/ui.js", "/ui.css", "/mascot.png", "/wallpaper.jpg", "/events":
+	case "/", "/heic.js", "/ui.js", "/ui.css", "/mascot.png", "/wallpaper.jpg", "/events":
 		if r.Method != "GET" {
 			fail(405, "请求方法无效")
 			return
@@ -538,8 +542,9 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := int64(8 << 20)
-	if r.URL.Path == "/api/command" {
-		limit = 24 << 20
+	if r.URL.Path == "/api/command" || r.URL.Path == "/api/prompts" {
+		// 图片采用 Base64，另为文本附件的 JSON 转义和命令字段留出空间。
+		limit = maxEncodedImages + 52<<20
 	}
 	r.Body = http.MaxBytesReader(out, r.Body, limit)
 	v, err := d.api(r)
@@ -661,6 +666,12 @@ func (d *dashboard) handleDesktop(r *http.Request) (any, error) {
 
 // api 将会话命令、细粒度桌面操作与配置写操作分离，避免全局锁互相阻塞。
 func (d *dashboard) api(r *http.Request) (any, error) {
+	if r.URL.Path == "/api/prompts" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		return d.promptStash(r)
+	}
+	if r.URL.Path == "/api/plan" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		return d.projectPlan(r)
+	}
 	ok := object{"ok": true}
 	if r.Method == "GET" {
 		switch r.URL.Path {

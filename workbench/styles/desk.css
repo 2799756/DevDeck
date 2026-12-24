@@ -1,0 +1,59 @@
+.deskDialog {
+  margin:auto; padding:18px; border:1px solid var(--line); border-radius:17px;
+  color:var(--ink); background:var(--modal-bg); box-shadow:0 20px 70px #0003;
+  width:min(520px,94vw); max-height:88vh; overflow:auto; font:inherit;
+}
+.deskDialog[open],.deskSides,.deskSides section {display:flex;flex-direction:column;min-height:0}
+.deskDialog[open] {gap:12px}
+.deskDialog::backdrop {background:#10152266}
+.deskDialog :is(header,nav,footer),.deskSides :is(header,footer),.deskLine,.deskNotes {display:flex;align-items:center;gap:8px}
+.deskDialog :is(header,footer),.deskSides :is(header,footer){justify-content:space-between}
+.deskDialog header {font-size:15px}
+.deskDialog strong,.deskRow strong {overflow-wrap:anywhere}
+.deskDialog :is(input:not([type=color]),textarea) {padding:10px;resize:vertical;border:1px solid var(--line);background:var(--input-bg);border-radius:9px;font:inherit;color:inherit;min-width:0}
+.deskDialog :is(nav,footer){flex-wrap:wrap}
+.deskDialog :is(nav,footer,.deskNotes) button,.deskSides .planLink,.deskLine .planLink{color:var(--ink);background:var(--surface-2);border-radius:7px;padding:6px 10px;white-space:nowrap}
+.deskDialog button[aria-pressed=true],.deskSides .planLink:hover {color:var(--blue);background:var(--selected)}
+.deskDialog footer .deskPrimary {color:white;background:var(--blue)}
+.deskDialog :disabled {opacity:.45}
+.deskDialog small,.deskSides small,.deskRow small,.deskEmpty {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.deskList {overflow:auto;min-height:60px}
+.deskRow,.planBoard button.deskRow {display:flex;align-items:center;text-align:left;width:100%;gap:12px;border:0;border-bottom:1px solid var(--line);background:transparent;padding:14px 10px;border-radius:0;color:var(--ink);white-space:normal}
+.deskRow:hover,.planBoard button.deskRow:hover {background:var(--surface-hover)}
+.deskRow>span:not(.deskBadge){flex:1;min-width:0;overflow-wrap:anywhere}
+.deskRow small {display:block;margin-top:4px}
+.deskBadge {color:var(--blue);background:var(--selected);padding:4px 8px;font-size:12px;border-radius:7px;flex:none}
+.deskBadge.urgent {color:var(--popover-danger);background:color-mix(in srgb,currentColor 10%,transparent)}
+.deskInbox .planBody {width:min(100%,960px);margin-inline:auto}
+.deskInbox nav {margin-bottom:12px}
+.deskEmpty {text-align:center;padding:42px 0}
+.deskDialog.deskArt {width:94vw;height:88vh}
+.deskDrawing {background:var(--surface-2);border-radius:10px;display:grid;place-items:center;grid-template: minmax(0,1fr) / minmax(0,1fr);flex:1;min-height:100px;overflow:hidden}
+.deskDrawing canvas {max-width:100%;max-height:100%;cursor:crosshair;touch-action:none}
+.deskNotes {overflow:auto;flex:none}
+.deskNotes:empty {display:none}
+.attachThumb .deskPen {position:absolute;bottom:2px;left:2px;border-radius:6px;background:#191921cc;color:white;width:23px;height:23px;font-size:16px}
+.workspaceStage.deskSplit {flex-direction:row;position:relative}
+.deskSplit>.chatMain {min-width:0;container:workspaceStage / inline-size;overflow:hidden}
+.deskSplit>.inlineAlert {position:absolute;z-index:5;top:46px}
+.deskSides {width:clamp(250px,var(--desk-width),max(250px,100% - 390px));position:relative;background:var(--bg-subtle);border-left:1px solid var(--line)}
+.deskGrip {position:absolute;inset:0 auto 0 -4px;width:8px;cursor:col-resize;touch-action:none;z-index:3}
+.deskGrip:hover {background:var(--selected)}
+.deskSides section {flex:1;border-bottom:1px solid var(--line);overflow:hidden}
+.deskSides header {min-height:46px;padding:0 12px;border-bottom:1px solid var(--line)}
+.framed .deskSides section:first-of-type header {padding-right:142px}
+.framed .deskSplit .mainTop {padding-right:10px}
+.deskSides footer {padding:6px 10px;font-size:12px}
+.deskTitle,.deskSides footer span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left;min-width:0;color:var(--ink)}
+.deskTitle {font-weight:600}
+.deskStream {overflow:auto;flex:1;min-height:0;padding:12px 15px;user-select:text;background:var(--bg);overflow-wrap:anywhere}
+.deskStream article {margin-bottom:14px;line-height:1.65;white-space:pre-wrap}
+.deskMine {background:var(--bubble-bg);border-radius:12px;padding:9px 12px}
+@container workspaceStage (max-width:680px) {
+ .deskSides {position:absolute;bottom:0;width:100%;height:38%;border-top:1px solid var(--line);overflow:auto}
+ .deskSides section {flex:none;height:100%}
+ .deskSplit>.chatMain {align-self:flex-start;height:62%}
+ .deskGrip {display:none}
+ .framed .deskSides section:first-of-type header {padding-right:12px}
+ .framed .deskSplit .mainTop {padding-right:144px}
+}

@@ -283,8 +283,11 @@ func (q agentRequest) validate(dir string) error {
 	if q.FastTier != "" && q.FastTier != "fast" && q.FastTier != "priority" {
 		return fmt.Errorf("无效的服务等级")
 	}
-	if len(q.images()) > 4 || q.fileCount() > maxTextFiles || q.Compact && q.fileCount() > 0 {
-		return fmt.Errorf("最多附加 4 张图片和 %d 个文件，压缩时不可附文件", maxTextFiles)
+	if len(q.images())+q.fileCount() > maxAttachments {
+		return fmt.Errorf("每条消息最多附加 %d 个文件（含图片）", maxAttachments)
+	}
+	if q.Compact && q.fileCount() > 0 {
+		return fmt.Errorf("压缩时不可附文件")
 	}
 	for _, file := range q.UploadedFiles {
 		if !reviewable(file.Name) || len(file.Name) > 1024 {
@@ -300,8 +303,8 @@ func (q agentRequest) validate(dir string) error {
 	for _, url := range q.images() {
 		_, data, _ := strings.Cut(url, ",")
 		total += len(data)/4*3 - (len(data) - len(strings.TrimRight(data, "=")))
-		if total > 6<<20 {
-			return fmt.Errorf("图片总大小超过 6 MiB")
+		if total > maxMessageImageBytes {
+			return fmt.Errorf("图片总大小超过 80 MiB")
 		}
 		if err := checkAttachment(url); err != nil {
 			return err
@@ -342,6 +345,30 @@ func (q agentRequest) validate(dir string) error {
 // canWrite 只让获得写入权限的主角色在最终阶段修改项目。
 func (q agentRequest) canWrite(name, stage string) bool {
 	return q.Write && name == q.Lead && ((q.Helper == "" && stage == "回答") || (q.Helper != "" && stage == "汇总"))
+}
+
+// replyGuidance 统一面向用户的答复结构，不改写历史消息或模型输出。
+const replyGuidance = `[DevDeck 回复偏好] 用户指定的格式、语言和详略优先。以下仅适用于自然语言答复，不要复述这些提示。
+先回答用户最关心的问题。纠错时直接说正确结论和影响，省略附和、核对过程和重复总结。简单问题一两句即可。复杂问题按重要性分组，每点一件事，少用加粗和行内代码。
+同一事实只说一次。优先汇总数量和例外，不逐项列出常规文件、命令、日志或协作过程。路径、分支等标识只在定位、复现、区分对象或用户要求时列出。风险、异常和操作范围必须保留。
+需要确认时只问尚未决定的事项，说明操作及影响，不再复述前面的统计。不要把状态查询扩展成无关的操作建议。
+修复缺陷时尽量先用失败用例复现，修复后复测并保留用例。行为改动补充或复用相关回归测试，遵循项目验证范围。
+完成开发时在原回复中简报实际验证结果、失败和未验证场景。主动列出用户未指定而你决定的关键行为、可能遗漏的需求，区分事实和建议，空项省略。界面改动尽量实际操作并附可查看的截图，无法验证时说明原因。需要用户操作时，最后只给一次具体步骤。`
+
+// prepareReply 仅修改本轮副本，优先走实例指令通道，ACP 沿用文本上下文。
+func (q *agentRequest) prepareReply(stage, prompt string) string {
+	if stage != "回答" && stage != "汇总" {
+		return prompt
+	}
+	switch q.Lead {
+	case "Codex":
+		q.codex.Role = strings.TrimSpace(q.codex.Role + "\n\n" + replyGuidance)
+	case "Claude Code":
+		q.claude.Role = strings.TrimSpace(q.claude.Role + "\n\n" + replyGuidance)
+	case "Antigravity":
+		return prompt + "\n\n" + replyGuidance
+	}
+	return prompt
 }
 
 // runAgentFlow 单独回答，或由主 Agent 制定委派任务并复核协作者的结果。
@@ -594,7 +621,7 @@ func agentDiagnosis(stage, body string) string {
 	case has("沙箱", "权限", "permission denied", "403"):
 		return "授权或沙箱校验失败。请确认项目访问权限与 CLI 策略。"
 	case has("thread/resume", "thread not found", "no rollout found", "原会话", "conversation not found", "session not found"):
-		return "无法恢复原生线程。检查绑定的实例，或切换到本地历史继续对话。"
+		return missingThreadDiagnosis
 	case has("模型", "model", "effort"):
 		return "模型或推理设置不可用。请检查当前账号支持的模型和强度。"
 	case has("目录", "路径"):
@@ -602,6 +629,11 @@ func agentDiagnosis(stage, body string) string {
 	case has("断开", "connection", "network", "dns"):
 		return "连接中断。检查 CLI 版本、网络和代理设置后重试。"
 	default:
-		return "调用未完成。请查看上方报错信息，或检查当前账号连接后重试。"
+		return unknownAgentDiagnosis
 	}
 }
+
+const (
+	unknownAgentDiagnosis  = "调用未完成。请查看上方报错信息，或检查当前账号连接后重试。"
+	missingThreadDiagnosis = "无法恢复原生线程。检查绑定的实例，或切换到本地历史继续对话。"
+)

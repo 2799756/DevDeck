@@ -1,4 +1,5 @@
 <!-- Git 大弹窗保留文件树与差异双栏。 -->
+<Transition name="veil">
 <div v-if="review" class="modalVeil" @click.self="closeChanges()">
 <section class="modalCard reviewModal" @click="gitMenu = ''" role="dialog" aria-modal="true" aria-label="变更与 Git 工作流">
   <dialog v-if="mergeDraft && mergeBlock" class="modalCard mergeEditor" aria-label="解决文件冲突" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()" @keydown.stop @cancel.prevent>
@@ -446,3 +447,4 @@
   </div>
 </section>
 </div>
+</Transition>

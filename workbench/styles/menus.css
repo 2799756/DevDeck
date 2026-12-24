@@ -11,7 +11,6 @@
   flex-direction: column;
   gap: 1px;
   transform-origin: top left;
-  animation: ctxPop .16s var(--ease-apple);
   user-select: none;
 }
 @keyframes ctxPop {
@@ -21,7 +20,7 @@
 .ctxTitle {
   padding: 5px 10px 6px;
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-medium);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -44,7 +43,7 @@
   align-items: center;
   gap: 7px;
   font-size: var(--fs-control);
-  color: var(--ink-2);
+  color: var(--ink-body);
   text-align: left;
 }
 .ctxItem.checked { color: var(--ink); font-weight: 500; }
@@ -103,7 +102,6 @@ button.menuItem.danger:is(:hover, :focus-visible):enabled,
   background: var(--popover-bg); background-image: var(--sheen); color: var(--ink);
   border: 1px solid var(--glass-border);
   font-size: var(--fs-control); font-weight: 500; box-shadow: var(--shadow-pop), 0 0 0 0.5px var(--glass-edge);
-  animation: toastIn .22s var(--ease-apple);
 }
 .toastBubble.chatToast {
   position: absolute; bottom: calc(100% + 10px);

@@ -601,6 +601,7 @@ declare global {
     receiveBrowserState?: (s: BrowserState) => void
     receiveBrowserPicked?: (el: BrowserPickedElement) => void
     receiveWindowState?: (maximized: boolean) => void
+    receiveWindowActive?: (active: boolean) => void
     __devdeckShell?: boolean
     chrome?: { webview?: { postMessage(msg: string): void } }
     workbenchCommand(cmd: WorkbenchCmd): Promise<void>
@@ -642,6 +643,7 @@ export interface ChatActions {
   openGit(): void
   openSecrets(): void
   findMessages(): void
+  rememberPreference?(project:string,text:string): void
   resetSession(): void
   relink(id: string): void
 }
@@ -673,8 +675,8 @@ export type GlobalSettings = {
   advanced: { pollIntervalMs: number; diagnosticLevel: string }
 }
 
-// 上传文本和项目文件共用同一条消息的附件额度。
-export const maxTextFiles = 100
+// 图片、上传文本和项目文件共用同一条消息的附件数量额度。
+export const maxAttachments = 100
 export const maxTextMiB = 8
 
 // 内部对话归属标识，与后端保持一致，不加入项目列表。

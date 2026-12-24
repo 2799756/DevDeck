@@ -41,6 +41,28 @@ test('有序列表保留分段编号，缩进说明与代码留在所属步骤�
   assert.match(renderMarkdown('2. 命令\n   ~~~powershell\n   Get-Date\n   ~~~', 7, true), /data-shell="powershell" data-session="7"/)
 })
 
+test('Markdown 长回答保留多级列表、任务归属和代码围栏', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const source = '- **任务进度**\n  - 子项\n    1. 操作\n  - [x] 完成\n    - [ ] 待办\n\n- **验证**\n  ~~~bash\n  echo ok\n  ~~~\n\n正文'
+  const html = renderMarkdown(source)
+  assert.match(html, /任务进度<\/strong><ul class="mdList"><li>子项<ol class="mdList"><li>操作/)
+  assert.match(html, /mdTaskLabel">完成<\/span><ul class="mdList"><li class="mdTask /)
+  assert.match(html, /验证<\/strong><div class="codeBlock">.*<\/li><\/ul><p class="mdP">正文/s)
+  const stream = createMarkdownStream()
+  for (let i=1; i<=source.length; i++) assert.equal(stream(source.slice(0,i),1).join(''), renderMarkdown(source.slice(0,i)))
+})
+
+test('Markdown 区分快捷键、尺寸、选项和源码，表格中的竖线保留在原列', () => {
+  const {renderMarkdown} = loadFormat()
+  const html = renderMarkdown('`搜索设置 Ctrl+F` `13px–14px` `Low / Med / High` `.taskProgress` `npm test`\n自动验证：单测（18/18）通过')
+  assert.match(html, /搜索设置 <kbd class="kbd">Ctrl\+F/)
+  assert.match(html, /mdMeasure">13px–14px.*mdLabel">Low \/ Med \/ High.*mdSnippet">\.taskProgress.*inlineCode">npm test/)
+  assert.match(html, /mdPositive">（18\/18）/)
+  assert.doesNotMatch(renderMarkdown('进度（3/3）\n用例（2/3）\n`echo Ctrl+F && npm test`'), /mdPositive|<kbd/)
+  const table = renderMarkdown('用例 | 说明\n---|---\n`TestA|TestB` | 甲\\|乙')
+  assert.match(table, /TestA\|TestB<\/code><\/td><td>甲\|乙<\/td>/)
+})
+
 test('文件图标按目录、特殊文件名和扩展名分色', () => {
   const { fileIconTone } = loadFormat()
   assert.equal(fileIconTone('src', true), 'amber')
@@ -128,6 +150,8 @@ test('本地图片支持两种链接、Windows 路径和并排预览', () => {
   const { renderMarkdown } = loadFormat()
   const html = renderMarkdown('[浅色](C:/Temp/demo.png) · ![深色](C:\\Temp\\a b (2).PNG)\n![](./图片.jpg)', 7)
   assert.equal((html.match(/class="chatPreview"/g) || []).length, 3)
+  assert.match(html, /class="mdP mdGallery"/)
+  assert.doesNotMatch(renderMarkdown('说明 ![图](a.png) ![图](b.png)'), /mdGallery/)
   assert.match(html, /session=7&amp;path=C%3A%2FTemp%2Fdemo.png/)
   assert.doesNotMatch(html, /<br>| · /)
   assert.doesNotMatch(renderMarkdown('`![代码](a.png)` [外部](../bad.png) [网址](https://example.org/x.png)'), /<img/)
@@ -300,4 +324,95 @@ test('renderAnsiLogs 支持正则、大小写、排除词、查找模式、项�
   assert.equal(parsed.level, 'err')
   assert.equal(parsed.msg, 'db failed')
   assert.equal(parsed.fields[0].key, 'code')
+})
+
+test('聊天摘要识别统计、状态与网址，保留命令和代码块原文', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const body = '**测试通过**\n\n- **错误：** 请求超时\n- 注意：请检查配置\n- `110 files changed, 5818 insertions(+), 1941 deletions(-)`\n- **提交：** `82e1818`\n\n远程仓库：`https://github.com/demo/app.git`'
+  const html = renderMarkdown(body)
+  assert.match(html, /mdPositive"><svg[^]*?<\/svg>测试通过/)
+  assert.match(html, /mdNegative"><svg[^]*?<\/svg>错误/)
+  assert.match(html, /mdCaution"><svg[^]*?<\/svg>注意/)
+  assert.match(html, /110 个文件.*\+5,818.*−1,941/)
+  assert.match(html, /href="https:\/\/github.com\/demo\/app\/commit\/82e1818"/)
+  assert.doesNotMatch(renderMarkdown(body+'\nhttps://github.com/demo/other'), /\/commit\//)
+  assert.match(renderMarkdown('1 file changed, 1 deletion(-)'), /1 个文件.*−1/)
+  assert.match(renderMarkdown('文档：https://example.org/a.ts?a=1&b=2。'), /href="https:\/\/example.org\/a.ts\?a=1&amp;b=2".*<\/a>。/)
+  assert.match(renderMarkdown('[`文档`](https://example.org)'), />文档<\/a>/)
+  assert.doesNotMatch(renderMarkdown('失败时重试\n`curl https://example.org`\n~~~text\n错误：1 file changed\nhttps://example.org\n~~~'), /mdNegative|mdStats|href=/)
+  const stream = createMarkdownStream()
+  for (let i=1; i<=body.length; i++) assert.equal(stream(body.slice(0,i),1).join(''), renderMarkdown(body.slice(0,i)))
+})
+
+test('聊天通用摘要支持分支、提交、文件、版本、服务和测试，流式结果一致', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const body = [
+    '**已全部暂存完成：**',
+    '- **分支：** `feat/demo`（跟踪 `origin/feat/demo`）',
+    '- **提交：** `feat(ui): 更新列表`（含 2 个文件）',
+    '- **测试：** 16 项通过，0 失败，2 跳过',
+    '- **构建：** 成功',
+    '- **修改文件：** `src/main.ts:42`',
+    '- 版本：v1.2.3',
+    '- 服务地址：`localhost:8080`',
+    '- 端口：8080',
+  ].join('\n')
+  const html = renderMarkdown(body)
+  assert.match(html, /title="feat\/demo → origin\/feat\/demo".*?<\/svg>feat\/demo<\/span>/)
+  assert.match(html, /mdKind">feat\(ui\)<\/span> 更新列表.*mdAside">（含 2 个文件）/)
+  assert.match(html, /mdPositive">16 项通过.*mdAside">0 失败.*mdCaution">2 跳过/)
+  assert.match(html, /构建：<\/strong> <span class="mdPositive">.*?<\/svg>成功/)
+  assert.match(html, /data-project-file="src\/main.ts"/)
+  assert.match(html, /<\/svg>v1.2.3.*<\/svg>localhost:8080.*<\/svg>8080/)
+  assert.match(renderMarkdown('分支：`dev`（跟踪 `origin/main`）'), /<\/svg>dev → origin\/main/)
+  assert.doesNotMatch(renderMarkdown('构建失败时重试\n端口：65536\n`npm install app@1.2.3`\n~~~text\n测试：1 通过\n~~~'), /mdSymbol|mdPositive|mdKind/)
+  assert.doesNotMatch(renderMarkdown('`fix: <img src=x>`'), /<img/)
+  const stream = createMarkdownStream()
+  for (let i=1; i<=body.length; i++) assert.equal(stream(body.slice(0,i),1).join(''), renderMarkdown(body.slice(0,i)))
+})
+
+test('聊天长文件清单可展开，单工作树摘要保留原文，异常说明不折叠', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const files = ['main.go','agent.go','read.go','relay.go','workbench/chat.ts'].map(f => '`'+f+'`').join('、')
+  const body = '- **工作树列表：** 仅 `D:/DevDeck ff222d1 [feat/demo]`（无其他工作树）\n- 当前改动：98 个文件（`+4144 / -1941`）\n  - 未跟踪文件：'+files
+  const html = renderMarkdown(body)
+  assert.match(html, /工作树（1） · ff222d1<\/summary>.*D:\/DevDeck ff222d1 \[feat\/demo\]/)
+  assert.match(html, /mdPositive">\+4,144.*mdNegative">−1,941/)
+  assert.match(html, /<summary>未跟踪文件（5）<\/summary>/)
+  assert.equal((html.match(/data-project-file=/g)||[]).length,5)
+  assert.doesNotMatch(renderMarkdown('未跟踪文件：'+files+'，注意配置冲突'), /<details/)
+  assert.doesNotMatch(renderMarkdown('文件：`a.go`、`b.go`\n\n~~~\n'+files+'\n~~~'), /<details/)
+  const stream = createMarkdownStream()
+  for(let i=1;i<=body.length;i++) assert.equal(stream(body.slice(0,i),1).join(''),renderMarkdown(body.slice(0,i),1))
+})
+
+test('聊天仓库链接简写名称，保留克隆地址、指定标题和深层链接', () => {
+  const {renderMarkdown} = loadFormat()
+  const url = 'https://github.com/2799756/DevDeck.git'
+  for (const value of [url, '`'+url+'`', '['+url+']('+url+')']) {
+    const html = renderMarkdown('远程仓库：'+value)
+    assert.ok(html.includes('href="https://github.com/2799756/DevDeck" title="'+url+'"'))
+    assert.match(html, /<svg class="githubMark".*<\/svg>2799756\/DevDeck<\/a>/)
+  }
+  assert.match(renderMarkdown('[查看项目]('+url+')'), />查看项目<\/a>/)
+  assert.match(renderMarkdown('https://gitlab.com/team/project.name/'), />team\/project.name<\/a>/)
+  assert.doesNotMatch(renderMarkdown('https://gitlab.com/team/project.name/'), /githubMark/)
+  for (const path of ['https://github.com/demo/app/blob/main/a.ts', 'https://example.org/demo/app.git', 'https://github.com/demo/app?q=1']) {
+    assert.ok(renderMarkdown(path).includes('>'+path+'</a>'))
+  }
+})
+
+test('聊天推送摘要合并同名分支，异名保留方向，仓库明确后链接比较页', () => {
+  const {renderMarkdown, createMarkdownStream} = loadFormat()
+  const push = '- **推送：** `ff222d1..82e1818 feat/demo → origin/feat/demo`'
+  const html = renderMarkdown(push)
+  assert.match(html, /mdRange">ff222d1\.\.82e1818<\/span> <span class="mdTarget">→ origin\/feat\/demo/)
+  assert.doesNotMatch(html, /href=|inlineCode/)
+  assert.match(renderMarkdown('`ff222d1..82e1818 dev -> origin/main`'), /<span>dev<\/span> .*→ origin\/main/)
+  const stream = createMarkdownStream()
+  stream(push + '\n\n', 1)
+  const body = push + '\n\n远程仓库：https://github.com/demo/app.git'
+  assert.equal(stream(body, 1).join(''), renderMarkdown(body))
+  assert.match(renderMarkdown(body), /href="https:\/\/github.com\/demo\/app\/compare\/ff222d1\.\.82e1818"/)
+  assert.doesNotMatch(renderMarkdown('~~~\n' + push + '\n~~~\n`git push origin main`'), /mdPush/)
 })

@@ -123,7 +123,7 @@
 }
 .followBadge { padding: 0 7px; color: var(--blue); background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 26%, transparent); font-weight: 600; }
 .followIndex { background: var(--surface-2); border: 1px solid var(--line); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); color: var(--ink-2); }
-.followText { min-width: 0; color: var(--ink-2); font-size: var(--fs-label); line-height: 24px; }
+.followText { min-width: 0; color: var(--ink-body); font-size: var(--fs-label); line-height: 24px; }
 .followText summary { display: flex; gap: 6px; cursor: pointer; list-style: none; border-radius: var(--radius-2xs); }
 .followText summary::-webkit-details-marker { display: none; }
 .followText summary span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
@@ -155,10 +155,10 @@
 }
 .attachPreview img { width: 40px; height: 28px; object-fit: cover; border-radius: var(--radius-kbd); }
 .composerInput {
-  width: 100%; border: none; resize: none; background: transparent;
-  font-size: var(--fs-msg); line-height: 1.62; min-height: 44px; max-height: 220px;
+  width: 100%; border: none; resize: none; background: transparent; color: var(--ink);
+  font-size: var(--fs-msg); line-height: 1.62; letter-spacing: .002em; min-height: 44px; max-height: 220px;
 }
-.composerInput::placeholder { color: var(--muted); font-size: .94em; }
+.composerInput::placeholder { color: var(--muted-soft); font-size: .94em; }
 .composerInput.compact { min-height: 42px; }
 .composerBar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding-top: 6px; }
 .composerLeft, .composerRight { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -224,7 +224,7 @@
 .speedPick[aria-pressed=true] svg { color: var(--amber); }
 .speedPick span { min-width: 2em; }
 .modelTriggerName {
-  min-width: 0; max-width: 168px; color: var(--ink-2); font-weight: var(--fw-medium);
+  min-width: 0; max-width: 168px; color: var(--ink-body); font-weight: var(--fw-medium);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -275,7 +275,7 @@
 .suggestRow > button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggestRow:hover, .suggestRow.chosen { background: var(--selected); }
 .suggestRow.chosen { box-shadow: inset 0 0 0 1px var(--line), var(--shadow-rim); }
-.suggestRow.chosen .suggestVal { color: var(--ink); font-weight: 600; }
+.suggestRow.chosen .suggestVal { color: var(--ink); font-weight: var(--fw-medium); }
 .suggestVal { font-family: var(--font-mono); font-size: var(--fs-sm); flex: none; }
 .suggestDesc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
 .suggestEmpty { padding: 10px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
@@ -287,7 +287,6 @@
   height: auto; min-height: 224px; max-height: min(372px, 64vh);
   display: flex; overflow: hidden; z-index: 60; color: var(--ink); font-size: var(--fs-label);
   transform-origin: bottom left;
-  animation: modalIn .19s var(--ease-apple);
 }
 .pickerAccountRail {
   width: 54px; flex: none; display: flex; flex-direction: column; align-items: center; min-height: 0;
@@ -302,7 +301,7 @@
 }
 .pickerActiveStar { width: 13.5px; height: 13.5px; flex: none; color: var(--star); opacity: .9; }
 .pickerActiveName {
-  font-size: var(--fs-sm); font-weight: 600; color: var(--ink); letter-spacing: -.01em;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink); letter-spacing: -.01em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .pickerActiveSub {
@@ -399,7 +398,7 @@
 .pickerEffort.dense .effortSegmentBtn { font-size: var(--fs-2xs); letter-spacing: -.015em; padding: 0 1px; }
 .effortSegmentBtn:hover:not([aria-pressed=true]) { color: var(--ink); }
 .effortSegmentBtn[aria-pressed=true] {
-  color: var(--ink); font-weight: var(--fw-semibold);
+  color: var(--ink); font-weight: var(--fw-medium);
 }
 .effortSegmentBtn:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
 .effortEmptyBar {
@@ -416,7 +415,7 @@
 .modelPicker .pickerRow:has(.active) {
   background: light-dark(rgb(0 122 255 / 9.5%), rgb(255 255 255 / 11%));
   box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 65%), rgb(255 255 255 / 8%));
-  color: var(--ink); font-weight: 600;
+  color: var(--ink); font-weight: var(--fw-medium);
 }
 .modelPicker .pickerRow:has(.active) small { color: var(--muted); font-weight: 500; }
 .modelPicker .pickerRow:has(.active) .pickerCheck { color: var(--action-fill); }
@@ -439,7 +438,6 @@
   display: flex; flex-direction: column; overflow: hidden; z-index: 62;
   color: var(--ink); font-size: var(--fs-control);
   transform-origin: bottom left;
-  animation: modalIn .18s var(--ease-apple);
 }
 .permissionPopover :focus-visible { outline: 1.5px solid color-mix(in srgb, var(--action-fill) 52%, transparent); outline-offset: -1.5px; }
 .permissionOptionList {
@@ -456,7 +454,7 @@
   background: light-dark(rgb(0 122 255 / 9.5%), rgb(255 255 255 / 11%));
   color: var(--ink);
 }
-.permissionOptionRow.active .permissionOptionLabel { font-weight: 600; }
+.permissionOptionRow.active .permissionOptionLabel { font-weight: var(--fw-medium); }
 .permissionOptionRow.full .permissionOptionLabel { color: var(--red); }
 .permissionOptionRow.full:hover:enabled { background: var(--red-soft); }
 .permissionOptionRow.full.active {

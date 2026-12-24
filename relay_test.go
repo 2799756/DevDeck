@@ -131,13 +131,33 @@ func TestRelayMessages(t *testing.T) {
 			return
 		}
 		var payload struct {
-			Model, ReasoningEffort string
-			Reasoning              struct{ Effort string }
-			Max                    int `json:"max_tokens"`
+			Model, ReasoningEffort      string
+			System, Instructions, Input string
+			Messages                    []struct{ Role, Content string }
+			Reasoning                   struct{ Effort string }
+			Max                         int `json:"max_tokens"`
 		}
 		raw, err := io.ReadAll(r.Body)
 		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Model != "one" {
 			t.Error("请求格式无效")
+		}
+		if strings.Contains(string(raw), "用户原文") {
+			switch r.URL.Path {
+			case "/responses":
+				if payload.Instructions != replyGuidance || payload.Input != "用户原文" {
+					t.Error("Responses 回复偏好与正文未分离")
+				}
+			case "/messages":
+				if payload.System != replyGuidance || len(payload.Messages) != 1 || payload.Messages[0].Content != "用户原文" {
+					t.Error("Messages 回复偏好与正文未分离")
+				}
+			case "/chat/completions":
+				if len(payload.Messages) != 2 || payload.Messages[0].Role != "system" || payload.Messages[0].Content != replyGuidance || payload.Messages[1].Content != "用户原文" {
+					t.Error("Chat 回复偏好与正文未分离")
+				}
+			}
+		} else if strings.Contains(string(raw), "DevDeck 回复偏好") {
+			t.Error("探测请求不应包含回复偏好")
 		}
 		switch r.URL.Path {
 		case "/messages":
@@ -174,6 +194,16 @@ func TestRelayMessages(t *testing.T) {
 		t.Fatal(msg)
 	}
 	a.Model = "one"
+	for _, protocol := range []string{"chat", "responses", "messages"} {
+		account := a
+		account.Protocol = protocol
+		if protocol != "messages" {
+			account.Effort = "low"
+		}
+		if _, err := account.turn(t.Context(), "用户原文", &callStat{Stage: "回答"}); err != nil {
+			t.Fatal(protocol, err)
+		}
+	}
 	var stat callStat
 	reply, err := a.turn(t.Context(), "test", &stat)
 	if err != nil || reply != "done" || stat.Tokens == nil || stat.Tokens.Total != 5 {

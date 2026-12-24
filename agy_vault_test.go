@@ -209,3 +209,91 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 		t.Fatal("取消登录不应修改已有账号")
 	}
 }
+
+// TestLocalLegacyAgyLogin 仅在显式启用时用临时目录核对本机旧登录，不改写账号。
+func TestLocalLegacyAgyLogin(t *testing.T) {
+	if os.Getenv("DEVDECK_TEST_AGY_LEGACY") != "1" {
+		t.Skip("仅本机检查旧登录")
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "DevDeck")
+	accounts, err := loadAgyAccounts(filepath.Join(dir, "agy-accounts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logins, err := legacyAgyLogins(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range accounts {
+		if snap := logins[a.ID]; snap != nil {
+			_, err = verifyLegacyAgyLogin(t.Context(), a.ID, snap, agyGoogleStatus)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatal("没有匹配的旧登录")
+}
+
+// TestAgyLegacyMigration 验证旧库解密、错号拦截、重启恢复以及保护新登录和已移除账号。
+func TestAgyLegacyMigration(t *testing.T) {
+	dir := t.TempDir()
+	id := strings.Repeat("a", 64)
+	other := strings.Repeat("b", 64)
+	raw, err := projectCipher([]byte(`{"version":1,"snapshots":{"`+id+`":{"targetName":"gemini:antigravity","type":1,"blob":"b2xk"}}}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agy-vault.dpapi"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	logins, err := legacyAgyLogins(dir)
+	if err != nil || !logins[id].valid() {
+		t.Fatal("旧库读取失败", err)
+	}
+	status := func(ctx context.Context, home string) (string, error) {
+		if agyContextHome(ctx) != home {
+			t.Fatal("未隔离身份检查")
+		}
+		path := filepath.Join(home, ".gemini", "antigravity-cli", agyTokenFile)
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			return "", errAgyLogin
+		}
+		if err != nil || string(data) != "old" {
+			t.Fatal("旧凭据写入异常")
+		}
+		return id, atomicWrite(path, []byte("refreshed"))
+	}
+	if _, err := verifyLegacyAgyLogin(t.Context(), other, logins[id], status); err == nil {
+		t.Fatal("不应接受其他账号")
+	}
+	snap, err := verifyLegacyAgyLogin(t.Context(), id, logins[id], status)
+	if err != nil || string(snap.Blob) != "refreshed" {
+		t.Fatal("未保留刷新后的凭据", err)
+	}
+	var p workspacePacket
+	if ok, err := p.restoreLegacyAgyLogin(dir, id, snap); ok || err != nil {
+		t.Fatal("不应恢复已移除账号")
+	}
+	file := filepath.Join(dir, "agy-accounts.json")
+	if err := p.ensureAgyAccount(file, id, "测试"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := p.restoreLegacyAgyLogin(dir, id, snap); !ok || err != nil || !p.agySignedIn(id) {
+		t.Fatal("迁移失败", err)
+	}
+	accounts, err := loadAgyAccounts(file)
+	if err != nil || len(accounts) != 1 || !accounts[0].SignedIn {
+		t.Fatal("重启后登录丢失", err)
+	}
+	p.AgyAccounts[0].SignedIn = false
+	if ok, err := p.restoreLegacyAgyLogin(dir, id, logins[id]); ok || err != nil {
+		t.Fatal("不应覆盖已有独立登录")
+	}
+}

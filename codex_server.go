@@ -698,15 +698,28 @@ func (c *codexRPC) compact(thread string, id int, emit func(agentEvent)) (string
 	return "Codex 已压缩原生上下文，本地聊天记录保留。", nil
 }
 
+const (
+	maxImageBytes        = 10 << 20
+	maxMessageImageBytes = 80 << 20
+	// 历史和队列按 Data URL 长度统计，预留 Base64 填充和格式前缀。
+	maxEncodedImages = maxMessageImageBytes*4/3 + maxAttachments*32
+)
+
 // checkAttachment 仅接受有界的本地图片数据，禁止外部地址和本机路径。
 func checkAttachment(url string) error {
 	head, data, ok := strings.Cut(url, ",")
-	if !ok || len(data) > 3<<20 || (head != "data:image/png;base64" && head != "data:image/jpeg;base64") {
-		return fmt.Errorf("仅支持 2 MiB 内的 PNG 或 JPEG")
+	if !ok || (head != "data:image/png;base64" && head != "data:image/jpeg;base64") {
+		return fmt.Errorf("图片须转换为 PNG 或 JPEG")
+	}
+	if len(data) > base64.StdEncoding.EncodedLen(maxImageBytes) {
+		return fmt.Errorf("单张图片不能超过 10 MiB")
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
-	if err != nil || len(raw) > 2<<20 {
-		return fmt.Errorf("图片过大或编码无效")
+	if err != nil {
+		return fmt.Errorf("图片编码无效")
+	}
+	if len(raw) > maxImageBytes {
+		return fmt.Errorf("单张图片不能超过 10 MiB")
 	}
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || head != "data:image/"+kind+";base64" || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 4096 || cfg.Height > 4096 {

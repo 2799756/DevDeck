@@ -16,6 +16,8 @@
 .modalVeil.topAlign::backdrop { background: transparent; }
 .modalCard {
   display: flex; flex-direction: column; max-height: 88vh; overflow: hidden;
+}
+dialog.modalCard {
   animation: modalIn .22s var(--ease-apple);
 }
 @media (forced-colors: none) {
@@ -48,7 +50,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: transparent; flex: none;
 }
-.modalHead h3 { margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
+.modalHead h3 { margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 600; letter-spacing: var(--ls-heading); color: var(--ink); }
 .modalSub { margin: 3px 0 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.55; }
 .modalFoot {
   padding: 8px 20px 16px; flex: none;
@@ -81,7 +83,7 @@
 .modalSide h3 {
   display: flex; align-items: center; flex: none; min-height: var(--page-head);
   padding: 0 20px; margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 600;
-  letter-spacing: -.02em; color: var(--ink);
+  letter-spacing: var(--ls-heading); color: var(--ink);
 }
 .modalSide nav { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 10px 12px; }
 .modalSide > .ghostBtn { align-self: flex-start; margin: 12px 16px 16px; }
@@ -89,7 +91,7 @@
   display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--page-head);
   padding: 12px var(--page-inset);
 }
-.modalPageHead :is(h4, h2) { margin: 0; font-family: var(--font-display); font-size: calc(var(--fs-title) + 1px); font-weight: 600; letter-spacing: -.02em; color: var(--ink); }
+.modalPageHead :is(h4, h2) { margin: 0; font-family: var(--font-display); font-size: calc(var(--fs-title) + 1px); font-weight: 600; letter-spacing: var(--ls-heading); color: var(--ink); }
 .modalPageHead > .iconBtn { flex: none; margin-left: auto; }
 .modalPageActions { display: flex; flex: 1 0 auto; align-items: center; justify-content: flex-end; min-width: 0; gap: 8px; }
 .modalPageActions:empty { display: none; }
@@ -112,21 +114,25 @@
 .projectHeading .inlineAlert { margin: 0 var(--page-inset) 12px; border: 0; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 
 .settingsNav { display: flex; flex-direction: column; gap: 3px; }
+/* 弹窗二级侧栏同步主侧栏原生 macOS 通透风：高明度文字、苹果蓝图标与蓝玻璃选中胶囊。 */
 .settingsTabBtn {
   flex: none; text-align: left; padding: 7px 10px; border-radius: var(--radius-row);
-  font-size: var(--fs-label); color: var(--ink-2);
+  font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
   display: flex; align-items: center; gap: 9px; min-height: 34px; white-space: nowrap;
 }
-.settingsTabBtn svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.settingsTabBtn svg { width: 16px; height: 16px; flex: none; color: var(--side-icon); transition: color .14s ease; }
 .settingsTabBtn:active:not(:disabled) { transform: none; }
-.settingsTabBtn:hover { background: var(--surface-hover); color: var(--ink); }
-.settingsTabBtn:hover svg { color: var(--ink); }
-/* 侧栏当前项采用 Apple 浅蓝柔和选中态，与主侧栏视觉统一。 */
+.settingsTabBtn:not([aria-current=page]):hover { background: var(--surface-hover); color: var(--ink); }
+.settingsTabBtn:not([aria-current=page]):hover svg { color: var(--side-icon-hover); }
 .settingsTabBtn[aria-current=page] {
-  background: var(--selected); color: light-dark(var(--blue), var(--ink)); font-weight: 600;
+  background: var(--side-active-bg);
+  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
+  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
+  color: light-dark(#005ec4, #ffffff);
+  font-weight: var(--fw-medium);
 }
-.settingsTabBtn[aria-current=page] svg { color: var(--blue); }
-.settingsTabBtn[aria-current=page] .settingsChanged { background: var(--blue); }
+.settingsTabBtn[aria-current=page] svg { color: light-dark(#007aff, #74beff); }
+.settingsTabBtn[aria-current=page] .settingsChanged { background: light-dark(#007aff, #74beff); }
 .settingsBody { min-width: 0; padding: 20px 24px; overflow-y: auto; }
 
 /* 窄窗口优先缩小侧栏并换行显示操作，放不下两栏时再改用横向导航。 */
@@ -157,8 +163,8 @@
 }
 
 .formStack { display: flex; flex-direction: column; gap: 14px; }
-.fieldGroup { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-control); font-weight: 500; color: var(--ink-2); }
-.fieldGroup > span { color: var(--ink-2); }
+.fieldGroup { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink-body); }
+.fieldGroup > span { color: var(--ink-body); }
 .twoCol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .textField {
   min-height: 32px; padding: 6px 10px; border-radius: var(--radius-sm);
@@ -458,9 +464,11 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .dataTable th, .dataTable td { padding: 9.5px 14px; border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent); text-align: left; }
 .dataTable th {
   background: color-mix(in srgb, var(--bg-subtle) 82%, var(--surface));
-  font-weight: 600; font-size: var(--fs-xs); letter-spacing: .01em; color: var(--muted);
+  font-weight: var(--fw-medium); font-size: var(--fs-xs); letter-spacing: var(--ls-caption); color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
+.dataTable td { color: var(--ink-body); }
+.dataTable tbody td:first-child { color: var(--ink); }
 .dataTable tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-subtle) 34%, transparent); }
 .dataTable tbody tr:hover td { background: var(--surface-hover); }
 .dataTable tr:last-child td { border-bottom: none; }
@@ -523,11 +531,11 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .reviewSide { border-right: 1px solid var(--line); background: var(--side); display: flex; flex-direction: column; padding: 10px; gap: 8px; min-height: 0; overflow-y: auto; }
 .reviewSide > :not(.reviewFiles) { flex: none; }
 .reviewFiles { flex: 1; min-height: 108px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; contain: layout paint; scrollbar-gutter: stable; }
-.fileRow { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: var(--radius-sm); text-align: left; font-size: var(--fs-sm); color: var(--ink-2); }
+.fileRow { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: var(--radius-sm); text-align: left; font-size: var(--fs-sm); color: var(--ink-body); }
 .fileRow:active:not(:disabled) { transform: none; }
 .fileRow:hover { background: var(--surface-hover); color: var(--ink); }
 .fileRow.active {
-  background: var(--selected); color: var(--ink); font-weight: 600;
+  background: var(--selected); color: var(--ink); font-weight: var(--fw-medium);
   box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
 }
 .fileKind {
@@ -569,7 +577,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .reviewSearch { display: flex; align-items: center; gap: 6px; }
 .reviewSearch input { flex: 1; min-width: 0; }
 .reviewSearch .segTabs button { padding: 3px 8px; white-space: nowrap; }
-.reviewFiles .folderRow { color: var(--ink-2); font-weight: 600; }
+.reviewFiles .folderRow { color: var(--ink); font-weight: var(--fw-medium); }
 .folderRow svg { width: 24px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .reviewFiles .diffNums { margin-left: auto; }
 .gitSections { min-height: 0; overflow: auto; padding: 16px; width: min(100%, 820px); margin: 0 auto; }
@@ -609,7 +617,7 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .patchHead > .rowGap { flex-wrap: wrap; }
 .patchHead > .rowGap:first-child { flex: 1 1 150px; }
 .diffColumns, .diffPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.diffColumns { background: var(--bg-subtle); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; border-bottom: 1px solid var(--line); }
+.diffColumns { background: var(--bg-subtle); color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-medium); border-bottom: 1px solid var(--line); }
 .diffColumns span { padding: 5px 14px; }
 .diffColumns span + span, .diffPair > div + div { border-left: 1px solid var(--line-strong); }
 .splitDiff { width: 100%; }
@@ -671,19 +679,19 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .paletteRow {
   width: 100%; min-height: 36px; display: flex; align-items: center; gap: 10px;
   padding: 7px 11px; border-radius: var(--radius-row);
-  text-align: left; font-size: var(--fs-label); color: var(--ink-2);
+  text-align: left; font-size: var(--fs-label); color: var(--ink-body);
 }
 .paletteRow:active:not(:disabled) { transform: none; }
 .paletteRow:hover { background: var(--surface-hover); color: var(--ink); }
 .paletteRow.chosen {
-  background: var(--selected); color: var(--ink); font-weight: var(--fw-semibold);
+  background: var(--selected); color: var(--ink); font-weight: var(--fw-medium);
   box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
 }
 .paletteLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .paletteLabel mark {
   color: var(--ink); background: var(--blue-soft);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent);
-  border-radius: var(--radius-2xs); padding: 0 3px; font-weight: 600;
+  border-radius: var(--radius-2xs); padding: 0 3px; font-weight: var(--fw-medium);
 }
 .paletteGroup {
   flex: none; max-width: 35%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;

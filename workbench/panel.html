@@ -1,4 +1,5 @@
 <div class="appShell" @pointerdown.capture="dismissComposerMenus($event)" :class="{ framed }" @mousedown="startFrameDrag" @dblclick="frameTarget($event) && frameAction('toggle')" @click="closePopovers" @contextmenu="openGlobalContextMenu">
+  <!-- include:desk_dialog.html -->
   <dialog id="confirmDialog" class="modalCard confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage" @keydown.stop @mousedown.stop @dblclick.stop @click.stop @contextmenu.stop.prevent>
     <header class="confirmDialogHead">
       <h3 id="confirmTitle"></h3>
@@ -75,6 +76,7 @@
     <span v-else>与本地 DevDeck 服务连接中断，正在自动重连…</span>
   </div>
 
+  <Transition name="fade">
   <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''" @contextmenu="previewContextMenu">
     <img :key="lightbox" class="lightboxImg" :src="lightbox" alt="点击关闭图片预览">
     <template v-if="previewImages.length > 1">
@@ -85,6 +87,7 @@
       <span class="previewPosition" aria-live="polite">{{ previewIndex + 1 }} / {{ previewImages.length }}</span>
     </template>
   </div>
+  </Transition>
   <div class="layoutSplit" :inert="filePreviewOpen || globalSettingsOpen || agentHubOpen || palette || dashboard || !!review || settingsOpen">
     <!-- ============ 左侧通高侧边栏（Codex / Claude 极简风） ============ -->
     <aside v-show="sidebarOpen" class="sidebar">
@@ -97,7 +100,7 @@
         </div>
         <div class="sideTools">
           <button class="iconBtn sm" @click.stop="togglePalette" title="搜索历史对话 (Ctrl+K)" aria-label="搜索历史对话">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
           </button>
           <button class="iconBtn sm" @click.stop="sidebarOpen = false" title="收起侧边栏" aria-label="收起侧边栏">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
@@ -108,11 +111,19 @@
       <!-- 新建对话固定在项目树上方 -->
       <div class="sideQuickNav">
         <button class="navItem newChat" @click="newSession(standaloneChat)" title="新建独立对话，无需选择项目">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5M8 12l.5-3 7-7a1.8 1.8 0 0 1 2.5 2.5l-7 7z"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5M8 12l.5-3 7-7a1.8 1.8 0 0 1 2.5 2.5l-7 7z"/></svg>
           <span class="flex1 textLeft">新建对话</span><small v-if="!project && globalSettings.shortcuts.enabled">{{ globalSettings.shortcuts.bindings.newSession }}</small>
         </button>
+        <button class="navItem" :class="{active:workspaceView==='inbox'}" @click="expanded=false;workspaceView='inbox'" aria-label="Agent 收件箱">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 11 5 4h10l3 7v5H2zM2 11h5l1 2h4l1-2h5"/></svg>
+          <span class="flex1 textLeft">Agent 收件箱</span><small v-if="desk.count">{{desk.count}}</small>
+        </button>
+        <button class="navItem" :class="{active:workflow.visible}" @click="workflow.open()" title="记录需求、启动开发和管理项目偏好">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6 8 1.2 1.2L10 6.4M12 8h2M6 13h8"/></svg>
+          <span>需求管理</span>
+        </button>
         <button class="navItem" :class="{ active: servicesOpen }" @click="servicesOpen = !servicesOpen" :title="'服务总览 · ' + projects.length + ' 项目 · ' + live.length + ' 运行中' + (totalIssueCount ? ' · ' + totalIssueCount + ' 异常' : '')">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect class="duotoneFill" x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
           <span class="flex1 textLeft">服务总览</span>
           <span v-if="totalIssueCount" class="navIssueBadge" :title="totalIssueCount + ' 项异常'">{{ totalIssueCount }}</span>
           <small v-if="live.length">{{ live.length }} 运行中</small>
@@ -145,6 +156,7 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M4.5 8h7M6.5 12h3"/></svg>
               <span v-if="query || filter !== '全部'">{{ filter === '全部' ? (query ? '已搜索' : '筛选') : filter }}</span>
             </button>
+            <Transition name="pop">
             <div v-if="filterMenuOpen" class="menuPopover leftAlign filterPopover">
               <label class="menuItem" v-if="projects.length">项目排序
                 <select class="projSortSelect" v-model="projectSort" aria-label="项目排序" title="项目排序方式">
@@ -160,6 +172,7 @@
               <div class="menuDivider"></div>
               <button class="menuItem" :class="{ checked: filter === '已归档' }" @click="toggleArchive()"><span>已归档</span><small>{{ archiveCount }}</small></button>
             </div>
+            </Transition>
           </div>
         </div>
       </div>
@@ -185,7 +198,7 @@
             <button v-if="p.ID" class="caretBtn" :disabled="!visible(p.ID).length" @click.stop="collapsed[p.ID] = !collapsed[p.ID]" :title="!visible(p.ID).length ? '暂无会话' : collapsed[p.ID] ? '展开' : '折叠'">
               <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: projectExpanded(p.ID) }"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>
             </button>
-            <span class="projectFolder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg></span>
+            <span class="projectFolder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M1.5 4a1 1 0 0 1 1-1h4l1.5 2h5.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg></span>
             <span v-if="p.ID && (projectRunningCount(p.ID) || projectErrorCount(p.ID))" class="projLamps">
               <span v-if="projectRunningCount(p.ID)" class="projLamp on" :title="projectRunningCount(p.ID) + ' 个服务运行中'"></span>
               <span v-if="projectErrorCount(p.ID)" class="projLamp err" :title="projectErrorCount(p.ID) + ' 项错误或异常'"></span>
@@ -220,11 +233,11 @@
       </div>
       <div class="sideFooter">
         <button type="button" class="navItem" :class="{ active: agentHubOpen }" aria-label="Agent 管理" aria-haspopup="dialog" @click="closePopovers(); openAgentHub()">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="12" height="10.5" rx="2.5"/><path d="M10 3v3M7.8 10.2v2m4.4-2v2M1.8 10.2v2.2m16.4-2.2v2.2"/></svg>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="4" y="6" width="12" height="10.5" rx="2.5"/><path d="M10 3v3M7.8 10.2v2m4.4-2v2M1.8 10.2v2.2m16.4-2.2v2.2"/></svg>
           <span class="flex1 textLeft">Agent 管理</span>
         </button>
         <button type="button" class="navItem" :class="{ active: globalSettingsOpen }" aria-label="设置" aria-haspopup="dialog" :title="'设置' + (globalSettings.shortcuts.enabled ? ' (' + globalSettings.shortcuts.bindings.settings + ')' : '')" @click="closePopovers(); openGlobalSettings()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
           <span class="flex1 textLeft">设置</span>
           <kbd v-if="globalSettings.shortcuts.enabled" class="sideFooterKbd">{{ globalSettings.shortcuts.bindings.settings }}</kbd>
         </button>
@@ -234,7 +247,7 @@
 
     <!-- ============ 右侧主区（平级对话/服务工作面 + 跨视图统一观测区） ============ -->
     <div class="workspace" ref="workspaceEl" :class="{ dockRight: dockVisible && effectiveDockPlacement === 'right' && !expanded, dockMaximized: dockVisible && expanded }" :style="{ '--dock-right-w': dockRightSize + 'px' }">
-      <div class="workspaceStage">
+      <div class="workspaceStage" :class="{deskSplit:desk.split}" :style="{'--desk-width':desk.width+'%'}">
       <div v-if="serviceError && !servicesOpen" class="inlineAlert warn">
         <span>{{ serviceError }}</span>
         <button class="iconBtn xs" @click="serviceError = ''" aria-label="关闭">
@@ -243,6 +256,8 @@
       </div>
 
       <!-- include:service_overview.html -->
+      <!-- include:workflow.html -->
+      <!-- include:inbox.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
       <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">
@@ -290,6 +305,7 @@
               <button class="runSplitDrop" title="切换服务、启动任务或打开终端" aria-label="切换服务、一键启停或打开终端" aria-haspopup="menu" :aria-expanded="svcPickerOpen" @click="toggleSvcPicker()">
                 <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
               </button>
+              <Transition name="pop">
               <div v-if="svcPickerOpen" class="menuPopover taskMenuPopover" role="menu">
                 <div v-for="t in (taskMap[project.ID] || [])" :key="t.ID" class="taskMenuRow" :class="{ checked: t.ID === chatProjectTask.ID, running: !!t.Info.pid }">
                   <template v-if="t.Info.pid">
@@ -321,6 +337,7 @@
                 <button class="menuItem" @click="inspectProject(project.ID, '', 'console')"><span>打开项目终端</span></button>
                 <button class="menuItem" @click="openProjectSettings(project.ID); closePopovers()"><span>配置项目命令…</span></button>
               </div>
+              </Transition>
             </div>
 
             <button v-if="activeSubtasks.length" type="button" class="topBtn subtaskTopBtn"
@@ -328,8 +345,8 @@
                     :title="activeSubtask ? '收起子线程面板' : '查看 ' + activeSubtasks.length + ' 个子线程'"
                     :aria-expanded="!!activeSubtask"
                     @click="toggleSubtaskDrawer()">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle class="duotoneFill" cx="6" cy="6" r="2.5"/><circle class="duotoneFill" cx="18" cy="18" r="2.5"/><circle class="duotoneFill" cx="18" cy="6" r="2.5"/>
                 <path d="M8.5 6h7M6 8.5V14a4 4 0 0 0 4 4h5.5"/>
               </svg>
               <span>子线程 ({{ activeSubtasks.length }})</span>
@@ -337,23 +354,23 @@
               <i v-else-if="activeSubtaskStats?.activeCount" class="badgeDot running" aria-hidden="true"></i>
             </button>
             <button v-if="project" class="topBtn" :class="{active:fileDrawerOpen}" @click="toggleFileDrawer()" :title="'项目文件 · ' + globalSettings.shortcuts.bindings.files" aria-label="项目文件">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 10h18"/></svg>
             </button>
             <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
               <i v-if="browserErrorTotal > 0" class="browserBtnBadge err" aria-hidden="true"></i>
               <i v-else-if="browserState.agentBusy" class="browserBtnBadge" aria-hidden="true"></i>
             </button>
             <button v-if="project" class="topBtn" :class="{ active: dock && !consoleOpen }" @click="togglePanel(false)" :title="projectErrorCount(project.ID) ? '运行日志 · ' + projectErrorCount(project.ID) + ' 项错误' : '运行日志'" aria-label="运行日志">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></svg>
               <i v-if="projectErrorCount(project.ID) && (!dock || consoleOpen)" class="errDot"></i>
             </button>
 
             <button v-if="project" class="topBtn terminalToggle" :class="{ active: dock && consoleOpen }" @click="togglePanel(true)" title="项目终端" aria-label="项目终端">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm3 4 4 4-4 4m6 0h4"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></svg>
             </button>
             <button v-if="project && !active.Detached" class="topBtn gitToggle" @click="openChanges(gitEntry.mode)" :title="gitEntry.title" :aria-label="gitEntry.title">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM6 7v10m2 2a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm12-14a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-2 2c0 9-12 2-12 10"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10m12-10c0 9-12 2-12 10"/></svg>
               <i v-if="gitEntry.dot" class="badgeDot" :class="gitEntry.dot" aria-hidden="true"></i>
             </button>
 
@@ -390,7 +407,7 @@
 
           <!-- 居中悬浮 Composer -->
           <div class="composerWrap centered" @contextmenu.stop="openGlobalContextMenu" @click.stop>
-              <div v-if="toast && chatToast" class="toastBubble chatToast" role="status">{{ toast }}</div>
+              <Transition name="toast"><div v-if="toast && chatToast" class="toastBubble chatToast" role="status">{{ toast }}</div></Transition>
               <!-- shared-composer -->
           </div>
         </div>
@@ -398,6 +415,7 @@
         <!-- ============ 情况 2：有消息的对话流（上方文档流 + 底部悬浮 Composer） ============ -->
         <template v-else>
           <div class="chatScrollWrap">
+          <Transition name="fade">
           <div class="chatSearchBar" v-if="findOpen">
                 <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
                 <input ref="findField" type="search" v-model="messageQuery" @keydown.enter.prevent="jumpMessage($event.shiftKey?-1:1)" placeholder="查找本会话消息…" aria-label="查找本会话消息">
@@ -411,6 +429,7 @@
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                 </button>
               </div>
+          </Transition>
             <div ref="history" @scroll="trackScroll" class="chatScroll" @contextmenu.capture="previewContextMenu" @contextmenu.prevent.stop="openMessageContextMenu($event)" @mouseover="showChatFilePath" @click="onHistoryClick" @error.capture="onPreviewError">
             <div class="chatCanvas" :key="active.ID">
               <div v-if="active.ForkOf" class="metaRow">
@@ -649,9 +668,11 @@
                 </button>
               </div>
             </nav>
+            <Transition name="fade">
             <div class="scrollFloatBar" v-if="!atBottom">
               <button class="scrollBottomBtn" title="跳到最新消息" aria-label="跳到最新消息" @click="scrollBottom"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
             </div>
+            </Transition>
           </div>
           <!-- 底部悬浮 Composer -->
           <div v-if="diagnosisNotice" class="diagnosisBar" role="status">
@@ -664,7 +685,7 @@
           </div>
           <div v-if="!active.Detached" class="composerFooter" @click.stop>
             <div class="composerWrap">
-              <div v-if="toast && chatToast" class="toastBubble chatToast" role="status">{{ toast }}</div>
+              <Transition name="toast"><div v-if="toast && chatToast" class="toastBubble chatToast" role="status">{{ toast }}</div></Transition>
               <!-- shared-composer -->
             </div>
           </div>
@@ -689,7 +710,7 @@
           </div>
           <div class="topRightActs">
             <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
               <i v-if="browserErrorTotal > 0" class="browserBtnBadge err" aria-hidden="true"></i>
               <i v-else-if="browserState.agentBusy" class="browserBtnBadge" aria-hidden="true"></i>
             </button>
@@ -712,6 +733,7 @@
           </div>
         </div>
       </main>
+      <!-- include:desk_split.html -->
       </div>
 
       <!-- include:output_dock.html -->
@@ -778,6 +800,7 @@
   <!-- include:file_preview.html -->
 
   <!-- ============ Modal 1：项目设置 ============ -->
+<Transition name="veil">
 <div v-if="treePicker && active" class="modalVeil" @click.self="treePicker=false">
   <section class="modalCard treePicker" role="dialog" aria-modal="true" aria-label="选择工作树">
     <header class="modalHead"><h3>选择工作树</h3><button class="iconBtn sm" aria-label="关闭" title="关闭 (Esc)" @click="treePicker=false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button></header>
@@ -790,8 +813,10 @@
     <footer class="modalFoot"><button class="ghostBtn sm" @click="treePicker=false; openGlobalSettings('git')">开发模式设置</button><button class="ghostBtn sm" @click="treePicker=false; openTreeManager()">管理工作树</button></footer>
   </section>
 </div>
+</Transition>
 
   <!-- include:tree_conflict.html -->
+  <Transition name="veil">
   <div v-if="settingsOpen && settingsDraft" class="modalVeil" @click.self="closeProjectSettings">
     <section class="modalCard settingsModal" role="dialog" aria-modal="true" aria-label="项目设置">
       <div class="settingsLayout">
@@ -799,15 +824,15 @@
           <h3>{{ settingsIsNew ? '完成新项目配置' : '项目设置' }}</h3>
           <nav class="settingsNav" aria-label="项目设置分类">
             <button class="settingsTabBtn" :aria-current="settingsTab === 'basic' ? 'page' : undefined" @click="settingsTab = 'basic'">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
               <span>基础与打开</span>
             </button>
             <button class="settingsTabBtn" :aria-current="settingsTab === 'tasks' ? 'page' : undefined" @click="settingsTab = 'tasks'">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 4 3-4 3m6 0h4"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 4 3-4 3m6 0h4"/></svg>
               <span>命令与脚本 ({{ settingsDraft.tasks.length }})</span>
             </button>
             <button class="settingsTabBtn" :aria-current="settingsTab === 'env' ? 'page' : undefined" @click="settingsTab = 'env'">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm4 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle class="duotoneFill" cx="11" cy="7" r="2"/><circle class="duotoneFill" cx="15" cy="17" r="2"/></svg>
               <span>运行环境与变量</span>
             </button>
           </nav>
@@ -1062,12 +1087,14 @@
       </div>
     </section>
   </div>
+  </Transition>
 
   <!-- ============ Agent 管理与全局设置弹窗 ============ -->
   <!-- include:agent_hub.html -->
   <!-- include:settings_modal.html -->
 
   <!-- ============ Modal 3：用量中心 ============ -->
+  <Transition name="veil">
   <div v-if="dashboard" class="modalVeil" @click.self="showUsage(false)">
     <section class="modalCard usageModal" role="dialog" aria-modal="true" aria-label="用量中心">
       <div class="usageLayout">
@@ -1080,7 +1107,7 @@
               :aria-current="usageTab === '概览' ? 'page' : undefined"
               @click="usageTab = '概览'"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9m6 10V4m6 15v-6m5 7H3"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9m6 10V4m6 15v-6m5 7H3"/></svg>
               <span>概览</span>
             </button>
             <button
@@ -1089,7 +1116,7 @@
               :aria-current="usageTab === '账号额度' ? 'page' : undefined"
               @click="usageTab = '账号额度'"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9m-9-5v5l3 2"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
               <span>账号额度</span>
               <span v-if="topUsage.minQuota !== null" class="settingsCount" :class="{ low: topUsage.minQuota <= globalSettings.usage.quotaLowPercent, critical: topUsage.minQuota <= 5 }">余 {{ topUsage.minQuota }}%</span>
             </button>
@@ -1099,7 +1126,7 @@
               :aria-current="usageTab === '调用记录' ? 'page' : undefined"
               @click="usageTab = '调用记录'"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>
               <span>调用记录</span>
             </button>
           </nav>
@@ -1169,7 +1196,7 @@
             </div>
           </div>
           <div v-else-if="usageTab === '账号额度'" class="usageAccounts">
-            <div class="quotaSummaryStrip" :class="quotaOverview.summary.tone">
+            <div v-if="quotaOverview.summary.text" class="quotaSummaryStrip" :class="quotaOverview.summary.tone">
               <div class="quotaSummaryMain">
                 <span class="quotaSummaryDot" aria-hidden="true"></span>
                 <span>{{ quotaOverview.summary.text }}</span>
@@ -1325,6 +1352,7 @@
       </div>
     </section>
   </div>
+  </Transition>
 
   <!-- include:review_overlay.html -->
 
@@ -1359,6 +1387,7 @@
   </dialog>
 
   <!-- 全局桌面风格自定义右键菜单 -->
+  <Transition name="ctxPop">
   <div
     v-if="ctxMenu.open"
     class="contextMenu"
@@ -1387,6 +1416,8 @@
       </button>
     </template>
   </div>
+  </Transition>
 
-  <div v-if="toast && !chatToast" class="toastBubble" role="status">{{ toast }}</div>
+  <div v-if="workflow.undo" class="toastBubble planUndo" role="status">已记为项目偏好 <button @click="workflow.revert()">撤销</button></div>
+  <Transition name="toast"><div v-if="toast && !chatToast" class="toastBubble" role="status">{{ toast }}</div></Transition>
 </div>

@@ -1,7 +1,7 @@
 import { confirmAction } from './confirm'
 import { createServiceOverview } from './serviceOverview'
-import { maxTextFiles, standaloneChat } from './types'
-import { computed, nextTick, ref, toRefs, watch } from 'vue'
+import { maxAttachments, standaloneChat } from './types'
+import { computed, getCurrentScope, nextTick, onScopeDispose, ref, toRefs, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions, DockPlacement, DockMode, LogTab, LogTabItem, ServiceAction, DesktopExtra, ShellSlotMeta, LogSnapshotEvent, LogAppendEvent, LogResetEvent, ProjectEnvFile, ServiceOverviewExtras } from './types'
 import type { createSettings } from './settings'
 import type { GitRemoteStatus, ProjectFileEntry, FilePreview, ProjectTaskEdit } from './types'
@@ -36,6 +36,15 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     : null
   const framed = ref(!!shellBridge)
   const maximized = ref(false)
+  const windowActive = ref(true)
+
+  // 同步窗口激活/失焦状态到根元素类名，实现 macOS 风格后台柔化效果。
+  function setWindowActive(isActive: boolean) {
+    windowActive.value = !!isActive
+    if (typeof document !== 'undefined') {
+      document.documentElement?.classList?.toggle('windowInactive', !windowActive.value)
+    }
+  }
 
   // 向原生无边框 WebView2 宿主发送窗口控制指令（拖动、缩放、关闭与主题同步）。
   function frameAction(op: string, extra?: Record<string, unknown>) {
@@ -51,6 +60,31 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   if (typeof window !== 'undefined') {
     window.receiveWindowState = (isMax: boolean) => {
       maximized.value = !!isMax
+    }
+    window.receiveWindowActive = setWindowActive
+    if (isBrowser && typeof window.addEventListener === 'function') {
+      // 桌面壳与浏览器统一监听聚焦与用户交互，防止重启或子浮层切换后失焦柔化状态卡死。
+      const markActive = () => {
+        if (!windowActive.value) {
+          setWindowActive(true)
+          frameAction('active')
+        }
+      }
+      const markInactive = () => setWindowActive(false)
+      window.addEventListener('focus', markActive)
+      window.addEventListener('pointerdown', markActive, { capture: true, passive: true })
+      window.addEventListener('keydown', markActive, { capture: true, passive: true })
+      if (!shellBridge) {
+        window.addEventListener('blur', markInactive)
+      }
+      if (getCurrentScope() && typeof window.removeEventListener === 'function') {
+        onScopeDispose(() => {
+          window.removeEventListener('focus', markActive)
+          window.removeEventListener('pointerdown', markActive, true)
+          window.removeEventListener('keydown', markActive, true)
+          if (!shellBridge) window.removeEventListener('blur', markInactive)
+        })
+      }
     }
   }
   if (shellBridge) {
@@ -151,7 +185,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   if (isBrowser) {
     window.addEventListener('resize', () => { wideWorkspace.value = window.innerWidth >= 1080 })
   }
-  const workspaceView = ref<'chat' | 'services'>('chat')
+  const workspaceView = ref<'chat' | 'services' | 'workflow' | 'inbox'>('chat')
   const servicesOpen = computed({
     get: () => workspaceView.value === 'services',
     set: open => { workspaceView.value = open ? 'services' : 'chat' },
@@ -1480,8 +1514,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // 只展示当前状态可用的会话操作，删除始终绑定右键选中的记录。
-  function openSessionContextMenu(e: MouseEvent, s: Session) {
-    const items: ContextMenuItem[] = []
+  function openSessionContextMenu(e: MouseEvent, s: Session, extra: ContextMenuItem[] = []) {
+    const items: ContextMenuItem[] = [...extra]
     if (busy(s)) {
       items.push({ label: '停止任务', danger: true, run: () => void command('stop', s.ID, undefined, undefined, s.SendID) })
     } else if (!providers.value.has(s.ID)) {
@@ -1502,7 +1536,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       items.push({
         label: '删除会话', danger: true,
         run: async () => {
-          if (await confirmAction('删除会话', '永久删除「' + s.Title + '」？\n仅删除 DevDeck 本地会话和消息，不影响项目文件或厂商原生记录。此操作无法撤销。', true)) {
+          if (await confirmAction('删除会话', '永久删除本地会话「' + s.Title + '」？', true)) {
             void command('delete', s.ID, undefined, undefined, s.SendID)
           }
         },
@@ -1576,6 +1610,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     const items: ContextMenuItem[] = []
     if (sel) {
       items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
+      if (s && !s.Detached && s.Project !== standaloneChat && actions.rememberPreference)
+        items.push({label:'记为项目偏好',run:()=>actions.rememberPreference?.(s.Project,sel)})
     }
     if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
     if (s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
@@ -2958,7 +2994,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (!path || !draft.value || previewProject.value !== project.value?.ID) return
     const files = draft.value.files
     if (files.includes(path)) return
-    if (files.length >= maxTextFiles) return showToast(`最多添加 ${maxTextFiles} 个附件`)
+    if (files.length + draft.value.images.length >= maxAttachments) return showToast(`最多添加 ${maxAttachments} 个附件`)
     files.push(path)
   }
   // 完整追加代码引用，空间不足时保留草稿和写入模式。
@@ -3022,7 +3058,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
   function refreshDesktop() { if (!requests) desktop() }
   return {
-    framed, maximized, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate,
+    framed, maximized, windowActive, frameAction, frameTarget, startFrameDrag, startFrameResize, restartForUpdate,
     switchTheme, taskMap, projectMeta, dock, dockVisible, dockProject, dockProjectID, expanded, dockSize,
     workspaceEl, fileDrawerWidth, resizeFileDrawer, dockRightSize, dockPlacement, effectiveDockPlacement, setDockPlacement, toggleDockPlacement,
     workspaceView, servicesOpen, focusedProjectID, focusOverviewProject,

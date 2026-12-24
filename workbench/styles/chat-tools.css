@@ -80,7 +80,7 @@
 .tok-kw { color: var(--tok-kw); font-weight: 500; }
 .tok-str { color: var(--tok-str); }
 .tok-num { color: var(--tok-num); }
-.tok-com { color: var(--tok-com); font-style: italic; }
+.tok-com { color: var(--tok-com); }
 .tok-fn { color: var(--tok-fn); }
 .tok-type { color: var(--tok-type); }
 .tok-op { color: var(--tok-op); }
@@ -108,6 +108,7 @@
 .composerCard.fullscreen .composerInput { flex: 1; max-height: none; min-height: 240px; }
 .attachStrip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  max-height: min(22vh, 148px); overflow-y: auto;
   margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
 }
 .attachThumb {
@@ -167,7 +168,7 @@
   height: 13px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.65;
+  stroke-width: 2.05;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -202,7 +203,7 @@
   transition: background-color .14s ease, color .14s ease;
 }
 .appStatusBar button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.appStatusBar .statusGit { min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-2); }
+.appStatusBar .statusGit { min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-body); }
 .appStatusBar .statusGit svg { color: var(--muted); opacity: .88; }
 .appStatusBar .statusGit.err svg { color: var(--red); opacity: 1; }
 .appStatusBar .statusGit:hover svg { color: var(--ink); opacity: 1; }
@@ -227,7 +228,7 @@
   background: var(--amber-soft);
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
-  font-weight: 600;
+  font-weight: var(--fw-medium);
   color: var(--amber);
 }
 .statusGitCount.err { background: var(--red-soft); color: var(--red); }
@@ -236,8 +237,8 @@
   font-family: var(--font-mono);
   color: var(--muted);
 }
-.appStatusBar .ctxMiniChip { flex: none; gap: 6px; color: var(--ink-2); }
-.appStatusBar .ctxMiniChip strong { font-weight: 600; color: var(--ink-2); }
+.appStatusBar .ctxMiniChip { flex: none; gap: 6px; color: var(--ink-body); }
+.appStatusBar .ctxMiniChip strong { font-weight: var(--fw-medium); color: var(--ink-body); }
 .appStatusBar .ctxMiniChip:disabled { opacity: .78; cursor: default; }
 .appStatusBar .ctxMiniChip:is(.tier70, .tier85, .tier95):disabled { opacity: .9; }
 .ctxMiniChip .ctxBarTrack {
@@ -256,7 +257,7 @@
 .appStatusBar .usageDetails.warn .usageToday { color: var(--red); }
 .usageSession { color: var(--muted); flex: none; }
 .usageToday, .usageTotal, .usageUnit { display: inline-flex; align-items: center; gap: 5px; flex: none; }
-.usageToday { color: var(--ink-2); font-weight: 500; }
+.usageToday { color: var(--ink-body); font-weight: var(--fw-medium); }
 .appStatusBar .usageDetails:hover .usageToday,
 .appStatusBar .quotaSummary:hover .quotaName { color: var(--ink); }
 .usageTotal, .usageUnit { color: var(--muted); font-weight: var(--fw-normal); }
@@ -294,9 +295,9 @@
   background: var(--red-soft);
   border-color: color-mix(in srgb, var(--red) 36%, transparent);
 }
-.usageWindow .quotaName { color: var(--ink-2); font-weight: 500; }
+.usageWindow .quotaName { color: var(--ink-body); font-weight: var(--fw-medium); }
 .usageWindow.expired .quotaName { color: var(--muted); font-weight: var(--fw-normal); }
-.usageWindow strong { color: color-mix(in srgb, var(--green) 88%, var(--ink)); font-weight: 600; white-space: nowrap; }
+.usageWindow strong { color: color-mix(in srgb, var(--green) 88%, var(--ink)); font-weight: var(--fw-medium); white-space: nowrap; }
 .quotaRing {
   width: 13px; height: 13px; border-radius: 50%; color: var(--green); flex: none;
   background: conic-gradient(currentColor var(--remaining), color-mix(in srgb, var(--line-bright) 68%, transparent) 0);
@@ -385,16 +386,15 @@
 .ctxMiniChip:hover:not(:disabled) { color: var(--ink); }
 .ctxMiniChip.tier70 { background: var(--blue-soft); color: var(--blue); }
 .ctxMiniChip.tier70 strong { color: var(--blue); }
-.ctxMiniChip.tier85 { background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+.ctxMiniChip.tier85 { background: var(--amber-soft); color: var(--amber); font-weight: var(--fw-medium); }
 .ctxMiniChip.tier85 strong { color: var(--amber); }
-.ctxMiniChip.tier95 { background: var(--red-soft); color: var(--red); font-weight: var(--fw-semibold); }
+.ctxMiniChip.tier95 { background: var(--red-soft); color: var(--red); font-weight: var(--fw-medium); }
 .ctxMiniChip.tier95 strong { color: var(--red); }
 
 /* 图片放大灯箱，按系统透明度设置启用轻微背景虚化。 */
 .lightboxVeil {
   position: fixed; inset: 0; z-index: 130; background: var(--media-scrim);
   display: flex; align-items: center; justify-content: center; padding: 32px; cursor: zoom-out;
-  animation: overlayIn .12s ease;
 }
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
@@ -428,7 +428,7 @@
 /* 同时显示状态与耗时时向右排布，避免多出一行将后续记录顶下去。 */
 .workStep { grid-auto-flow: column; }
 .workStep details { min-width: 0; }
-.workStep details > summary { cursor: pointer; border-radius: var(--radius-xs); color: var(--ink-2); }
+.workStep details > summary { cursor: pointer; border-radius: var(--radius-xs); color: var(--ink-body); }
 .workStep details > summary:hover { color: var(--ink); }
 .workStep details[open] > summary { color: var(--ink); font-weight: 500; }
 .workStep details > .activityDetail { margin: 5px 0 3px; }

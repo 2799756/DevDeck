@@ -187,6 +187,7 @@ type workspacePacket struct {
 	QuotaStatus                 map[string]quotaProviderStatus `json:",omitempty"`
 	Rows                        []reportRow
 	Checking                    bool
+	otherDeltas                 map[int]string
 	Delta                       string `json:",omitempty"`
 	Limit                       int
 	ProcessedSend               int64
@@ -273,11 +274,9 @@ func (win *workbenchWindow) enqueue(packet workspacePacket) {
 	select {
 	case previous := <-win.packets:
 		if packet.Delta != "" {
-			if previous.Delta == "" || previous.Selected == packet.Selected {
-				previous.appendDelta(packet.Selected, packet.Delta)
-				win.packets <- previous
-				return
-			}
+			previous.appendDelta(packet.Selected, packet.Delta)
+			win.packets <- previous
+			return
 		}
 		packet.State.preserveActivation(previous.State)
 	default:
@@ -1028,7 +1027,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			})
 			return
 		}
-		// 仅向当前选中主会话及其直属子线程推送实时增量文本，其余后台会话切换后再拉取正文。
+		// 分屏与当前会话共享增量通道，未订阅的会话仍只保留后台状态。
 		skipSnapshot = e.Delta != ""
 		if skipSnapshot {
 			s := store.find(e.ID)
@@ -1036,7 +1035,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				return
 			}
 			store.update(e)
-			if win != nil && (e.ID == packet.Selected || (packet.Selected > 0 && s.ParentID == packet.Selected)) && s.belongsTo(packet.State.dirs) {
+			if win != nil && (e.ID == packet.Selected || slices.Contains(store.observed, e.ID) || (packet.Selected > 0 && s.ParentID == packet.Selected)) && s.belongsTo(packet.State.dirs) {
 				win.enqueue(workspacePacket{Selected: e.ID, Delta: e.Delta})
 			}
 			return
@@ -1111,6 +1110,52 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		lastAgy, packet.AgyChecking = time.Time{}, false
 		queryModels(false)
 		refreshUsage("Antigravity", true)
+	}
+
+	// 旧版快照由官方 CLI 在后台逐个核验，恢复期间允许用户继续操作工作台。
+	var pendingLegacy []string
+	if !slices.Contains(packet.MissingCLI, "Antigravity") {
+		for _, a := range packet.AgyAccounts {
+			if needsLegacyAgyLogin(dir, a) {
+				if a.Default {
+					pendingLegacy = slices.Insert(pendingLegacy, 0, a.ID)
+				} else {
+					pendingLegacy = append(pendingLegacy, a.ID)
+				}
+			}
+		}
+	}
+	if len(pendingLegacy) > 0 {
+		go func() {
+			logins, err := legacyAgyLogins(dir)
+			if err != nil {
+				dispatch(func() { packet.Notice = "无法读取旧版 Antigravity 登录，原文件已保留" })
+				return
+			}
+			for _, id := range pendingLegacy {
+				if loopCtx.Err() != nil {
+					return
+				}
+				if logins[id] == nil {
+					continue
+				}
+				snap, err := verifyLegacyAgyLogin(loopCtx, id, logins[id], agyGoogleStatus)
+				dispatch(func() {
+					if err != nil {
+						if !packet.agySignedIn(id) {
+							packet.Notice = "未能验证旧版 Antigravity 登录，请在账号管理中重新登录"
+						}
+						return
+					}
+					restored, e := packet.restoreLegacyAgyLogin(dir, id, snap)
+					if e != nil {
+						packet.Notice = "保存旧版 Antigravity 登录失败，原文件已保留"
+					} else if restored && packet.AgyCurrent == "" && !isAgyAccountAction(packet.CLIBusy) {
+						activateAgy(id)
+					}
+				})
+			}
+		}()
 	}
 
 	for {
@@ -1730,6 +1775,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				checkCLI()
 			case "refreshUsage":
 				refreshUsage(cmd.Request.Lead, false)
+			case "observe":
+				// 最多三个分屏和一个临时引用预览。
+				if len(cmd.IDs) <= 4 {
+					store.observed = slices.Clone(cmd.IDs)
+				}
 			case "select":
 				if stopMentions != nil {
 					stopMentions()
@@ -1765,6 +1815,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				}
 				cmd.treeReply <- result
 			case "ready":
+				store.observed = nil
 			default:
 				if cmd.Action == "send" {
 					sendStart, sendSession = time.Now(), cmd.ID
@@ -1936,6 +1987,12 @@ func (p *workspacePacket) appendDelta(id int, delta string) {
 	if p.Delta != "" {
 		if p.Selected == id {
 			p.Delta += delta
+		} else {
+			// 发送槽只有一个，跨会话增量分别累积，下一次发布时一并广播。
+			if p.otherDeltas == nil {
+				p.otherDeltas = map[int]string{}
+			}
+			p.otherDeltas[id] += delta
 		}
 		return
 	}

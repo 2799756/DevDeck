@@ -500,13 +500,13 @@ func (p *liveAgent) exchange(ctx context.Context, q agentRequest, dir, prompt st
 		return "", err
 	}
 	var err error
-	// 仅在握手明确返回线程不存在时重建，尚未发送用户请求，不重复执行工具。
+	// 仅在发送正文前交接，已经启动的轮次不会重新执行。
 	if q.Thread != "" && !q.Compact && q.history != nil {
 		q.onMissingThread = func() {
 			q.Thread = ""
 			stat.resumed, stat.recovered = false, true
 			prompt = q.history.recoveryPrefix() + prompt
-			emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "原生会话已失效，使用本地历史继续"})
+			emit(agentEvent{ID: q.ID, Agent: q.Lead, Activity: "正在向新会话交接上下文"})
 		}
 	}
 	switch q.Lead {

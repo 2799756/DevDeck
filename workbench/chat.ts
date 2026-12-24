@@ -1,7 +1,8 @@
+import { imageBytes, isImageFile, maxMessageImageBytes, prepareImage } from './images'
 import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
 import { useHistoryPages } from './historyPages'
-import { isSteer, maxTextFiles, maxTextMiB, standaloneChat } from './types'
+import { isSteer, maxAttachments, maxTextMiB, standaloneChat } from './types'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
@@ -18,6 +19,11 @@ import type { createServices } from './services'
 export function createChat(state: PanelState, api: ReturnType<typeof createApi>, git: ReturnType<typeof createGit>, usage: ReturnType<typeof createUsage>, services: ReturnType<typeof createServices>, settings: ReturnType<typeof createSettings>, ready: Promise<void>) {
   const instances=createInstances(state, usage)
   let onCloseAgentHub: (() => void) | undefined
+  let rememberPreference: ((id:string,text:string)=>void) | undefined
+  // 仅在项目消息收到成功回执后记住用户明确指定的单条偏好。
+  function setPreferenceRecorder(record:(id:string,text:string)=>void){
+    rememberPreference=record
+  }
   // 注册 Agent 管理弹窗的统一关闭回调，确保 Esc 快捷键始终走脏表单校验与锁检查。
   function setAgentHubCloser(fn: () => void) {
     onCloseAgentHub = fn
@@ -2312,7 +2318,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 新会话先选账号再解析项目和模型偏好，手动切换跳过额度策略。
-  function create(id: string, worktreeDir = '', branch = '', useDefault = true, lead = globalSettings.value.agent.defaultLead, blank?: Session, preserveView = false) {
+  function create(id: string, worktreeDir = '', branch = '', useDefault = true, lead = globalSettings.value.agent.defaultLead, blank?: Session, preserveView = false, reservedID?: number) {
     const pref=globalSettings.value.agent
     const codexProfile=useDefault && lead==='Codex'?instances.newSessionProfile():instances.profiles[0]
     const codex=agentDefaults(id,'Codex',codexProfile)
@@ -2326,7 +2332,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     filter.value = '全部'
     query.value = ''
     const s: Session = {
-      ID: blank?.ID ?? ++serial,
+      ID: blank?.ID ?? reservedID ?? ++serial,
       Profile:codexProfile,ClaudeProfile:instances.claudes[0]?.Name,
       Project: id,
       Title: worktreeDir ? (branch ? 'Worktree · ' + branch : 'Worktree 会话') : id === standaloneChat ? '新对话' : '新会话',
@@ -2513,7 +2519,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       current.value = 0
       closePopovers()
     }
-    reconcile({ preferredProject: projectId, preferredIndex: prevIndex, preserveView: servicesOpen.value })
+    reconcile({ preferredProject: projectId, preferredIndex: prevIndex, preserveView: services.workspaceView.value!=='chat' })
   }
 
   // 仅回填本轮普通提问，不串用之前的附件、计划或加速设置。
@@ -2776,6 +2782,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         continue
       }
       // 仅移除已确认发送的附件与待生效原位切换，保留下一条消息和压缩上下文时的草稿。
+      const preference=request.prompt?.match(/^(?:记住|记为项目偏好|项目偏好)[：:]([^\r\n]{1,300})(?:\r?\n|$)/)?.[1]?.trim()
+      if(preference && !sent.ParentID && sent.Project!==standaloneChat && sent.Lead!=='API'){
+        rememberPreference?.(sent.Project,preference)
+      }
       const d = drafts.value[id]
       if (request.text && d) {
         d.plan = false
@@ -2844,13 +2854,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       filter.value !== '全部' &&
       !visible(active.value.Detached ? '' : active.value.Project).some(s => s.ID === current.value)
     ) {
-      reconcile({ preferredProject: sourceProject, preferredIndex: sourceIndex, preserveView: servicesOpen.value })
+      reconcile({ preferredProject: sourceProject, preferredIndex: sourceIndex, preserveView: services.workspaceView.value!=='chat' })
     } else if (!active.value || (active.value.Status === '已归档' && filter.value === '全部')) {
       reconcile({
         preferredProject: sourceProject,
         preferredIndex: sourceIndex,
         keepProjectWhenEmpty: !!source && !source.Detached,
-        preserveView: servicesOpen.value,
+        preserveView: services.workspaceView.value!=='chat',
       })
     }
     // 处理 Antigravity 切号或添加账号的 CLI 通道回执，成功后再执行前端会话切换。
@@ -2973,42 +2983,59 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     input.value=''
   }
 
-  // 按相对路径保留文件夹结构，图片继续走原有解码流程。
-  async function attachFiles(files?:FileList|null){
-    const d=draft.value
-    if(!files?.length || !d || d.loading || !active.value || activeLead.value==='API')return
-    if(files.length>maxTextFiles+4){
-      notice.value=`最多附加 ${maxTextFiles} 个文本文件和 4 张图片`
-      return
+  // 统一处理选择、粘贴和内置浏览器截图，整批检查通过后再写入草稿。
+  async function attachFiles(files?:FileList | Blob[] | null) {
+    const d = draft.value
+    if (!files?.length || !d || d.loading || !active.value || active.value.Detached || activeLead.value === 'API') return false
+    if (d.files.length + d.images.length + files.length > maxAttachments) {
+      notice.value = '每条消息最多附加 ' + maxAttachments + ' 个文件（含图片）'
+      return false
     }
-    const batch=Array.from(files)
-    const texts=batch.filter(f=>!['image/png','image/jpeg'].includes(f.type))
-    const encoder=new TextEncoder()
-    const bytes=d.files.reduce((n,f)=>n+(typeof f==='string'?0:encoder.encode(f.Text).length),0)
-    if(d.files.length+texts.length>maxTextFiles || bytes+texts.reduce((n,f)=>n+f.size,0)>maxTextMiB*1024*1024){
-      notice.value=`最多附加 ${maxTextFiles} 个 UTF-8 文本文件，合计不超过 ${maxTextMiB} MiB`
-      return
+    const batch = Array.from<Blob>(files)
+    const texts = batch.filter(file => !isImageFile(file)) as File[]
+    const pictures = batch.filter(isImageFile)
+    if (pictures.length && !canImage.value) {
+      notice.value = team.value.length > 1 ? '协作会话暂不支持图片，请切换到独立会话' : '当前模型不支持图片，请切换到支持图片的模型'
+      return false
     }
-    d.loading=true
+    const encoder = new TextEncoder()
+    const bytes = d.files.reduce((n,f) => n + (typeof f === 'string' ? 0 : encoder.encode(f.Text).length), 0)
+    if (bytes + texts.reduce((n,f) => n + f.size, 0) > maxTextMiB * 1024 * 1024) {
+      notice.value = '文本附件合计不能超过 ' + maxTextMiB + ' MiB'
+      return false
+    }
+    d.loading = true
     try {
-      const uploads=[]
-      for(const file of texts){
-        const Name=file.webkitRelativePath||file.name
-        const Text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
-        if(Text.includes('\0'))throw Error()
-        uploads.push({Name,Text})
+      const uploads = []
+      const images: string[] = []
+      for (const file of texts) {
+        const Name = file.webkitRelativePath || file.name
+        let Text: string
+        try {
+          Text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer())
+          if (Text.includes('\0')) throw Error()
+        } catch {
+          throw new Error(Name + ' 无法作为 UTF-8 文本读取')
+        }
+        uploads.push({Name, Text})
       }
-      if(draft.value!==d || active.value?.Detached)return
+      let total = d.images.reduce((sum, url) => sum + imageBytes(url), 0)
+      for (const file of pictures) {
+        if (draft.value !== d || active.value?.Detached || !canImage.value) return false
+        const image = await prepareImage(file)
+        total += image.size
+        if (total > maxMessageImageBytes) throw new Error('处理后图片合计超过 80 MiB，请分批发送')
+        images.push(await imageDataURL(image))
+      }
+      if (draft.value !== d || active.value?.Detached || (images.length && !canImage.value)) return false
       d.files.push(...uploads)
-    } catch {
-      if(draft.value===d)notice.value='无法读取附件，请选择 UTF-8 文本文件或 PNG / JPEG 图片'
-      return
+      d.images.push(...images)
+      return true
+    } catch (error) {
+      if (draft.value === d) notice.value = error instanceof Error ? error.message : String(error)
+      return false
     } finally {
-      d.loading=false
-    }
-    for(const file of batch){
-      if(draft.value!==d)break
-      if(!texts.includes(file))await attach(file)
+      d.loading = false
     }
   }
   // 本地选图和队列回填共用同一格式。
@@ -3021,28 +3048,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     })
   }
 
-  // 同时检查图片数量、单张大小和累计容量。
-  async function attach(file?: File) {
-    const d = draft.value
-    if (!file || !d || d.loading || !active.value || active.value.Detached) return
-    const bytes=d.images.reduce((sum,url)=>sum+Math.floor((url.split(',')[1]||'').replace(/=+$/,'').length*3/4),0)
-    if (d.images.length>=4 || bytes+file.size>6*1024*1024 || !canImage.value || !['image/png', 'image/jpeg'].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      notice.value = '请选择支持图片的独立 Codex 或 Antigravity 会话，最多 4 张 PNG / JPEG，每张 2 MiB，合计 6 MiB'
-      return
-    }
-    d.loading = true
-    try {
-      const preview = await createImageBitmap(file)
-      const large = preview.width > 4096 || preview.height > 4096
-      preview.close()
-      if (large) throw Error('图片边长不能超过 4096')
-      const image = await imageDataURL(file)
-      if (draft.value === d && !active.value?.Detached && canImage.value) d.images.push(image)
-    } catch (e) {
-      notice.value = String(e)
-    } finally {
-      d.loading = false
-    }
+  // 内置浏览器的截图沿用批量附件处理流程。
+  function attach(file: Blob) {
+    return attachFiles([file])
   }
 
   // 拦截独立粘贴的常见密钥，避免误入聊天草稿和历史。
@@ -3174,7 +3182,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
     const d=draft.value
-    if(!d||!paths.value?.includes(path)||d.files.includes(path)||d.files.length>=maxTextFiles)return
+    if(!d||!paths.value?.includes(path)||d.files.includes(path)||d.files.length+d.images.length>=maxAttachments)return
     d.files.push(path);filePicker.value=false
   }
   // 按输入内容更新编辑区高度。
@@ -4001,6 +4009,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (e.key === 'Escape' && !e.isComposing) showUsage(false)
       return
     }
+    if(services.workspaceView.value==='workflow' && (e.ctrlKey||e.metaKey) && e.key?.toLowerCase()==='f' && !settingsOpen.value && !review.value && !dashboard.value && !palette.value){
+      const search=window.document.querySelector<HTMLInputElement>('.planTools input')
+      if(search){e.preventDefault();search.focus();search.select()}
+      return
+    }
     if(e.key==='Escape'&&findOpen.value&&!servicesOpen.value){toggleFind(false);return}
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!settingsOpen.value&&!review.value&&!dashboard.value&&!palette.value){
       e.preventDefault()
@@ -4035,7 +4048,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         else if (servicesOpen.value && (services.serviceFilter.value !== 'all' || services.serviceGroup.value)) services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
         else if (openSubtaskId.value) closeSubtaskDrawer()
-        else if (servicesOpen.value) servicesOpen.value = false
+        else if (services.workspaceView.value!=='chat') servicesOpen.value = false
       }
       return
     }
@@ -4803,7 +4816,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
-    pendingView, maxTextFiles, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
+    pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
@@ -4818,6 +4831,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     localHistory, compact, confirmCompact, closeDraft, retryPrompt, resetAgent, selectLead,
     activeEffort, fastTier, canImage, attachment, attach, pasteImage,
     paths, cursor, commandHints, suffix, options, suggest,
+    // 先持久化需求与会话的关联，再发送，避免重复点击造成重复计费。
+    reserveSession: () => ++serial, setPreferenceRecorder,
     choose, send, keydown, promptSuggestion, unavailable, accountIssue, diagnosisNotice, palette, search,
     pick, paletteInput, hits, togglePalette, paletteKey, forkAt,
     previewImages, previewIndex, stepPreview, previewContextMenu,

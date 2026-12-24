@@ -19,6 +19,7 @@ type acpFrame struct {
 	Error          *struct {
 		Code    int
 		Message string
+		Data    json.RawMessage
 	}
 	readErr error
 }
@@ -146,6 +147,15 @@ func (f acpFrame) response(requestID, method string, dest any) error {
 			return errAgyLogin
 		case -32002:
 			return errAgySessionMissing
+		case -32603:
+			// 仅恢复请求的内部错误可交接，认证、权限等已知故障保留具体诊断。
+			if method == "session/resume" || method == "session/load" {
+				diagnosis := agentDiagnosis("", f.Error.Message+" "+string(f.Error.Data))
+				if diagnosis == unknownAgentDiagnosis || diagnosis == missingThreadDiagnosis {
+					return fmt.Errorf("Antigravity ACP %s 失败（-32603）：%w", method, errAgyResumeInternal)
+				}
+				return fmt.Errorf("Antigravity ACP %s 失败（-32603）：%s", method, diagnosis)
+			}
 		case -32601:
 			return fmt.Errorf("Antigravity 不支持 ACP %s，请更新 agy", method)
 		}

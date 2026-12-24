@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
 
 var errAgySessionMissing = fmt.Errorf("Antigravity 原会话不存在，请检查登录账号或切换到本地历史")
+var errAgyResumeInternal = errors.New("Antigravity 未能恢复原会话")
 
 // ACP 会话编号由服务端分配，允许非 UUID 的不透明编号，不接受路径或命令行选项。
 var acpSessionID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$`)
@@ -149,7 +152,7 @@ func (c *acpClient) closeSession(session string) error {
 	return c.request("session/close", rpcFields{"sessionId": session}, nil)
 }
 
-// openSession 独立对话精确续接，分派、协作者和汇总各自新建会话，失败时不重发。
+// openSession 仅在发送正文前收到明确的恢复错误时尝试一次新会话，校验通过后再交接。
 func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) {
 	var s acpSession
 	if !filepath.IsAbs(dir) {
@@ -183,18 +186,23 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 		params["sessionId"] = q.Thread
 		s.SessionID = q.Thread
 	}
+	recovering := false
 	if err := c.request(method, params, &s); err != nil {
-		if err != errAgySessionMissing || method == "session/new" || q.onMissingThread == nil {
+		if method == "session/new" || q.Compact || q.onMissingThread == nil ||
+			(err != errAgySessionMissing && !errors.Is(err, errAgyResumeInternal)) {
 			return s, err
 		}
+		log.Printf("Antigravity 会话 %d 尝试自动交接：%v", q.ID, err)
 		delete(params, "sessionId")
 		s = acpSession{}
 		method = "session/new"
-		if err := c.request(method, params, &s); err != nil {
-			return s, err
+		if createErr := c.request(method, params, &s); createErr != nil {
+			return s, fmt.Errorf("%w；自动新建会话失败：%w", err, createErr)
 		}
-		q.Thread = ""
-		q.onMissingThread()
+		if s.SessionID == q.Thread {
+			return s, fmt.Errorf("Antigravity 自动新建会话返回了原会话编号")
+		}
+		recovering = true
 	}
 	if !acpSessionID.MatchString(s.SessionID) || method != "session/new" && s.SessionID != q.Thread {
 		return s, fmt.Errorf("Antigravity ACP 原会话编号不匹配")
@@ -202,7 +210,11 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 	if s.Cwd != "" && writeRoot(s.Cwd) != writeRoot(dir) {
 		return s, fmt.Errorf("Antigravity ACP 会话目录与项目不符")
 	}
-	return c.configureSession(s, q)
+	s, err := c.configureSession(s, q)
+	if err == nil && recovering {
+		q.onMissingThread()
+	}
+	return s, err
 }
 
 // configureSession 首轮和续聊切换模型共用配置回执校验，失败时不发送正文。

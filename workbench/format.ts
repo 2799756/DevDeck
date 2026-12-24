@@ -76,6 +76,129 @@ function chatFileButton(value: string): string {
   return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}">${value}</button>`
 }
 
+// 让完整统计与紧凑的增删行数共用数字格式和颜色。
+function lineChanges(added?: string, removed?: string): string {
+  const count = (n: string) => n.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return [
+    added && `<span class="mdPositive">+${count(added)}</span>`,
+    removed && `<span class="mdNegative">−${count(removed)}</span>`,
+  ].filter(Boolean).join(' ')
+}
+
+// 仅美化完整的 Git 短统计，保留原文供悬停核对。
+function changeSummary(value: string): string {
+  const pair = /^\+(\d{1,12})\s*(?:\/|,|，|\s)\s*[-−](\d{1,12})$/.exec(value)
+  if (pair) return `<span class="mdStats" title="${value}">${lineChanges(pair[1], pair[2])}</span>`
+  const match = /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?$/.exec(value)
+  if (!match) return ''
+  const count = (n: string) => n.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `<span class="mdStats" title="${value}">${count(match[1])} 个文件 ${lineChanges(match[2], match[3])}</span>`
+}
+
+// 拆分推送摘要，同名分支只展示远端全名，悬停仍可核对原文。
+function pushSummary(value: string): string {
+  const match = /^([a-f\d]{7,40}\.{2,3}[a-f\d]{7,40})\s+([^\s]+)\s+(?:→|-&gt;)\s+([^\s]+)$/i.exec(value)
+  if (!match) return ''
+  const [, range, local, remote] = match
+  const same = remote === local || remote.slice(remote.indexOf('/') + 1) === local
+  const from = same ? '' : `<span>${local}</span> `
+  return `<span class="mdPush" title="${value}"><span class="mdRange">${range}</span> ${from}<span class="mdTarget">→ ${remote}</span></span>`
+}
+
+// GitHub 标志随文字缩放，离线渲染无需请求外部图片。
+const githubMark = '<svg class="githubMark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.385-1.335-1.754-1.335-1.754-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>'
+
+// 仓库地址显示为所有者和仓库名，保留自定义链接文案与原始克隆地址。
+function webLink(url: string, label = url): string {
+  const repo = /^(https?:\/\/(?:github\.com|gitlab\.com|gitee\.com|bitbucket\.org)\/)([\w-][\w.-]*\/[\w-][\w.-]*?)(?:\.git)?\/?$/i.exec(url)
+  if (repo && label === url) {
+    const icon = /^https?:\/\/github\.com\//i.test(url) ? githubMark : ''
+    return `<a href="${repo[1]}${repo[2]}" title="${url}" target="_blank" rel="noopener noreferrer">${icon}${repo[2]}</a>`
+  }
+  return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+}
+
+// 固定路径的线性图标不接收消息中的 SVG 内容。
+const summaryIcons = {
+  Positive: 'M3 8l3.5 3.5L13 4.5',
+  Negative: 'M4 4l8 8M12 4l-8 8',
+  Caution: 'M8 2L1.5 14h13L8 2ZM8 6v3m0 2.5v.1',
+  branch: 'M4 2v9m0 0a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm0 0c0-4 8 0 8-6m0 0a2 2 0 1 0 0-4 2 2 0 1 0 0 4Z',
+  file: 'M3 1.5h6L13 6v8.5H3ZM9 2v4h4M6 9h4m-4 2.5h3',
+  server: 'M2 2h12v5H2ZM2 9h12v5H2ZM5 4.5h.1M5 11.5h.1',
+  version: 'M2 2h6l6 6-6 6-6-6ZM5.5 5.5h.1',
+}
+
+// 图标仅作装饰，复制和朗读仍以文字为准。
+function summaryIcon(kind: keyof typeof summaryIcons): string {
+  return `<svg class="mdSymbol" viewBox="0 0 16 16" aria-hidden="true"><path d="${summaryIcons[kind]}"/></svg>`
+}
+
+// 仅转换完整的技术标识，不拆分命令、参数或源代码。
+function technicalValue(value: string): string {
+  const commit = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([\w./-]+\))?(!?):\s+(.+)$/i.exec(value)
+  if (commit) return `<span class="mdKind">${commit[1]}${commit[2] || ''}${commit[3]}</span> ${commit[4]}`
+  if (/^v?\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/i.test(value)) {
+    return `<span class="mdValue">${summaryIcon('version')}${value}</span>`
+  }
+  const address = /^(localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})(\/[^\s]*)?$/i.exec(value)
+  if (address && Number(address[2]) <= 65535) return `<span class="mdValue">${summaryIcon('server')}${value}</span>`
+  return ''
+}
+
+// 只在行首、独立状态及明确的字段中识别摘要，跳过已经保护的链接和代码。
+function summaryFields(text: string, codes: Map<string, string>, stash: (html: string) => string): string {
+  text = text.replace(/^((?:\*\*)?(?:已)?(?:新增|修改|删除|更新|生成)?文件(?:\*\*)?[：:](?:\*\*)?\s*)(?=\S)/,
+    (_, prefix) => prefix + stash(summaryIcon('file')))
+  text = text.replace(/^((?:\*\*)?(?:测试(?:结果)?|用例)(?:\*\*)?[：:](?:\*\*)?\s*)((?:\d+\s*(?:[项个]\s*)?(?:通过|失败|跳过|passed|failed|skipped)[，,、\s]*)+)$/i,
+    (_, prefix, counts: string) => prefix + counts.replace(/(\d+)\s*(?:[项个]\s*)?(通过|失败|跳过|passed|failed|skipped)/gi,
+      (value, n, status) => {
+        const tone = Number(n) === 0 ? 'Aside' : /失败|failed/i.test(status) ? 'Negative' : /跳过|skipped/i.test(status) ? 'Caution' : 'Positive'
+        return stash(`<span class="md${tone}">${value}</span>`)
+      }))
+  text = text.replace(/^((?:\*\*)?(?:当前)?分支(?:\*\*)?[：:](?:\*\*)?\s*)(\x00T\d+\x00)(?:\s*[（(]跟踪\s*(\x00T\d+\x00)[）)])?/,
+    (all, prefix, localToken, remoteToken) => {
+      const local = codes.get(localToken)
+      const remote = codes.get(remoteToken)
+      if (!local || !/^[\w./-]+$/.test(local) || (remoteToken && !remote)) return all
+      const title = remote ? `${local} → ${remote}` : local
+      const same = remote && remote.includes('/') && remote.slice(remote.indexOf('/') + 1) === local
+      const label = remote && !same ? title : local
+      return prefix + stash(`<span class="mdValue" title="${title}">${summaryIcon('branch')}${label}</span>`)
+    })
+  text = text.replace(/^((?:\*\*)?(?:版本号?|地址|端口|服务地址|访问地址)(?:\*\*)?[：:](?:\*\*)?\s*)(\S+)$/,
+    (all, prefix, token) => {
+      const value = codes.get(token) ?? token
+      const port = prefix.includes('端口') && /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535
+      const html = port ? `<span class="mdValue">${summaryIcon('server')}${value}</span>` : technicalValue(value)
+      return html ? prefix + stash(html) : all
+    })
+  text = text.replace(/^((?:\*\*)?(?:(?:测试|构建|编译|验证|服务|部署|状态)(?:\*\*)?[：:](?:\*\*)?\s*(?:\*\*)?)?)(已全部暂存完成|已提交并推送(?:到远端)?|已完成|已启动|服务启动成功|服务启动失败|(?:测试|构建|编译|验证|部署)?(?:已通过|通过|成功|失败)|错误|警告|注意|待确认|已跳过|跳过|pass|passed|fail|failed|error|warning|skipped)(?=(?:\*\*)?(?:[：:]|[。！!]?(?:\*\*)?$))/i,
+    (_, prefix, label) => {
+      const tone = /失败|错误|fail|error/i.test(label) ? 'Negative'
+        : /警告|注意|待确认|跳过|warning|skipped/i.test(label) ? 'Caution' : 'Positive'
+      return prefix + stash(`<span class="md${tone}">${summaryIcon(tone)}${label}</span>`)
+    })
+  return text.replace(/（(?:含|共|其中|修改|新增|删除|耗时)[^（）*\x00]{0,60}）/g,
+    note => /\d/.test(note) ? stash(`<span class="mdAside">${note}</span>`) : note)
+}
+
+// 区分按键、数值、界面文案和源码，长代码允许自然换行。
+function inlineValue(value: string): string {
+  if (/^[a-z]:[\\/][^:*?"<>|\r\n]*$/i.test(value)) return `<span class="mdValue">${value}</span>`
+  const shortcut = /^(.*?)(\b(?:(?:Ctrl|Alt|Shift|Cmd|Win|Meta)\+)+(?:[A-Z0-9]|F\d{1,2}|Enter|Space|Tab|Esc|Delete|Backspace|Home|End|Up|Down|Left|Right))$/i.exec(value)
+  if (shortcut && (!shortcut[1] || /^[\p{L} ]+\s$/u.test(shortcut[1]))) {
+    return `${shortcut[1]}<kbd class="kbd">${shortcut[2]}</kbd>`
+  }
+  if (/^\d+(?:\.\d+)?(?:px|rem|em|vh|vw|ms|s|%|MiB|MB|GB)(?:\s*[-–—~至]\s*\d+(?:\.\d+)?(?:px|rem|em|vh|vw|ms|s|%|MiB|MB|GB))?$/.test(value)
+      || /^\d+\s*\/\s*\d+$/.test(value)) return `<span class="mdMeasure">${value}</span>`
+  if (/^[\p{Script=Han} ✓✔]+$/u.test(value) || (value.includes(' / ') && value.split(' / ').every(part => /^[\p{L}\d✓✔ ]+$/u.test(part)))) {
+    return `<span class="mdLabel">${value}</span>`
+  }
+  const kind = value.length > 24 || /^\.[\w-]+(?:::[\w-]+)?$/.test(value) ? 'mdSnippet' : 'inlineCode'
+  return `<code class="${kind}">${value}</code>`
+}
+
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
 function inlineMarkdown(raw: string, session: number): string {
   const tokens: string[] = []
@@ -84,11 +207,12 @@ function inlineMarkdown(raw: string, session: number): string {
     tokens.push(html)
     return id
   }
-  let text = escapeHtml(raw)
+  let text = escapeHtml(raw.replace(/\x00/g, ''))
   // 先保护行内代码，避免内部符号被二次格式化。
   const codeLabels = new Map<string, string>()
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => {
-    const token = stash(chatFileButton(code) || `<code class="inlineCode">${code}</code>`)
+    const url = /^https?:\/\/[^\s<>]+$/i.test(code) ? webLink(code) : ''
+    const token = stash(url || changeSummary(code) || pushSummary(code) || technicalValue(code) || chatFileButton(code) || inlineValue(code))
     codeLabels.set(token, code)
     return token
   })
@@ -114,8 +238,25 @@ function inlineMarkdown(raw: string, session: number): string {
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
-    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`),
+    stash(webLink(url, label.replace(/\x00T\d+\x00/g, token => codeLabels.get(token) ?? ''))),
   )
+  // 先保护独立网址，避免路径、下划线或星号被当作 Markdown。
+  text = text.replace(/(^|[\s（(：，。])(https?:\/\/(?:(?!&(?:lt|gt|quot|#39);)[^\s\x00，。；！？、（）()<>])+)/gi,
+    (_, prefix, url: string) => {
+      const target = url.replace(/[.,!?:;]+$/, '')
+      return /^https?:\/\/[^/]/i.test(target) ? prefix + stash(webLink(target)) + url.slice(target.length) : prefix + url
+    })
+  text = text.replace(/\b\d+ files? changed(?:, \d+ insertions?\(\+\))?(?:, \d+ deletions?\(-\))?(?![\w])/g,
+    value => stash(changeSummary(value)))
+  text = summaryFields(text, codeLabels, stash)
+  if (/改动|变更|增删|文件|代码行/.test(text)) {
+    text = text.replace(/\+\d{1,12}\s*\/\s*[-−]\d{1,12}(?![\d.])/g, value => stash(changeSummary(value)))
+  }
+  // 只强调验证语境下的完整通过数，不把日期或任务进度误判为测试结果。
+  if (/测试|验证|单测|用例/.test(text)) {
+    text = text.replace(/[（(](\d+)\s*\/\s*(\d+)[）)]/g, (all, passed, total) =>
+      passed === total && Number(total) > 0 ? stash(`<span class="mdPositive">${all}</span>`) : all)
+  }
   // 普通正文以空白或标点为界，含空格的路径可用行内代码包裹。
   text = text.replace(/(^|[\s（(：，。*])((?:(?:file:\/\/(?:localhost)?\/|\/)?[a-z]:[\\/])?[^\s\x00，。；！？、（）()*<>|":]+?\.[\w-]+(?:#L[\dCL-]+|:\d+(?:[:-]\d+)?)?)(?=$|[\s\x00，。；！？、）)*,;]|\.(?:\s|$))/gi,
     (all, prefix, path) => {
@@ -139,8 +280,15 @@ function isTableSep(line: string): boolean {
   return cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/.test(c))
 }
 
+// 单元格内的行内代码和转义竖线不参与分列。
 function splitTableCells(line: string): string[] {
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
+  const cells = ['']
+  const row = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '')
+  for (const [part] of row.matchAll(/`[^`]*`|\\\||\||[^`\\|]+|./g)) {
+    if (part === '|') cells.push('')
+    else cells[cells.length - 1] += part === '\\|' ? '|' : part
+  }
+  return cells.map(cell => cell.trim())
 }
 
 const CODE_KEYWORDS = new Set([
@@ -222,9 +370,27 @@ export function highlightCode(raw: string, lang: string): string {
   return out
 }
 
+// 仅在回复明确给出唯一 GitHub 仓库时关联提交，忽略代码块里的示例地址。
+function linkCommits(blocks: string[], source: string): string[] {
+  if (!/github\.com\//i.test(source) || !/提交|commit|\.\./i.test(source)) return blocks
+  const repos = new Set<string>()
+  for (const block of blocks) {
+    for (const match of block.matchAll(/<a href="(https:\/\/github\.com\/[\w-]+\/[\w.-]+)(?=[/"?#])/gi)) {
+      repos.add(match[1].replace(/\.git$/i, '').toLowerCase())
+    }
+  }
+  if (repos.size !== 1) return blocks
+  const [repo] = repos
+  return blocks.map(block => block
+    .replace(/<span class="mdRange">([a-f\d]{7,40}\.{2,3}[a-f\d]{7,40})<\/span>/gi,
+      (_, range) => `<a class="mdRange" href="${repo}/compare/${range}" target="_blank" rel="noopener noreferrer">${range}</a>`)
+    .replace(/((?:提交(?:哈希|记录| ID)?|commit)(?:<\/strong>)?[：:](?:<\/strong>)?\s*)<code class="inlineCode">([a-f\d]{7,40})<\/code>/gi,
+    (_, label, hash) => `${label}<a class="mono" href="${repo}/commit/${hash}" target="_blank" rel="noopener noreferrer">${hash}</a>`))
+}
+
 // 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
 export function renderMarkdown(source: string, session = 0, allowRun = false): string {
-  return markdownBlocks(source, session, undefined, allowRun).join('')
+  return linkCommits(markdownBlocks(source, session, undefined, allowRun), source).join('')
 }
 
 // 只允许明确标注终端语言的单行命令，排除提示符、注释和隐藏控制字符。
@@ -260,8 +426,31 @@ export function createMarkdownStream() {
       prefix = text.slice(0, prefix.length + boundary.chars)
       stable = result.slice(0, stable.length + boundary.blocks)
     }
-    return result
+    return linkCommits(result, text)
   }
+}
+
+// 只折叠纯文件枚举，包含原因、风险或其他正文时保持整段可见。
+function fileDisclosure(html: string): string {
+  if (!html.includes('class="projectLink"')) return ''
+  const start = html.indexOf('<button type="button" class="projectLink"')
+  if (start < 0) return ''
+  const label = html.slice(0, start).replace(/<\/?strong>|<svg class="mdSymbol"[^>]*>.*?<\/svg>/g, '').trim()
+  if (label && !/^(?:[\u4e00-\u9fff]{0,10}文件(?:列表|清单)?|Files?)[：:]$/i.test(label)) return ''
+  const files: string[] = []
+  const other = html.slice(start).replace(/<button type="button" class="projectLink" [^>]*>[^<]*<\/button>/g, button => {
+    files.push(button)
+    return ''
+  })
+  if (files.length < 5 || !/^[\s、，,;；。·]*$/.test(other)) return ''
+  const title = label ? label.slice(0, -1) : '文件'
+  return `<details class="mdFiles"><summary>${title}（${files.length}）</summary><div>${files.join('')}</div></details>`
+}
+
+// 单一工作树的路径和分支可在详情中核对，摘要保留提交和工作树数量。
+function worktreeDisclosure(raw: string, html: string): string {
+  const match = /^(?:\*\*)?工作树列表(?:\*\*)?[：:](?:\*\*)?\s*仅\s*`[^`]+?\s+([\da-f]{7,40})\s+\[[^\]`]+\]`\s*[（(]无其他工作树[）)]$/i.exec(raw)
+  return match ? `<details class="mdFiles"><summary>工作树（1） · ${match[1]}</summary>${html}</details>` : ''
 }
 
 // 只提交完整块，保留列表内部的空行以便后续说明和代码块继续归属当前项。
@@ -365,34 +554,17 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       continue
     }
 
-    // 无序列表 / 任务清单。
-    if (/^[-*+]\s+/.test(trimmed)) {
-      const items: string[] = []
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        const content = lines[i].replace(/^\s*[-*+]\s+/, '')
-        const task = content.match(/^\[([ xX])\]\s+(.+)$/)
-        if (task) {
-          const checked = task[1].toLowerCase() === 'x'
-          items.push(`<li class="mdTask ${checked ? 'done' : ''}"><span class="mdBox">${checked ? '✓' : ''}</span><span>${renderInline(task[2])}</span></li>`)
-        } else {
-          items.push(`<li>${renderInline(content)}</li>`)
-        }
-        i++
-      }
-      out.push(`<ul class="mdList">${items.join('')}</ul>`)
-      continue
-    }
-
-    // 保留分段的起始编号，同级条目由浏览器递增，缩进内容沿用块渲染器。
-    const ordered = /^(\s*)(\d+)[.)]\s+/
-    const first = line.match(ordered)
+    // 三类列表共享缩进解析，子列表、段落和代码块留在所属条目中。
+    const listMarker = /^(\s*)(?:(\d+)[.)]|[-*+])\s+/
+    const first = line.match(listMarker)
     if (first) {
       const items: string[] = []
+      const tag = first[2] ? 'ol' : 'ul'
       const start = Number(first[2])
       const attr = start !== 1 && Number.isSafeInteger(start) ? ` start="${start}"` : ''
       while (i < lines.length) {
-        const marker = lines[i].match(ordered)
-        if (!marker || marker[1] !== first[1]) break
+        const marker = lines[i].match(listMarker)
+        if (!marker || marker[1] !== first[1] || !!marker[2] !== !!first[2]) break
         const content = lines[i++].slice(marker[0].length)
         const children: string[] = []
         let fenceMarker = ''
@@ -418,9 +590,16 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
           i++
         }
         const nested = children.length ? markdownBlocks(children.join('\n'), session, undefined, allowRun, depth + 1).join('') : ''
-        items.push(`<li>${renderInline(content)}${nested}</li>`)
+        const task = tag === 'ul' && content.match(/^\[([ xX])\]\s+(.+)$/)
+        if (task) {
+          const checked = task[1].toLowerCase() === 'x'
+          items.push(`<li class="mdTask ${checked ? 'done' : ''}"><span class="mdBox">${checked ? '✓' : ''}</span><div><span class="mdTaskLabel">${renderInline(task[2])}</span>${nested}</div></li>`)
+        } else {
+          const html = renderInline(content)
+          items.push(`<li>${fileDisclosure(html) || worktreeDisclosure(content, html) || html}${nested}</li>`)
+        }
       }
-      out.push(`<ol class="mdList"${attr}>${items.join('')}</ol>`)
+      out.push(`<${tag} class="mdList"${attr}>${items.join('')}</${tag}>`)
       continue
     }
 
@@ -444,7 +623,11 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     if (!para.length) para.push(lines[i++])
     // 连续预览并排显示，窄窗口自动换行。
     const body = para.map(renderInline).join('<br>').replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
-    out.push(`<p class="mdP">${body}</p>`)
+    // 纯图片段落使用等宽网格，混排段落保留正文的行内布局。
+    const gallery = body.startsWith('<button type="button" class="chatPreview"') &&
+      /<\/button>\s*<button/.test(body) &&
+      !body.replace(/<button type="button" class="chatPreview"[^>]*><img[^>]*><span>[^<]*<\/span><\/button>/g, '').trim()
+    out.push(fileDisclosure(body) || `<p class="mdP${gallery ? ' mdGallery' : ''}">${body}</p>`)
   }
 
   return out

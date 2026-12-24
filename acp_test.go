@@ -154,6 +154,64 @@ func TestACPSessionIsolation(t *testing.T) {
 	}
 }
 
+// TestACPResumeRecovery 回放恢复故障，验证自动交接只发生在正文发送前。
+func TestACPResumeRecovery(t *testing.T) {
+	failure := `{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error"}}`
+	fresh := strings.Replace(acpNew, `"id":2`, `"id":3`, 1)
+	end := strings.Replace(acpEnd, `"id":3`, `"id":4`, 1)
+	load := strings.Replace(acpInit, `"resume":{}`, `"list":{}`, 1)
+	for _, tc := range []struct {
+		name             string
+		frames           []string
+		creates, prompts int
+		success          bool
+	}{
+		{"resume", []string{acpInit, failure, fresh, acpMessage, end}, 1, 1, true},
+		{"load", []string{load, failure, fresh, acpMessage, end}, 1, 1, true},
+		{"auth", []string{acpInit, strings.Replace(failure, "-32603", "-32000", 1)}, 0, 0, false},
+		{"denied", []string{acpInit, strings.Replace(failure, `"code"`, `"data":{"details":"403 forbidden secret-value"},"code"`, 1)}, 0, 0, false},
+		{"disconnect", []string{acpInit}, 0, 0, false},
+		{"createFailed", []string{acpInit, failure, strings.Replace(failure, `"id":2`, `"id":3`, 1)}, 1, 0, false},
+		{"sameID", []string{acpInit, failure, strings.Replace(fresh, "session-A", "old", 1)}, 1, 0, false},
+		{"promptFailed", []string{acpInit, failure, fresh, strings.Replace(failure, `"id":2`, `"id":4`, 1)}, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent strings.Builder
+			c, err := connectACP(t.Context(), strings.NewReader(strings.Join(tc.frames, "\n")), &sent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := liveAgent{acp: c}
+			h := &handoffHistory{Prior: 1, Messages: []string{"旧设计", "增量"}}
+			q := agentRequest{ID: 1, Lead: "Antigravity", Thread: "old", history: h}
+			stat := callStat{Agent: q.Lead, resumed: true}
+			s := &chatSession{ID: q.ID, Lead: q.Lead, Thread: q.Thread}
+			store := chatStore{items: []*chatSession{s}}
+			body, err := p.exchange(t.Context(), q, t.TempDir(), "增量 当前请求", &stat, nil, store.update)
+			wire := sent.String()
+			if (err == nil) != tc.success || strings.Contains(fmt.Sprint(err), "secret-value") ||
+				strings.Count(wire, `"method":"session/new"`) != tc.creates || strings.Count(wire, `"method":"session/prompt"`) != tc.prompts {
+				t.Fatal(err, wire)
+			}
+			if tc.prompts > 0 && (!stat.recovered || stat.resumed || strings.Count(wire, "旧设计") != 1 || strings.Count(wire, "增量") != 1 || strings.Count(wire, "当前请求") != 1) {
+				t.Fatal("交接内容重复或缺失", wire)
+			}
+			stat.Failed = err != nil
+			if err == nil {
+				store.update(agentEvent{ID: q.ID, Thread: stat.nativeID})
+			}
+			store.update(agentEvent{ID: q.ID, Stat: &stat})
+			if tc.success {
+				if body != "完成" || s.Thread != "session-A" || len(s.Messages) != 1 || s.Messages[0].Role != "switch" || s.Messages[0].Context {
+					t.Fatal(body, s.Thread, s.Messages)
+				}
+			} else if s.Thread != "old" || len(s.Messages) != 0 {
+				t.Fatal("失败不应替换原会话", s.Thread, s.Messages)
+			}
+		})
+	}
+}
+
 // TestACPCatalog 验证分组模型、推理强度和模式来自当前服务端，不把变体当成独立模型。
 func TestACPCatalog(t *testing.T) {
 	var s acpSession
