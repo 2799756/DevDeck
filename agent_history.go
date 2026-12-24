@@ -162,6 +162,7 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	KeepSelection                               bool `json:",omitempty"`
 	treeReply                                   chan treeApplyResult
 	BindSecret                                  bool
 	AllowSecretFile, SecretResponse, SaveSecret bool

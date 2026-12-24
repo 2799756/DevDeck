@@ -259,6 +259,8 @@ func main() {
 	defer stop()
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
 	openDashboard()
+	syncSnipKeys()
+	defer unregisterSnipKeys()
 	if ok == 0 {
 		warn(fmt.Errorf("Ctrl+Alt+D 已被占用，仍可从任务栏打开窗口"))
 	} else {
@@ -274,7 +276,15 @@ func main() {
 // proc 在消息线程处理热键、窗口退出和目录对话框。
 func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 	switch m {
-	case wakeMsg, 0x0312:
+	case snipSettingsMsg:
+		syncSnipKeys()
+	case 0x0312:
+		if a == 2 || a == 3 {
+			requestSnip(a == 3)
+			return 0
+		}
+		fallthrough
+	case wakeMsg:
 		openDashboard()
 	case profileDialogMsg:
 		select {

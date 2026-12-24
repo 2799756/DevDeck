@@ -77,14 +77,28 @@
   </div>
 
   <Transition name="fade">
-  <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''" @contextmenu="previewContextMenu">
-    <img :key="lightbox" class="lightboxImg" :src="lightbox" alt="点击关闭图片预览">
+  <div v-if="lightbox" class="lightboxVeil" @click="lightbox=''" @contextmenu="previewContextMenu" @wheel.stop.prevent="previewZoom.zoom(-$event.deltaY,$event)">
+    <img ref="previewImg" :key="lightbox" class="lightboxImg" :src="lightbox" alt="点击关闭图片预览" draggable="false"
+         :style="{transform:'translate('+previewZoom.x+'px,'+previewZoom.y+'px) scale('+previewZoom.scale+')'}">
+    <div class="previewActions" @click.stop>
+      <button title="添加到对话" aria-label="添加到对话" :disabled="previewAdding" @click="addPreview">
+        <svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+      </button>
+      <button title="关闭预览" aria-label="关闭预览" @click="lightbox=''">
+        <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
+      </button>
+    </div>
+    <div class="previewScale" @click.stop>
+      <button aria-label="缩小" :disabled="previewZoom.scale<=.25" @click="previewZoom.zoom(-1)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button aria-label="恢复初始大小" title="恢复初始大小" @click="previewZoom.reset()">{{Math.round(previewZoom.scale*100)}}%</button>
+      <button aria-label="放大" :disabled="previewZoom.scale>=8" @click="previewZoom.zoom(1)"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <span v-if="previewImages.length>1" aria-live="polite">{{ previewIndex + 1 }} / {{ previewImages.length }}</span>
+    </div>
     <template v-if="previewImages.length > 1">
       <button v-for="dir in [-1,1]" :key="dir" type="button" class="previewArrow" :class="{ next: dir === 1 }"
               :aria-label="dir === 1 ? '下一张' : '上一张'" @click.stop="stepPreview(dir)">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
       </button>
-      <span class="previewPosition" aria-live="polite">{{ previewIndex + 1 }} / {{ previewImages.length }}</span>
     </template>
   </div>
   </Transition>
@@ -247,7 +261,7 @@
 
     <!-- ============ 右侧主区（平级对话/服务工作面 + 跨视图统一观测区） ============ -->
     <div class="workspace" ref="workspaceEl" :class="{ dockRight: dockVisible && effectiveDockPlacement === 'right' && !expanded, dockMaximized: dockVisible && expanded }" :style="{ '--dock-right-w': dockRightSize + 'px' }">
-      <div class="workspaceStage" :class="{deskSplit:desk.split}" :style="{'--desk-width':desk.width+'%'}">
+      <div class="workspaceStage" :class="{deskSplit:desk.split,deskDragging:desk.dragging}" @dragover="desk.dragOver" @drop="desk.dropSplit" :style="{'--desk-width':desk.width+'%'}">
       <div v-if="serviceError && !servicesOpen" class="inlineAlert warn">
         <span>{{ serviceError }}</span>
         <button class="iconBtn xs" @click="serviceError = ''" aria-label="关闭">
@@ -379,6 +393,7 @@
         </header>
 
         <!-- 轻量状态提示条与主/子线程分栏主体 -->
+        <!-- chat-body-start -->
         <div class="chatSplitBody">
         <div class="chatMainColumn">
         <template v-if="active.Detached">
@@ -493,7 +508,7 @@
 
                 <div v-if="m.User" class="userBubble">
                   <div v-if="m.ImageIDs?.length" class="attachStrip">
-                    <button v-for="(id,index) in m.ImageIDs" :key="index" class="attachThumb" type="button" @click="lightbox='/api/chat-image?id='+id">
+                    <button v-for="(id,index) in m.ImageIDs" :key="index" class="attachThumb" type="button" @click="openHistoryImages(m.ImageIDs,index)">
                       <img v-if="!active.HistoryKey || selectedSnapshot===active.ID" :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
                     </button>
                   </div>
@@ -693,6 +708,7 @@
         </div>
         <!-- include:subtask_drawer.html -->
         </div>
+        <!-- chat-body-end -->
       </main>
 
       <!-- 模式 C：尚无任何项目/会话空页 -->
@@ -734,6 +750,14 @@
         </div>
       </main>
       <!-- include:desk_split.html -->
+      <div v-if="desk.dragging" class="deskDropHint" :class="{blocked:desk.dragHint}">
+        <strong v-if="desk.dragHint">{{desk.dragHint}}</strong>
+        <template v-else>
+          <strong>松开在<span class="deskRight">右侧</span><span class="deskBelow">下方</span>分屏</strong>
+          <span class="deskDragTitle">{{desk.dragTitle}}</span>
+        </template>
+
+      </div>
       </div>
 
       <!-- include:output_dock.html -->

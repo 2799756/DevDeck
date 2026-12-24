@@ -85,7 +85,8 @@
     <span v-if="review.Message" style="color:var(--amber)">{{ review.Message }}</span>
   </div>
 
-  <div class="gitSections" v-if="gitPanel && review.Git" :key="review.Mode">
+  <div class="gitSections" v-if="gitPanel && review.Git" :key="review.Mode"
+    @contextmenu="gitPanel === 'history' && ($event.preventDefault(), $event.stopPropagation(), closePopovers())">
     <button class="ghostBtn sm" type="button" @click="gitPanel = ''">← 返回变更</button>
     <!-- 分支管理 -->
     <details open class="reviewSection" v-if="gitPanel === 'branch' && review.Mode !== 'round' && review.Git">
@@ -120,6 +121,7 @@
         <div v-if="!commitGraph.rows.length" class="reviewSectionBody">{{ waiting || review.Busy ? '正在读取提交…' : '暂无提交记录' }}</div>
         <div v-else :style="{'--graph-width':commitGraph.width+'px'}">
           <button v-for="row in commitGraph.rows" :key="row.ID" type="button" class="commitRow"
+            @contextmenu.prevent.stop="openGitCommitMenu($event, row)"
             :title="[row.Subject,row.Refs,row.Author+' · '+row.Date,row.ID].filter(Boolean).join('\n')" @click="copyPlainText(row.Short, '已复制提交编号')">
             <svg :width="commitGraph.width" height="36" aria-hidden="true">
               <path v-for="edge in row.paths" :d="edge.d" :class="'track'+edge.lane%6" fill="none" stroke="currentColor" stroke-width="2"/>

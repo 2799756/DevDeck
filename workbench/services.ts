@@ -1564,12 +1564,12 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // 点击和右键共用同一个项目、工作树及路径，防止切换会话后打开同名文件。
-  function chatFileActions(e: MouseEvent) {
+  function chatFileActions(e: MouseEvent,session=active.value) {
     const data = (e.target as Element | null)?.closest?.<HTMLElement>('[data-local-file],[data-project-file]')?.dataset
     const path = data?.localFile || data?.projectFile
     if (!path) return
-    const id = active.value?.Detached ? undefined : project.value?.ID
-    const tree = worktreeDir.value
+    const id = session?.Detached || session?.Project===standaloneChat ? undefined : session?.Project || project.value?.ID
+    const tree = session?.WorktreeDir || (session===active.value?worktreeDir.value:'')
     // 复制相对路径前由宿主解析并校验项目文件。
     async function absolutePath() {
       if (data?.localFile) return data.localFile.replace(/\//g, '\\')
@@ -1595,8 +1595,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   // 对话区共享查找和上下文操作，右键具体消息时增加复制与分支。
-  function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number) {
-    const file = chatFileActions(e)
+  function openMessageContextMenu(e: MouseEvent, m?: Message, idx?: number, pane?:{session?:Session;find:()=>void;compact:()=>void;canCompact:ChatActions['canCompact']}) {
+    const file = chatFileActions(e,pane?.session)
     if (file) {
       showContextMenu(e.clientX, e.clientY, [
         {label:'打开', run:file.open},
@@ -1606,7 +1606,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       return
     }
     const sel = getSelectedText().trim()
-    const s = active.value
+    const s = pane ? pane.session : active.value
     const items: ContextMenuItem[] = []
     if (sel) {
       items.push({ label: '复制选中文本', shortcut: 'Ctrl+C', run: () => void copyPlainText(sel, '已复制选中内容', !s?.Detached) })
@@ -1614,22 +1614,22 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         items.push({label:'记为项目偏好',run:()=>actions.rememberPreference?.(s.Project,sel)})
     }
     if (m) items.push({ label: m.User ? '复制整条消息' : '复制整条回复', run: () => void copyPlainText(m.Body, '已复制', !s?.Detached) })
-    if (s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
+    if (!pane && s && m?.Context && idx !== undefined && !s.Detached && !busy(s)) {
       items.push(
         { divider: true },
         { label: '从此处创建独立分支', run: () => void forkAt(idx) },
       )
     }
     items.push({ divider: true })
-    if (s?.Messages?.length) items.push({ label: '查找会话', shortcut: 'Ctrl+F', run: actions.findMessages })
-    if (usage.lastCall.value) {
+    if (s?.Messages?.length) items.push({ label: '查找会话', shortcut: 'Ctrl+F', run: pane?.find || actions.findMessages })
+    if (!pane && usage.lastCall.value) {
       items.push({ label: '会话用量', run: () => { usage.scope.value = 'current'; usage.showUsage(true) } })
     }
     if (s && !s.Detached) {
-      if (actions.canCompact(s)) {
-        items.push({ label: '压缩原生上下文', run: () => actions.compact(s) })
+      if ((pane||actions).canCompact(s)) {
+        items.push({ label: '压缩原生上下文', run: () => (pane||actions).compact(s) })
       }
-      if (project.value) items.push({ label: '重置为空白会话', run: actions.resetSession })
+      if (!pane && project.value) items.push({ label: '重置为空白会话', run: actions.resetSession })
     }
     showContextMenu(e.clientX, e.clientY, items)
   }
@@ -1894,6 +1894,29 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     showContextMenu(x, y, items, title)
   }
 
+  // 仅对话框读取截图，旧版 WebView2 或格式读取失败时回退到纯文本。
+  async function readPasteData(withImages: boolean) {
+    const data = new DataTransfer()
+    if (withImages && navigator.clipboard.read) {
+      try {
+        for (const item of await navigator.clipboard.read()) {
+          if (item.types.includes('text/plain')) {
+            data.setData('text/plain', await (await item.getType('text/plain')).text())
+          }
+          if (item.types.includes('image/png')) {
+            const png = await item.getType('image/png')
+            data.items.add(new File([png], 'clipboard.png', { type: png.type }))
+          }
+        }
+        if (data.files.length || data.getData('text/plain')) return data
+      } catch {
+        // 某些剪贴板来源只允许读取文本。
+      }
+    }
+    data.setData('text/plain', await navigator.clipboard.readText())
+    return data
+  }
+
   // 输入框右键菜单（剪切/复制/粘贴/全选，取代浏览器原生菜单）。
   function openEditableContextMenu(e: MouseEvent, el: HTMLInputElement | HTMLTextAreaElement) {
     const start = el.selectionStart ?? 0
@@ -1927,9 +1950,16 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         disabled: readonly,
         run: async () => {
           try {
-            const clip = await navigator.clipboard.readText()
-            if (el === shellField.value && /[\0\r\n]/.test(clip.trimEnd())) return showToast('包含多行命令，请逐行粘贴')
-            if (clip) replaceRange(clip)
+            el.focus()
+            const composer = el === editor.value || el.classList.contains('composerInput')
+            const session = active.value?.ID
+            const data = await readPasteData(composer)
+            if (!el.isConnected || el.readOnly || el.disabled || (composer && session !== active.value?.ID)) return
+            // 复用快捷键的图片、密钥和终端多行检查。合成事件不会自动插入文本。
+            if (!el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))) return
+            const clip = data.getData('text/plain')
+            if (!clip) return showToast('剪贴板中没有可粘贴的内容')
+            replaceRange(clip)
           } catch {
             showToast('请使用 Ctrl+V 粘贴')
           }

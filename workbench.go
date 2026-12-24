@@ -1874,7 +1874,8 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						reviewer.close(&packet)
 						packet.Notice = "已应用到主目录，未自动暂存或提交，会话已归档"
 					}
-					if cmd.Action == "send" {
+					// 分屏发送保留主会话选中状态，继续向两个窗口推送消息。
+					if cmd.Action == "send" && !cmd.KeepSelection {
 						if item := store.find(cmd.ID); item != nil && item.ParentID > 0 {
 							packet.Selected = item.ParentID
 						} else {

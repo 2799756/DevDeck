@@ -1,21 +1,57 @@
-<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" @vue:mounted="$event.el.showModal()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
+<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" @vue:mounted="$event.el.showModal()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
   <header>
-    <strong>{{mark.src?(mark.page?'网页多点批注':'标注图片'):desk.mode==='stash'?'暂存草稿':desk.mode==='quote'?'引用其他对话':'分屏查看对话'}}</strong>
-    <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''">×</button>
+    <strong>{{mark.src?(mark.page?'网页多点批注':'图片预览'):desk.mode==='stash'?'暂存草稿':'引用其他对话'}}</strong>
+    <template v-if="mark.src">
+      <span v-if="mark.sources.length>1" class="artPosition" aria-live="polite">{{ mark.index+1 }} / {{ mark.sources.length }}</span>
+      <span style="flex:1"></span>
+      <button class="iconBtn sm" title="复制图片" aria-label="复制图片" :disabled="!mark.ready" @click="mark.copy()">
+        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></svg>
+      </button>
+      <button class="iconBtn sm" title="下载图片" aria-label="下载图片" :disabled="!mark.ready" @click="mark.download()">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>
+      </button>
+      <i class="artDivider"></i>
+    </template>
+    <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
   </header>
   <template v-if="mark.src">
-    <nav><button v-for="t in mark.tools" :aria-pressed="mark.tool===t" @click="mark.tool=t">{{t}}</button>
-      <input type="color" v-model="mark.color" aria-label="标注颜色">
-      <button :disabled="!mark.marks.length||mark.saving" @click="mark.undo()">撤销</button>
+    <nav class="artTools" aria-label="图片编辑工具">
+      <button v-for="(path,t) in mark.tools" :key="t" :title="t" :aria-label="t" :aria-pressed="mark.tool===t" @click="mark.tool=t">
+        <svg viewBox="0 0 24 24"><path :d="path"/></svg><span>{{t}}</span>
+      </button>
+      <i class="artDivider"></i>
+      <label class="artColor" :style="{backgroundColor:mark.color}" title="标注颜色"><input type="color" v-model="mark.color" aria-label="标注颜色"></label>
+      <button title="撤销 (Ctrl+Z)" aria-label="撤销" :disabled="!mark.marks.length||mark.saving" @click="mark.undo()">
+        <svg viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M4 10h10a6 6 0 0 1 6 6v3"/></svg>
+      </button>
     </nav>
-    <div class="deskDrawing"><canvas id="deskCanvas" @pointerdown.prevent="mark.start" @pointermove="mark.move" @pointerup="mark.stop" @lostpointercapture="mark.stop"></canvas></div>
-    <div class="deskNotes">
-      <template v-for="(item,i) in mark.marks" :key="i">
-        <button v-if="item.kind==='批注'||item.kind==='文字'" :aria-pressed="mark.selected===i" @click="mark.selected=i">{{item.kind==='文字'?'文':mark.marks.slice(0,i+1).filter(x=>x.kind==='批注').length}}</button>
+    <div class="deskDrawing" :class="{multiple:mark.sources.length>1}" @wheel.prevent.stop="mark.zoom(-$event.deltaY,$event)">
+      <canvas id="deskCanvas" :class="{viewing:mark.tool==='查看'}" :style="{visibility:mark.ready?'visible':'hidden',transform:'translate('+mark.x+'px,'+mark.y+'px) scale('+mark.scale+')'}" @pointerdown.prevent="mark.start" @pointermove="mark.move" @pointerup="mark.stop" @lostpointercapture="mark.stop"></canvas>
+      <template v-if="mark.sources.length>1">
+        <button v-for="dir in [-1,1]" :key="dir" type="button" class="previewArrow" :class="{next:dir===1}" :disabled="mark.saving"
+                :aria-label="dir===1?'下一张':'上一张'" @click.stop="mark.step(dir)">
+          <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+        </button>
       </template>
     </div>
-    <input v-if="['文字','批注'].includes(mark.marks[mark.selected]?.kind)" id="deskNote" v-model="mark.marks[mark.selected].note" :disabled="mark.saving" maxlength="500" placeholder="输入说明，继续点击图片可添加下一处">
-    <footer><small>{{mark.error || '点选位置添加编号，拖动绘制图形'}}</small><button class="deskPrimary" :disabled="!mark.ready||!mark.marks.length||mark.saving" @click="mark.apply()">放入草稿</button></footer>
+    <div class="artComment" v-if="mark.marks.some(item=>item.kind==='文字'||item.kind==='批注')">
+      <div class="deskNotes">
+        <template v-for="(item,i) in mark.marks" :key="i">
+          <button v-if="item.kind==='批注'||item.kind==='文字'" :aria-pressed="mark.selected===i" @click="mark.selected=i">{{item.kind==='文字'?'文':mark.marks.slice(0,i+1).filter(x=>x.kind==='批注').length}}</button>
+        </template>
+      </div>
+      <input v-if="['文字','批注'].includes(mark.marks[mark.selected]?.kind)" id="deskNote" v-model="mark.marks[mark.selected].note" :disabled="mark.saving" maxlength="500" :placeholder="mark.marks[mark.selected].kind==='文字'?'输入图片上的文字':'输入说明，继续点击图片可添加下一处'">
+    </div>
+    <footer>
+      <div class="artZoom">
+        <button aria-label="缩小" :disabled="mark.scale<=.25" @click="mark.zoom(-1)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button title="恢复初始大小" aria-label="恢复初始大小" @click="mark.reset()">{{Math.round(mark.scale*100)}}%</button>
+        <button aria-label="放大" :disabled="mark.scale>=8" @click="mark.zoom(1)"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      </div>
+      <small v-if="mark.error" role="status">{{mark.error}}</small>
+      <small v-else class="artHint">{{!mark.ready?'正在加载图片…':mark.tool==='查看'?'滚轮缩放'+(mark.sources.length>1?' · ← → 切换图片':''):mark.tool==='批注'?'点击图片添加编号批注':mark.tool==='文字'?'点击图片放置文字':'在图片上拖动绘制'+mark.tool}}</small>
+      <button class="deskPrimary" :disabled="!mark.ready||!mark.dirty||mark.saving" @click="mark.apply()">{{mark.saving?'正在保存…':mark.page?'放入草稿':'保存修改'}}</button>
+    </footer>
   </template>
   <template v-else-if="desk.mode==='stash'">
     <small>当前项目 · 恢复为副本，原稿保留至手动删除</small>
@@ -37,12 +73,10 @@
   </template>
   <template v-else>
     <input type="search" v-model="desk.query" placeholder="搜索项目或会话" autofocus>
-    <small v-if="desk.mode==='split'&&desk.panes.length===3">最多同时查看四个对话，先移出一个再加入。</small>
     <div class="deskList">
       <p v-if="!desk.candidates.length">没有其他匹配的对话</p>
-      <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" :disabled="desk.mode==='split'&&desk.panes.length===3&&!desk.panes.includes(s.ID)" @click="desk.mode==='split'?desk.pin(s):desk.open('quote',s)">
+      <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" @click="desk.open('quote',s)">
         <span>{{s.Title || s.Lead}}<small>{{desk.projectName(s)}} · {{s.Status}}</small></span>
-        <small v-if="desk.mode==='split'">{{desk.panes.includes(s.ID)?'移出':'加入'}}</small>
       </button>
     </div>
   </template>

@@ -528,6 +528,7 @@ export type WorkbenchCmd = {
   ForkID?: number
   PlanID?: string
   ID: number
+  KeepSelection?: boolean
   AllowSwitch?: boolean
   Text?: string
   Request?: object
@@ -600,6 +601,7 @@ declare global {
     receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean, gen?: number): void
     receiveBrowserState?: (s: BrowserState) => void
     receiveBrowserPicked?: (el: BrowserPickedElement) => void
+    receiveScreenshot?: (png:string, fresh:boolean) => Promise<void>
     receiveWindowState?: (maximized: boolean) => void
     receiveWindowActive?: (active: boolean) => void
     __devdeckShell?: boolean

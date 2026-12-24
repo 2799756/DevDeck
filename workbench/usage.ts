@@ -191,7 +191,12 @@ export type QuotaOverviewInput = {
 }
 
 // 按当前筛选条件计算用量和模型选项。
-export function createUsage(state: PanelState, api: ReturnType<typeof createApi>, settings: ReturnType<typeof createSettings>) {
+function usageSnapshot(){
+  return {rows:ref<Stat[]>([]),limits:ref<Quota[]>([]),profileLimits:ref<Record<string,Quota[]>>({}),nowTick:ref(Date.now())}
+}
+
+// 各分屏按自己的会话和模型目录计算用量，额度快照与计时器共用。
+export function createUsage(state: PanelState, api: ReturnType<typeof createApi>, settings: ReturnType<typeof createSettings>, snapshot=usageSnapshot()) {
   const {
     saved, current, active, draft, models,
     stars, agy, command,
@@ -201,15 +206,12 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
   const weekTokens = ref<number[]>([])
   const allTimeTokens = ref(0)
   const runningAgents = computed(()=>saved.value.filter(s=>s.Status==='进行中').length)
-  const rows = ref<Stat[]>([])
-  const limits = ref<Quota[]>([])
-  const profileLimits = ref<Record<string,Quota[]>>({})
+  const {rows,limits,profileLimits,nowTick}=snapshot
   const quotaStatus = ref<Record<string,QuotaProviderStatus>>({})
-  const nowTick = ref(Date.now())
   // ============ 用量中心 ============
   const dashboard = ref(false)
   const usageTab = ref('概览')
-  if (typeof document !== 'undefined') {
+  if (!state.paneID && typeof document !== 'undefined') {
     const hasResetCountdown = computed(() =>
       (dashboard.value && usageTab.value === '账号额度') ||
       limits.value.some(q => validQuota(q) && q.Reset > 0) ||
@@ -1199,7 +1201,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     ].sort((x, y) => Number(favorite(a, y)) - Number(favorite(a, x)))
   }
   return {
-    dailyBuckets, weekTokens, allTimeTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
+    snapshot, dailyBuckets, weekTokens, allTimeTokens, runningAgents, rows, limits, dashboard, usageTab, checking, range, provider,
     scope, modelFilter, providers, lastCall, topUsage, modelKeys,
     filtered, recentCalls, recentCallLimit, totals, trend, trendMetric, showUsage, keyOf, favorite, modelSelection, globalDefault,
     pickerQuery,

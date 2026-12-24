@@ -12,13 +12,14 @@ import { createAgentHub } from './agentHub'
 import { createGit } from './git'
 import { createApi } from './api'
 import { createBrowser } from './browser'
-import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
-import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, SubtaskDraft, ChatActions, ContextMenuItem, Packet, WorkbenchCmd } from './types'
+import { computed, nextTick, onScopeDispose, ref, watch, shallowReactive, shallowRef } from 'vue'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, SubtaskDraft, ChatActions, ContextMenuItem, GitHistoryCommit, Packet, WorkbenchCmd } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, formatModelName, stripAnsiText } from './format'
 import { agentBadge, formatDuration } from './api'
 import { createApp, onMounted } from 'vue'
 import { mountSegmentThumbs } from './motion'
 declare function render(): unknown
+declare function renderPane(): unknown
 
 // 在元素插入 DOM 前同步挂入 selectedcontent 按钮，既能单独裁剪长名称避免覆盖箭头，又避免 Chromium base-select 挂载后补插导致重复文本。
 function mountSelectLabel(select: HTMLSelectElement | null | undefined) {
@@ -38,25 +39,41 @@ function revealModalTab(page: HTMLElement) {
 }
 
 // 集中维护多个面板共用的响应式状态和命令通道。
-function createState() {
+function createChannel(){
   const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function'
   const mockHost = typeof window.workbenchCommand === 'function'
-
-  const connectionState = ref<'loading' | 'online' | 'reconnecting' | 'unauthorized'>(isBrowser && !mockHost ? 'loading' : 'online')
-  const darkTheme = ref(false)
-  const sidebarOpen = ref(true)
-  const pinned = ref(false)
-  const hasFork = ref(false)
-  const openers = ref<OpenerInfo[]>([])
-  const agentPopover = ref(false)
-  const permissionPopoverOpen = ref(false)
   const projects = ref<Project[]>([])
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
-  const sessions = computed(() => [...empty.value, ...saved.value])
   const drafts = ref<Record<number, Draft>>({})
   const subtaskDrafts = ref<Record<number, SubtaskDraft>>({})
-  const current = ref(0)
+  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }>())
+  const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
+  const agyCatalog = ref<Packet['AgyCatalog']>()
+  const agyError = ref('')
+  const stars = ref<string[]>([])
+  const limit = ref(3)
+  const connectionState = ref<'loading' | 'online' | 'reconnecting' | 'unauthorized'>(isBrowser && !mockHost ? 'loading' : 'online')
+  const darkTheme = ref(false)
+  const hasFork = ref(false)
+  const openers = ref<OpenerInfo[]>([])
+  const sidebarOpen = ref(true)
+  const pinned = ref(false)
+  const packet=shallowRef<Packet>()
+  const submitting=shallowReactive(new Map<number,{id:number;text:string;images:string[];files:Draft['files'];steer:boolean;promoteTurn?:number;queued?:boolean}>())
+  const previewAttach=shallowRef<(image:HTMLImageElement)=>Promise<void>>()
+  return {previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,subtaskDrafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
+}
+
+// 分屏共享会话、草稿和回执，选中项、滚动位置、菜单和 DOM 引用各自独立。
+function createState(channel=createChannel(),paneID=0) {
+  const {isBrowser,mockHost,projects,saved,empty,drafts,subtaskDrafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}=channel
+  const agentPopover = ref(false)
+  const permissionPopoverOpen = ref(false)
+
+  const sessions = computed(() => [...empty.value, ...saved.value])
+
+  const current = ref(paneID)
   const filter = ref<Status | '全部' | '任务' | '草稿'>('全部')
   const active = computed(() => sessions.value.find(s => s.ID === current.value))
   // 主动关闭最后一份草稿后，项目仍可选中，无需创建占位会话。
@@ -69,17 +86,13 @@ function createState() {
   const editor = ref<HTMLTextAreaElement>()
   const notice = ref('')
   const modelError = ref('')
-  const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }>())
   const deleting = ref(0)
-  const limit = ref(3)
   const targetProject = ref('')
   const query = ref('')
   const shortcuts=ref(true)
-  const stars = ref<string[]>([])
-  const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
-  const agyCatalog = ref<Packet['AgyCatalog']>()
+
   const agy = computed(() => agyCatalog.value?.Models ?? [])
-  const agyError = ref('')
+
   // 回执前展示当前会话的发送内容，跳过压缩等无正文请求。
   const outgoing = computed(() => {
     const request = pending.value.get(current.value)
@@ -108,7 +121,7 @@ function createState() {
   // 统一发送命令，失败时解除发送锁；支持附带原位切换等顶层控制字段。
   async function command(Action: string, ID = current.value, Request?: object, ApprovalID?: string, SendID?: number, extra?: Partial<WorkbenchCmd>) {
     try {
-      await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID, ...extra })
+      await window.workbenchCommand({ Action, ID, Request, ApprovalID, SendID, ...(paneID && Action==='send'?{KeepSelection:true}:{}), ...extra })
     } catch (err) {
       if (SendID && pending.value.get(ID)?.seq === SendID) {
         rejectSend(ID)
@@ -126,7 +139,7 @@ function createState() {
     })
   }
   return {
-    isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
+    channel, paneID, isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
     hasFork, openers, agentPopover, permissionPopoverOpen, projects, saved, empty,
     sessions, drafts, subtaskDrafts, current, filter, active,
     project, idleProjectID, draft, models, efforts, history, editor,
@@ -245,9 +258,8 @@ const runningLabels: Partial<Record<Activity['Kind'], string>> = {
   edit: '正在修改文件', search: '正在搜索', tool: '正在调用工具',
 }
 
-// 组合工作台状态与操作。
-function setup() {
-  const state = createState()
+// 消息渲染、执行过程和审批表单在每个对话内独立维护。
+function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
   // 审批和交互提问都属于当前工作段。
   function isInteraction(m: Message) {
     return !m.User && (m.Label === '权限审批' || m.Label === '交互提问')
@@ -406,60 +418,6 @@ function setup() {
     try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:replyValues.value})}
     catch(err){state.notice.value=String(err)}
   }
-  const actions: ChatActions = {
-    visible: id => chat.visible(id),
-    select: s => chat.select(s),
-    create: id => chat.create(id),
-    newSession: id => chat.newSession(id),
-    canCompact: s => chat.canCompact(s),
-    compact: s => chat.compact(s),
-    closeDraft: s => chat.closeDraft(s),
-    forkAt: i => chat.forkAt(i),
-    togglePalette: () => chat.togglePalette(),
-    openGit: () => void git.openChanges(git.gitEntry.value.mode),
-    openSecrets: () => chat.openSecrets(),
-    findMessages: () => chat.controls.toggleFind(true),
-    rememberPreference: (id,text) => void workflow.capture(id,text),
-    resetSession: () => chat.resetSession(),
-    relink: id => { state.targetProject.value = id; chat.relink() },
-  }
-  const api = createApi(state)
-  const settings = createSettings(state, api)
-  const git = createGit(state, api, settings)
-  const usage = createUsage(state, api, settings)
-  const services = createServices(state, api, usage, actions, settings)
-  // 在右键位置显示对应文件的操作菜单。
-  function openGitFileMenu(e:MouseEvent,path:string){
-    const r=git.review.value
-    if(!r || r.Busy || git.waiting.value)return
-    const file=r.Files?.find(f=>f.Path===path)
-    const conflict=file?.Kind==='U'||git.gitQuickStatus.value?.Conflicts?.includes(path)
-    const local=!state.active.value?.Detached
-    const items:ContextMenuItem[]=[]
-    git.gitMenu.value=''
-    if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
-    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
-    items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
-    if(r.Mode!=='round' && r.Git && !git.gitRemoteBusy.value){
-      items.push({divider:true})
-      if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
-      else if(!conflict){
-        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件',run:()=>git.stageFromMenu(path)})
-        if(local && r.Mode==='work' && file && ['M','D'].includes(file.Kind))
-          items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
-      }
-    }
-    services.showContextMenu(e.clientX,e.clientY,items,path)
-  }
-  // 切换预览时关闭旧菜单。
-  watch(()=>[git.review.value?.Session,git.review.value?.Mode,git.review.value?.Path] as const,([session,mode,path],[oldSession,oldMode,oldPath])=>{
-    if(session!==oldSession||mode!==oldMode||path!==oldPath)services.ctxMenu.value.open=false
-  },{flush:'sync'})
-  const ready = settings.initSettings(services)
-  const chat = createChat(state, api, git, usage, services, settings, ready)
-  const desk = createDesk(state,api,chat,services)
-  const workflow = createWorkflow(state,api,chat,settings,services)
-  chat.setPreferenceRecorder(workflow.capture)
   // 为子线程抽屉过滤正在运行的默认推理阶段并复用统一执行步骤分组。
   function liveWorkGroups(s?: Session) {
     if (!s?.Activities?.length) return []
@@ -511,6 +469,80 @@ function setup() {
     })
     return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
   })
+  return {
+    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
+    formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
+  }
+}
+
+// 组合工作台状态与操作。
+function setup() {
+  const state = createState()
+  const actions: ChatActions = {
+    visible: id => chat.visible(id),
+    select: s => chat.select(s),
+    create: id => chat.create(id),
+    newSession: id => chat.newSession(id),
+    canCompact: s => chat.canCompact(s),
+    compact: s => chat.compact(s),
+    closeDraft: s => chat.closeDraft(s),
+    forkAt: i => chat.forkAt(i),
+    togglePalette: () => chat.togglePalette(),
+    openGit: () => void git.openChanges(git.gitEntry.value.mode),
+    openSecrets: () => chat.openSecrets(),
+    findMessages: () => chat.controls.toggleFind(true),
+    rememberPreference: (id,text) => void workflow.capture(id,text),
+    resetSession: () => chat.resetSession(),
+    relink: id => { state.targetProject.value = id; chat.relink() },
+  }
+  const api = createApi(state)
+  const settings = createSettings(state, api)
+  const git = createGit(state, api, settings)
+  const usage = createUsage(state, api, settings)
+  const services = createServices(state, api, usage, actions, settings)
+  // 复制右键命中的提交，避免刷新列表后取到其他行。
+  function openGitCommitMenu(e: MouseEvent, { ID, Short, Subject }: GitHistoryCommit) {
+    git.gitMenu.value = ''
+    const items: ContextMenuItem[] = [
+      { label: '复制完整哈希', run: () => api.copyPlainText(ID, '已复制完整哈希') },
+      { label: '复制短哈希', run: () => api.copyPlainText(Short, '已复制短哈希') },
+    ]
+    if (Subject) items.push({ label: '复制提交标题', run: () => api.copyPlainText(Subject, '已复制提交标题') })
+    services.showContextMenu(e.clientX, e.clientY, items, Short)
+  }
+  // 在右键位置显示对应文件的操作菜单。
+  function openGitFileMenu(e:MouseEvent,path:string){
+    const r=git.review.value
+    if(!r || r.Busy || git.waiting.value)return
+    const file=r.Files?.find(f=>f.Path===path)
+    const conflict=file?.Kind==='U'||git.gitQuickStatus.value?.Conflicts?.includes(path)
+    const local=!state.active.value?.Detached
+    const items:ContextMenuItem[]=[]
+    git.gitMenu.value=''
+    if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
+    if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
+    items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
+    if(r.Mode!=='round' && r.Git && !git.gitRemoteBusy.value){
+      items.push({divider:true})
+      if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
+      else if(!conflict){
+        items.push({label:r.Mode==='index'?'取消暂存':'暂存文件',run:()=>git.stageFromMenu(path)})
+        if(local && r.Mode==='work' && file && ['M','D'].includes(file.Kind))
+          items.push({divider:true},{label:'丢弃修改…',danger:true,run:()=>git.runGitRemoteOp('discardFile',path)})
+      }
+    }
+    services.showContextMenu(e.clientX,e.clientY,items,path)
+  }
+  // 切换预览时关闭旧菜单。
+  watch(()=>[git.review.value?.Session,git.review.value?.Mode,git.review.value?.Path] as const,([session,mode,path],[oldSession,oldMode,oldPath])=>{
+    if(session!==oldSession||mode!==oldMode||path!==oldPath)services.ctxMenu.value.open=false
+  },{flush:'sync'})
+  const ready = settings.initSettings(services)
+  const chat = createChat(state, api, git, usage, services, settings, ready, () => desk.open('quote'))
+  const desk = createDesk(state,api,chat,services)
+  const workflow = createWorkflow(state,api,chat,settings,services)
+  chat.setPreferenceRecorder(workflow.capture)
   const hub = createAgentHub(state, chat, usage, settings, api)
   chat.setAgentHubCloser(() => { void hub.closeHub() })
   // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
@@ -608,20 +640,51 @@ function setup() {
       disposeThumbs?.()
     })
   }
-  return {
+  const bindings = {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, ...hub, standaloneChat, workflow, desk, mark:desk.markup,
+    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, desk, mark:desk.markup,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
-    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
-    renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
-    formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
+    ...createChatView(state,chat),
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),
     // 从审查页进入独立的只读工作树会话。
     createWorktreeSession(wt: Parameters<typeof git.createWorktreeSession>[0]) {
       git.createWorktreeSession(wt, (projectID, worktreeDir, branch) => chat.create(projectID, worktreeDir, branch))
     },
   }
+  // 每个副屏使用与主屏相同的模板和命令处理，后台连接只由主工作台持有。
+  const ChatPane=defineComponent({
+    props:{sessionId:{type:Number,required:true}},
+    setup(props){
+      const local=createState(state.channel,props.sessionId)
+      const {modelInfo,modelGroups,choices,effortOptions,contextMeter,composerUsage,lastCall,compactions,projectDefaultModel,projectDefaultEffort}=createUsage(local,api,settings,usage.snapshot)
+      const paneUsage={...usage,modelInfo,modelGroups,choices,effortOptions,contextMeter,composerUsage,lastCall,compactions,projectDefaultModel,projectDefaultEffort}
+      // 保险箱是窗口级原生对话框，先核对并选中发起授权的会话。
+      const openPaneSecrets=(review:boolean,paste?:ClipboardEvent)=>{
+        const session=local.active.value
+        if(!session||session.ID!==props.sessionId)return
+        chat.select(session)
+        if(paste)chat.pasteImage(paste)
+        else chat.openSecrets(review)
+      }
+      const pane=createChat(local,api,git,paneUsage,services,settings,ready,()=>tools.open('quote'),openPaneSecrets)
+      const tools=createDesk(local,api,pane,services)
+      const {controls,...actions}=pane
+      const dismiss=(event:PointerEvent)=>{
+        if(!(event.target as Element)?.closest('[data-pane="'+props.sessionId+'"]')){
+          local.agentPopover.value=local.permissionPopoverOpen.value=controls.filePicker.value=false
+        }
+        else controls.dismissComposerMenus(event)
+      }
+      window.addEventListener('pointerdown',dismiss,true)
+      onScopeDispose(()=>window.removeEventListener('pointerdown',dismiss,true))
+      return {...bindings,...local,...paneUsage,...controls,...actions,...createChatView(local,pane),
+        openMessageContextMenu:(e:MouseEvent,m?:Message,i?:number)=>services.openMessageContextMenu(e,m,i,{session:local.active.value,find:()=>controls.toggleFind(true),compact:()=>pane.compact(local.active.value!),canCompact:pane.canCompact}),
+        desk:tools,mark:tools.markup,chatToast:false,dropSession:desk.dropSplit}
+    },
+    render:typeof renderPane==='function'?renderPane:undefined
+  })
+  return {...bindings,ChatPane,dropSession:desk.dropSplit}
 }
 
 createApp({ setup, render }).mount('#app')

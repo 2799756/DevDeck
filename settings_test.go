@@ -23,7 +23,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if s.Agent.DefaultLead != "Codex" || s.Agent.SendKey != "enter" || !s.Agent.SteerByDefault || s.Agent.DefaultWrite || s.Agent.ParallelLimit != 3 || s.Context.Warn70 != 70 || s.Context.Warn85 != 85 || s.Context.Warn95 != 95 || !s.Context.AutoCompactHint || !s.Context.DetectRuleFiles || s.Usage.DefaultRange != "本月" || s.Usage.QuotaLowPercent != 20 || s.Git.BranchPrefix != "feat/" {
 		t.Fatal("工作流默认值异常")
 	}
-	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || !s.Notifications.FlashTaskbar || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 5 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
+	if s.Terminal.DefaultShell != "cmd" || s.Terminal.FontSize != 12 || s.Terminal.HistoryLimit != 100 || !s.Terminal.PersistHistory || !s.Notifications.OnApproval || !s.Notifications.OnComplete || !s.Notifications.OnFailure || !s.Notifications.FlashTaskbar || s.Notifications.SoundEnabled || !s.Shortcuts.Enabled || len(s.Shortcuts.Bindings) != 7 || s.Privacy.MaxSessions != 100 || s.Advanced.PollIntervalMs != 1200 || s.Advanced.DiagnosticLevel != "normal" {
 		t.Fatal("系统默认值异常")
 	}
 	s.Shortcuts.Bindings["dock"] = "Alt+D"
@@ -82,7 +82,7 @@ func TestSettingsValidation(t *testing.T) {
 	s.Shortcuts.Bindings = map[string]string{"files": "shift+ctrl+b", "tasks": "Ctrl+Shift+J", "dock": "shift+ctrl+j"}
 	s.Git.WorktreeDir = t.TempDir()
 	got, err := normalizeSettings(s)
-	if err != nil || got.Shortcuts.Bindings["files"] != "Ctrl+Shift+B" || got.Shortcuts.Bindings["dock"] != "Ctrl+Shift+J" || len(got.Shortcuts.Bindings) != 5 {
+	if err != nil || got.Shortcuts.Bindings["files"] != "Ctrl+Shift+B" || got.Shortcuts.Bindings["dock"] != "Ctrl+Shift+J" || len(got.Shortcuts.Bindings) != 7 {
 		t.Fatal("边界或快捷键补齐失败", err)
 	}
 	if _, ok := got.Shortcuts.Bindings["tasks"]; ok {

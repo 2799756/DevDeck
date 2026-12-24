@@ -84,7 +84,7 @@
               <div v-if="!filePicker && (options.length || suffix)" class="suggestMenu">
                 <template v-if="options.length">
                   <div v-for="(v, i) in options" :key="v" class="suggestRow" :class="{ chosen: cursor === i }" @click="choose(v)">
-                    <span class="suggestVal">{{ v }}</span>
+                    <span class="suggestVal">{{ v === quoteOption ? '引用其他对话' : v }}</span>
                     <span class="suggestDesc">{{ commandHints[v] || (!suffix && promptOptions[Number(v.slice(3))-1]?.slice(0,40)) || '' }}</span>
                     <button v-if="suffix && paths?.includes(v)" :disabled="draft.files.length+draft.images.length>=maxAttachments||draft.files.includes(v)" class="textBtn" @click.stop="attachFile(v);draft.text=draft.text.slice(0,draft.text.lastIndexOf('@'))">附文件</button>
                   </div>
@@ -252,8 +252,7 @@
 
                 <div class="attachStrip" v-if="draft.images.length||draft.files.length">
                   <div v-for="(img,i) in draft.images" :key="i" class="attachThumb">
-                    <img :src="img" alt="查看图片" @click="lightbox=img">
-                    <button class="deskPen" title="标注图片" aria-label="标注图片" @click="mark.open(img,'',i)">✎</button>
+                    <img :src="img" alt="查看并编辑图片" role="button" tabindex="0" @click="mark.open(img,'',i)" @keydown.enter.stop.prevent="mark.open(img,'',i)" @keydown.space.stop.prevent="mark.open(img,'',i)">
                     <button class="attachThumbRm" title="移除图片" aria-label="移除图片" @click="draft.images.splice(i,1)">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
@@ -267,11 +266,11 @@
                   maxlength="4000"
                   rows="2"
                   aria-label="消息输入框"
-                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : promptSuggestion ? 'Tab  ·  ' + promptSuggestion : project ? '描述任务，@ 引用文件，/ 使用命令' : '发送消息，/ 使用命令'"
+                  :placeholder="active.Status === '已归档' ? '发送消息后自动恢复会话' : busy(active) ? followKeys : promptSuggestion ? 'Tab  ·  ' + promptSuggestion : project ? '描述任务，@ 引用文件或对话，/ 使用命令' : '发送消息，@ 引用对话，/ 使用命令'"
                   @input="suggest()"
                   @paste="pasteImage"
                   @dragover.prevent
-                  @drop.prevent.stop="desk.drop($event)"
+                  @drop.prevent.stop="$event.dataTransfer.types.includes('application/x-devdeck-session')?dropSession($event):desk.drop($event)"
                   @keydown.ctrl.s.prevent.stop="!$event.isComposing && desk.stash()"
                   @keydown="keydown"
                 ></textarea>
@@ -349,8 +348,6 @@
 
                   </div>
                   <div class="composerRight">
-                    <button type="button" class="iconBtn xs" title="分屏查看对话" aria-label="分屏查看对话" @click="desk.open('split')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M8 2v12"/></svg></button>
-                    <button type="button" class="iconBtn xs" title="引用其他对话" aria-label="引用其他对话" @click="desk.open('quote')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 10l4-4M7 5l2-2a3 3 0 1 1 4 4l-2 2M9 11l-2 2a3 3 0 1 1-4-4l2-2"/></svg></button>
                     <button type="button" class="iconBtn xs" title="暂存草稿 / 恢复（Ctrl+S）" aria-label="暂存草稿" :disabled="draft.loading || desk.saving" @click="desk.stash()" @contextmenu.stop.prevent="desk.stash('list')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 3h9l3 3v8H2zM5 3v4h5V3M5 14v-4h6v4"/></svg></button>
                     <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.filter(m=>m.User).slice(-1).some(m=>!m.Maintenance)" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.files.length" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
                     <div v-if="activeLead!=='API'" class="popAnchor attachmentMenu" @click.stop>

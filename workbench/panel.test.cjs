@@ -1208,11 +1208,52 @@ test('Antigravity 自动编辑需要对应能力，压缩保留草稿与当前�
   assert.equal(vm.draft.text,'保留我的草稿')
 })
 
+test('Google 账号目录移除 Neon 后忽略旧置顶，输入框和发送都使用 Helium',async()=>{
+  for(const delayed of [false,true]){
+    const {vm,window,actions}=panel()
+    const neon='gemini-4-neon', helium='gemini-helium'
+    const packet={Chats:[],State:{Projects:[{ID:'p'}]},AgyCurrent:'a',AgyAccounts:[{ID:'a',Label:'Google 账号 2'}],
+      Stars:['Antigravity|'+helium],AgyCatalog:{Models:[helium,'gemini-4-hydrogen'],DefaultModel:helium}}
+    window.receiveWorkspace(delayed?{...packet,AgyCatalog:undefined}:packet)
+    Object.assign(vm.globalSettings.agent,{defaultLead:'Antigravity',defaultModels:{Antigravity:neon},
+      defaultEfforts:{Antigravity:'high'},modelOrder:{favorites:['Antigravity|'+neon,'Codex|gpt-6.2-sol']}})
+    vm.create('p')
+    vm.draft.text='检查当前文件'
+    if(delayed)window.receiveWorkspace(packet)
+    assert.equal(vm.draft.agy,helium)
+    assert.equal(vm.draft.ae,'')
+    assert.match(await renderPanel(vm),/class="modelTriggerName">Gemini Helium</)
+    vm.send(vm.active)
+    assert.equal(actions.at(-1).Request.AgyModel,helium)
+  }
+})
+
+test('Antigravity 新草稿优先可用收藏，目录迟到也生效，手选模型不被刷新覆盖',()=>{
+  for(const delayed of [false,true]){
+    const {vm,window}=panel()
+    const neon='gemini-4-neon', helium='gemini-helium'
+    const packet={Chats:[],State:{Projects:[{ID:'p'}]},Stars:['Antigravity|missing','Antigravity|'+helium],
+      AgyCatalog:{Models:[neon,helium],DefaultModel:neon}}
+    window.receiveWorkspace(delayed?{...packet,AgyCatalog:undefined}:packet)
+    vm.create('p','','',false,'Antigravity')
+    if(delayed)window.receiveWorkspace(packet)
+    assert.equal(vm.draft.agy,helium)
+    assert.equal(vm.effectiveModel('Antigravity'),helium)
+    vm.pickModel('Antigravity',neon)
+    window.receiveWorkspace(packet)
+    assert.equal(vm.draft.agy,neon)
+    window.receiveWorkspace({...packet,Stars:['Antigravity|missing']})
+    vm.create('p','','',false,'Antigravity')
+    assert.equal(vm.draft.agy,neon)
+  }
+})
+
 test('Antigravity 新会话跟随当前账号偏好，切号不发送原会话草稿',async()=>{
   const {vm,window,actions}=panel()
   const account={ID:'a',Label:'工作',Model:'gemini',Effort:'high'}
   const packet={Chats:[],State:{Projects:[{ID:'p'}]},AgyAccounts:[account],AgyCurrent:'a',
-    AgyCatalog:{Models:['gemini'],Efforts:{gemini:['high']},Auto:false,AcceptEdits:true}}
+    Stars:['Antigravity|other'],
+    AgyCatalog:{Models:['other','gemini'],Efforts:{gemini:['high']},Auto:false,AcceptEdits:true}}
   window.receiveWorkspace(packet)
   vm.create('p','','',false,'Antigravity')
   assert.equal(vm.draft.agy,'gemini')
@@ -6001,6 +6042,21 @@ test('长对话跨页搜索和跳转只加载目标附近的消息', async () =>
   vm.scrollBottom()
   assert.equal(vm.historyRows[0].i,940)
   assert.equal(vm.newerCount,0)
+})
+
+test('Git 提交记录右键只复制当前提交的信息',async()=>{
+ const {vm,sandbox}=panel()
+ let copied=''
+ sandbox.navigator={clipboard:{writeText:async text=>{copied=text}}}
+ const row={Short:'abcdef1',ID:'abcdef1'.padEnd(40,'0'),Subject:'修复菜单'}
+ vm.openGitCommitMenu({clientX:25,clientY:50},row)
+ assert.equal(vm.ctxMenu.items.map(i=>i.label).join(','),'复制完整哈希,复制短哈希,复制提交标题')
+ for(const [i,value] of [row.ID,row.Short,row.Subject].entries()){
+   await vm.ctxMenu.items[i].run()
+   assert.equal(copied,value)
+ }
+ vm.openGitCommitMenu({clientX:25,clientY:50},{...row,Subject:''})
+ assert.equal(vm.ctxMenu.items.length,2)
 })
 
 test('Git 文件菜单区分工作区、暂存区、冲突和快照',async()=>{

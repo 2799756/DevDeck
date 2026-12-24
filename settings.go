@@ -169,7 +169,7 @@ func defaultGlobalSettings() globalSettings {
 	s.Notifications.FlashTaskbar = true
 
 	s.Shortcuts.Enabled = true
-	s.Shortcuts.Bindings = map[string]string{"palette": "Ctrl+K", "dock": "Ctrl+L", "settings": "Ctrl+,", "newSession": "Ctrl+N", "files": "Ctrl+B"}
+	s.Shortcuts.Bindings = map[string]string{"palette": "Ctrl+K", "dock": "Ctrl+L", "settings": "Ctrl+,", "newSession": "Ctrl+N", "files": "Ctrl+B", "snip": "Ctrl+Alt+S", "snipNew": "Ctrl+Alt+A"}
 	s.Privacy.MaxSessions = 100
 	s.Privacy.HistoryRetentionDays = 0
 	s.Advanced.PollIntervalMs = 1200
@@ -434,11 +434,36 @@ func loadGlobalSettings(path string) (globalSettings, error) {
 	if err != nil {
 		return s, fmt.Errorf("读取全局设置: %w", err)
 	}
+	// 先区分旧文件里未配置的截图键，避免默认组合与已有自定义键冲突。
+	defaults := s.Shortcuts.Bindings
+	s.Shortcuts.Bindings = map[string]string{}
 	if err = json.Unmarshal(data, &s); err != nil {
 		return defaultGlobalSettings(), fmt.Errorf("解析全局设置: %w", err)
 	}
 	if strings.TrimSpace(string(data)) == "null" {
 		return defaultGlobalSettings(), errors.New("全局设置必须为对象")
+	}
+	if s.Shortcuts.Bindings != nil {
+		used := map[string]bool{}
+		for _, key := range s.Shortcuts.Bindings {
+			used[normalizeSettingsShortcut(key)] = true
+		}
+		for _, action := range []string{"snip", "snipNew"} {
+			if _, ok := s.Shortcuts.Bindings[action]; ok {
+				continue
+			}
+			key := defaults[action]
+			if used[key] {
+				for _, mod := range []string{"Ctrl+Alt+Shift+", "Ctrl+Shift+", "Alt+Shift+", "Alt+", "Ctrl+", "Shift+"} {
+					alt := mod + key[len(key)-1:]
+					if !used[alt] {
+						key = alt
+						break
+					}
+				}
+			}
+			s.Shortcuts.Bindings[action] = key
+		}
 	}
 	return normalizeSettings(s)
 }

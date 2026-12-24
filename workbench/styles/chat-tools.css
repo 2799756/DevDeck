@@ -394,7 +394,7 @@
 /* 图片放大灯箱，按系统透明度设置启用轻微背景虚化。 */
 .lightboxVeil {
   position: fixed; inset: 0; z-index: 130; background: var(--media-scrim);
-  display: flex; align-items: center; justify-content: center; padding: 32px; cursor: zoom-out;
+  display: flex; align-items: center; justify-content: center; padding: 32px; cursor: zoom-out; overflow:hidden;
 }
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
@@ -406,7 +406,7 @@
   box-shadow: var(--shadow-modal); border: 1px solid color-mix(in srgb, var(--action-fg) 16%, transparent);
 }
 .contextMenu.overPreview { z-index: 131; }
-.previewArrow, .previewPosition {
+.previewArrow, .previewActions button, .previewScale {
   position: absolute; display: grid; place-items: center; color: white;
   background: rgb(20 22 28 / 78%); border: 1px solid rgb(255 255 255 / 22%); border-radius: var(--radius-pill);
 }
@@ -414,7 +414,18 @@
 .previewArrow.next { left: auto; right: clamp(6px, 2vw, 28px); }
 .previewArrow.next svg { transform: rotate(180deg); }
 .previewArrow:hover { background: rgb(55 59 68 / 96%); }
-.previewPosition { bottom: 12px; padding: 4px 12px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
+.previewActions,.previewScale {position:absolute;display:flex;align-items:center;gap:8px;cursor:default}
+.previewActions {top:18px;right:clamp(12px,2vw,28px)}
+.framed .previewActions {top:54px}
+.previewActions button {position:static;width:40px;height:40px;padding:0}
+.previewScale {bottom:16px;padding:3px;gap:1px;font-size:13px;font-variant-numeric:tabular-nums}
+.previewScale button {display:grid;place-items:center;height:32px;min-width:32px;border-radius:20px;color:inherit;padding:0 7px;background:transparent}
+.previewScale button:nth-child(2) {min-width:58px}
+.previewScale span {border-left:1px solid #ffffff42;padding:0 12px;margin-left:4px}
+.lightboxVeil :is(.previewScale,.previewActions) svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.previewActions button:enabled:hover {background:var(--blue)}
+.previewScale button:enabled:hover {background:#ffffff26}
+.lightboxVeil button:disabled {opacity:.5}
 
 /* Agent 执行过程可视化时间线详情与单步展开 */
 .activityDetail {

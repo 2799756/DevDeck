@@ -927,6 +927,9 @@ func (d *dashboard) saveSettings(r *http.Request) (any, error) {
 		return nil, err
 	}
 	storeSettings(s)
+	if wnd != 0 && snipKeys(old) != snipKeys(s) {
+		w.PostMessage(wnd, snipSettingsMsg, 0, 0)
+	}
 	syncShellTheme(desktopDark.Load())
 	d.refresh(true)
 	return settingsResponse(), nil

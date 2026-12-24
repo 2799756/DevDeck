@@ -13,7 +13,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  const {workspaceView}=services
  const {showToast,apiRequest}=api
  const markup=createMarkup(state,api,chat)
- const mode=ref<''|'stash'|'quote'|'split'>(''),query=ref(''),source=ref(0),filter=ref('全部')
+ const mode=ref<''|'stash'|'quote'>(''),query=ref(''),source=ref(0),filter=ref('全部')
  const projectName=(s:Session)=>state.projects.value.find(p=>p.ID===s.Project)?.Name||'独立对话'
  const find=(id:number)=>state.sessions.value.find(s=>s.ID===id&&!s.Detached)
  const labels=['待回答','待审批','测试失败','执行异常','待合并','已完成']
@@ -35,6 +35,14 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(s.ParentID){chat.openSubtask(s.ID);chat.markSessionViewed(s)}
  }
  const panes=ref<number[]>([]),width=ref(42)
+ const focused=ref(0)
+ const expandedPane=computed(()=>panes.value.includes(focused.value)?focused.value:panes.value[0])
+ // 窄窗先展开收起的副屏，再点已展开标题进入该会话。
+ function selectPane(e:MouseEvent,s:Session){
+   const section=(e.currentTarget as HTMLElement).closest('section')
+   if(!section?.querySelector<HTMLElement>('.deskBody')?.offsetHeight){focused.value=s.ID;return}
+   jump(s)
+ }
  const sides=computed(()=>panes.value.map(find).filter((s):s is Session=>!!s&&s.ID!==current.value))
  const split=computed(()=>workspaceView.value==='chat'&&!!active.value&&!!sides.value.length&&!services.expanded.value)
  function remove(id:number){panes.value=panes.value.filter(n=>n!==id)}
@@ -43,11 +51,12 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(panes.value.includes(s.ID))return remove(s.ID)
    if(panes.value.length>=3){showToast('最多同时查看四个对话');return}
    workspaceView.value='chat';services.expanded.value=false
-   panes.value.push(s.ID);mode.value=''
+   chat.ensureDraft(s);panes.value.push(s.ID);focused.value=s.ID;mode.value=''
  }
  // 切换分屏时交换主次位置，所有发送和审批继续由原会话处理。
  watch(current,(id,old)=>{
    mode.value='';markup.close()
+   if(focused.value===id)focused.value=old
    if(panes.value.includes(id))panes.value=panes.value.map(n=>n===id?old:n).filter(n=>!!find(n))
  })
  watch(saved,()=>{if(panes.value.some(n=>!find(n)))panes.value=panes.value.filter(n=>!!find(n))})
@@ -62,7 +71,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    (s.Title+' '+projectName(s)).toLowerCase().includes(query.value.trim().toLowerCase())))
  const subscribed=computed(()=>[...new Set([...(split.value?sides.value.filter(s=>saved.value.includes(s)).map(s=>s.ID):[]),...(target.value?[target.value.ID]:[])])])
  const cache=reactive(new Map<number,Page>()),errors=reactive(new Map<number,string>()),pending=new Map<number,string>()
- watch(()=>subscribed.value.join(','),()=>{void state.command('observe',0,undefined,undefined,undefined,{IDs:subscribed.value})})
+ if(!state.paneID)watch(()=>subscribed.value.join(','),()=>{void state.command('observe',0,undefined,undefined,undefined,{IDs:subscribed.value})})
  // 按已发布的历史版本读页，丢弃切换会话后的迟到响应。
  async function load(s:Session,older=false){
    const key=s.HistoryKey,id=s.ID,prev=cache.get(id)
@@ -80,7 +89,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  watch(()=>subscribed.value.map(id=>id+':'+find(id)?.HistoryKey).join(','),()=>{
    for(const id of cache.keys())if(!subscribed.value.includes(id))cache.delete(id)
-   for(const id of subscribed.value){
+   for(const id of target.value?[target.value.ID]:[]){
      const s=find(id)
      if(s?.HistoryKey&&cache.get(id)?.Key!==s.HistoryKey)void load(s)
      if(!s?.HistoryKey){cache.delete(id);errors.delete(id)}
@@ -99,13 +108,68 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  watch(()=>[target.value?.ID, target.value&&messages(target.value).length],()=>{
    if(target.value&&!edited.value&&!excerpt.value)extract(target.value)
  })
- function open(kind:'quote'|'split',s?:Session){
+ function open(kind:'quote',s?:Session){
    query.value='';excerpt.value='';edited.value=false;quoteError.value='';source.value=s?.ID||0;mode.value=kind
    if(s)extract(s)
  }
+ const sessionType='application/x-devdeck-session'
+ const dragging=ref(0)
+ const dragTitle=computed(()=>find(dragging.value)?.Title||'对话')
+ const fromPane=ref(false),moving=ref(0),before=ref(0),after=ref(0)
+ // 副屏只重排视图，侧栏只允许同项目、同置顶分组内排序。
+ function canSort(s:Session,pane:boolean){
+   const src=find(moving.value)
+   if(!src||fromPane.value!==pane||s.ID===src.ID)return false
+   if(pane)return panes.value.includes(src.ID)&&panes.value.includes(s.ID)
+   return s.ID>0&&!s.Detached&&s.Project===src.Project&&!!s.Pinned===!!src.Pinned&&s.Status!=='已归档'&&src.Status!=='已归档'
+ }
+ function sortOver(e:DragEvent,s:Session,pane:boolean){
+   if(pane!==fromPane.value)return
+   dragging.value=before.value=after.value=0
+   if(!canSort(s,pane)||!e.dataTransfer)return
+   e.preventDefault()
+   e.dataTransfer.dropEffect='move'
+   const rect=(e.currentTarget as HTMLElement).getBoundingClientRect()
+   if(e.clientY<rect.top+rect.height/2)before.value=s.ID
+   else after.value=s.ID
+ }
+ function sortDrop(e:DragEvent,s:Session,pane:boolean){
+   if(!canSort(s,pane)||Number(e.dataTransfer?.getData(sessionType))!==moving.value)return
+   e.preventDefault()
+   const id=moving.value,below=after.value===s.ID
+   if(pane){
+     const ids=panes.value.filter(n=>n!==id)
+     ids.splice(ids.indexOf(s.ID)+Number(below),0,id)
+     panes.value=ids;focused.value=id
+   }else chat.moveSession(find(id)!,s,below)
+   endDrag()
+ }
+ const dragHint=computed(()=>panes.value.includes(dragging.value)?'该对话已在分屏中':
+   panes.value.length>=3?'最多同时查看四个对话':'')
+ // 只接受侧栏发起的对话拖动，保留输入框原有的引用行为。
+ function startDrag(e:DragEvent,s:Session,pane=false){
+   if(!e.dataTransfer)return
+   e.dataTransfer.setData(sessionType,String(s.ID))
+   moving.value=s.ID;fromPane.value=pane
+ }
+ function endDrag(){moving.value=dragging.value=before.value=after.value=0;fromPane.value=false}
+ function dragOver(e:DragEvent){
+   if(fromPane.value||!moving.value||moving.value===current.value||!e.dataTransfer?.types.includes(sessionType)||workspaceView.value!=='chat'||!active.value)return
+   before.value=after.value=0
+   dragging.value=moving.value
+   e.preventDefault()
+   e.dataTransfer.dropEffect='copy'
+ }
+ function dropSplit(e:DragEvent){
+   const id=dragging.value
+   if(!id||Number(e.dataTransfer?.getData(sessionType))!==id)return
+   e.preventDefault()
+   endDrag()
+   const s=find(id)
+   if(s&&workspaceView.value==='chat'&&!panes.value.includes(id))pin(s)
+ }
  function drop(e:DragEvent){
-   const s=find(Number(e.dataTransfer?.getData('application/x-devdeck-session')))
-   if(s&&s.ID!==current.value)open('quote',s)
+   if(e.dataTransfer?.types.includes(sessionType))dropSplit(e)
    else if(e.dataTransfer?.files.length)void chat.controls.attachFiles(e.dataTransfer.files)
  }
  async function quote(){
@@ -155,5 +219,6 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    finally{saving.value=false}
  }
  return reactive({markup,mode,query,filter,labels,count,shown,jump,projectName,split,sides,panes,width,resize,remove,pin,
+ dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
  target,candidates,edited,quoteError,messages,cache,errors,load,excerpt,extract,open,drop,quote,actions,entries,saving,error,stash})
 }

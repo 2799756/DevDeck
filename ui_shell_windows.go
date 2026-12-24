@@ -874,6 +874,16 @@ func shellHitTest(h w.HWND, s *uiShell, x, y int32) uintptr {
 func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	s := currentShell
 	switch msg {
+	case shellSnipMsg:
+		if s != nil && s.webview != nil && s.splash == 0 {
+			startSnip(a != 0)
+		}
+		return 0
+	case shellSnipReadyMsg:
+		if s != nil {
+			s.deliverSnip()
+		}
+		return 0
 	case w.WM_NCCALCSIZE:
 		if a != 0 && b != nil {
 			// 保留系统左右与底部不可见缩放框以兼容半屏贴靠和原生阴影，仅最大化时扣除顶部溢出。
@@ -1085,6 +1095,9 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		w.DestroyWindow(h)
 		return 0
 	case w.WM_DESTROY:
+		if snip != nil {
+			w.DestroyWindow(snip.hwnd)
+		}
 		if s != nil {
 			s.releaseCOM()
 		}
@@ -1237,6 +1250,8 @@ func runUIShell() error {
 				continue
 			}
 			switch cmd.Op {
+			case "snip":
+				w.PostMessage(hwnd, shellSnipMsg, uintptr(cmd.ID), 0)
 			case "activate":
 				w.PostMessage(hwnd, shellActivateMsg, 0, 0)
 			case "theme":

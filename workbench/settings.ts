@@ -18,7 +18,7 @@ export function defaultGlobalSettings(): GlobalSettings {
     git: { developmentMode:'smart', branchPrefix:'feat/', commitTemplate:'', worktreeDir:'' },
     terminal: { defaultShell:'cmd', fontSize:12, historyLimit:100, persistHistory:true, favoriteCommands:[] },
     notifications: { onApproval:true, onComplete:true, onFailure:true, flashTaskbar:true, soundEnabled:false },
-    shortcuts: { enabled:true, bindings:{ palette:'Ctrl+K', dock:'Ctrl+L', settings:'Ctrl+,', newSession:'Ctrl+N', files:'Ctrl+B' } },
+    shortcuts: { enabled:true, bindings:{ palette:'Ctrl+K', dock:'Ctrl+L', settings:'Ctrl+,', newSession:'Ctrl+N', files:'Ctrl+B', snip:'Ctrl+Alt+S', snipNew:'Ctrl+Alt+A' } },
     privacy: { maxSessions:100, historyRetentionDays:0 },
     advanced: { pollIntervalMs:1200, diagnosticLevel:'normal' },
   }
@@ -100,7 +100,7 @@ const settingsTabSpecs: TabSpec[] = [
     key: 'shortcuts', label: '快捷键',
     fields: [
       { id:'enabled', section:'shortcuts', keywords:'启用全局快捷键 键盘' },
-      { id:'bindings', section:'shortcuts', keywords:'组合键 绑定 搜索历史对话 底部面板 设置中心 新建独立对话 项目文件' },
+      { id:'bindings', section:'shortcuts', keywords:'组合键 绑定 搜索历史对话 底部面板 设置中心 新建独立对话 项目文件 截图' },
     ],
   },
   {
@@ -116,7 +116,7 @@ const settingsTabSpecs: TabSpec[] = [
 ]
 
 const shortcutDefs = Object.entries(defaults.shortcuts.bindings).map(([key,value],i)=>({
-  key, label:['搜索历史对话','底部面板','设置中心','新建独立对话','项目文件'][i], default:value, desc:'默认 '+value,
+  key, label:['搜索历史对话','底部面板','设置中心','新建独立对话','项目文件','截图到当前对话（全局）','截图到新对话（全局）'][i], default:value, desc:'默认 '+value,
 }))
 type Response = { settings: GlobalSettings; shells: ShellOption[]; autostartSupported: boolean; openers?: OpenerInfo[] }
 
