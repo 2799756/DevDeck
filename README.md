@@ -1,89 +1,94 @@
 # DevDeck
 
-DevDeck 是 Windows 上的本地开发工作台。你可以在同一个窗口里管理开发服务、查看日志、与 Agent 对话，并在提交前检查 Git 差异。
+**English** | [简体中文](README.zh-CN.md)
 
-> DevDeck is a local development workbench for Windows built with Go, Win32 and WebView2. Start Maven, Gradle, Node.js and Go projects, monitor services and logs, chat with AI agents and review Git changes in one window.
+DevDeck is a local development workbench for Windows built with Go, Win32, and WebView2. Run projects, read logs, work with multiple AI agents, and review Git diffs in one window.
 
-## 快速上手
+For example, when a service fails to start, you can send the relevant logs to an agent, try a fix in a separate Git worktree, and review the diff before applying it to your main working directory.
 
-1. 将 `DevDeck-Lite.exe` 和 `WebView2Loader.dll` 放在同一目录，启动 `DevDeck-Lite.exe`。工作台需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
-2. **运行项目**。打开「服务总览」，导入项目目录，核对识别出的启动命令和运行环境，再启动服务。支持 Maven、Gradle、Node.js 和 Go 项目。
-3. **使用 Agent**。在「Agent 管理」检查提供商、实例和模型。使用 Codex 或 Claude Code 时，请先准备对应的 CLI 和账号。选择项目内的会话可以结合项目文件提问，也可以按 `Ctrl+N` 新建独立对话。
-4. **查看结果**。在会话中检查 Agent 的回复和改动。多个项目同时运行时，按 `Ctrl+Shift+J` 打开任务中心，按状态筛选并跳回对应会话。
+## Quick start
 
-## 工作台导航
+1. **Launch DevDeck.** Make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed, then run `DevDeck-Lite.exe`. If you cloned the repository, [build from source](#build-from-source) first.
+2. **Run a project.** Open Services (服务总览), import a project directory, and check the detected command and runtime before starting the service. DevDeck supports Maven, Gradle, Node.js, and Go projects.
+3. **Start a conversation.** Check your provider, instance, and model in Agent Management (Agent 管理). For Codex or Claude Code, set up the corresponding CLI and account first. Open a project session to ask about its files, or press `Ctrl+N` for a standalone chat.
+4. **Review the results.** Check the agent’s response and changes in the session. When several projects are active, press `Ctrl+Shift+J` to filter tasks by status and jump back to a conversation.
 
-侧边栏右上角的图标从左到右排列如下。悬停可查看名称，服务和归档入口还会显示数量。
+## Workbench navigation
 
-| 入口 | 用途 |
+The icons at the top right of the sidebar appear in the order below. Hover over an icon to see its name. Services and archived sessions also show counts.
+
+| Sidebar item | What you can do |
 | --- | --- |
-| Agent 管理 | 管理提供商、实例和模型 |
-| 服务总览 | 启动、停止或重启服务，查看资源占用、运行时长和监听端口 |
-| 任务中心 | 跨项目查看待审批、运行中、排队和已结束的任务，以及本地服务 |
-| 已归档 | 查看或恢复归档会话 |
-| 搜索 | 查找历史对话 |
-| 收起侧边栏 | 为对话和代码审查腾出空间 |
+| Agent Management (Agent 管理) | Configure providers, instances, and models |
+| Services (服务总览) | Start, stop, or restart services and check resource usage, uptime, and listening ports |
+| Task Center (任务中心) | Find tasks awaiting approval, running, queued, or finished across projects, and check local services |
+| Archive (已归档) | Browse or restore archived sessions |
+| Search (搜索) | Find past conversations |
+| Collapse Sidebar (收起侧边栏) | Make room for chat and code review |
 
-### 审批与通知
+### Approvals and notifications
 
-- 会话行显示「待审批」或「待回答」。打开对应会话，核对命令、工作目录和权限范围，再决定是否允许操作或提交回答。
-- 连续处理的权限请求默认折叠为一行，例如「权限审批 · 3 条」。展开后可查看和复制每条记录。搜索定位到其中一条时会自动展开。
-- 会话状态变化只在对应会话上提示。复制结果、输入限制等短时反馈会在输入框上方显示，随后自动消失。
-- 在全局设置的「通知」中可以分别配置审批、完成和失败提示音。Windows 托盘气泡仅用于本地服务异常退出。
+- Sessions marked 待审批 need approval. Those marked 待回答 need an answer. Open the session and check the command, working directory, and requested permissions before responding.
+- DevDeck groups consecutive permission requests into a single row, such as 权限审批 · 3 条. Expand it to read or copy individual records. Search expands the group automatically when it finds a match.
+- Status updates appear in the relevant session. Brief messages about clipboard actions or input limits appear above the composer and disappear automatically.
+- In Global Settings (全局设置), open Notifications (通知) to choose separate sounds for approval requests, completed tasks, and failures. Windows tray alerts are reserved for local services that exit unexpectedly.
 
-### 服务与代码检查
+### Services and code review
 
-- **运行环境**。可按项目选择 JDK 或 Node.js 版本，检查 Maven 多模块启动入口，或同步 `package.json` 中的脚本。
-- **进程管理**。DevDeck 通过 Windows Job Object 管理自己启动的进程树。需要释放端口时，先在服务总览停止对应任务。
-- **排查问题**。在项目底部面板查看日志或打开终端。使用「交给 Agent」分析日志前，请检查草稿中是否含有凭证或其他敏感信息。
-- **Git 审查**。查看文件差异、添加评注，或使用独立工作树隔离不同任务的改动。
+- **Runtimes.** Select a JDK or Node.js version per project, check which module starts a Maven application, or sync scripts from `package.json`.
+- **Processes.** DevDeck uses Windows Job Objects to manage the process trees it starts. To free a port, stop the corresponding service in Services.
+- **Troubleshooting.** Read logs or open a terminal in the project’s bottom panel. When using Send to Agent (交给 Agent), check the draft for credentials or other sensitive data before sending it.
+- **Git review.** Inspect file diffs, add review comments, and isolate changes in separate worktrees.
 
-## 默认快捷键
+### Parallel tasks
 
-| 快捷键 | 操作 |
+Give each task in a project its own Git worktree. A new worktree starts with your uncommitted changes. DevDeck records that initial state so it can distinguish your existing edits from the changes made by the task.
+
+In manual mode, review the diff and choose when to apply it. In automatic mode, DevDeck applies completed tasks one at a time. If a change conflicts with newer edits in your main working directory, DevDeck pauses that operation and keeps the worktree for inspection.
+
+## Default shortcuts
+
+| Shortcut | Action |
 | --- | --- |
-| `Ctrl+Alt+D` | 全局唤出或置前 DevDeck |
-| `Ctrl+N` | 新建独立对话 |
-| `Ctrl+K` | 搜索历史对话 |
-| `Ctrl+Shift+J` | 打开任务中心 |
-| `Ctrl+L` | 展开或收起当前项目的底部面板 |
-| `Ctrl+B` | 展开或收起当前项目的文件栏 |
-| `Ctrl+,` | 打开全局设置 |
+| `Ctrl+Alt+D` | Show DevDeck or bring it to the foreground from anywhere in Windows |
+| `Ctrl+N` | Start a standalone chat |
+| `Ctrl+K` | Search conversation history |
+| `Ctrl+Shift+J` | Open Task Center |
+| `Ctrl+L` | Toggle the current project’s bottom panel |
+| `Ctrl+B` | Toggle the current project’s file sidebar |
+| `Ctrl+,` | Open Global Settings |
 
-## 从源码构建
+## Build from source
 
-在 Windows 10 或 11 上准备与 [go.mod](go.mod) 匹配的 Go 工具链，以及 Node.js 和 npm。构建脚本优先使用仓库内的 `.tools/go/bin`。首次构建可能需要联网下载 Go 模块、npm 依赖和微软的 WebView2 加载器。
+On Windows 10 or 11, install the Go toolchain specified in [go.mod](go.mod), along with Node.js and npm. The build script prefers the toolchain in `.tools/go/bin` when present. The first build may need internet access to download Go modules and npm dependencies.
 
-在仓库根目录打开 PowerShell 并运行以下命令。
+Open PowerShell in the repository root and run the following command.
 
 ```powershell
 .\build.ps1
 ```
 
-脚本运行前端测试、TypeScript 检查与资源打包，再执行 Go 模块校验、单元测试和 `go vet`，最后生成并校验以下文件。
+The script runs frontend tests, checks TypeScript, and bundles the UI. It then verifies Go modules, runs Go tests and `go vet`, and builds `build/DevDeck-Lite.exe`.
 
-- `build/DevDeck-Lite.exe`
-- `build/WebView2Loader.dll`
+If Windows reports that the executable is in use, exit the running copy of DevDeck from the system tray and run the script again. Closing the window may leave DevDeck running in the tray.
 
-如果提示文件正在使用，请从系统托盘完全退出旧版 DevDeck，再重新运行脚本。关闭窗口可能只会将应用收进托盘。
+## Source guide
 
-## 主要源码
-
-| 路径 | 内容 |
+| Path | Responsibility |
 | --- | --- |
-| [main.go](main.go) 和 [ui_shell_windows.go](ui_shell_windows.go) | Windows 托盘、全局热键和 WebView2 窗口 |
-| [workbench/](workbench/) | Vue 与 TypeScript 工作台、样式和前端测试 |
-| [workbench.go](workbench.go) 和 [dashboard.go](dashboard.go) | 工作台命令、状态同步和本地接口 |
-| [agent_history.go](agent_history.go) | 会话历史与审批处理 |
-| [project.go](project.go) 和 [process.go](process.go) | 项目配置与进程管理 |
-| [git_review.go](git_review.go) 和 [git_worktree.go](git_worktree.go) | Git 审查与工作树 |
-| [build.ps1](build.ps1) | 测试与 Windows 打包 |
+| [main.go](main.go) and [ui_shell_windows.go](ui_shell_windows.go) | Windows tray, global hotkeys, and WebView2 window |
+| [workbench/](workbench/) | Vue and TypeScript UI, styles, and frontend tests |
+| [workbench.go](workbench.go) and [dashboard.go](dashboard.go) | Workbench commands, state synchronization, and local API |
+| [agent_history.go](agent_history.go) | Session history and approvals |
+| [project.go](project.go) and [process.go](process.go) | Project configuration and process management |
+| [git_review.go](git_review.go) and [git_worktree.go](git_worktree.go) | Git review and worktrees |
+| [build.ps1](build.ps1) | Tests and Windows packaging |
 
-## 本地数据与安全
+## Local data and security
 
-DevDeck 将项目配置、界面偏好和全局设置保存在当前用户的 `%APPDATA%\DevDeck` 目录中，对应文件为 `projects.json`、`ui.json` 和 `settings.json`。
+DevDeck stores project configuration, UI preferences, and global settings in `projects.json`, `ui.json`, and `settings.json` under `%APPDATA%\DevDeck` for the current Windows user.
 
-项目自定义环境变量可能包含明文凭证。请妥善保管配置文件，只运行可信项目的命令。向外部模型发送代码、日志或附件前，请检查内容和所选提供商。
+Custom project environment variables may contain plaintext credentials. Protect your configuration files and run commands only in projects you trust. Before sending code, logs, or attachments to an external model, review the content and check which provider is selected.
 
 ## License
 
