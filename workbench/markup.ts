@@ -23,10 +23,10 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
  const dirty=computed(()=>layers.value.some(list=>list.length))
  const {scale,x,y,reset,zoom}=createImageZoom(()=>ready.value?canvas:null)
  let attachment=false
- const saving=ref(false),error=ref(''),selected=ref(-1),ready=ref(false)
+ const saving=ref(false),error=ref(''),notice=ref(''),selected=ref(-1),ready=ref(false)
  let canvas:HTMLCanvasElement|null=null,image:HTMLImageElement|undefined,drag=-1
  function close(){
-   src.value='';image=undefined;canvas=null;layers.value=[];sources.value=[];ready.value=false;stop();selected.value=-1;error.value=''
+   src.value='';image=undefined;canvas=null;layers.value=[];sources.value=[];ready.value=false;stop();selected.value=-1;error.value='';notice.value=''
  }
  // 在原图坐标中重绘，缩放或高 DPI 不影响输出位置。
  function paint(){
@@ -70,7 +70,7 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
  }
  // 切图只重置视口，批注按附件位置保留，相同图片也能独立编辑。
  async function show(i:number){
-   stop();reset();ready.value=false;error.value=''
+   stop();reset();ready.value=false;error.value='';notice.value=''
    index.value=i;src.value=sources.value[i];selected.value=marks.value.length-1
    const img=image=new Image()
    img.src=src.value
@@ -98,6 +98,7 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
  function start(e:PointerEvent){
    if(!canvas||!ready.value||saving.value||drag!==-1||e.button!==0)return
    if(tool.value==='查看')return
+   error.value='';notice.value=''
    marks.value.push({kind:tool.value,color:color.value,points:[point(e)],note:''})
    selected.value=marks.value.length-1
    if(['文字','批注'].includes(tool.value))void nextTick(()=>document.querySelector<HTMLInputElement>('#deskNote')?.focus())
@@ -113,16 +114,17 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
    paint()
  }
  function stop(){drag=-1}
- function undo(){stop();marks.value.pop();selected.value=marks.value.length-1;paint()}
+ function undo(){stop();error.value='';notice.value='';marks.value.pop();selected.value=marks.value.length-1;paint()}
  watch(()=>marks.value[selected.value]?.note,paint)
  function encode(target:HTMLCanvasElement){
    return new Promise<Blob>((ok,no)=>target.toBlob(b=>b?ok(b):no(Error('无法导出图片')),'image/png'))
  }
  async function copy(){
    if(!canvas)return
+   error.value='';notice.value=''
    try{
      await navigator.clipboard.write([new ClipboardItem({'image/png':encode(canvas)})])
-     error.value='图片已复制'
+     notice.value='图片已复制'
    }catch{error.value='复制失败，请检查剪贴板权限'}
  }
  function download(){
@@ -134,6 +136,7 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
  async function apply(){
    const d=state.draft.value,original=sources.value,edits=layers.value
    if(!canvas||!ready.value||!d||d.loading||saving.value||!dirty.value)return
+   error.value='';notice.value=''
    const notes=page.value?['[网页批注] '+page.value]:[]
    for(const [i,list] of edits.entries()){
      if(list.some(m=>m.kind==='文字'&&!m.note.trim())){error.value='请填写第 '+(i+1)+' 张图片的文字或撤销空文字';return}
@@ -169,6 +172,6 @@ export function createMarkup(state:PanelState,api:ReturnType<typeof createApi>,c
      d.text=text;close();api.showToast('标注已放入草稿')
    }catch(e){error.value=String(e)}finally{saving.value=false}
  }
- return reactive({src,page,tools,tool,color,marks,selected,open,close,start,move,stop,undo,apply,saving,error,ready,
+ return reactive({src,page,tools,tool,color,marks,selected,open,close,start,move,stop,undo,apply,saving,error,notice,ready,
    sources,index,dirty,step,keydown,zoom,scale,x,y,reset,copy,download})
 }

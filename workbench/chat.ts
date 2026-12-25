@@ -402,6 +402,24 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return dir.split(/[\\/]+/).filter(Boolean).at(-1) || ''
   }
 
+  // 只接受当前发送请求的准备进度，切换会话时保留各自的失败提示。
+  const treeStages = ref(new Map<number,string>())
+  const treeFailures = ref(new Map<number,string>())
+  const treeStage = computed(()=>treeStages.value.get(current.value))
+  const treeFailure = computed(()=>treeFailures.value.get(current.value))
+  const mainWriting = computed(()=>saved.value.some(s=>s.Project===active.value?.Project && !s.WorktreeDir && s.Write && busy(s)))
+  async function cancelTreeSetup(){
+    const ID=current.value, SendID=pending.value.get(ID)?.seq
+    if(!SendID || !treeStage.value || treeStage.value==='正在取消')return
+    const stage=treeStage.value
+    treeStages.value.set(ID,'正在取消')
+    try{await apiRequest('/api/command','POST',{Action:'cancelTreeSetup',ID,SendID})}
+    catch(e){
+      if(pending.value.get(ID)?.seq===SendID)treeStages.value.set(ID,stage)
+      showToast(String(e))
+    }
+  }
+
   // 首次发送前显示当前选择，已绑定的工作树优先。
   const developmentChoice = computed(() => active.value?.WorktreeDir ? 'existing' : active.value?.DevelopmentMode || globalSettings.value.git.developmentMode)
   const developmentModes = [
@@ -2610,6 +2628,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   let waitingForFirstFrame = services.framed.value
   // 合并工作区、账号和安装进度，只处理与当前请求一致的回执。
   if(!state.paneID)window.receiveWorkspace = packet => {
+    const setup=packet.TreeSetup
+    if(setup && pending.value.get(setup.ID)?.seq===setup.Seq && treeStages.value.get(setup.ID)!=='正在取消')treeStages.value.set(setup.ID,setup.Stage)
     instances.receive(packet)
     relay.receive(packet)
     let {
@@ -2836,6 +2856,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     missing.value = MissingCLI ?? []
     const valid = new Set([...Chats, ...empty.value.filter(s => ids.has(s.Project))].map(s => s.ID))
+    for(const id of treeFailures.value.keys())if(!valid.has(id))treeFailures.value.delete(id)
     for (const id of dismissedFiles.value.keys()) {
       if (!valid.has(id)) dismissedFiles.value.delete(id)
     }
@@ -2848,6 +2869,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
     for (const [id, request] of pending.value) {
       if (!ProcessedSend || ProcessedSend < request.seq) continue
+      const preparing=treeStages.value.delete(id)
       const sent = Chats.find(c =>
         c.ID === id && (
           c.SendID === request.seq ||
@@ -2857,6 +2879,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         ),
       )
       if (!sent || sent.Status === '失败') {
+        if(ProcessedSend===request.seq && Notice && (preparing || packet.TreeFailed===id)){
+          treeFailures.value.set(id,Notice)
+          notice.value=''
+        }
         state.rejectSend(id)
         continue
       }
@@ -3797,7 +3823,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 发送时立即将正文从草稿移到待确认气泡，附件仍等回执后清理。
-  function send(s: Session) {
+  function send(s: Session, fallback=false) {
     const d = draft.value
     if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
     if (s.ID !== current.value || d.loading) return
@@ -3831,6 +3857,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     permissionPopoverOpen.value = false
     if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
+    treeFailures.value.delete(s.ID)
     promptHistory.value=[...promptHistory.value,d.text].slice(-50)
     historyIndex=-1
     const prompt = d.text.trim().replace(/^\/\//, '/')
@@ -3848,7 +3875,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       {
         Project: s.Project,
         RelayID:s.RelayID,Profile:profile,ClaudeProfile:claudeProfile,
-        DevelopmentMode: !s.SendID && !s.WorktreeDir && s.Project!==standaloneChat && lead!=='API' ? s.DevelopmentMode || globalSettings.value.git.developmentMode : '',
+        DevelopmentMode: fallback===true ? 'fallback' : !s.SendID && !s.WorktreeDir && s.Project!==standaloneChat && lead!=='API' ? s.DevelopmentMode || globalSettings.value.git.developmentMode : '',
         WorktreeDir: s.WorktreeDir || '',
         Lead: lead,
         Helper: helper,
@@ -5000,7 +5027,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
     controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
-    pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
+    treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,

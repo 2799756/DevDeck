@@ -24,6 +24,14 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(s.Status==='已完成'&&s.Parallel&&!s.TreeApplied&&!s.TreeWaiting&&!s.TreeApplying)return '待合并'
    return s.Status==='已完成'?'已完成':''
  }
+ // 映射收件箱状态语义色，区分异常阻断、待决策、待合并与已完成。
+ function tone(label:string){
+   if(label==='测试失败'||label==='执行异常')return 'danger'
+   if(label==='待回答'||label==='待审批')return 'warn'
+   if(label==='待合并')return 'brand'
+   if(label==='已完成')return 'done'
+   return 'muted'
+ }
  const inbox=computed(()=>saved.value.filter(s=>!s.Detached&&s.Status!=='已归档'&&category(s)).map(s=>({s,label:category(s),unread:s.Status==='已完成'&&chat.pendingView.has(s.ID)}))
  .sort((a,b)=>labels.indexOf(a.label)-labels.indexOf(b.label)||Number(b.unread)-Number(a.unread)||(b.s.LastMessageAt||b.s.ID)-(a.s.LastMessageAt||a.s.ID)))
  const count=computed(()=>inbox.value.filter(r=>r.unread||r.label!=='已完成').length)
@@ -218,7 +226,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    }catch(e){error.value=String(e);showToast(error.value)}
    finally{saving.value=false}
  }
- return reactive({markup,mode,query,filter,labels,count,shown,jump,projectName,split,sides,panes,width,resize,remove,pin,
+ return reactive({markup,mode,query,filter,labels,tone,count,shown,jump,projectName,split,sides,panes,width,resize,remove,pin,
  dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
  target,candidates,edited,quoteError,messages,cache,errors,load,excerpt,extract,open,drop,quote,actions,entries,saving,error,stash})
 }

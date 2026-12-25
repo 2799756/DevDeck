@@ -198,13 +198,13 @@
             <div style="min-width:0;flex:1">
               <div class="rowGap">
                 <strong class="monoText" style="font-size:var(--fs-xs)">{{ wt.Branch || (wt.Detached ? '分离头指针' : '主目录') }}</strong>
-                <span class="subtlePill" v-if="wt.IsMain">主工作树</span>
+                <span class="subtlePill" v-if="worktreeState(wt)">{{ worktreeState(wt) }}</span>
               </div>
               <div class="mutedText monoText" style="font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="wt.Path">{{ wt.Path }}</div>
             </div>
             <div class="rowGap">
               <button class="tinyBtn" type="button" title="在此工作树新建独立 Agent 会话" @click="createWorktreeSession(wt)">建会话</button>
-              <button class="tinyBtn danger" type="button" v-if="!wt.IsMain" :disabled="worktreeLoading" @click="removeWorktree(wt)">移除</button>
+              <button class="tinyBtn danger" type="button" v-if="!wt.IsMain && !wt.Locked && worktreeState(wt)!=='会话使用中'" :disabled="worktreeLoading" @click="removeWorktree(wt)">移除</button>
             </div>
           </div>
         </div>

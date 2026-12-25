@@ -232,7 +232,8 @@ func (p *treeApplication) resolve(ctx context.Context, root string, r *treeResol
 	}
 	p.result = strings.TrimSpace(string(raw))
 	p.Blocked = ""
+	p.patch.close()
 	p.patch, err = parallelPatch(ctx, root, p.target, p.result)
-	p.Stamp += fmt.Sprintf(":%x", sha256.Sum256(p.patch))
+	p.Stamp += fmt.Sprintf(":%x", p.patch.digest)
 	return err
 }

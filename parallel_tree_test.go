@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -25,7 +26,7 @@ func TestParallelLifecycle(t *testing.T) {
 	root := worktreeFixture(t)
 	dirs := map[string]string{"p": root}
 	store := &chatStore{jobs: agentSessions{}, file: filepath.Join(t.TempDir(), "agent-sessions.json")}
-	cmd := chatCommand{Action: "send", ID: 1, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", DevelopmentMode: "smart"}}
+	cmd := chatCommand{Action: "send", ID: 1, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", Write: true, DevelopmentMode: "smart"}}
 	if err := store.handle(cmd, dirs); err != nil {
 		t.Fatal(err)
 	}
@@ -387,6 +388,7 @@ func TestParallelDependencies(t *testing.T) {
 	writePreviewFixture(t, tree.Path, "workbench/node_modules/pkg/index.js", "dependency")
 	writePreviewFixture(t, tree.Path, "task.txt", "task")
 	p, err := prepareApplication(ctx, root, tree.Path)
+	defer p.patch.close()
 	if err != nil || p.Blocked != "" {
 		t.Fatal(p.Blocked, err)
 	}
@@ -424,6 +426,7 @@ func TestParallelPatchCheck(t *testing.T) {
 	}
 	writePreviewFixture(t, tree.Path, "new.txt", "task")
 	p, err := prepareApplication(ctx, root, tree.Path)
+	defer p.patch.close()
 	if err != nil || p.Blocked != "" {
 		t.Fatal(err, p.Blocked)
 	}
@@ -658,6 +661,7 @@ func TestParallelDevDeckBuild(t *testing.T) {
 	}
 	writePreviewFixture(t, tree.Path, "task.txt", "task")
 	p, err := prepareApplication(ctx, root, tree.Path)
+	defer p.patch.close()
 	if err != nil || p.Blocked != "" {
 		t.Fatal(p.Blocked, err)
 	}
@@ -780,5 +784,109 @@ func TestParallelStageMatch(t *testing.T) {
 		if _, e := os.Stat(filepath.Join(root, name)); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestParallelSmartRouting(t *testing.T) {
+	root := worktreeFixture(t)
+	writePreviewFixture(t, root, "dirty.txt", "local")
+	store := &chatStore{jobs: agentSessions{}}
+	for i, write := range []bool{false, true, false, true} {
+		cmd := chatCommand{Action: "send", ID: i + 1, Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", Write: write, DevelopmentMode: "smart"}}
+		if err := store.handle(cmd, map[string]string{"p": root}); err != nil {
+			t.Fatal(err)
+		}
+		if (store.find(i+1).Parallel != nil) != (i == 3) {
+			t.Fatalf("第 %d 个会话目录错误", i+1)
+		}
+	}
+}
+
+// 在创建工作树前固定换行策略，避免 Windows 自动转换测试数据。
+func TestParallelLargePatch(t *testing.T) {
+	root := worktreeFixture(t)
+	writePreviewFixture(t, root, ".gitattributes", "*.txt -text\n")
+	commitParallelFixture(t, root)
+	data := strings.Repeat("large line\n", 650000)
+	writePreviewFixture(t, root, "large.txt", data)
+	tr, err := newParallelTree(root, 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, e := os.ReadFile(filepath.Join(tr.Path, "large.txt")); e != nil || string(b) != data {
+		t.Fatal("复制不完整", e)
+	}
+	writePreviewFixture(t, tr.Path, "second.txt", data)
+	p, err := inspectParallel(t.Context(), root, tr.Path)
+	if err != nil || p.Stamp == "" || !strings.Contains(p.Patch, "预览仅显示") {
+		t.Fatal("预览失败", err)
+	}
+	app, err := prepareApplication(t.Context(), root, tr.Path)
+	defer app.patch.close()
+	if err != nil || app.Stamp != p.Stamp {
+		t.Fatal("预览指纹不符", err)
+	}
+	if err = applyPatch(t.Context(), root, app.patch); err != nil {
+		t.Fatal(err)
+	}
+	if b, e := os.ReadFile(filepath.Join(root, "second.txt")); e != nil || string(b) != data {
+		t.Fatal("应用不完整", e)
+	}
+	if err = clearAppliedTree(t.Context(), root, tr, app); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParallelCancelAndFallback(t *testing.T) {
+	root := worktreeFixture(t)
+	cmd := chatCommand{ID: 17, SendID: 44, Action: "send", Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", Write: true, DevelopmentMode: "parallel"}}
+	cmd.treeProgress = func(stage string) {
+		if stage == "记录主目录快照" {
+			cancel, ok := treeCancels.Load(treeSend{17, 44})
+			if !ok {
+				t.Fatal("缺少取消入口")
+			}
+			cancel.(context.CancelFunc)()
+		}
+	}
+	store := &chatStore{jobs: agentSessions{}}
+	dirs := map[string]string{"p": root}
+	if err := store.handle(cmd, dirs); err == nil || !strings.Contains(err.Error(), "已取消") {
+		t.Fatal(err)
+	}
+	trees, err := listGitWorktrees(t.Context(), root)
+	if err != nil || len(trees) != 1 || store.find(17) != nil {
+		t.Fatal("取消后残留", err)
+	}
+	cmd.Request.DevelopmentMode = "fallback"
+	store.items = []*chatSession{{ID: 1, Project: "p", Dir: root, Write: true, Status: "待确认"}}
+	if err = store.handle(cmd, dirs); err == nil || !strings.Contains(err.Error(), "主目录有写入任务") {
+		t.Fatal(err)
+	}
+	store.items[0].Dir = t.TempDir()
+	if err = store.handle(cmd, dirs); err != nil || store.find(17).Dir != root {
+		t.Fatal(err)
+	}
+}
+
+func TestParallelInterruptedRecovery(t *testing.T) {
+	s := chatSession{Status: "进行中", Parallel: &parallelTree{Path: "tree", Auto: true}, WorktreeDir: "tree"}
+	s.recoverInterrupted()
+	if s.Status != "失败" || s.TreeIssue == "" || s.WorktreeDir != "tree" || s.Parallel == nil {
+		t.Fatal("中断后应保留绑定并提示核对")
+	}
+}
+
+func TestParallelPendingAttributes(t *testing.T) {
+	root := worktreeFixture(t)
+	writePreviewFixture(t, root, ".gitattributes", "*.txt -text\n")
+	writePreviewFixture(t, root, "pending.txt", "pending\n")
+	tree, err := newParallelTree(root, 22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(tree.Path, "pending.txt"))
+	if err != nil || string(data) != "pending\n" {
+		t.Fatal("未沿用待提交的换行规则", err)
 	}
 }

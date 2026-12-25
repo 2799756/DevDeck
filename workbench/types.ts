@@ -406,6 +406,8 @@ export type Packet = {
   Rows?: Stat[]
   Checking?: boolean
   Limit?: number
+  TreeFailed?: number
+  TreeSetup?: { ID:number; Seq:number; Stage:string }
   ProcessedSend: number
   State: { LogDraft?: string; Projects: Project[]; Select: string }
   Selected: number

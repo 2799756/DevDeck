@@ -162,6 +162,7 @@ type chatSession struct {
 }
 
 type chatCommand struct {
+	treeProgress                                func(string)
 	KeepSelection                               bool `json:",omitempty"`
 	treeReply                                   chan treeApplyResult
 	BindSecret                                  bool
@@ -761,7 +762,7 @@ func (store *chatStore) update(e agentEvent) {
 }
 
 // handle 在后台串行校验任务归属并处理启动、停止、审批和归档。
-func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
+func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleErr error) {
 	maxSessions := currentSettings().Privacy.MaxSessions
 	if cmd.Action == "pruneArchived" {
 		for i := len(store.items) - 1; i >= 0; i-- {
@@ -1183,10 +1184,13 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 	var parallel *parallelTree
 	if s == nil && q.Project != standaloneChat && q.Lead != "API" && q.WorktreeDir == "" {
 		mode := q.DevelopmentMode
-		if mode != "" && mode != "smart" && mode != "parallel" && mode != "local" {
+		if mode != "" && mode != "smart" && mode != "parallel" && mode != "local" && mode != "fallback" {
 			return fmt.Errorf("开发模式无效")
 		}
-		if mode == "parallel" || mode == "smart" && (store.projectBusy(q.Project) || q.Write && supportsParallel(dir)) {
+		if mode == "fallback" && store.targetRunning(dir) {
+			return fmt.Errorf("主目录有写入任务，请等待结束或重试独立工作树")
+		}
+		if mode == "parallel" || mode == "smart" && q.Write && store.targetRunning(dir) {
 			if store.activeCount(dirs) >= maxSessions {
 				return fmt.Errorf("已达 %d 个活跃会话，请先归档", maxSessions)
 			}
@@ -1199,7 +1203,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			if len(q.Prompt) > 16000 {
 				return fmt.Errorf("消息过长")
 			}
-			tree, err := newParallelTree(dir, q.ID)
+			tree, err := createSessionTree(dir, cmd)
 			if err != nil {
 				return err
 			}
@@ -1209,7 +1213,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) error {
 			// 首次消息未通过附件校验时，只回收本次创建且仍为空的工作树。
 			defer func() {
 				if s == nil {
-					tree.discardUnused(dirs[q.Project])
+					if e := tree.discardUnused(dirs[q.Project]); e != nil {
+						handleErr = fmt.Errorf("%w；请在工作树管理中检查 %s（%s）：%v", handleErr, tree.Path, tree.Branch, e)
+					}
 				}
 			}()
 		}

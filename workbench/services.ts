@@ -91,11 +91,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     frameAction('sync')
   }
 
-  // 排除可交互元素，仅允许在顶栏、侧栏顶、文件栏顶、观测栏顶、浏览器标签栏与覆盖页顶栏空白区拖动或双击最大化。
+  // 排除可交互元素，仅允许在顶栏、侧栏顶、文件栏顶、观测栏顶、浏览器标签栏、分屏顶栏与覆盖页顶栏空白区拖动或双击最大化。
   function frameTarget(e: MouseEvent) {
     const el = e.target as Element | null
     if (!framed.value || e.button !== 0 || !el) return false
-    return !!el.closest('.mainTop,.sideTop,.overlayHead,.fileDrawerHead,.dockBar,.browserTabBar') &&
+    return !!el.closest('.mainTop,.sideTop,.overlayHead,.fileDrawerHead,.dockBar,.browserTabBar,.deskPaneHead') &&
       !el.closest('button,a,input,select,textarea,[role="button"],[role="tab"],.menuPopover')
   }
 

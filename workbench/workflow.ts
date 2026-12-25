@@ -55,6 +55,16 @@ export function createWorkflow(state:PanelState, api:ReturnType<typeof createApi
     if(s.TreeIssue)return '需检查工作树'
     return s.Status==='已完成' ? (i.Session ? '待验收':'方案待确认') : s.Status
   }
+  // 映射需求状态语义色，区分失败阻断、待关注、进行中、待验收、已完成与中性态。
+  function tone(i:Item) {
+    const value=status(i)
+    if(['测试失败','失败','超时','会话不可用'].includes(value))return 'danger'
+    if(['需检查工作树','待确认','等待中','草稿'].includes(value))return 'warn'
+    if(['进行中','发送中'].includes(value))return 'live'
+    if(['待验收','方案待确认','待执行'].includes(value))return 'brand'
+    if(['已合并','已完成'].includes(value))return 'done'
+    return 'muted'
+  }
   // API 使用项目编号和版本号隔离并发写入。
   function path(id=project.value){return '/api/plan?project='+encodeURIComponent(id)}
   // 切换项目时清理旧列表，失败时不允许用空数据覆盖已有记录。
@@ -195,5 +205,5 @@ export function createWorkflow(state:PanelState, api:ReturnType<typeof createApi
     // 保留权限限制及账号异常时的原生提示和草稿。
     chat.send(s)
   }
-  return reactive({visible,busy,ready,error,project,tab,text,editing,prefs,lead,leads,dirty,rows,session,status,load,open,search,stage,stages,start,undo,capture,revert,remember,update,edit,record,jump,launch})
+  return reactive({visible,busy,ready,error,project,tab,text,editing,prefs,lead,leads,dirty,rows,session,status,tone,load,open,search,stage,stages,start,undo,capture,revert,remember,update,edit,record,jump,launch})
 }

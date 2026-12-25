@@ -6,10 +6,10 @@ const root=__dirname
 const groups=[
   [/^workflow|^workbench\/(styles\/)?workflow/,['WorkflowPlan','WorkflowApply','ReplyGuidance'],'需求管理|项目偏好只记录|并行开发随首次发送'],
   [/^(agents|agent_history|chat_title|codex_verification|codex_server)\.go$/,['ReplyGuidance','AgentValidation','CodexVerification.*'],'Codex 测试失败|侧栏收尾'],
-  [/^parallel_/,['Parallel.*'],'工作树直接应用|工作树冲突|并行开发随首次发送'],
+  [/^parallel_/,['Parallel.*'],'工作树准备|工作树直接应用|工作树冲突|并行开发随首次发送'],
   [/^workbench\/(chat|panel|composer|types|session_list|services|verification)\./,[],'需求管理|并行开发随首次发送|Codex 测试失败|新会话优先采用项目模型'],
   [/^workbench\/(settings|settings_modal)\./,[],'设置搜索|设置支持'],
-  [/^workbench\/(git|review_overlay)\./,[],'工作树冲突|提交图|上游合并|批量与远端'],
+  [/^workbench\/(git|review_overlay)\./,[],'工作树标记|工作树推导|工作树冲突|提交图|上游合并|批量与远端'],
   [/^workbench\/format\./,[],'Markdown|流式|代码围栏'],
   [/^workbench\/(usage|account_list|agentHub)\./,[],'账号偏好|额度|用量'],
   [/^dashboard\.go$/,['DashboardProjectRoutes','WorkflowPlan'],''],

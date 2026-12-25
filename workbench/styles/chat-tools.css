@@ -418,7 +418,7 @@
 .previewActions {top:18px;right:clamp(12px,2vw,28px)}
 .framed .previewActions {top:54px}
 .previewActions button {position:static;width:40px;height:40px;padding:0}
-.previewScale {bottom:16px;padding:3px;gap:1px;font-size:13px;font-variant-numeric:tabular-nums}
+.previewScale {bottom:16px;padding:3px;gap:1px;font-size:var(--fs-control);font-variant-numeric:tabular-nums}
 .previewScale button {display:grid;place-items:center;height:32px;min-width:32px;border-radius:20px;color:inherit;padding:0 7px;background:transparent}
 .previewScale button:nth-child(2) {min-width:58px}
 .previewScale span {border-left:1px solid #ffffff42;padding:0 12px;margin-left:4px}

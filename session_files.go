@@ -101,6 +101,9 @@ func (s *chatSession) recoverInterrupted() {
 	if !s.interrupted() {
 		return
 	}
+	if s.Parallel != nil && s.TreeIssue == "" {
+		s.TreeIssue = "上次运行中断，已保留工作树，请检查改动后再继续或应用"
+	}
 	s.Status = "失败"
 	s.ActiveSubtasks = nil
 	s.Interaction = nil

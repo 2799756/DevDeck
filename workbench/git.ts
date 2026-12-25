@@ -799,10 +799,21 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     }
   }
 
+  // 仅提示疑似残留目录，名称匹配不授予自动清理权限。
+  function worktreeState(wt:GitWorktree){
+    if(wt.IsMain)return '主工作树'
+    if(wt.Locked)return '已锁定'
+    const normalize=(path:string)=>path.replaceAll('\\','/').toLowerCase()
+    const path=normalize(wt.Path)
+    if(state.sessions?.value.some(s=>s.WorktreeDir && normalize(s.WorktreeDir)===path && s.Status!=='已归档'))return '会话使用中'
+    const name=wt.Branch?.match(/dd-\d+-[a-z0-9]{6}$/)?.[0]
+    return name && path.endsWith('-'+name) ? '未关联会话' : ''
+  }
+
   // 禁止删除主工作树或当前列表之外的目录。
   async function removeWorktree(wt: GitWorktree) {
     const project = reviewProject()
-    if (wt.IsMain || worktreeLoading.value || !worktrees.value.some(w => w.Path === wt.Path && !w.IsMain)) return
+    if (wt.IsMain || wt.Locked || worktreeState(wt)==='会话使用中' || worktreeLoading.value || !worktrees.value.some(w => w.Path === wt.Path && !w.IsMain)) return
     if (project && await confirmAction('移除工作树', '确认移除工作树及其目录？\n' + wt.Path, true) && project === reviewProject()) return changeTree({ op: 'remove', targetDir: wt.Path })
   }
 
@@ -830,7 +841,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     diffComments, activeCommentIdx, diffCommentDraft, commentLine, openDiffCommentBox, submitDiffComment,
     commentsAtLine, removeDiffComment, clearDiffComments, sendDiffCommentsToAgent,
     worktrees, worktreeLoading, worktreeForm, loadWorktrees, onWorktreeSectionToggle,
-    submitCreateWorktree, removeWorktree, createWorktreeSession, selectedRoundID, selectCheckpoint,
+    submitCreateWorktree, removeWorktree, worktreeState, createWorktreeSession, selectedRoundID, selectCheckpoint,
     review, reviewDismissed, side, findPath, confirming, waiting, tabs,
     changeNames, fileList, visibleFiles, groupByDirectory, toggleDirectory, reviewRows, selectedFile, fileSummary, diffTotals,
     commitGraph, gitMenu, gitPanel, toggleGitDetail, openTreeManager, diffMarks, diffLines, diffRows, diffLayout, splitDiff, firstHunk, branchName, commitSubjects, gitAction, openChanges, closeChanges,

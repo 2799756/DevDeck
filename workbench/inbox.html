@@ -1,15 +1,25 @@
-<main v-else-if="workspaceView==='inbox'" class="planBoard deskInbox">
-  <header class="planHeader">
-    <button v-if="!sidebarOpen" class="planLink" @click="sidebarOpen=true">展开侧栏</button>
-    <h2>Agent 收件箱</h2><button class="planLink" @click="workspaceView='chat'">返回对话</button>
+<main v-else-if="workspaceView==='inbox'" class="planBoard deskInbox" aria-label="Agent 收件箱">
+  <header class="mainTop planHeader">
+    <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen=true" title="展开侧边栏" aria-label="展开侧栏">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+    </button>
+    <button class="planBack" @click="workspaceView='chat'" title="切换到对话工作台">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3.5-4.5 4.5 4.5 4.5"/></svg>
+      返回对话
+    </button>
+    <h2>Agent 收件箱</h2>
   </header>
   <div class="planBody">
-    <nav><button v-for="label in ['全部','未查看',...desk.labels]" :aria-pressed="desk.filter===label" @click="desk.filter=label">{{label}}</button></nav>
-    <p v-if="!desk.shown.length" class="deskEmpty">暂无{{desk.filter==='全部'?'待查看':desk.filter}}的任务</p>
-    <button class="deskRow" v-for="{s,label,unread} in desk.shown" :key="s.ID" @click="desk.jump(s)">
-      <span class="deskBadge" :class="{urgent:label==='执行异常'||label==='测试失败'}">{{label}}</span>
-      <span><strong>{{s.Title || s.SubTask || '对话 #'+s.ID}}</strong><small>{{desk.projectName(s)}} · {{s.Lead}} {{s.ParentID?' · 子线程':''}} {{s.TreeIssue || s.Verification?.Summary || s.Progress}}</small></span>
-      <small v-if="unread">未查看</small>
-    </button>
+    <div class="planContent">
+      <nav class="deskFilters" aria-label="按任务状态筛选"><button v-for="label in ['全部','未查看',...desk.labels]" :key="label" :aria-pressed="desk.filter===label" @click="desk.filter=label">{{label}}</button></nav>
+      <p v-if="!desk.shown.length" class="deskEmpty">暂无{{desk.filter==='全部'?'待查看':desk.filter}}的任务</p>
+      <div v-else class="deskInboxList">
+        <button class="deskRow" v-for="{s,label,unread} in desk.shown" :key="s.ID" @click="desk.jump(s)">
+          <span class="deskBadge" :data-tone="desk.tone(label)" :class="{urgent:label==='执行异常'||label==='测试失败'}">{{label}}</span>
+          <span class="deskRowBody"><strong>{{s.Title || s.SubTask || '对话 #'+s.ID}}</strong><small>{{desk.projectName(s)}} · {{s.Lead}} {{s.ParentID?' · 子线程':''}} {{s.TreeIssue || s.Verification?.Summary || s.Progress}}</small></span>
+          <span v-if="unread" class="deskUnread">未查看</span>
+        </button>
+      </div>
+    </div>
   </div>
 </main>

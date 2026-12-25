@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"errors"
 	"fmt"
 	"os"
@@ -11,24 +11,6 @@ import (
 	"sync"
 	"time"
 )
-
-// supportsParallel 仅在有分支和提交的仓库根目录自动隔离首个写入任务。
-func supportsParallel(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	trees, err := listGitWorktrees(ctx, dir)
-	if err == nil {
-		for _, w := range trees {
-			if strings.EqualFold(w.Path, dir) && w.Branch != "" && strings.Trim(w.Head, "0") != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // checkSnapshotIndex 检查真实索引中是否有未解决的冲突。
 func checkSnapshotIndex(ctx context.Context, dir string) error {
@@ -77,39 +59,38 @@ func parallelBase(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(string(raw)), nil
 }
 
-// parallelPatch 生成可供 git apply 使用的二进制差异。
-func parallelPatch(ctx context.Context, dir, from, to string) ([]byte, error) {
-	return runGit(ctx, dir, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--")
-}
-
-// applyPatch 使用同一份补丁预检并写入工作目录，始终保留真实暂存区。
-func applyPatch(ctx context.Context, dir string, patch []byte) error {
-	if len(patch) == 0 {
-		return nil
-	}
-	if _, err := runGitInput(ctx, dir, "", patch, "apply", "--check", "--whitespace=nowarn", "-"); err != nil {
-		return fmt.Errorf("补丁预检失败，未写入工作目录：%w", err)
-	}
-	_, err := runGitInput(ctx, dir, "", patch, "apply", "--whitespace=nowarn", "-")
-	return err
-}
-
 // seedParallel 复制启动时的工作区内容，不暂存主目录或任务目录中的文件。
-func seedParallel(ctx context.Context, root string, t *parallelTree) error {
+func seedParallel(parent context.Context, root string, t *parallelTree, report func(string)) error {
+	report("记录主目录快照")
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
 	base, err := parallelSnapshot(ctx, root)
 	if err != nil {
 		return err
 	}
+	cancel()
+	report("复制项目当前修改")
+	ctx, cancel = context.WithTimeout(parent, 3*time.Minute)
+	defer cancel()
 	patch, err := parallelPatch(ctx, root, t.Start, base)
+	defer patch.close()
 	if err != nil {
 		return err
 	}
 	if _, err = runGit(ctx, t.Path, "update-ref", "refs/worktree/devdeck-base", base); err != nil {
 		return err
 	}
+	// .gitattributes 也可能未提交。新目录尚未写入规则时，按初始快照转换换行。
+	if patch.attributes {
+		patch.attrSource = base
+	}
 	if err = applyPatch(ctx, t.Path, patch); err != nil {
 		return err
 	}
+	cancel()
+	report("校验工作树内容")
+	ctx, cancel = context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
 	actual, err := parallelSnapshot(ctx, t.Path)
 	if err != nil {
 		return err
@@ -118,16 +99,16 @@ func seedParallel(ctx context.Context, root string, t *parallelTree) error {
 		return fmt.Errorf("工作树内容与初始快照不一致，已保留 %s", t.Path)
 	}
 	t.Snapshot = base
-	return nil
+	return parent.Err()
 }
 
 type treeApplication struct {
-	legacy bool
-	index  string
+	legacy          bool
+	index, headTree string
 	treePreview
 	conflictPaths                                           []string
 	initial, source, target, sourceHead, targetHead, result string
-	patch                                                   []byte
+	patch                                                   diskPatch
 }
 
 // prepareApplication 将起点、当前主目录和任务结果三方预合并，冲突时不触碰工作区。
@@ -155,12 +136,12 @@ func prepareMerge(ctx context.Context, root, path string, preview bool) (p treeA
 	// 分支归属核实后再访问任务目录，独立读取起点、索引和两端文件。
 	var wg sync.WaitGroup
 	var sourceErr, targetErr, ignoredErr, stagedErr, rootErr, baseErr error
-	var headTree string
+
 	wg.Go(func() {
 		raw, e := runGit(ctx, path, "rev-parse", p.sourceHead+"^{tree}", "refs/worktree/devdeck-base^{tree}")
 		baseErr = e
 		if e == nil {
-			headTree, p.initial, _ = strings.Cut(strings.TrimSpace(string(raw)), "\n")
+			p.headTree, p.initial, _ = strings.Cut(strings.TrimSpace(string(raw)), "\n")
 		}
 	})
 	wg.Go(func() { p.source, sourceErr = snapshotFiles(ctx, path) })
@@ -197,7 +178,7 @@ func prepareMerge(ctx context.Context, root, path string, preview bool) (p treeA
 	}
 	// 确认范围包括任务来源及是否清理，主目录只核对涉及的内容。
 	p.Stamp = fmt.Sprintf("%s:%s:%s:%t", p.sourceHead, p.initial, p.source, p.Retain != "")
-	if p.index != headTree {
+	if p.index != p.headTree {
 		if err = p.checkIndex(ctx, path); err != nil {
 			return p, err
 		}
@@ -233,7 +214,7 @@ func prepareMerge(ctx context.Context, root, path string, preview bool) (p treeA
 		}
 	}
 	// 主目录无关变化不影响确认，仍绑定任务来源和完整二进制补丁。
-	p.Stamp += fmt.Sprintf(":%x", sha256.Sum256(p.patch))
+	p.Stamp += fmt.Sprintf(":%x", p.patch.digest)
 	return p, err
 }
 
@@ -271,6 +252,7 @@ func inspectParallel(ctx context.Context, root, path string) (treePreview, error
 // previewParallel 以相同快照预览冲突选择或最终补丁。
 func previewParallel(ctx context.Context, root, path string, resolution *treeResolution) (treePreview, error) {
 	p, err := prepareMerge(ctx, root, path, resolution == nil)
+	defer func() { p.patch.close() }()
 	if err != nil {
 		return p.treePreview, err
 	}
@@ -289,7 +271,7 @@ func previewParallel(ctx context.Context, root, path string, resolution *treeRes
 
 // readPreviewDiff 读取供用户核对的变更统计和文本差异。
 func (p *treeApplication) readPreviewDiff(ctx context.Context, root, from, to string) error {
-	raw, err := runGit(ctx, root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch", from, to, "--")
+	raw, err := boundedTreePreview(ctx, root, from, to)
 	if err != nil {
 		return err
 	}
@@ -305,14 +287,18 @@ func (r *retainedTree) Error() string { return r.notice }
 
 // clearAppliedTree 复核两端后仅撤回已应用的工作区差异，使用非强制移除。
 func clearAppliedTree(ctx context.Context, root string, t *parallelTree, p treeApplication) (err error) {
-	for dir, want := range map[string]string{root: p.result, t.Path: p.source} {
-		got, err := parallelSnapshot(ctx, dir)
-		if err != nil {
-			return err
-		}
-		if got != want {
-			return fmt.Errorf("应用期间文件发生变化")
-		}
+	// 两端使用独立临时索引，可并行复核，清理前必须都通过。
+	var wg sync.WaitGroup
+	var source, target string
+	var sourceErr, targetErr error
+	wg.Go(func() { source, sourceErr = parallelSnapshot(ctx, t.Path) })
+	wg.Go(func() { target, targetErr = parallelSnapshot(ctx, root) })
+	wg.Wait()
+	if err = errors.Join(sourceErr, targetErr); err != nil {
+		return err
+	}
+	if source != p.source || target != p.result {
+		return fmt.Errorf("应用期间文件发生变化")
 	}
 	head, err := runGit(ctx, t.Path, "rev-parse", "HEAD")
 	if err != nil || strings.TrimSpace(string(head)) != p.sourceHead {
@@ -332,22 +318,29 @@ func clearAppliedTree(ctx context.Context, root string, t *parallelTree, p treeA
 	if notice != "" {
 		return &retainedTree{notice}
 	}
-	undo, err := parallelPatch(ctx, t.Path, p.source, p.sourceHead)
+	// 已核对的 HEAD 树无需再生成空补丁。
+	cleanupBase := p.headTree
+	if cleanupBase == "" {
+		cleanupBase = p.sourceHead
+	}
+	undo, err := parallelPatch(ctx, t.Path, p.source, cleanupBase)
+	defer undo.close()
 	if err != nil {
 		return err
 	}
 	// 仅撤回已核实的任务暂存差异，清理失败时还原原始暂存版本。
-	unstage, err := parallelPatch(ctx, t.Path, p.index, p.sourceHead)
+	unstage, err := parallelPatch(ctx, t.Path, p.index, cleanupBase)
+	defer unstage.close()
 	if err != nil {
 		return err
 	}
-	if len(unstage) > 0 {
-		if _, err = runGitInput(ctx, t.Path, "", unstage, "apply", "--cached", "--whitespace=nowarn", "-"); err != nil {
+	if unstage.files > 0 {
+		if err = unstage.apply(ctx, t.Path, "--cached", "--whitespace=nowarn", "-"); err != nil {
 			return err
 		}
 		defer func() {
 			if err != nil {
-				if _, restore := runGitInput(ctx, t.Path, "", unstage, "apply", "--cached", "-R", "--whitespace=nowarn", "-"); restore != nil {
+				if restore := unstage.apply(ctx, t.Path, "--cached", "-R", "--whitespace=nowarn", "-"); restore != nil {
 					err = errors.Join(err, fmt.Errorf("恢复暂存快照 %s：%w", p.index, restore))
 				}
 			}
@@ -359,8 +352,8 @@ func clearAppliedTree(ctx context.Context, root string, t *parallelTree, p treeA
 	if err = cleanTree(ctx, t.Path, true); err == nil {
 		err = removeGitWorktree(ctx, root, t.Path)
 	}
-	if err != nil && len(undo) > 0 {
-		if _, restore := runGitInput(ctx, t.Path, "", undo, "apply", "-R", "--whitespace=nowarn", "-"); restore != nil {
+	if err != nil && undo.files > 0 {
+		if restore := undo.apply(ctx, t.Path, "-R", "--whitespace=nowarn", "-"); restore != nil {
 			return fmt.Errorf("清理失败，任务快照 %s：%w", p.source, restore)
 		}
 	}

@@ -32,6 +32,17 @@
               </div>
               <div v-else-if="modelError && team.includes('Codex')" class="composerNote warn">暂时无法获取 Codex 模型 <button type="button" class="textBtn" @click="instances.refresh()">重试</button></div>
               <div v-else-if="agyError && team.includes('Antigravity')" class="composerNote warn">暂时无法连接 Antigravity <button type="button" class="textBtn" :disabled="agyChecking" @click="command('refreshAgyModels')">{{agyChecking?'连接中…':'重试'}}</button></div>
+              <div v-if="treeStage" class="composerNote info accountIssueNote" role="status">
+                <span>{{ treeStage }}…</span>
+                <button type="button" class="textBtn" :disabled="treeStage==='正在取消'" @click="cancelTreeSetup">取消准备</button>
+              </div>
+              <div v-else-if="treeFailure" class="composerNote warn accountIssueNote" role="alert">
+                <span>{{ treeFailure }}</span>
+                <button type="button" class="textBtn" :disabled="!draft.text.trim() || busy(active)" @click="send(active)">重试</button>
+                <button v-if="!mainWriting && !active.WorktreeDir" type="button" class="textBtn" :disabled="!draft.text.trim() || busy(active)" @click="send(active,true)">在主目录执行</button>
+                <button type="button" class="textBtn" @click="openTreeManager()">管理工作树</button>
+                <button type="button" class="textBtn" aria-label="关闭工作树提示" @click="treeFailures.delete(active.ID)">关闭</button>
+              </div>
               <div v-if="pendingSwitchSummary" class="composerNote info pendingSwitchNote" role="status">
                 <span>将切换至 <strong>{{ pendingSwitchSummary.target }}</strong> · {{ pendingSwitchSummary.hint }}</span>
                 <button type="button" class="textBtn" @click="cancelPendingSwitch()">取消</button>

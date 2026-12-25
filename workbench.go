@@ -131,6 +131,8 @@ func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSessio
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
+	TreeFailed                  int              `json:",omitempty"`
+	TreeSetup                   *treeSetupStatus `json:",omitempty"`
 	SecretHosts                 map[string]string
 	SecretRequests              map[int]*secretRequest
 	SecretNames                 []string
@@ -251,6 +253,13 @@ func closeWorkbench() {
 		close(workspaceUpdates)
 		workspaceUpdates = nil
 	}
+}
+
+// treeSetupStatus 只向对应发送请求展示准备阶段。
+type treeSetupStatus struct {
+	ID    int
+	Seq   int64
+	Stage string
 }
 
 // workbenchWindow 连接会话事件循环与本地广播器。
@@ -1820,6 +1829,20 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				if cmd.Action == "send" {
 					sendStart, sendSession = time.Now(), cmd.ID
 					packet.ProcessedSend = cmd.SendID
+					packet.TreeFailed = 0
+					if win != nil {
+						cmd.treeProgress = func(stage string) {
+							view := packet
+							packet.TreeFailed = cmd.ID
+							view.ProcessedSend = 0
+							view.TreeSetup = &treeSetupStatus{cmd.ID, cmd.SendID, stage}
+							chats, e := store.workspaceList(packet.State.dirs, packet.Selected, true)
+							if e == nil {
+								view.Chats = chats
+								win.enqueue(view)
+							}
+						}
+					}
 					if cmd.SecretName != "" {
 						packet.Notice = "已停用明文发送，请通过密钥授权卡片操作"
 						break
@@ -1863,6 +1886,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					packet.Notice = "历史读取失败，已暂停修改以保护原文件"
 				} else if err := store.handle(cmd, packet.State.dirs); err != nil {
 					packet.Notice = err.Error()
+					if cmd.Action == "send" && cmd.Request.DevelopmentMode == "fallback" {
+						packet.TreeFailed = cmd.ID
+					}
 					// 应用成功但临时分支仍被 Git 保留时，也要持久化已经归档的会话。
 					if cmd.Action == "finishTree" {
 						if item := store.find(cmd.ID); item != nil && item.Status == "已归档" && !item.saved {
@@ -1870,6 +1896,9 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 						}
 					}
 				} else {
+					if cmd.Action == "send" {
+						packet.TreeFailed = 0
+					}
 					if cmd.Action == "finishTree" {
 						reviewer.close(&packet)
 						packet.Notice = "已应用到主目录，未自动暂存或提交，会话已归档"

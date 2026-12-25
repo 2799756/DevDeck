@@ -1,4 +1,4 @@
-<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" @vue:mounted="$event.el.showModal()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
+<dialog v-if="desk.mode || mark.src" class="deskDialog" :class="{deskArt:mark.src}" tabindex="-1" @vue:mounted="$event.el.showModal(); if (!$event.el.querySelector('[autofocus]')) $event.el.focus()" @mousedown.stop @click.stop @contextmenu.stop @keydown.stop="mark.keydown" @cancel.prevent="!mark.saving && (mark.close(),desk.mode='')" @keydown.ctrl.z="mark.src && !mark.saving && $event.target.tagName!=='INPUT' && ($event.preventDefault(),mark.undo())">
   <header>
     <strong>{{mark.src?(mark.page?'网页多点批注':'图片预览'):desk.mode==='stash'?'暂存草稿':'引用其他对话'}}</strong>
     <template v-if="mark.src">
@@ -12,7 +12,7 @@
       </button>
       <i class="artDivider"></i>
     </template>
-    <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    <button class="iconBtn sm" aria-label="关闭面板" :disabled="mark.saving" @click="mark.close();desk.mode=''"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
   </header>
   <template v-if="mark.src">
     <nav class="artTools" aria-label="图片编辑工具">
@@ -48,33 +48,37 @@
         <button title="恢复初始大小" aria-label="恢复初始大小" @click="mark.reset()">{{Math.round(mark.scale*100)}}%</button>
         <button aria-label="放大" :disabled="mark.scale>=8" @click="mark.zoom(1)"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
       </div>
-      <small v-if="mark.error" role="status">{{mark.error}}</small>
+      <small v-if="mark.error" class="deskError" role="alert">{{mark.error}}</small>
+      <small v-else-if="mark.notice" class="deskNotice" role="status">{{mark.notice}}</small>
       <small v-else class="artHint">{{!mark.ready?'正在加载图片…':mark.tool==='查看'?'滚轮缩放'+(mark.sources.length>1?' · ← → 切换图片':''):mark.tool==='批注'?'点击图片添加编号批注':mark.tool==='文字'?'点击图片放置文字':'在图片上拖动绘制'+mark.tool}}</small>
       <button class="deskPrimary" :disabled="!mark.ready||!mark.dirty||mark.saving" @click="mark.apply()">{{mark.saving?'正在保存…':mark.page?'放入草稿':'保存修改'}}</button>
     </footer>
   </template>
   <template v-else-if="desk.mode==='stash'">
-    <small>当前项目 · 恢复为副本，原稿保留至手动删除</small>
+    <small class="deskSub">当前项目 · 恢复为副本，原稿保留至手动删除</small>
     <div class="deskList">
-      <p v-if="!desk.entries.length">暂无暂存，输入内容后按 Ctrl+S 保存。</p>
+      <p v-if="!desk.entries.length" class="deskEmpty">暂无暂存，输入内容后按 Ctrl+S 保存。</p>
       <div class="deskLine" v-for="row in desk.entries" :key="row.ID">
         <button class="deskRow" :disabled="desk.saving" @click="desk.stash('read',row.ID)"><span>{{row.Text || '仅附件'}}<small>{{new Date(row.At).toLocaleString()}} · {{row.Count}} 个附件</small></span></button>
-        <button class="planLink" :disabled="desk.saving" @click="desk.stash('delete',row.ID)">删除</button>
+        <button class="deskDangerBtn" :disabled="desk.saving" @click="desk.stash('delete',row.ID)">删除</button>
       </div>
-    </div><small>{{desk.error}}</small>
+    </div>
+    <small v-if="desk.error" class="deskError" role="alert">{{desk.error}}</small>
   </template>
   <template v-else-if="desk.target">
-    <strong>{{desk.projectName(desk.target)}} / {{desk.target.Title}}</strong>
-    <small>预填最近 12 条可见消息（最多 24000 字符），请核对后引用。仅包含下方文字。</small>
-    <button v-if="desk.errors.has(desk.target.ID)" class="planLink" @click="desk.load(desk.target)">读取失败，重试</button>
-    <small role="alert" v-if="desk.quoteError">{{desk.quoteError}}</small>
+    <div class="deskQuoteHead">
+      <strong>{{desk.projectName(desk.target)}} / {{desk.target.Title}}</strong>
+      <small>预填最近 12 条可见消息（最多 24000 字符），请核对后引用。仅包含下方文字。</small>
+    </div>
+    <button v-if="desk.errors.has(desk.target.ID)" class="deskRetryBtn" @click="desk.load(desk.target)">读取失败，重试</button>
+    <small v-if="desk.quoteError" class="deskError" role="alert">{{desk.quoteError}}</small>
     <textarea v-model="desk.excerpt" @input="desk.edited=true" rows="12" aria-label="引用内容" placeholder="暂无可引用的消息"></textarea>
-    <footer><button class="planLink" @click="desk.open('quote')">重新选择</button><button class="deskPrimary" :disabled="!desk.excerpt.trim()||draft?.loading" @click="desk.quote()">加入草稿</button></footer>
+    <footer><button class="deskSecondary" @click="desk.open('quote')">重新选择</button><button class="deskPrimary" :disabled="!desk.excerpt.trim()||draft?.loading" @click="desk.quote()">加入草稿</button></footer>
   </template>
   <template v-else>
     <input type="search" v-model="desk.query" placeholder="搜索项目或会话" autofocus>
     <div class="deskList">
-      <p v-if="!desk.candidates.length">没有其他匹配的对话</p>
+      <p v-if="!desk.candidates.length" class="deskEmpty">没有其他匹配的对话</p>
       <button class="deskRow" v-for="s in desk.candidates" :key="s.ID" @click="desk.open('quote',s)">
         <span>{{s.Title || s.Lead}}<small>{{desk.projectName(s)}} · {{s.Status}}</small></span>
       </button>

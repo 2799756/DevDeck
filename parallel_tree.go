@@ -1,13 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,19 +19,49 @@ type parallelTree struct {
 	Snapshot                  string
 }
 
-// projectBusy 包括排队及等待确认的会话，避免连续发送时复用同一目录。
-func (store *chatStore) projectBusy(project string) bool {
-	for _, s := range store.items {
-		if s.Project == project && (s.interrupted() || store.jobs[s.ID] != nil) {
-			return true
-		}
-	}
-	return false
-}
-
 // newParallelTree 从当前分支创建独立工作树并带入本地修改。
 func newParallelTree(root string, id int) (*parallelTree, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	return createSessionTree(root, chatCommand{ID: id})
+}
+
+// 同一窗口的发送命令串行处理，取消请求通过 HTTP 独立到达。
+type treeSend struct {
+	id  int
+	seq int64
+}
+
+var treeCancels sync.Map
+
+func createSessionTree(root string, cmd chatCommand) (tree *parallelTree, err error) {
+	id := cmd.ID
+	parentCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	key := treeSend{id, cmd.SendID}
+	if cmd.treeProgress != nil {
+		treeCancels.Store(key, stop)
+		defer treeCancels.Delete(key)
+	}
+	stage := ""
+	report := func(name string) {
+		stage = name
+		if cmd.treeProgress != nil {
+			cmd.treeProgress(name)
+		}
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		if parentCtx.Err() != nil || errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("已取消工作树准备（%s）：%w", stage, err)
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("%s超时：%w", stage, err)
+		} else {
+			err = fmt.Errorf("%s失败：%w", stage, err)
+		}
+	}()
+	report("检查 Git 仓库")
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 	defer cancel()
 	trees, err := listGitWorktrees(ctx, root)
 	if err != nil {
@@ -57,18 +88,25 @@ func newParallelTree(root string, id int) (*parallelTree, error) {
 			return nil, fmt.Errorf("请将工作树父目录设在项目之外")
 		}
 	}
+	cancel()
+	report("创建独立工作树")
+	ctx, cancel = context.WithTimeout(parentCtx, 3*time.Minute)
+	defer cancel()
 	w, err := createGitWorktree(ctx, root, target, cfg.BranchPrefix+name, true)
 	if err != nil {
-		return nil, fmt.Errorf("并行开发创建失败：%w", err)
+		return nil, fmt.Errorf("%w，请检查 %s（%s）", err, target, cfg.BranchPrefix+name)
 	}
 	t := &parallelTree{Path: w.Path, Branch: w.Branch, Base: base.Branch, Start: w.Head}
 	if w.Head != base.Head {
-		t.discardUnused(root)
-		return nil, fmt.Errorf("创建时项目分支已变化，请重试")
+		err = fmt.Errorf("创建时项目分支已变化，请重试")
+	} else {
+		err = seedParallel(parentCtx, root, t, report)
 	}
-	if err = seedParallel(ctx, root, t); err != nil {
-		t.discardUnused(root)
-		return nil, fmt.Errorf("复制项目当前修改失败：%w", err)
+	if err != nil {
+		if cleanup := t.discardUnused(root); cleanup != nil {
+			return nil, fmt.Errorf("%w；请在工作树管理中检查 %s（%s）：%v", err, t.Path, t.Branch, cleanup)
+		}
+		return nil, err
 	}
 	return t, nil
 }
@@ -174,20 +212,30 @@ func cleanTree(ctx context.Context, dir string, removing bool) error {
 }
 
 // discardUnused 只删除仍在起点且未写入文件的自动工作树。
-func (t *parallelTree) discardUnused(root string) {
+func (t *parallelTree) discardUnused(root string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	trees, err := listGitWorktrees(ctx, root)
 	if err != nil {
-		return
+		return err
 	}
 	for _, w := range trees {
-		if w.Path == t.Path && w.Head == t.Start && w.Branch == t.Branch && !w.IsMain && !w.Locked && cleanTree(ctx, w.Path, true) == nil {
-			if removeGitWorktree(ctx, root, w.Path) == nil {
-				_, _ = runGit(ctx, root, "branch", "-d", "--", w.Branch)
-			}
+		if w.Path != t.Path {
+			continue
 		}
+		if w.Head != t.Start || w.Branch != t.Branch || w.IsMain || w.Locked {
+			return fmt.Errorf("工作树状态已变化")
+		}
+		if err = cleanTree(ctx, w.Path, true); err != nil {
+			return err
+		}
+		if err = removeGitWorktree(ctx, root, w.Path); err != nil {
+			return err
+		}
+		_, err = runGit(ctx, root, "branch", "-d", "--", w.Branch)
+		return err
 	}
+	return fmt.Errorf("工作树未登记")
 }
 
 type treePreview struct {
@@ -250,9 +298,10 @@ func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]stri
 			return fmt.Errorf("其他会话仍关联此工作树，请保留目录并手动检查")
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	p, err := prepareApplication(ctx, root, t.Path)
+	defer func() { p.patch.close() }()
 	if err != nil {
 		return err
 	}
@@ -321,14 +370,19 @@ func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]stri
 		return err
 	}
 	defer unlock()
-	ctx = context.WithValue(ctx, lockedAgentTree{}, writeRoot(t.Path))
+
+	writeCtx, stopWrite := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer stopWrite()
+	ctx = writeCtx
 	if err = applyPatch(ctx, root, p.patch); err != nil {
-		return fmt.Errorf("主目录已变化，未能应用，请重新预览：%w", err)
+		return fmt.Errorf("应用到主目录失败，请重新预览：%w", err)
 	}
-	if out != nil && len(p.patch) > 0 {
-		// --no-renames 补丁中每个文件各有一行独立的 diff 头。
-		out.Files = 1 + bytes.Count(p.patch, []byte("\ndiff --git "))
+	if out != nil {
+		out.Files = p.patch.files
 	}
+	cleanupCtx, stopCleanup := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer stopCleanup()
+	ctx = context.WithValue(cleanupCtx, lockedAgentTree{}, writeRoot(t.Path))
 	err = clearAppliedTree(ctx, root, t, p)
 	if retained, ok := err.(*retainedTree); ok {
 		// 保留工作树时推进已核实的基线，后续只应用新增改动。

@@ -54,8 +54,8 @@ func runGitInput(ctx context.Context, dir, index string, input []byte, args ...s
 	return runGitWithEnv(ctx, dir, index, input, nil, args...)
 }
 
-// runGitWithEnv 在清理继承的 Git 变量后追加本次调用的环境设置。
-func runGitWithEnv(ctx context.Context, dir, index string, input []byte, env []string, args ...string) ([]byte, error) {
+// gitCommand 统一普通读取和流式补丁的环境与参数。
+func gitCommand(ctx context.Context, dir, index string, env []string, args ...string) *exec.Cmd {
 	flags := []string{"--no-pager", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false"}
 	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
 	cmd.Dir = dir
@@ -70,6 +70,11 @@ func runGitWithEnv(ctx context.Context, dir, index string, input []byte, env []s
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
+	return cmd
+}
+
+func runGitWithEnv(ctx context.Context, dir, index string, input []byte, env []string, args ...string) ([]byte, error) {
+	cmd := gitCommand(ctx, dir, index, env, args...)
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
@@ -78,15 +83,27 @@ func runGitWithEnv(ctx context.Context, dir, index string, input []byte, env []s
 		return nil, err
 	}
 	if err = cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("无法运行 Git，请检查安装及 PATH")
 	}
 	data, err := io.ReadAll(io.LimitReader(out, (6<<20)+1))
 	if len(data) > 6<<20 || err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, fmt.Errorf("Git 输出超过限制或读取失败")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("读取 Git 输出失败：%w", err)
+		}
+		return nil, fmt.Errorf("Git 输出超过 6 MiB 限制")
 	}
 	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	var status *exec.ExitError
 	if err != nil && !(slices.Contains(args, "--no-index") && errors.As(err, &status) && status.ExitCode() == 1) {
 		if len(args) > 0 && args[0] == "merge-tree" && errors.As(err, &status) && status.ExitCode() == 1 {

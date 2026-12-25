@@ -208,6 +208,7 @@
             <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认开发模式</strong>
+                <small>自动模式下，仅当主目录已有写入任务时，新写入会话才创建独立工作树。</small>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'smart'" @click="globalDraft.git.developmentMode = 'smart'">自动</button>

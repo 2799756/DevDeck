@@ -7,7 +7,7 @@
 .framed .layoutSplit:is(:has(.fileDrawer), :has(.browserPane)) .mainTop { padding-right: 14px; }
 .framed .fileDrawerHead { padding-right: 140px; }
 .framed .layoutSplit:has(.browserPane) .fileDrawerHead { padding-right: 10px; }
-.framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead { user-select: none; }
+.framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead, .framed .deskPaneHead { user-select: none; }
 
 .windowTopResize {
   position: fixed; top: 0; left: 0; right: 0; height: 4px;
@@ -30,6 +30,10 @@
 .windowButtons button:hover { background: var(--surface-hover); color: var(--ink); }
 .windowButtons button:focus-visible { outline-offset: -2px; }
 .windowButtons button:last-child:hover { background: var(--win-close-hover); color: var(--action-fg); }
+/* 浅色模式下图片灯箱采用深色遮罩，右上角无边框三键同步切为浅色高对比度图标。 */
+.appShell:has(.lightboxVeil) .windowButtons button { color: rgb(255 255 255 / 86%); }
+.appShell:has(.lightboxVeil) .windowButtons button:hover { background: rgb(255 255 255 / 16%); color: #ffffff; }
+.appShell:has(.lightboxVeil) .windowButtons button:last-child:hover { background: var(--win-close-hover); color: #ffffff; }
 
 .mainTop {
   height: 46px; flex: none;

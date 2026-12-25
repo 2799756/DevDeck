@@ -749,6 +749,12 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		} else if err := decodeBody(r, &q); err != nil {
 			return nil, err
 		}
+		if q.Action == "cancelTreeSetup" {
+			if cancel, ok := treeCancels.Load(treeSend{q.ID, q.SendID}); ok {
+				cancel.(context.CancelFunc)()
+			}
+			return ok, nil
+		}
 		if q.Action == "applyTree" {
 			q.treeReply = make(chan treeApplyResult, 1)
 		}
@@ -959,7 +965,11 @@ func (d *dashboard) projectResource(r *http.Request) (any, error) {
 	if !validDir(p.Dir) {
 		return nil, fmt.Errorf("项目目录不可用")
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	timeout := 30 * time.Second
+	if r.URL.Path == "/api/git/worktrees" {
+		timeout = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	if q.WorktreeDir != "" && r.URL.Path != "/api/git/worktrees" {
 		p.Dir, err = registeredWorktree(p.Dir, q.WorktreeDir)

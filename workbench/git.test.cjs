@@ -434,3 +434,14 @@ test('Git 右键暂存等待目标文件凭据，原文件不受影响',async()=
  assert.equal(commands.at(-1).Review.Op,'stage')
  assert.equal(commands.at(-1).Review.Stamp,'b')
 })
+
+test('工作树标记未关联的临时目录并保护已绑定会话',async()=>{
+ const wt={Path:'D:/trees/demo-dd-18-abcdef',Branch:'feat/dd-18-abcdef'}
+ const {g,state,calls}=await fixture(()=>[wt])
+ await g.loadWorktrees()
+ assert.equal(g.worktreeState(wt),'未关联会话')
+ state.sessions={value:[{WorktreeDir:wt.Path.toUpperCase(),Status:'进行中'}]}
+ assert.equal(g.worktreeState(wt),'会话使用中')
+ await g.removeWorktree(wt)
+ assert.equal(calls.length,1)
+})

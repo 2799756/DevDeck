@@ -55,7 +55,7 @@ func (store *chatStore) completeTrees(dirs map[string]string, reviewed int, appl
 // targetRunning 仅等待主目录写入任务，允许只读问答继续运行。
 func (store *chatStore) targetRunning(root string) bool {
 	for _, other := range store.items {
-		if other.Write && strings.EqualFold(other.Dir, root) && (other.interrupted() || store.jobs[other.ID] != nil) {
+		if other.Write && (other.interrupted() || store.jobs[other.ID] != nil) && (strings.EqualFold(other.Dir, root) || writeRoot(other.Dir) == writeRoot(root)) {
 			return true
 		}
 	}

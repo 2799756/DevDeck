@@ -9784,3 +9784,80 @@ test('原生桌面壳失焦后收到聚焦、点击或按键应立即恢复激�
   emit('focus')
   assert.equal(classSet.has('windowInactive'), false)
 })
+
+test('工作树准备进度按发送编号匹配，失败后恢复草稿并可切回主目录',async()=>{
+  const {vm,actions,window}=panel()
+  vm.draft.text='测试工作树'
+  vm.send(vm.active)
+  const {ID,SendID}=actions.at(-1)
+  const packet={Chats:[],State:{Projects:[{ID:'p',Name:'项目'}]},Models:[],Selected:0}
+  window.receiveWorkspace({...packet,TreeSetup:{ID,Seq:SendID,Stage:'复制项目当前修改'}})
+  assert.match(await renderPanel(vm),/取消准备/)
+  window.receiveWorkspace({...packet,ProcessedSend:SendID,Notice:'复制项目当前修改失败'})
+  assert.equal(vm.draft.text,'测试工作树')
+  assert.match(await renderPanel(vm),/在主目录执行/)
+  vm.send(vm.active,true)
+  assert.equal(actions.at(-1).Request.DevelopmentMode,'fallback')
+})
+
+test('需求管理、收件箱、分屏与标注弹窗的语义色、窗口拖动与无边框避让回归', async () => {
+  const { vm, window } = panel(async () => ({
+    ok: true,
+    text: async () => JSON.stringify({ Version: 1, Items: [], Preferences: [] }),
+  }))
+  // 1. 分屏与收件箱顶栏空白区允许拖动桌面窗口，内部按钮仍被排除。
+  vm.framed = true
+  const mkTarget = (matches) => ({
+    closest(sel) {
+      return matches.some(m => sel.split(',').map(s => s.trim()).includes(m)) ? {} : null
+    },
+  })
+  assert.equal(vm.frameTarget({ button: 0, target: mkTarget(['.deskPaneHead']) }), true)
+  assert.equal(vm.frameTarget({ button: 0, target: mkTarget(['.deskPaneHead', 'button']) }), false)
+  assert.equal(vm.frameTarget({ button: 0, target: mkTarget(['.mainTop']) }), true)
+
+  // 2. 收件箱与需求管理状态语义色映射。
+  assert.equal(vm.desk.tone('测试失败'), 'danger')
+  assert.equal(vm.desk.tone('执行异常'), 'danger')
+  assert.equal(vm.desk.tone('待回答'), 'warn')
+  assert.equal(vm.desk.tone('待审批'), 'warn')
+  assert.equal(vm.desk.tone('待合并'), 'brand')
+  assert.equal(vm.desk.tone('已完成'), 'done')
+
+  window.receiveWorkspace({
+    Chats: [
+      { ID: 10, Project: 'p', Title: '失败会话', Lead: 'Codex', Status: '已完成', SendID: 1, Verification: { Status: 'failed' } },
+      { ID: 11, Project: 'p', Title: '冲突会话', Lead: 'Codex', Status: '已完成', SendID: 2, TreeIssue: '存在冲突' },
+      { ID: 12, Project: 'p', Title: '进行中会话', Lead: 'Codex', Status: '进行中', SendID: 3 },
+      { ID: 13, Project: 'p', Title: '待验收会话', Lead: 'Codex', Status: '已完成', SendID: 4 },
+      { ID: 14, Project: 'p', Title: '已合并会话', Lead: 'Codex', Status: '已完成', SendID: 5, TreeApplied: true },
+    ],
+    State: { Projects: [{ ID: 'p', Name: 'DevDeck' }] },
+    Models: [],
+    Selected: 10,
+  })
+  vm.workflow.project = 'p'
+  assert.equal(vm.workflow.tone({ ID: 'a', Text: 't', State: '待执行', Session: 10, Exploration: 0 }), 'danger')
+  assert.equal(vm.workflow.tone({ ID: 'b', Text: 't', State: '待执行', Session: 11, Exploration: 0 }), 'warn')
+  assert.equal(vm.workflow.tone({ ID: 'c', Text: 't', State: '待执行', Session: 12, Exploration: 0 }), 'live')
+  assert.equal(vm.workflow.tone({ ID: 'd', Text: 't', State: '待执行', Session: 13, Exploration: 0 }), 'brand')
+  assert.equal(vm.workflow.tone({ ID: 'e', Text: 't', State: '待执行', Session: 14, Exploration: 0 }), 'done')
+  assert.equal(vm.workflow.tone({ ID: 'f', Text: 't', State: '待处理', Session: 0, Exploration: 0 }), 'muted')
+  assert.equal(vm.workflow.tone({ ID: 'g', Text: 't', State: '待执行', Session: 999, Exploration: 0 }), 'danger')
+
+  // 3. 核对模板图标统一与 CSS 避让/缩放/浅色灯箱规则。
+  const inboxHTML = readFileSync(require.resolve('./inbox.html'), 'utf8')
+  const splitHTML = readFileSync(require.resolve('./desk_split.html'), 'utf8')
+  const browserHTML = readFileSync(require.resolve('./browser_pane.html'), 'utf8')
+  const workflowCSS = readFileSync(require.resolve('./styles/workflow.css'), 'utf8')
+  const deskCSS = readFileSync(require.resolve('./styles/desk.css'), 'utf8')
+  const workspaceCSS = readFileSync(require.resolve('./styles/workspace.css'), 'utf8')
+  assert.match(inboxHTML, /<header class="mainTop planHeader">/)
+  assert.match(splitHTML, /<header class="deskPaneHead">/)
+  assert.doesNotMatch(splitHTML, />×</)
+  assert.doesNotMatch(browserHTML, />✎</)
+  assert.doesNotMatch(deskCSS, /font-size:\s*\d+px/)
+  assert.match(deskCSS, /:not\(:has\(\.browserPane\)\):not\(:has\(\.fileDrawer\)\)\s+\.workspace:not\(\.dockRight\)\s+\.deskSides/)
+  assert.match(workflowCSS, /:not\(:has\(\.browserPane\)\):not\(:has\(\.fileDrawer\)\)\s+\.workspace:not\(\.dockRight\)\s+\.planBoard\s+\.planHeader/)
+  assert.match(workspaceCSS, /\.appShell:has\(\.lightboxVeil\)\s+\.windowButtons\s+button/)
+})
