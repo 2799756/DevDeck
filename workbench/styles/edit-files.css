@@ -1,0 +1,71 @@
+/* 文件变更与审批差异列表，采用苹果圆角卡片与柔和无边框语义胶囊。 */
+.editFiles {
+  margin: 7px 0 9px 20px;
+  display: flex; flex-direction: column; gap: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.editFiles > .tinyBtn {
+  align-self: flex-start; height: 26px; padding: 0 11px;
+  border-radius: var(--radius-pill);
+  color: var(--ink-2); background: var(--ctrl-grad);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+}
+.editFiles > .tinyBtn:hover:not(:disabled) {
+  background: var(--ctrl-grad-hover); border-color: var(--line-strong); color: var(--ink);
+}
+.editFiles details {
+  border: 1px solid var(--glass-border); border-radius: 12px;
+  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
+  overflow: hidden; transition: border-color .16s var(--ease-apple), box-shadow .16s var(--ease-apple);
+}
+.editFiles details:hover, .editFiles details[open] { border-color: var(--line-strong); }
+.editFiles summary {
+  display: flex; align-items: center; gap: 9px; padding: 8px 12px;
+  cursor: pointer; list-style: none; border-radius: 12px;
+  transition: background-color .14s ease;
+}
+.editFiles summary::-webkit-details-marker { display: none; }
+.editFiles summary:hover { background: var(--surface-hover); }
+.editFiles details[open] > summary {
+  background: color-mix(in srgb, var(--bg-subtle) 84%, var(--surface)); border-bottom: 1px solid var(--line);
+  border-radius: 12px 12px 0 0;
+}
+.editFiles .editKind {
+  flex: none; padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.45;
+  background: var(--segment-bg); color: var(--ink-2); border: none;
+}
+.editFiles .editKind[data-kind="add"] { background: var(--green-soft); color: var(--green); }
+.editFiles .editKind[data-kind="delete"] { background: var(--red-soft); color: var(--red); }
+.editFiles .editKind[data-kind="update"] { background: var(--blue-soft); color: var(--blue); }
+.editFiles .editKind[data-kind="move"] { background: var(--amber-soft); color: var(--amber); }
+.editFiles .editPath {
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 500;
+  color: var(--ink); overflow-wrap: anywhere;
+}
+.editFiles :is(.tok-add, .tok-del) { flex: none; font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
+.editFiles .diffToggle { flex: none; font-size: var(--fs-xs); font-weight: 500; color: var(--blue); white-space: nowrap; }
+.editFiles .diffToggle::after { content: "打开差异"; }
+.editFiles details[open] .diffToggle::after { content: "收起差异"; }
+.editFiles summary:hover .editPath { text-decoration: underline; text-underline-offset: 2px; }
+
+/* 审批卡与工作步骤内的差异正文紧贴卡片容器，消除多余左缩进。 */
+.approvalCard .editFiles { margin: 0 0 12px; max-height: 42vh; overflow: auto; font-size: var(--fs-label); }
+.approvalCard .editFiles summary { flex-wrap: wrap; }
+.editFiles .activityDetail,
+.workSteps .editFiles .activityDetail,
+.approvalCard .editFiles .activityDetail {
+  margin: 0; padding: 10px 12px; max-height: 42vh;
+  background: var(--code-bg); color: var(--code-ink);
+  border: 0; border-radius: 0; box-shadow: none;
+  white-space: pre; tab-size: 4; overflow: auto;
+}
+.approvalCard .diffWarning { color: var(--amber); font-size: var(--fs-sm); margin: 0 0 8px; }
+.approvalCard .editFiles summary .diffWarning {
+  margin: 0; padding: 1px 7px; border-radius: var(--radius-pill);
+  background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium);
+}
+@container workspace (max-width: 560px) {
+  .editFiles { margin-left: 0; }
+}

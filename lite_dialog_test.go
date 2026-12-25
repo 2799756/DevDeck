@@ -4,8 +4,8 @@ import (
 	w "github.com/lxn/win"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -23,24 +23,6 @@ func TestModernFolderDialogCOM(t *testing.T) {
 	defer dlg.release()
 	if err = configureFolderDialog(dlg, "测试选择文件夹", true); err != nil {
 		t.Fatalf("configureFolderDialog failed: %v", err)
-	}
-}
-
-// TestStripAnsi 验证日志 ANSI 颜色转义清理结果。
-func TestStripAnsi(t *testing.T) {
-	in := "\x1b[32m[INFO]\x1b[0m Listening on \x1b[36mhttp://localhost:5173\x1b[0m"
-	want := "[INFO] Listening on http://localhost:5173"
-	if got := stripAnsi(in); got != want {
-		t.Fatalf("stripAnsi = %q, want %q", got, want)
-	}
-}
-
-// TestFilterLogText 验证日志关键字过滤与计数。
-func TestFilterLogText(t *testing.T) {
-	text := "[INFO] Booting\n[ERROR] Port 8080 occupied\n[WARN] Retrying\n[error] Failed"
-	got, n := filterLogText(text, "ERROR")
-	if n != 2 || !strings.Contains(got, "8080") || !strings.Contains(got, "Failed") {
-		t.Fatalf("filterLogText = (%q, %d)", got, n)
 	}
 }
 
@@ -88,13 +70,13 @@ func TestBuildVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{projects: []Project{{Dir: d, Tasks: []Task{{ID: "old", Service: true, Command: "npm run dev"}}}}}
-	a.syncScripts()
+	syncScriptsForTest(t, a)
 	p := &a.projects[0]
 	if len(p.Tasks) != 4 || p.Tasks[3].Command != "npm run preview" || p.Tasks[0].ID != "old" || p.Tasks[1].Command != "npm run build:prod" || p.Tasks[2].Command != "npm run build:stage" || p.Tasks[1].Service || p.Tasks[2].Service {
 		t.Fatal(p.Tasks)
 	}
 	p.Tasks = p.Tasks[:1]
-	a.syncScripts()
+	syncScriptsForTest(t, a)
 	if len(p.Tasks) != 1 {
 		t.Fatal("恢复了已删除命令")
 	}
@@ -119,9 +101,9 @@ func TestCustomScripts(t *testing.T) {
 	p.Tasks = append(p.Tasks, Task{ID: "manual", Command: "echo hi"})
 	a.projects = []Project{p}
 	save(`{"scripts":{"dev":"vite","build:qa":"vite build","test:unit":"test"}}`)
-	a.syncScripts()
+	syncScriptsForTest(t, a)
 	q := a.projects[0]
-	if len(q.Tasks) != 4 || q.Tasks[0] != p.Tasks[0] || q.Tasks[1].Command != "npm run build:qa" || q.Tasks[2].ID != "manual" || q.Tasks[3].Command != "npm run test:unit" {
+	if len(q.Tasks) != 4 || !reflect.DeepEqual(q.Tasks[0], p.Tasks[0]) || q.Tasks[1].Command != "npm run build:qa" || q.Tasks[2].ID != "manual" || q.Tasks[3].Command != "npm run test:unit" {
 		t.Fatal(q.Tasks)
 	}
 }
@@ -139,13 +121,23 @@ func TestScriptSyncRelease(t *testing.T) {
 	for _, task := range p.Tasks {
 		a.runs[task.ID] = &run{}
 	}
-	if a.syncScripts() {
+	if syncScriptsForTest(t, a) {
 		t.Fatal("相同脚本不应触发重绘")
 	}
 	if err := os.WriteFile(path, []byte(`{"scripts":{"dev":"vite"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !a.syncScripts() || a.runs[p.Scripts["lint"].ID] != nil || a.runs[p.Scripts["dev"].ID] == nil {
+	if !syncScriptsForTest(t, a) || a.runs[p.Scripts["lint"].ID] != nil || a.runs[p.Scripts["dev"].ID] == nil {
 		t.Fatal("日志回收范围错误")
 	}
+}
+
+// syncScriptsForTest 在脚本同步失败时直接报告原因。
+func syncScriptsForTest(t *testing.T, a *App) bool {
+	t.Helper()
+	changed, err := a.syncAndSaveScripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changed
 }

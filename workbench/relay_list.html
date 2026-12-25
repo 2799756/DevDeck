@@ -1,0 +1,66 @@
+<!-- API 账号整页详情与新建页：选中单个 API 账号直接平铺展示状态与编辑表单，点击 + 整页展示新建表单。 -->
+<section class="instancePane directory relayDirectory">
+  <p v-if="!relay.form && relay.error" class="warning" role="alert">{{ relay.error }}</p>
+  <p v-else-if="!relay.form && relay.notice" role="status" class="checkline">{{ relay.notice }}</p>
+
+  <!-- 1. 添加 / 复制 API 账号整页表单 -->
+  <section v-if="hubView.kind === 'add' && hubView.provider === 'API'" class="detailSectionCard relayDetailCard newRelay" aria-label="添加 API 账号">
+    <template v-if="relay.form && !relay.form.ID" v-for="api in [relay.form]" :key="'new'">
+      <!-- include:relay_accounts.html -->
+    </template>
+  </section>
+
+  <!-- 2. 选中单个 API 账号整页详情（概览卡 + 平铺编辑表单） -->
+  <template v-else-if="hubView.kind === 'relay' && selectedRelay">
+    <section class="detailHeroCard relayHeroCard" :aria-label="selectedRelay.Name + ' 状态概览'">
+      <div class="detailHeroTop">
+        <div class="detailIdentity accountName">
+          <strong class="relayName" :title="selectedRelay.Name">{{ selectedRelay.Name }}</strong>
+          <small v-if="active?.Lead === 'API' && active.RelayID === selectedRelay.ID" class="accountBadge current">当前会话</small>
+          <small v-if="relay.runningCount(selectedRelay.ID) > 0" class="accountBadge running relayRunningBadge">运行中 {{ relay.runningCount(selectedRelay.ID) }}</small>
+          <span class="relayPill relayProtoPill" :data-proto="selectedRelay.Protocol" :title="relay.protocols[selectedRelay.Protocol] || selectedRelay.Protocol">
+            {{ relay.protocolShort(selectedRelay.Protocol) }}
+          </span>
+        </div>
+        <div class="detailHeroToggle">
+          <button type="button" class="ghostBtn xs"
+                  :disabled="hubBusy || relay.busy || !!relay.error"
+                  :title="'预填 ' + selectedRelay.Base + ' 新增同站 API 账号'"
+                  @click="openAddView('API', selectedRelay.Base, selectedRelay.Protocol)">
+            + 同站新增
+          </button>
+        </div>
+      </div>
+
+      <div class="detailStatusRow accountMeta relayMeta">
+        <code class="relayModelId" :title="selectedRelay.Model">{{ selectedRelay.Model }}</code>
+        <span v-if="selectedRelay.Effort && selectedRelay.Protocol !== 'messages'" class="relayPill relayCapPill" :title="'推理强度：' + formatEffortLabel(selectedRelay.Effort)">
+          推理 {{ formatEffortLabel(selectedRelay.Effort, false) }}
+        </span>
+        <span v-if="selectedRelay.Rotate && (selectedRelay.KeyCount || 1) > 1" class="relayPill relayCapPill" :title="'已配置 ' + selectedRelay.KeyCount + ' 个密钥按顺序轮询'">
+          轮询 {{ selectedRelay.KeyCount }} 密钥
+        </span>
+        <span v-if="selectedRelay.FallbackID" class="relayPill relayCapPill" :title="'遇到 429 / 5xx / 连接异常时转发至 ' + (relay.accountName(selectedRelay.FallbackID) || '备用账号')">
+          备用 → {{ relay.accountName(selectedRelay.FallbackID) || '已移除' }}
+        </span>
+        <span v-if="relay.checkingId === selectedRelay.ID && (relay.checkingAction === 'probeRelay' || relay.checkingAction === 'testRelay')"
+              class="relayProbeBadge checking" role="status">
+          {{ relay.checkingAction === 'testRelay' ? '试发消息中…' : '检查连通中…' }}
+        </span>
+        <span v-else-if="relay.probeStatus[selectedRelay.ID]" class="relayProbeBadge"
+              :class="relay.probeStatus[selectedRelay.ID].status" :title="relay.probeStatus[selectedRelay.ID].detail">
+          {{ relay.probeStatus[selectedRelay.ID].label }}
+        </span>
+      </div>
+    </section>
+
+    <section v-if="relay.form && relay.form.ID === selectedRelay.ID" class="detailSectionCard relayDetailCard" :aria-label="selectedRelay.Name + ' 配置'">
+      <div class="detailSectionHead">
+        <strong>账号配置</strong>
+      </div>
+      <template v-for="api in [relay.form]" :key="api.ID">
+        <!-- include:relay_accounts.html -->
+      </template>
+    </section>
+  </template>
+</section>

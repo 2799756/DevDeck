@@ -1,0 +1,407 @@
+<!-- 服务总览与工作台平级切换，宽屏支持右侧日志分栏，窄屏自动回退底部抽屉。 -->
+<section v-if="servicesOpen" class="servicesPage" :class="{ dockMaximized: expanded && dockVisible, singleProject: projects.length === 1, splitRight: dockVisible && effectiveDockPlacement === 'right' }">
+  <header class="mainTop">
+    <div class="topCrumb">
+      <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen = true" title="展开侧边栏" aria-label="展开侧边栏">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+      </button>
+      <div class="workspaceSwitch" role="tablist" aria-label="工作面切换">
+        <button role="tab" :aria-selected="!servicesOpen" title="切换到对话工作台 (Esc)" @click="servicesOpen = false">对话工作台</button>
+        <button role="tab" :aria-selected="servicesOpen" class="active" @click="servicesOpen = true">服务总览</button>
+      </div>
+      <div class="serviceMetrics" :title="live.length ? (projects.length+' 个项目 · '+live.length+' 运行中 · CPU '+totalCPU.toFixed(1)+'% · 托管内存 '+totalMemory.toFixed(0)+' MB') : (projects.length+' 个项目')">
+        <span v-if="!live.length" class="serviceProjectCount">{{ projects.length }} 个项目</span>
+        <template v-else>
+          <span class="serviceLiveCount active">{{ live.length }} 运行中</span>
+          <span class="serviceResource">CPU <b>{{ totalCPU.toFixed(1) }}%</b> · <b>{{ totalMemory.toFixed(0) }} MB</b></span>
+        </template>
+      </div>
+    </div>
+    <div class="topRightActs">
+      <button v-if="live.length > 0" class="subtleBtn sm stopServices" :disabled="isGlobalPending" @click="runServiceBatch('stopAll')"
+              :title="'停止所有项目中运行的 '+live.length+' 个任务'" aria-label="全部停止">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>
+        {{ serviceAction?.op === 'stopAll' && !serviceAction.project ? '停止中…' : '全部停止' }}
+      </button>
+      <button v-if="projects.length" class="iconBtn sm" :disabled="syncingScripts || isGlobalPending"
+              :title="syncingScripts ? '正在同步脚本…' : '同步所有项目脚本'" aria-label="同步所有脚本"
+              @click="syncAllScripts">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 2.8v2.7h-2.7"/></svg>
+      </button>
+      <button v-if="projects.length" class="iconBtn sm overviewDockBtn" :class="{ active: dockVisible }"
+              :title="dockVisible ? '隐藏日志与终端面板 (Ctrl+L)' : '打开日志与终端面板 (Ctrl+L)'" aria-label="切换输出面板"
+              @click="toggleDock">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></svg>
+        <i v-if="totalErrorCount && !dockVisible" class="errDot"></i>
+      </button>
+      <button class="primaryBtn sm" :disabled="addingProjects" title="选择一个或多个本地项目文件夹" @click="addProjects">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>
+        添加项目
+      </button>
+    </div>
+  </header>
+
+  <div v-if="serviceError" class="inlineAlert warn serviceWarning" role="alert">
+    <span>{{ serviceError }}</span>
+    <div class="rowGapSm">
+      <button v-if="serviceOverview.firstIssue" class="textBtn" @click="openServiceLog(serviceOverview.firstIssue.projectID, serviceOverview.firstIssue.taskID)">查看异常日志</button>
+      <button class="iconBtn xs" @click="serviceError = ''" aria-label="关闭错误提示">
+        <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div v-if="projects.length" class="serviceToolbar">
+    <div class="serviceToolbarLeft">
+      <div class="serviceFilters" role="group" aria-label="按任务状态筛选">
+        <template v-for="item in serviceOverview.filters" :key="item.key">
+          <button v-if="item.key !== 'issue' || item.count > 0 || serviceFilter === 'issue'"
+                  :data-filter="item.key"
+                  :aria-pressed="serviceFilter === item.key" :title="item.title" @click="serviceFilter = item.key">
+            {{ item.label }}<span v-if="item.key !== 'all' && item.count > 0" class="nonzero">{{ item.count }}</span>
+          </button>
+        </template>
+      </div>
+      <div v-if="serviceOverview.groupTabs.length" class="serviceGroupPills" role="group" aria-label="按项目分组筛选">
+        <button v-for="tab in serviceOverview.groupTabs" :key="tab.key || '__all'"
+                :aria-pressed="serviceGroup === tab.key" @click="serviceGroup = tab.key">
+          {{ tab.label }}<span>{{ tab.count }}</span>
+        </button>
+      </div>
+    </div>
+    <div class="serviceToolbarRight">
+      <select v-if="projects.length > 1" class="projSortSelect serviceSortSelect" v-model="projectSort" aria-label="项目排序" title="项目排序方式">
+        <option value="manual">手动排序</option>
+        <option value="recent">最近使用</option>
+        <option value="name">按名称</option>
+        <option value="running">运行优先</option>
+      </select>
+      <div class="segTabs viewModeSwitch" role="group" aria-label="视图切换">
+        <button :aria-pressed="overviewMode === 'cards'" title="项目卡片视图" @click="overviewMode = 'cards'">卡片</button>
+        <button :aria-pressed="overviewMode === 'table'" title="紧凑表格视图" @click="overviewMode = 'table'">表格</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="servicesBody">
+    <div v-if="!projects.length" class="emptyStage">
+      <svg class="serviceEmptyIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7zM9 13h6m-3-3v6"/></svg>
+      <h2>暂无项目</h2>
+      <button class="primaryBtn" :disabled="addingProjects" @click="addProjects">选择项目文件夹</button>
+    </div>
+    <div v-else-if="!serviceOverview.cards.length" class="serviceNoResults" role="status">
+      <strong>{{ serviceOverview.empty }}</strong>
+      <div class="rowGapSm">
+        <button class="textBtn brand" @click="resetServiceFilters">查看全部</button>
+      </div>
+    </div>
+
+    <!-- 视图 A：按分组聚合的项目卡片视图 -->
+    <div v-else-if="overviewMode === 'cards'" class="serviceGroupsWrap">
+      <section v-for="grp in serviceOverview.groups" :key="grp.key" class="svcGroupSection">
+        <header v-if="serviceOverview.showGroupHeaders" class="svcGroupHead">
+          <button class="svcGroupToggle" :aria-expanded="!collapsedGroups[grp.key]" @click="toggleGroupCollapse(grp.key)">
+            <svg class="sectionChevron" :class="{ open: !collapsedGroups[grp.key] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+            <strong>{{ grp.name }}</strong>
+            <small>{{ grp.cards.length }} 项目</small>
+            <small v-if="grp.running" class="live">{{ grp.running }} 运行中</small>
+            <small v-if="grp.issueCount" class="err">{{ grp.issueCount }} 异常</small>
+          </button>
+          <div v-if="grp.key !== '__ungrouped' && grp.running" class="svcGroupTools">
+            <button class="textBtn spcBatch spcStop" :disabled="grp.pending" @click="runGroupBatch('stopGroup', grp.name)">停止本组</button>
+          </div>
+        </header>
+
+        <div v-show="!collapsedGroups[grp.key]" class="serviceCardsGrid">
+          <article v-for="card in grp.cards" :key="card.project.ID"
+                   class="serviceProjectCard"
+                   :aria-label="card.project.Name"
+                   :data-overview-project="card.project.ID"
+                   :data-focused="focusedProjectID === card.project.ID ? 'true' : undefined"
+                   :data-dragging="draggingProjectID === card.project.ID ? 'true' : undefined"
+                   :data-drag-over="dragOverProjectID === card.project.ID ? 'true' : undefined"
+                   :data-collapsed="collapsedCards[card.project.ID] ? 'true' : undefined"
+                   :draggable="canDragProjects"
+                   @dragstart="onCardDragStart($event, card.project.ID)"
+                   @dragover="onCardDragOver($event, card.project.ID)"
+                   @drop="onCardDrop($event, card.project.ID)"
+                   @dragend="onCardDragEnd"
+                   @contextmenu.prevent.stop="openServiceCardContextMenu($event, card.project)">
+            <header class="spcHead">
+              <div class="spcTitle">
+                <button class="iconBtn xs spcCollapseBtn" :aria-expanded="!collapsedCards[card.project.ID]"
+                        :title="collapsedCards[card.project.ID] ? '展开项目任务' : '折叠项目任务'"
+                        @click.stop="toggleCardCollapse(card.project.ID)">
+                  <svg class="sectionChevron" :class="{ open: !collapsedCards[card.project.ID] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+                </button>
+                <strong :title="[card.project.Name, card.meta?.Dir, card.meta?.RuntimeSummary ? '运行环境：' + card.meta.RuntimeSummary : '', card.running ? card.running + ' 运行中 · CPU ' + card.cpu.toFixed(1) + '% · ' + card.memory.toFixed(0) + ' MB' : ''].filter(Boolean).join(' · ')">{{ card.project.Name }}</strong>
+                <span v-if="card.git?.IsRepo && card.git.Branch" class="spcGitInfo"
+                      :class="{ dirty: card.git.Dirty > 0 || (card.git.Conflicts?.length || 0) > 0 }"
+                      :title="card.git.Branch + (card.git.Dirty ? ' · ' + card.git.Dirty + ' 项未提交改动' : ' · 工作区干净')">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M5 5v6m6.5-4c0 3.5-6.5 1.5-6.5 4"/></svg>
+                  <span class="gitBranchName">{{ card.git.Branch }}</span>
+                  <b v-if="card.git.Dirty" class="gitDirty">+{{ card.git.Dirty }}</b>
+                </span>
+                <small v-if="card.rows.length < card.total" :title="'项目共 '+card.total+' 条命令，'+card.running+' 运行中'+(card.running ? ' · CPU '+card.cpu.toFixed(1)+'% · '+card.memory.toFixed(0)+' MB' : '')">显示 {{ card.rows.length }}/{{ card.total }}</small>
+                <small v-else-if="showCardRunningHeader(card)" class="live" :title="'CPU '+card.cpu.toFixed(1)+'% · '+card.memory.toFixed(0)+' MB'">{{ card.running }} 运行中</small>
+              </div>
+              <div class="spcTools">
+                <button v-if="showCardRunningHeader(card)" class="textBtn spcBatch spcStop" :disabled="card.pending"
+                        :title="'停止本项目的 '+card.running+' 个运行任务'"
+                        @click.stop="runServiceBatch('stopAll', card.project)">
+                  {{ serviceAction?.op === 'stopAll' && serviceAction.project === card.project.ID ? '停止中…' : '停止项目' }}
+                </button>
+                <button class="iconBtn sm spcHeadTool" :class="{ on: consoleOpen && dockProject?.ID === card.project.ID }"
+                        title="打开项目终端" :aria-label="'打开项目终端 · ' + card.project.Name"
+                        @click.stop="inspectProject(card.project.ID, '', 'console')">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6.8 8 3 11.5M8.5 11.5h4.5"/></svg>
+                </button>
+                <button class="iconBtn sm spcHeadTool spcSettingsBtn"
+                        title="项目设置" :aria-label="'项目设置 · ' + card.project.Name"
+                        @click.stop="openProjectSettings(card.project.ID)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </header>
+
+            <div v-show="!collapsedCards[card.project.ID]" class="spcList">
+              <div v-if="!card.total" class="spcEmpty">
+                <span>暂未配置命令</span>
+                <button class="textBtn brand" @click="openProjectSettings(card.project.ID, 'tasks')">配置命令</button>
+              </div>
+              <template v-else>
+                <!-- 常驻服务区（默认单行：名称 + 端口 + 轻量运行指标 + 启停；点击整行查看日志，整卡统一右键） -->
+                <div v-for="row in card.serviceRows" :key="row.task.ID"
+                     class="spcRow" :class="{ selected: !consoleOpen && dockVisible && activeLogTabId === row.task.ID }"
+                     @click="openServiceLog(card.project.ID, row.task.ID)"
+                     @contextmenu.prevent.stop="openServiceCardContextMenu($event, card.project, row.task)">
+                  <div class="spcMain">
+                    <div class="spcTask">
+                      <span class="svcPhaseDot" :data-phase="row.phase" :data-health="row.health" :title="row.statusTitle" aria-hidden="true"></span>
+                      <span class="spcTaskName" :title="row.task.Command ? row.task.Name + ' · ' + row.task.Command : row.task.Name">{{ row.task.Name }}</span>
+                      <span v-if="row.task.Dir" class="spcCwdTag" :title="'工作目录：'+row.task.Dir">{{ row.task.Dir }}</span>
+                      <template v-if="row.running && row.task.Info.ports?.length">
+                        <button v-for="port in row.task.Info.ports.slice(0, 2)" :key="port" class="portTag"
+                                :title="row.healthDetail ? '打开 http://localhost:'+port+' · '+row.healthDetail : '打开 http://localhost:'+port"
+                                @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
+                      </template>
+                      <span v-if="row.errorCount" class="spcErrBadge" :title="row.errorCount + ' 处日志错误，点击查看日志'">{{ row.errorCount > 99 ? '99+' : row.errorCount }} 错误</span>
+                    </div>
+                    <span v-if="row.busy || row.starting || row.restarting || (row.failed && !row.lastErrorLine)"
+                          class="spcState" :class="{ busy: row.busy, starting: !row.busy && row.starting, restarting: !row.busy && row.restarting, failed: !row.busy && row.failed }"
+                          :title="row.statusTitle || row.task.Info.error || '常驻服务'">{{ row.label }}</span>
+                    <span v-if="row.running && row.health === 'unhealthy'" class="spcHealthPill unhealthy"
+                          :title="row.healthDetail || '健康检查异常'">健康异常</span>
+                    <div v-if="row.running" class="spcMeta spcInlineMeta" :title="row.metaTitle">
+                      <span>{{ formatDuration(row.task.Info.seconds) }}</span>
+                      <span>{{ (row.task.Info.cpu || 0).toFixed(1) }}%</span>
+                      <span>{{ (row.task.Info.memory || 0).toFixed(0) }} MB</span>
+                    </div>
+                    <div class="spcActions">
+                      <button v-if="row.restarting" class="textBtn danger" :disabled="row.pending" title="取消即将进行的自动重启" @click.stop="runServiceTask(card.project.ID, row.task.ID, 'stop')">取消重启</button>
+                      <button v-if="row.running" class="textBtn" :disabled="row.pending" :aria-label="'重启 · '+row.task.Name" @click.stop="runServiceTask(card.project.ID, row.task.ID, 'restart')">重启</button>
+                      <button class="tinyBtn spcRun" :class="row.running ? 'stop' : 'play'" :disabled="row.pending"
+                              :title="row.running ? '停止服务' : row.task.DependsOn?.length ? '按依赖顺序启动（含 '+row.task.DependsOn.length+' 项依赖）' : '启动服务'"
+                              :aria-label="(row.running ? '停止' : '启动')+' · '+row.task.Name" @click.stop="runServiceTask(card.project.ID, row.task.ID, row.running ? 'stop' : 'start')">
+                        <svg v-if="row.running" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                        <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
+                        {{ row.running ? '停止' : '启动' }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="row.task.Command && row.showCommand" class="spcCmdLine" :title="row.task.Command"><code>{{ row.task.Command }}</code></div>
+                  <div v-if="!row.running && (row.lastErrorLine || row.conflictProjectID)" class="spcErrorLine">
+                    <button v-if="row.lastErrorLine" class="spcErrorSnippet" :title="row.lastErrorLine" @click.stop="openServiceLog(card.project.ID, row.task.ID)">{{ row.lastErrorLine }}</button>
+                    <div v-if="row.conflictProjectID" class="rowGapSm">
+                      <button class="textBtn" @click.stop="locateConflictTask(row)">定位占用服务</button>
+                      <button class="textBtn danger" @click.stop="stopConflictTask(row)">停止占用服务</button>
+                    </div>
+                  </div>
+                  <div v-if="serviceBadges(card.project.ID, row.task).length" class="svcBadgeRow"><span v-for="(badge,i) in serviceBadges(card.project.ID, row.task)" :key="i" :class="badge.cls">{{ badge.text }}</span></div>
+                </div>
+
+                <!-- 构建与一次性脚本直接平铺展示，不额外插入分组小标题行 -->
+                <div v-for="row in card.scriptRows" :key="row.task.ID"
+                     class="spcRow spcScriptRow" :class="{ selected: !consoleOpen && dockVisible && activeLogTabId === row.task.ID }"
+                     @click="openServiceLog(card.project.ID, row.task.ID)"
+                     @contextmenu.prevent.stop="openServiceCardContextMenu($event, card.project, row.task)">
+                  <div class="spcMain">
+                    <div class="spcTask">
+                      <span v-if="row.running || row.failed" class="svcPhaseDot" :data-phase="row.phase" :title="row.statusTitle" aria-hidden="true"></span>
+                      <span class="spcTaskName" :title="row.task.Command ? row.task.Name + ' · ' + row.task.Command : row.task.Name">{{ row.task.Name }}</span>
+                      <span v-if="row.task.Dir" class="spcCwdTag" :title="'工作目录：'+row.task.Dir">{{ row.task.Dir }}</span>
+                      <template v-if="row.running && row.task.Info.ports?.length">
+                        <button v-for="port in row.task.Info.ports.slice(0, 2)" :key="port" class="portTag" :title="'打开 http://localhost:'+port" @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
+                      </template>
+                      <span v-if="row.errorCount" class="spcErrBadge" :title="row.errorCount + ' 处日志错误，点击查看日志'">{{ row.errorCount > 99 ? '99+' : row.errorCount }} 错误</span>
+                    </div>
+                    <span v-if="row.busy || (row.failed && !row.lastErrorLine)"
+                          class="spcState" :class="{ busy: row.busy, failed: !row.busy && row.failed }"
+                          :title="row.statusTitle || row.task.Info.error || '构建或一次性脚本'">{{ row.label }}</span>
+                    <div v-if="row.running" class="spcMeta spcInlineMeta" :title="row.metaTitle">
+                      <span>{{ formatDuration(row.task.Info.seconds) }}</span>
+                      <span>{{ (row.task.Info.cpu || 0).toFixed(1) }}%</span>
+                      <span>{{ (row.task.Info.memory || 0).toFixed(0) }} MB</span>
+                    </div>
+                    <div class="spcActions">
+                      <button v-if="row.running" class="textBtn" :disabled="row.pending" :aria-label="'重启 · '+row.task.Name" @click.stop="runServiceTask(card.project.ID, row.task.ID, 'restart')">重启</button>
+                      <button class="tinyBtn spcRun" :class="row.running ? 'stop' : 'scriptPlay'" :disabled="row.pending"
+                              :aria-label="(row.running ? '停止' : '执行')+' · '+row.task.Name" @click.stop="runServiceTask(card.project.ID, row.task.ID, row.running ? 'stop' : 'start')">
+                        <svg v-if="row.running" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                        <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
+                        {{ row.running ? '停止' : '执行' }}
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="row.task.Command && row.showCommand" class="spcCmdLine" :title="row.task.Command"><code>{{ row.task.Command }}</code></div>
+                  <div v-if="!row.running && row.lastErrorLine" class="spcErrorLine">
+                    <button class="spcErrorSnippet" :title="row.lastErrorLine" @click.stop="openServiceLog(card.project.ID, row.task.ID)">{{ row.lastErrorLine }}</button>
+                  </div>
+                  <div v-if="serviceBadges(card.project.ID, row.task).length" class="svcBadgeRow"><span v-for="(badge,i) in serviceBadges(card.project.ID, row.task)" :key="i" :class="badge.cls">{{ badge.text }}</span></div>
+                </div>
+              </template>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <!-- 视图 B：高密度紧凑表格视图（常驻服务与构建脚本均默认展开） -->
+    <div v-else class="svcTableWrap">
+      <table class="svcTable" aria-label="服务与任务列表">
+        <thead>
+          <tr>
+            <th>状态</th>
+            <th>项目 / 任务</th>
+            <th>端口</th>
+            <th class="svcColRes">时长 / 资源</th>
+            <th class="svcColActs">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in serviceOverview.flatServiceRows" :key="item.project.ID + ':' + item.row.task.ID"
+              :data-overview-project="item.project.ID"
+              :class="{ selected: !consoleOpen && dockVisible && activeLogTabId === item.row.task.ID, focused: focusedProjectID === item.project.ID }"
+              @click="openServiceLog(item.project.ID, item.row.task.ID)"
+              @contextmenu.prevent.stop="openServiceCardContextMenu($event, item.project, item.row.task)">
+            <td class="svcTblState">
+              <div class="svcTblStateInner" :title="item.row.statusTitle">
+                <span class="svcPhaseDot" :data-phase="item.row.phase" :data-health="item.row.health" aria-hidden="true"></span>
+                <span class="spcState"
+                      :class="{
+                        busy: item.row.busy,
+                        unhealthy: !item.row.busy && item.row.running && item.row.health === 'unhealthy',
+                        running: !item.row.busy && item.row.running && item.row.health !== 'unhealthy',
+                        starting: !item.row.busy && item.row.starting,
+                        restarting: !item.row.busy && item.row.restarting,
+                        failed: !item.row.busy && item.row.failed,
+                      }">{{ !item.row.busy && item.row.running && item.row.health === 'unhealthy' ? '健康异常' : item.row.label }}</span>
+              </div>
+            </td>
+            <td class="svcTblName" :title="item.row.task.Command ? item.row.task.Name + ' · ' + item.row.task.Command : item.row.task.Name">
+              <div class="svcTblTitleRow">
+                <span class="svcTblProj">{{ item.project.Name }}</span>
+                <span class="svcTblSlash">/</span>
+                <strong>{{ item.row.task.Name }}</strong>
+                <span v-if="item.row.errorCount" class="spcErrBadge" :title="item.row.errorCount + ' 处日志错误，点击查看日志'">{{ item.row.errorCount > 99 ? '99+' : item.row.errorCount }} 错误</span>
+                <span v-if="item.group" class="softTag">{{ item.group }}</span>
+              </div>
+              <div v-if="(!item.row.running && item.row.lastErrorLine) || (item.row.task.Command && item.row.showCommand)" class="svcTblSub">
+                <span v-if="!item.row.running && item.row.lastErrorLine" class="svcTblErr" :title="item.row.lastErrorLine">{{ item.row.lastErrorLine }}</span>
+                <code v-else-if="item.row.task.Command && item.row.showCommand" :title="item.row.task.Command">{{ item.row.task.Command }}</code>
+              </div>
+            </td>
+            <td class="svcTblPorts">
+              <div class="svcTblPortsInner">
+                <template v-if="item.row.running && item.row.task.Info.ports?.length">
+                  <button v-for="port in item.row.task.Info.ports" :key="port" class="portTag" :title="item.row.healthDetail ? '打开 http://localhost:'+port+' · '+item.row.healthDetail : '打开 http://localhost:'+port" @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
+                </template>
+                <span v-else-if="item.row.conflictLabel" class="svcConflictHint">{{ item.row.conflictLabel }}</span>
+                <span v-else class="mutedText">—</span>
+              </div>
+            </td>
+            <td class="svcColRes svcTblRes">
+              <div class="svcTblResInner">
+                <template v-if="item.row.running">
+                  <span>{{ formatDuration(item.row.task.Info.seconds) }}</span>
+                  <span>{{ (item.row.task.Info.cpu || 0).toFixed(1) }}%</span>
+                  <span>{{ (item.row.task.Info.memory || 0).toFixed(0) }} MB</span>
+                </template>
+                <span v-else class="mutedText">—</span>
+              </div>
+            </td>
+            <td class="svcColActs">
+              <div class="spcActions">
+                <button v-if="item.row.running" class="textBtn" :disabled="item.row.pending" :aria-label="'重启 · '+item.row.task.Name" @click.stop="runServiceTask(item.project.ID, item.row.task.ID, 'restart')">重启</button>
+                <button class="tinyBtn spcRun" :class="item.row.running ? 'stop' : 'play'" :disabled="item.row.pending"
+                        :aria-label="(item.row.running ? '停止' : '启动')+' · '+item.row.task.Name"
+                        @click.stop="runServiceTask(item.project.ID, item.row.task.ID, item.row.running ? 'stop' : 'start')">
+                  <svg v-if="item.row.running" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                  <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
+                  {{ item.row.running ? '停止' : '启动' }}
+                </button>
+              </div>
+            </td>
+          </tr>
+
+          <tr v-for="item in serviceOverview.flatScriptRows" :key="item.project.ID + ':' + item.row.task.ID"
+              class="svcTblScriptRow"
+              :data-overview-project="item.project.ID"
+              :class="{ selected: !consoleOpen && dockVisible && activeLogTabId === item.row.task.ID, focused: focusedProjectID === item.project.ID }"
+              @click="openServiceLog(item.project.ID, item.row.task.ID)"
+              @contextmenu.prevent.stop="openServiceCardContextMenu($event, item.project, item.row.task)">
+            <td class="svcTblState">
+              <div class="svcTblStateInner" :title="item.row.statusTitle">
+                <span class="svcPhaseDot" :data-phase="item.row.phase" aria-hidden="true"></span>
+                <span class="spcState" :class="{ busy: item.row.busy, running: !item.row.busy && item.row.running, failed: !item.row.busy && item.row.failed }">{{ item.row.label }}</span>
+              </div>
+            </td>
+            <td class="svcTblName" :title="item.row.task.Command ? item.row.task.Name + ' · ' + item.row.task.Command : item.row.task.Name">
+              <div class="svcTblTitleRow">
+                <span class="svcTblProj">{{ item.project.Name }}</span>
+                <span class="svcTblSlash">/</span>
+                <strong>{{ item.row.task.Name }}</strong>
+                <span v-if="item.row.errorCount" class="spcErrBadge" :title="item.row.errorCount + ' 处日志错误，点击查看日志'">{{ item.row.errorCount > 99 ? '99+' : item.row.errorCount }} 错误</span>
+                <span v-if="item.group" class="softTag">{{ item.group }}</span>
+              </div>
+              <div v-if="(!item.row.running && item.row.lastErrorLine) || (item.row.task.Command && item.row.showCommand)" class="svcTblSub">
+                <span v-if="!item.row.running && item.row.lastErrorLine" class="svcTblErr" :title="item.row.lastErrorLine">{{ item.row.lastErrorLine }}</span>
+                <code v-else-if="item.row.task.Command && item.row.showCommand" :title="item.row.task.Command">{{ item.row.task.Command }}</code>
+              </div>
+            </td>
+            <td class="svcTblPorts">
+              <div class="svcTblPortsInner">
+                <template v-if="item.row.running && item.row.task.Info.ports?.length">
+                  <button v-for="port in item.row.task.Info.ports" :key="port" class="portTag" :title="'打开 http://localhost:'+port" @click.stop="openLocalPort(port)">:{{ port }} ↗</button>
+                </template>
+                <span v-else class="mutedText">—</span>
+              </div>
+            </td>
+            <td class="svcColRes svcTblRes">
+              <div class="svcTblResInner">
+                <template v-if="item.row.running">
+                  <span>{{ formatDuration(item.row.task.Info.seconds) }}</span>
+                  <span>{{ (item.row.task.Info.cpu || 0).toFixed(1) }}%</span>
+                  <span>{{ (item.row.task.Info.memory || 0).toFixed(0) }} MB</span>
+                </template>
+                <span v-else class="mutedText">—</span>
+              </div>
+            </td>
+            <td class="svcColActs">
+              <div class="spcActions">
+                <button v-if="item.row.running" class="textBtn" :disabled="item.row.pending" :aria-label="'重启 · '+item.row.task.Name" @click.stop="runServiceTask(item.project.ID, item.row.task.ID, 'restart')">重启</button>
+                <button class="tinyBtn spcRun" :class="item.row.running ? 'stop' : 'scriptPlay'" :disabled="item.row.pending"
+                        :aria-label="(item.row.running ? '停止' : '执行')+' · '+item.row.task.Name"
+                        @click.stop="runServiceTask(item.project.ID, item.row.task.ID, item.row.running ? 'stop' : 'start')">
+                  <svg v-if="item.row.running" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.2"/></svg>
+                  <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3.2 2.2 9.8 6 3.2 9.8V2.2Z"/></svg>
+                  {{ item.row.running ? '停止' : '执行' }}
+                </button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

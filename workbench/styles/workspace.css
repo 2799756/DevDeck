@@ -1,0 +1,208 @@
+/* ============ 右侧主区 ============ */
+.workspace { container: workspace / inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.chatMain, .servicesPage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* 单层极简顶栏（46px，与左侧栏头及窗口按钮精准对齐） */
+.framed .mainTop, .framed .overlayHead { padding-right: 144px; }
+.framed .layoutSplit:is(:has(.fileDrawer), :has(.browserPane)) .mainTop { padding-right: 14px; }
+.framed .fileDrawerHead { padding-right: 140px; }
+.framed .layoutSplit:has(.browserPane) .fileDrawerHead { padding-right: 10px; }
+.framed .mainTop, .framed .sideTop, .framed .overlayHead, .framed .fileDrawerHead, .framed .deskPaneHead { user-select: none; }
+
+.windowTopResize {
+  position: fixed; top: 0; left: 0; right: 0; height: 4px;
+  cursor: ns-resize; z-index: 10001;
+}
+.windowCornerResize {
+  position: absolute; top: 0; width: 10px; height: 6px;
+}
+.windowCornerResize.left { left: 0; cursor: nwse-resize; }
+.windowCornerResize.right { right: 0; cursor: nesw-resize; }
+.windowButtons { position: fixed; top: 0; right: 0; display: flex; z-index: 10000; }
+.windowButtons button {
+  display: grid; place-items: center;
+  width: 45px; height: 45px; padding: 0;
+  background: transparent; color: var(--ink-2);
+  border: none; border-radius: 0;
+}
+.windowButtons button:active:not(:disabled) { transform: none; }
+.windowButtons svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.windowButtons button:hover { background: var(--surface-hover); color: var(--ink); }
+.windowButtons button:focus-visible { outline-offset: -2px; }
+.windowButtons button:last-child:hover { background: var(--win-close-hover); color: var(--action-fg); }
+/* 浅色模式下图片灯箱采用深色遮罩，右上角无边框三键同步切为浅色高对比度图标。 */
+.appShell:has(.lightboxVeil) .windowButtons button { color: rgb(255 255 255 / 86%); }
+.appShell:has(.lightboxVeil) .windowButtons button:hover { background: rgb(255 255 255 / 16%); color: #ffffff; }
+.appShell:has(.lightboxVeil) .windowButtons button:last-child:hover { background: var(--win-close-hover); color: #ffffff; }
+
+.mainTop {
+  height: 46px; flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 14px 0 18px;
+  border-bottom: 1px solid transparent;
+}
+.topCrumb { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
+.treeProgress {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: var(--radius-pill); white-space: nowrap;
+  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  color: var(--ink-2); font-size: var(--fs-xs); font-weight: 500;
+}
+.treeProgress svg { width: 13px; height: 13px; }
+.treeProgress.applying { background: var(--blue-soft); border-color: color-mix(in srgb, var(--blue) 28%, transparent); color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .treeProgress.applying svg { animation: spin 1.6s linear infinite; }
+}
+@container workspace (max-width: 540px) {
+  .treeProgress { padding: 4px; }
+  .treeProgress span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.crumbProj { font-size: var(--fs-control); color: var(--muted); white-space: nowrap; flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.crumbSlash { color: var(--muted-soft); opacity: .7; font-size: var(--fs-sm); flex: none; }
+.crumbTitle, .pageTitle { font-family: var(--font-display); font-size: var(--fs-base); font-weight: var(--fw-medium); letter-spacing: var(--ls-heading); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.crumbMuted { font-size: var(--fs-sm); color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topRightActs { display: flex; align-items: center; gap: 4px; flex: none; }
+
+/* 项目服务运行胶囊与顶栏一体工具组齐高（28px 内控 + 1px 外气口 = 30px） */
+.runSplitPill {
+  position: relative;
+  height: 28px; display: inline-flex; align-items: center;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: var(--ctrl-grad);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--fs-sm); margin: 0 2px;
+}
+.runSplitPill.running { border-color: color-mix(in srgb, var(--green) 38%, var(--line-strong)); background: var(--green-soft); box-shadow: var(--shadow-rim); }
+.runSplitMain {
+  height: 100%; display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 8px 0 9px; border-radius: var(--radius-pill) 0 0 var(--radius-pill); color: var(--ink);
+}
+.runSplitMain:hover:not(:disabled) { background: var(--surface-hover); }
+.runSplitDrop {
+  height: 26px; width: 23px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); border-left: 1px solid var(--line); border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+.runSplitDrop svg { width: 11px; height: 11px; }
+.runSplitDrop:hover { color: var(--ink); background: var(--surface-hover); }
+.runSplitName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runSplitCaret { width: 11px; height: 11px; flex: none; color: var(--muted); }
+
+/* 统一任务下拉菜单：未运行整行直达启动，运行中行尾提供重启/停止 */
+.taskMenuPopover {
+  min-width: 176px; max-width: min(280px, 86vw); max-height: min(320px, 55vh);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.taskMenuRow {
+  display: flex; align-items: center; gap: 2px; padding: 1px 2px;
+  border-radius: var(--radius-sm); transition: background-color .12s ease;
+}
+.taskMenuRow:hover, .taskMenuRow:focus-within { background: var(--surface-hover); }
+.taskMenuRow.checked { background: var(--selected); }
+.taskMenuRow.checked:hover { background: var(--surface-hover); }
+.taskMenuSelect {
+  flex: 1; min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 7px;
+  padding: 0 8px; border-radius: var(--radius-sm); text-align: left;
+  font-size: var(--fs-control); color: var(--ink);
+}
+.taskMenuRow.checked .taskMenuSelect { font-weight: var(--fw-medium); }
+.taskMenuIcon {
+  width: 14px; height: 14px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.taskMenuIcon.play { color: var(--green); }
+.taskMenuIcon.play svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.taskMenuDot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--line-strong);
+}
+.taskMenuDot.running { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
+.taskMenuDot.failed { background: var(--red); }
+.taskMenuLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskMenuTag {
+  flex: none; max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-xs); color: var(--muted); font-weight: 400;
+}
+.taskMenuErr { flex: none; font-size: var(--fs-xs); color: var(--red); font-weight: 500; }
+.taskMenuActs { flex: none; display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; }
+.taskMenuAct.tinyBtn { width: 22px; min-width: 22px; height: 22px; padding: 0; border-radius: var(--radius-pill); color: var(--muted); }
+.taskMenuAct.tinyBtn svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.taskMenuAct.tinyBtn.taskMenuRestart svg,
+.taskMenuAct.tinyBtn.taskMenuLog svg {
+  width: 13px; height: 13px; fill: none; stroke: currentColor;
+  stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.taskMenuAct.tinyBtn.taskMenuRestart:hover:not(:disabled),
+.taskMenuAct.tinyBtn.taskMenuLog:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); }
+.taskMenuAct.tinyBtn.stop { background: transparent; color: var(--muted); }
+.taskMenuAct.tinyBtn.stop:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.taskMenuLog { opacity: 0; margin-right: 2px; transition: opacity .12s ease; }
+.taskMenuRow:hover .taskMenuLog, .taskMenuRow:focus-within .taskMenuLog { opacity: 1; }
+.taskMenuEmpty { padding: 8px 10px; font-size: var(--fs-xs); color: var(--muted); text-align: center; }
+
+.portTag {
+  display: inline-flex; align-items: center; white-space: nowrap; flex: none;
+  font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--green); padding: 2px 6px; border-radius: var(--radius-kbd);
+}
+.portTag:hover { background: var(--green); color: var(--bg); }
+
+/* 顶栏右侧操作组采用统一轻玻璃单层胶囊，内部未运行按钮无缝透明融入。 */
+.chatMain .topRightActs:has(> .topBtn) {
+  gap: 2px; padding: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  background-image: var(--sheen);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.chatMain .topRightActs:has(> .topBtn) .runSplitPill { margin: 0; }
+.chatMain .topRightActs:has(> .topBtn) .runSplitPill:not(.running) {
+  background: transparent; background-image: none; border-color: transparent; box-shadow: none;
+}
+.topBtn {
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  font-size: var(--fs-control); color: var(--ink-2); position: relative;
+  flex-shrink: 0; white-space: nowrap;
+}
+.topBtn svg { width: 16px; height: 16px; color: var(--ink-2); }
+.topBtn:hover { background: var(--surface-hover); color: var(--ink); }
+.topBtn:hover svg { color: var(--ink); }
+.topBtn.active {
+  background: var(--segment-active); color: var(--blue); font-weight: var(--fw-medium);
+  box-shadow: var(--shadow-segment);
+}
+.topBtn.active svg { color: var(--blue); }
+.errDot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); position: absolute; right: 4px; top: 4px; box-shadow: 0 0 0 1.5px var(--bg); }
+.softTag {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 7px; border-radius: var(--radius-xs);
+  background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-rim);
+  color: var(--muted); flex: none; font-variant-numeric: tabular-nums;
+}
+.softTag.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 24%, transparent); color: var(--green); }
+.softTag.warn { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 24%, transparent); color: var(--amber); }
+
+.inlineAlert {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 18px; font-size: var(--fs-control); border-bottom: 1px solid var(--line);
+}
+.inlineAlert.warn { background: var(--amber-soft); color: var(--amber); border-bottom-color: color-mix(in srgb, var(--amber) 24%, var(--line)); }
+.inlineAlert.info { background: var(--blue-soft); color: var(--blue); border-bottom-color: color-mix(in srgb, var(--blue) 24%, var(--line)); }
+
+/* ============ 空会话黄金居中舞台 ============ */
+.emptyCenterStage {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  padding: 28px 28px 40px;
+}
+.emptyCenterStage > * { flex-shrink: 0; }
+.heroBlock { text-align: center; margin-bottom: 24px; max-width: 460px; }
+.heroBlock > :is(.primaryBtn, .subtleBtn) { margin-top: 18px; }
+.heroEmblem {
+  width: 48px; height: 48px; margin: 0 auto 14px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 22.4%; background: var(--glass-composer); border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  color: var(--blue);
+}
+.heroEmblem svg { width: 22px; height: 22px; }
+.heroTitle { margin: 0 0 6px; font-family: var(--font-display); font-size: clamp(22px, 2.1vw, 26px); font-weight: var(--fw-semibold); letter-spacing: var(--ls-display); color: var(--ink); }
+.heroSub { margin: 0; font-size: var(--fs-label); line-height: 1.65; color: var(--muted); }

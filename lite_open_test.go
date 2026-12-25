@@ -6,8 +6,12 @@ import (
 	"testing"
 )
 
-// TestDefaultOpener 验证普通目录、前端、Java 混合工程和用户覆盖。
+// TestDefaultOpener 验证普通目录、前端、Java 混合工程、全局默认与项目覆盖。
 func TestDefaultOpener(t *testing.T) {
+	old := currentSettings()
+	defer storeSettings(old)
+	storeSettings(defaultGlobalSettings())
+
 	p := Project{Dir: t.TempDir()}
 	if defaultOpener(p) != "folder" {
 		t.Fatal("普通目录应打开文件夹")
@@ -20,8 +24,14 @@ func TestDefaultOpener(t *testing.T) {
 			t.Fatal(item.name)
 		}
 	}
-	p.Opener = "t3"
-	if defaultOpener(p) != "t3" {
-		t.Fatal("未保留手动选择")
+	s := defaultGlobalSettings()
+	s.General.DefaultOpener = "code"
+	storeSettings(s)
+	if defaultOpener(p) != "code" {
+		t.Fatal("未应用全局默认打开工具")
+	}
+	p.Opener = "fork"
+	if defaultOpener(p) != "fork" {
+		t.Fatal("未保留项目手动选择")
 	}
 }

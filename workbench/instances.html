@@ -1,0 +1,21 @@
+<!-- 当前选中本地账号概览卡左侧：色点、大号行内改名框与身份/认证徽标。 -->
+<div v-if="selectedAccount" class="detailIdentity accountName">
+  <span class="accountColorDot" :style="{ background: selectedAccount.p.Color || (selectedAccount.p.Claude ? '#bf6342' : '#365bce') }" aria-hidden="true"></span>
+  <input class="accountLabel detailTitleInput" type="text" maxlength="32" autocomplete="off" spellcheck="false"
+         :aria-label="'账号名称 · ' + selectedAccount.name" :title="selectedAccount.name + '（点击改名）'"
+         :readonly="hubLocked || selectedAccount.checking || selectedAccount.authenticating || !!instances.groupError"
+         :value="rename?.id === selectedAccount.id ? rename.label : selectedAccount.name"
+         :placeholder="selectedAccount.name"
+         @input="rename = { id: selectedAccount.id, label: $event.target.value }"
+         @blur="renameAccount(selectedAccount)"
+         @keydown.enter.prevent="!$event.isComposing && $event.target.blur()"
+         @keydown.esc.stop="if(!$event.isComposing){ rename = undefined; $event.target.blur() }">
+  <span v-if="selectedAccount.authBadge" class="authModePill" :class="selectedAccount.authBadge.kind" :title="selectedAccount.authBadge.title">{{ selectedAccount.authBadge.text }}</span>
+  <span v-if="!selectedAccount.disabled && selectedAccount.info && !selectedAccount.problem && !selectedAccount.needsLogin"
+        class="detailInlineStatus"
+        :class="{ signedIn: selectedAccount.loggedIn && !selectedAccount.missing }"
+        :title="selectedAccount.info + (instances.health[selectedAccount.id]?.Checked ? ' · 上次检测：' + instances.health[selectedAccount.id].Checked : '')">
+    <i v-if="selectedAccount.loggedIn && !selectedAccount.missing" class="inlineStatusDot" aria-hidden="true"></i>
+    {{ selectedAccount.authBadge && selectedAccount.info.startsWith('已登录（') ? '已登录' : selectedAccount.info }}
+  </span>
+</div>

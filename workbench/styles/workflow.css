@@ -1,0 +1,198 @@
+.planBoard { display:flex; flex:1; flex-direction:column; min-height:0; color:var(--ink); background:var(--bg) }
+.planBoard :is(header,nav,footer,.planTools,.planInfo) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.planBoard .planHeader {
+  height:auto; min-height:46px; flex:none; justify-content:flex-start;
+  padding:6px 18px; border-bottom:1px solid var(--line);
+}
+/* 仅在右侧未打开内置浏览器、文件抽屉或右侧观测栏时，为无边框窗口三键预留 144px 避让区。 */
+.framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) .planBoard .planHeader {
+  padding-right:144px;
+}
+.planHeader h2 {
+  font-family:var(--font-display); font-size:var(--fs-base); font-weight:var(--fw-semibold);
+  margin:0 4px 0 0; letter-spacing:var(--ls-heading); white-space:nowrap;
+}
+.planBody { flex:1; min-height:0; width:100%; overflow:auto; padding:18px clamp(16px,3cqw,40px) 36px }
+.planContent { width:min(100%,960px); margin-inline:auto }
+.planBoard select {
+  height:30px; padding:0 10px; max-width:100%;
+  border-radius:var(--radius-sm); font-size:var(--fs-control); line-height:1.4;
+  background-color:var(--surface); background-image:var(--ctrl-grad);
+  border:1px solid var(--line-strong); color:var(--ink); box-shadow:var(--shadow-sm);
+  transition:border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
+}
+.planBoard select:hover:not(:disabled) { border-color:var(--line-bright); background-image:var(--ctrl-grad-hover) }
+.planBoard select:focus { border-color:var(--line-bright); box-shadow:var(--focus-ring) }
+.planHeader select { min-width:0; max-width:min(260px,100%) }
+.planBoard input[type="search"] {
+  height:30px; padding:0 12px; max-width:100%;
+  border-radius:var(--radius-pill); font-size:var(--fs-control);
+  background:var(--input-bg); color:var(--ink); border:1px solid var(--line-strong);
+  box-shadow:var(--shadow-inset);
+  transition:border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
+}
+.planBoard input[type="search"]::placeholder { color:var(--muted) }
+.planBoard input[type="search"]:hover:not(:disabled) { border-color:var(--line-bright) }
+.planBoard input[type="search"]:focus { border-color:var(--line-bright); box-shadow:var(--focus-ring) }
+@media (forced-colors: none) {
+  .planBoard :is(select, input[type="search"], textarea):is(:focus, :focus-visible) { outline:none }
+}
+.planBoard :where(button:not(.iconBtn)) {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  height:30px; padding:0 11px; border-radius:var(--radius-sm);
+  background:transparent; color:var(--ink-body); border:1px solid transparent;
+  font-size:var(--fs-control); cursor:pointer; white-space:nowrap;
+}
+.planBoard :where(button:not(.iconBtn)):enabled:hover { background:var(--surface-hover); color:var(--ink) }
+.planBoard .planBack {
+  height:28px; padding:0 9px 0 6px; border-radius:var(--radius-pill);
+  color:var(--ink-2); font-weight:var(--fw-medium); flex:none;
+}
+.planBoard .planSecondary {
+  background:var(--ctrl-grad); color:var(--ink-body);
+  border-color:var(--line-strong); box-shadow:var(--shadow-sm); font-weight:var(--fw-medium);
+}
+.planBoard .planSecondary:enabled:hover {
+  background:var(--ctrl-grad-hover); color:var(--ink); border-color:var(--line-bright);
+}
+.planBoard .planSecondary:disabled { opacity:.52 }
+.planBoard .planGhost { color:var(--ink-2) }
+.planBoard .planPrimary {
+  padding:0 13px; background:var(--accent-grad); color:var(--accent-fg);
+  border-color:var(--accent-border); box-shadow:var(--shadow-primary); font-weight:var(--fw-medium);
+}
+.planBoard .planPrimary:enabled:hover {
+  background:var(--accent-grad-hover); color:var(--accent-fg); box-shadow:var(--shadow-primary-hover);
+}
+.planBoard .planPrimary:disabled {
+  background:var(--send-disabled-bg); color:var(--send-disabled-fg);
+  border-color:var(--line); box-shadow:none; opacity:1;
+}
+.planBoard .planLink {
+  height:28px; padding:0 10px; font-size:var(--fs-sm); font-weight:var(--fw-medium);
+  color:var(--blue); background:var(--blue-soft);
+  border-color:color-mix(in srgb,var(--blue) 24%,transparent);
+}
+.planBoard .planLink:enabled:hover {
+  background:color-mix(in srgb,var(--blue) 18%,transparent); color:var(--blue);
+  border-color:color-mix(in srgb,var(--blue) 32%,transparent);
+}
+.planBoard .planDanger {
+  height:28px; padding:0 10px; font-size:var(--fs-sm); color:var(--red);
+}
+.planBoard .planDanger:enabled:hover {
+  background:var(--red-soft); color:var(--red);
+  border-color:color-mix(in srgb,var(--red) 24%,transparent);
+}
+.planBoard nav:not(.deskFilters) {
+  gap:18px; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
+  border-bottom:1px solid var(--line); margin-bottom:20px;
+}
+.planBoard nav:not(.deskFilters)::-webkit-scrollbar { display:none }
+.planBoard nav:not(.deskFilters) button {
+  height:auto; flex:none; border-radius:0; padding:8px 2px 11px;
+  border:0; border-bottom:2px solid transparent;
+  font-size:var(--fs-base); color:var(--muted);
+}
+.planBoard nav:not(.deskFilters) button:active:not(:disabled) { transform:none }
+.planBoard nav:not(.deskFilters) button:enabled:hover { background:transparent; color:var(--ink) }
+.planBoard nav:not(.deskFilters) button[aria-pressed=true] {
+  background:transparent; color:var(--blue); border-color:var(--blue); font-weight:var(--fw-medium);
+}
+.planBoard fieldset { margin:0; padding:0; min-width:0; border:0; display:grid; gap:10px }
+.planBoard .planEditor {
+  padding:16px; border:1px solid var(--glass-border); border-radius:14px;
+  background:var(--surface); background-image:var(--sheen); box-shadow:var(--shadow-sm);
+  margin-bottom:20px;
+  transition:border-color .18s var(--ease-apple), box-shadow .22s var(--ease-apple);
+}
+.planEditor:focus-within {
+  border-color:color-mix(in srgb,var(--action-fill) 42%,var(--glass-border));
+  box-shadow:var(--focus-ring), var(--shadow-sm);
+}
+.planBoard textarea {
+  box-sizing:border-box; width:100%; color:var(--ink); background:transparent; border:0; outline:none;
+  padding:2px; resize:vertical; max-height:45vh; line-height:1.65; font-size:var(--fs-base); user-select:text;
+}
+.planBoard textarea::placeholder { color:var(--muted-soft) }
+.planBoard footer { justify-content:flex-end; gap:6px }
+.planEditor footer { gap:8px; padding-top:10px; border-top:1px solid var(--line) }
+.planEditor footer :is(select,small) { margin-right:auto }
+.planBoard small,.planEditor label { color:var(--muted); font-size:var(--fs-xs); line-height:1.55 }
+.planBoard .planTools { gap:10px; padding-bottom:14px }
+.planStages.segTabs { max-width:100%; overflow-x:auto; scrollbar-width:none; flex-wrap:nowrap }
+.planStages.segTabs::-webkit-scrollbar { display:none }
+.planBoard .planStages.segTabs button {
+  height:26px; padding:0 11px; border:0; border-radius:var(--radius-pill);
+  font-size:var(--fs-sm); font-weight:var(--fw-medium); color:var(--muted);
+}
+.planBoard .planStages.segTabs button:enabled:hover { color:var(--ink) }
+.planBoard .planStages.segTabs button[aria-pressed=true] { color:var(--ink); font-weight:var(--fw-medium) }
+.planStages span { font-size:var(--fs-xs); font-variant-numeric:tabular-nums; color:var(--muted) }
+.planStages [aria-pressed=true] span { color:var(--ink-2) }
+.planTools input[type="search"] { margin-left:auto; width:200px }
+.planRows { border-top:1px solid var(--line) }
+.planRows fieldset { padding:15px 6px; border-bottom:1px solid var(--line) }
+.planRows footer button:not(.planLink):not(.planDanger) {
+  height:28px; padding:0 9px; font-size:var(--fs-sm); color:var(--ink-2);
+}
+.planRows footer button:not(.planLink):not(.planDanger):enabled:hover {
+  background:var(--surface-hover); color:var(--ink); border-color:var(--line);
+}
+.planRows fieldset:disabled button { opacity:.56 }
+.planBoard .planInfo { align-items:baseline; gap:12px; user-select:text }
+.planStatus {
+  flex:none; padding:2px 8px; border-radius:var(--radius-pill);
+  font-size:var(--fs-xs); font-weight:var(--fw-medium); line-height:1.45; white-space:nowrap;
+  color:var(--ink-2); background:var(--surface-2); border:1px solid var(--line);
+}
+.planStatus[data-tone="brand"] {
+  color:var(--blue); background:var(--blue-soft);
+  border-color:color-mix(in srgb,var(--blue) 26%,transparent);
+}
+.planStatus[data-tone="live"], .planStatus[data-tone="done"] {
+  color:var(--green); background:var(--green-soft);
+  border-color:color-mix(in srgb,var(--green) 24%,transparent);
+}
+.planStatus[data-tone="warn"] {
+  color:var(--amber); background:var(--amber-soft);
+  border-color:color-mix(in srgb,var(--amber) 26%,transparent);
+}
+.planStatus[data-tone="danger"] {
+  color:var(--red); background:var(--red-soft);
+  border-color:color-mix(in srgb,var(--red) 26%,transparent);
+}
+.planInfo div { flex:1; min-width:120px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; font-size:var(--fs-base) }
+.planEmpty {
+  margin:14px 0; padding:34px 18px; text-align:center;
+  color:var(--muted); font-size:var(--fs-control);
+  border:1px dashed var(--line-strong); border-radius:var(--radius-md); background:var(--bg-subtle);
+}
+.planAlert {
+  margin:0 0 14px; padding:9px 13px; border-radius:var(--radius-sm);
+  background:var(--red-soft); border:1px solid color-mix(in srgb,var(--red) 26%,transparent);
+  color:var(--red); font-size:var(--fs-control); overflow-wrap:anywhere;
+}
+.toastBubble.planUndo {
+  display:inline-flex; align-items:center; gap:10px;
+  pointer-events:auto; padding:6px 8px 6px 16px;
+}
+.planUndo button {
+  height:24px; padding:0 10px; border-radius:var(--radius-pill);
+  background:var(--blue-soft); color:var(--blue);
+  font-size:var(--fs-sm); font-weight:var(--fw-medium);
+}
+.planUndo button:enabled:hover {
+  background:color-mix(in srgb,var(--blue) 18%,transparent); color:var(--blue);
+}
+@container workspaceStage (min-width:1040px) {
+  .planRows fieldset { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+}
+@container workspaceStage (max-width:590px) {
+  .planBoard .planHeader { padding-block:8px; padding-left:12px; gap:6px }
+  .planHeader select { max-width:100% }
+  .planBoard nav:not(.deskFilters) { gap:12px }
+  .planTools input[type="search"] { margin:2px 0 0; width:100% }
+  .planBoard .planEditor { padding:12px }
+  .planEditor footer { gap:6px }
+}

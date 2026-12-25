@@ -1,0 +1,79 @@
+  <div v-if="treeOpening && active" class="modalVeil">
+    <section class="modalCard treeLoadingCard" role="status">
+      <strong>正在比对主目录和工作树…</strong>
+      <small>{{active.Parallel?.Branch}} → {{active.Parallel?.Base}}</small>
+      <progress aria-label="正在检查冲突"></progress>
+      <button class="ghostBtn sm" @click="treeOpening=false">关闭</button>
+    </section>
+  </div>
+  <dialog v-else-if="treePreview?.Conflicts?.length && treeStep && active" class="modalCard treeMerge treeResolve"
+    aria-label="解决工作树冲突" @vue:mounted="$event.el.showModal()" @vue:before-unmount="$event.el.close()"
+    @keydown.stop="treeMergeKey" @cancel.prevent>
+    <header class="modalHead">
+      <button class="ghostBtn sm" :aria-expanded="treeFilesVisible" @click="treeFilesVisible=!treeFilesVisible">冲突文件 {{treePreview.Conflicts.length}}</button>
+      <h3 :title="treeStep.file.Path">{{treeStep.file.Path}}</h3>
+      <div class="rowGap">
+        <button class="ghostBtn sm" title="Shift + F7" :disabled="!treeIndex" @click="goTreeStep(treeIndex-1)">↑ 上一处</button>
+        {{treeIndex+1}} / {{treeSteps.length}}
+        <button class="ghostBtn sm" title="F7" :disabled="treeIndex+1===treeSteps.length" @click="goTreeStep(treeIndex+1)">↓ 下一处</button>
+        <button class="ghostBtn sm" :disabled="!treeRemaining" @click="nextTreePending">下一处未处理</button>
+      </div>
+    </header>
+    <div class="treeResolveBody">
+      <nav v-if="treeFilesVisible" aria-label="冲突文件">
+        <button v-for="file in treePreview.Conflicts" :key="file.Path" :aria-current="treeStep.file===file" @click="selectTreeConflict(file)">
+          <strong>{{file.Path.split('/').pop()}}</strong>
+          <span v-if="file.Path.includes('/')">{{file.Path.slice(0,file.Path.lastIndexOf('/'))}}</span>
+          <small v-if="file.Issue">需外部处理</small>
+          <small v-else-if="file.Blocks.some(b=>b.result===undefined)">冲突 · {{file.Blocks.filter(b=>b.result===undefined).length}}</small>
+          <small v-else class="resolved">✓ 已处理</small>
+        </button>
+      </nav>
+      <div v-if="treeStep.block" class="treeResolveCode" :key="treeStep.file.Path">
+        <div class="treeColumns treeColumnHead">
+          <div><b>主目录</b><small :title="treePreview.Base">{{treePreview.Base}}</small></div>
+          <div><b>合并结果</b></div>
+          <div><b>工作树</b><small :title="treePreview.Branch">{{treePreview.Branch}}</small></div>
+        </div>
+        <section v-for="row in treeRows" :key="row.index" :class="{current:treeIndex===row.index,done:row.b.result!==undefined}"
+          @pointerdown="treeIndex=row.index" @focusin="treeIndex=row.index">
+          <div class="treeBlockTitle">
+            <strong>冲突 {{row.index+1}}</strong><span>预合并第 {{row.b.Line}} 行附近</span>
+            <b>{{row.b.result===undefined?'待处理':row.b.result===row.b.Left?'已采用主目录':row.b.result===row.b.Right?'已采用工作树':row.b.result===row.b.Left+row.b.Right?'已保留双方':'已手动编辑'}}</b>
+          </div>
+          <div v-if="row.before" class="treeColumns treeContext">
+            <pre v-for="col in 3" :key="col" v-html="row.before"></pre>
+          </div>
+          <div class="treeColumns treeChoices" :id="'tree-block-'+row.index">
+            <div>
+              <button :aria-pressed="row.b.result===row.b.Left" :disabled="treeFinishing" title="Alt + ←" @click="chooseTreeSide(row.index,'left')">保留主目录 →</button>
+            </div>
+            <div>
+              <button :disabled="treeFinishing" title="先主目录，后工作树" @click="chooseTreeSide(row.index,'both')">保留双方</button>
+              <button :disabled="treeFinishing || !row.b.undo?.length" @click="chooseTreeSide(row.index,'undo')">撤销</button>
+              <button :disabled="treeFinishing || row.b.result===undefined" @click="chooseTreeSide(row.index,'reset')">重置</button>
+            </div>
+            <div>
+              <button :aria-pressed="row.b.result===row.b.Right" :disabled="treeFinishing" title="Alt + →" @click="chooseTreeSide(row.index,'right')">← 保留工作树</button>
+            </div>
+          </div>
+          <div class="treeColumns treeChanges">
+            <pre v-html="row.left || '（此侧为空）'"></pre>
+            <textarea v-model="row.b.result" :disabled="treeFinishing" :aria-label="'编辑冲突 '+(row.index+1)" spellcheck="false"
+              :placeholder="row.b.result===undefined?'输入合并结果':'此片段将被删除'"></textarea>
+            <pre v-html="row.right || '（此侧为空）'"></pre>
+          </div>
+          <div v-if="row.after" class="treeColumns treeContext">
+            <pre v-for="col in 3" :key="col" v-html="row.after"></pre>
+          </div>
+        </section>
+      </div>
+      <p v-else class="spendWarnBanner">{{treeStep.file.Issue}}。主目录和工作树均未修改。</p>
+    </div>
+    <footer class="modalFoot">
+      <progress :value="treeSteps.length-treeRemaining" :max="treeSteps.length" aria-label="处理进度"></progress>
+      <span role="status">{{treeError || (treeRemaining?'剩余 '+treeRemaining+' 处未处理':'已处理全部冲突，尚未写入主目录')}}</span>
+      <button class="ghostBtn sm" :disabled="treeFinishing" @click="treePreview=undefined">取消</button>
+      <button class="primaryBtn sm" :disabled="treeFinishing || !!treeRemaining || busy(active)" @click="finishTree(active)">{{treeFinishing?'应用中…':treePreview.Retain?'应用并保留工作树':'应用并清理'}}</button>
+    </footer>
+  </dialog>

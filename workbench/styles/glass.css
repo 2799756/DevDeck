@@ -1,0 +1,155 @@
+/* 主画布与侧栏保持纯粹哑光质感（保留 /wallpaper.jpg 资源引用与无障碍回退），玻璃与镜面高光聚焦在输入岛、卡片、按钮与悬浮弹层。 */
+@media not (prefers-reduced-transparency: reduce) {
+  @media (forced-colors: none) {
+    .appShell {
+      position: relative;
+      z-index: 0;
+      background:
+        linear-gradient(var(--bg), var(--bg)),
+        url("/wallpaper.jpg") center / cover no-repeat,
+        var(--bg);
+    }
+    .workspace, .composerFooter { background: transparent; }
+    .sidebar { background: var(--side); }
+    .mainTop { background: color-mix(in srgb, var(--bg) 96%, transparent); }
+    .appStatusBar { background: color-mix(in srgb, var(--side) 78%, var(--bg)); }
+
+    /* 悬浮液态玻璃输入岛：磨砂层放在 ::before，确保模型选择器与权限浮层仍按视口精准定位。 */
+    .composerCard:not(.fullscreen) {
+      position: relative;
+      background: transparent;
+      border-color: var(--glass-border);
+      box-shadow: var(--shadow-composer);
+    }
+    .composerCard:not(.fullscreen)::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      z-index: -1;
+      pointer-events: none;
+      background: var(--composer-sheen), var(--glass-composer);
+    }
+    .composerCard:not(.fullscreen):focus-within {
+      border-color: color-mix(in srgb, var(--action-fill) 48%, var(--glass-border));
+      box-shadow: var(--focus-ring), var(--shadow-composer);
+    }
+
+    /* 小面积内容卡片与独立按钮保留轻玻璃镜面描边与微抬升，排除已嵌入顶栏大胶囊内的运行按钮。 */
+    :is(.serviceProjectCard, .settingGroupCard, .agentHubCard, .taskCard, .planCard) {
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      background-image: var(--sheen);
+      border-color: var(--glass-border);
+      box-shadow: var(--shadow-sm);
+    }
+    :is(.serviceProjectCard, .agentHubCard, .taskCard):is(:hover, :focus-within) {
+      border-color: color-mix(in srgb, var(--action-fill) 22%, var(--glass-border));
+      box-shadow: var(--shadow-card);
+    }
+    :is(.subtleBtn, .ghostBtn, .softSelect, .selectCtrl, .topBranchPill:not(.dirty, .conflict)),
+    .runSplitPill:not(.running):not(.chatMain .topRightActs .runSplitPill) {
+      background-image: var(--sheen), var(--ctrl-grad);
+      box-shadow: var(--shadow-sm), inset 0 1px 0 var(--glass-rim);
+    }
+  }
+}
+
+/* 对话框采用纯净实色底与柔和镜面顶边，保证表单阅读清晰。 */
+.modalCard, .paletteCard {
+  color: var(--ink);
+  background: var(--modal-bg);
+  background-image: var(--sheen);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+}
+.modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
+
+/* 选择器与所有浮层菜单共用 Liquid Glass 镜面描边、顶高光和弥散投影。 */
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory {
+  --red: var(--popover-danger);
+  background: var(--popover-bg);
+  background-image: var(--sheen);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pop);
+  box-shadow: var(--shadow-pop), 0 0 0 0.5px var(--glass-edge);
+}
+/* 支持毛玻璃且未开启减少透明或高对比度时，仅输入岛、浮层菜单、选择器与轻提示启用细腻高斯模糊与色彩提亮 */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .composerCard:not(.fullscreen)::before {
+      backdrop-filter: blur(22px) saturate(175%);
+    }
+    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
+      background: var(--popover-glass);
+      background-image: var(--sheen);
+      backdrop-filter: blur(24px) saturate(185%);
+    }
+  }
+}
+
+/* 确认框的标题、正文和按钮共用一个背景。 */
+.confirmDialog {
+  width: min(430px, 92vw);
+  padding: 0;
+  color: var(--ink);
+  margin: auto;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+}
+dialog.modalCard:not([open]) { display: none; }
+.secretDialog { width: min(510px, 94vw); background: var(--modal-bg); }
+.secretDialog header { justify-content: space-between; }
+.secretDialog section { display: grid; gap: 14px; padding: 16px 20px 20px; overflow: auto; color: var(--ink-2); font-size: var(--fs-label); }
+.secretDialog form, .secretRows > div { display: flex; align-items: center; gap: 10px; }
+.secretDialog input { min-width: 0; flex: 1; padding: 8px; color: var(--ink); background: var(--input-bg); border: 1px solid var(--surface-2); border-radius: 7px; }
+.secretDialog strong { color: var(--popover-danger); }
+.secretRows > div { padding: 10px 0; border-top: 1px solid var(--surface-2); }
+.secretRows b { color: var(--ink); flex: 1; overflow-wrap: anywhere; }
+.secretRows > div ~ span { display: none; }
+.secretDialog button { flex: none; }
+.secretDialog section { grid-template-columns: minmax(0,1fr); }
+.secretDialog label, .secretTabs, .secretCard { display:flex; align-items:center; gap:9px; }
+.secretDialog label { flex:1; cursor:pointer; overflow-wrap:anywhere; }
+.secretDialog input:is([type=radio],[type=checkbox]) { flex:none; width:16px; height:16px; padding:0; appearance:auto; }
+.secretTarget, .secretCard { background:var(--bg-subtle); padding:12px; border-radius:12px; color:var(--ink-2); font-size:var(--fs-label); }
+.secretTarget { display:grid; gap:9px; overflow-wrap:anywhere; line-height:1.5; }
+.secretTarget pre { white-space:pre-wrap; max-height:120px; overflow:auto; }
+.secretTarget b, .secretCard b { color:var(--ink); }
+.secretCard { margin-bottom:8px; flex-wrap:wrap; border:1px solid var(--surface-2); }
+.secretCard div { flex:1 1 180px; min-width:0; }
+.secretCard span, .secretCard b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.secretCard span { margin-top:4px; }
+.secretTabs button { padding:6px 10px; }
+@media(max-width: 420px) { .secretDialog form { flex-direction: column; align-items: stretch; } }
+dialog.modalCard::backdrop { background: var(--scrim); }
+.confirmDialogHead {
+  padding: 18px 20px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.confirmDialog h3 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--ink);
+}
+.confirmDialog p {
+  margin: 0;
+  padding: 10px 20px 20px;
+  font-size: var(--fs-label);
+  line-height: 1.68;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+}
+.confirmDialog .modalFoot {
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  padding: 0 20px 16px;
+}
+.confirmDialog .modalFoot button { min-width: 78px; height: 32px; }

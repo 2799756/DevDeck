@@ -1,0 +1,12 @@
+<aside v-if="desk.split" class="deskSides" aria-label="分屏对话">
+  <div class="deskGrip" role="separator" aria-label="调整分屏宽度" @pointerdown.prevent="desk.resize" @dblclick="desk.width=42"></div>
+  <section v-for="s in desk.sides" :key="s.ID" :class="{deskExpanded:desk.expandedPane===s.ID,deskBefore:desk.fromPane&&desk.before===s.ID,deskAfter:desk.fromPane&&desk.after===s.ID}" @dragover="desk.sortOver($event,s,true)" @drop="desk.sortDrop($event,s,true)">
+    <header class="deskPaneHead">
+      <button class="iconBtn xs" title="移出分屏" aria-label="移出分屏" @click="desk.remove(s.ID)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+      <button class="deskTitle" draggable="true" @dragstart="desk.startDrag($event,s,true)" @dragend="desk.endDrag" :title="s.Title+' · '+desk.projectName(s)+' · '+s.Status+'（拖动排序，点击打开）'" @click="desk.selectPane($event,s)">{{s.Title || s.Lead}}</button>
+    </header>
+    <component :is="ChatPane" :session-id="s.ID" />
+  </section>
+</aside>

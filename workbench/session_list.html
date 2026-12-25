@@ -1,0 +1,54 @@
+<div class="sessionItem" @dragover="desk.sortOver($event,s,false)" @drop="desk.sortDrop($event,s,false)" :class="{ deskBefore:desk.before===s.ID&&!desk.fromPane,deskAfter:desk.after===s.ID&&!desk.fromPane, active: current === s.ID && workspaceView==='chat' }" @contextmenu.prevent.stop="openSessionContextMenu($event, s,desk.actions(s))">
+  <input v-if="editingSession === s.ID" class="sessionRename" v-model="sessionName" maxlength="80" aria-label="会话名称"
+    @keydown.enter.stop="!$event.isComposing && finishRename(s)" @keydown.esc.stop="editingSession=0" @blur="finishRename(s)">
+  <button v-else class="sessionRow" :draggable="s.ID>0 && !s.Detached" @dragstart="desk.startDrag($event,s)" @dragend="desk.endDrag" @pointerenter="prefetchHistory(s)" @pointerleave="cancelHistoryHover" @click="select(s)" @dblclick="startRename(s)" @keydown.f2.prevent="startRename(s)">
+    <span v-if="s.Pinned && s.Status !== '已归档'" class="sessionPin" title="已置顶"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h6M6 2v4l-3 4h10l-3-4V2M8 10v4"/></svg></span>
+    <span v-if="testsFailed(s)" class="sessionDot" data-status="失败" title="测试失败"></span>
+    <span v-else-if="providers.has(s.ID) && !['已完成','已归档'].includes(s.Status)" class="sessionDot" :data-status="s.Status"></span>
+    <span v-else-if="providers.has(s.ID) && s.Status === '已完成'" class="sessionDone" role="img" :data-unread="pendingView.has(s.ID)"
+      :aria-label="pendingView.has(s.ID) ? '已完成，未查看' : '已完成，已查看'" :title="pendingView.has(s.ID) ? '已完成，未查看' : '已完成，已查看'">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="m5 8 2 2 4-4"/></svg>
+    </span>
+    <span v-if="s.Lead || s.Actual" class="agentIcon xs sessionModel" role="img" v-bind="sessionModelIcon(s)"></span>
+    <span class="sessionTitle" :title="s.Progress || s.Title">{{ s.Title }}</span>
+    <template v-for="subStats in [parentSubtaskStats(s.ID)]" :key="'st'">
+      <span v-if="subStats" class="sessionSubtasksBadge"
+            :class="{ live: subStats.activeCount > 0, waiting: subStats.waitingCount > 0 }"
+            :aria-label="subStats.waitingCount ? subStats.count + ' 个子线程（' + subStats.waitingCount + ' 个待确认）' : subStats.activeCount ? subStats.count + ' 个子线程（' + subStats.activeCount + ' 个运行中）' : subStats.count + ' 个子线程'"
+            :title="subStats.waitingCount ? subStats.count + ' 个子线程（' + subStats.waitingCount + ' 个待确认）' : subStats.activeCount ? subStats.count + ' 个子线程（' + subStats.activeCount + ' 个运行中）' : subStats.count + ' 个子线程'">
+        <i v-if="subStats.activeCount > 0 || subStats.waitingCount > 0" class="subtaskLiveDot" aria-hidden="true"></i>
+        <svg v-else class="sessionSubtasksIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="4" cy="4" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="4" r="1.8"/>
+          <path d="M5.8 4h4.4M4 5.8V9a3 3 0 0 0 3 3h3.2"/>
+        </svg>
+        <span>{{ subStats.count }}</span>
+      </span>
+    </template>
+    <svg v-if="s.WorktreeDir" class="sessionWorktree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" role="img" :aria-label="worktreeHint(s)">
+      <title>{{ worktreeHint(s) }}</title><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/>
+    </svg>
+    <span v-if="!providers.has(s.ID) || (current !== s.ID && hasDraftContent(s))" class="sessionSubTag" data-status="草稿"
+      :title="hasDraftContent(s) ? '有未发送的内容' : undefined">草稿</span>
+    <template v-if="providers.has(s.ID)">
+      <span v-if="s.Finish || s.TreeApplying" class="sessionSubTag">{{ s.TreeApplying ? '应用中' : '收尾中' }}</span>
+      <span v-else-if="testsFailed(s)" class="sessionSubTag" data-status="失败">测试失败</span>
+      <span v-else-if="secretRequests[s.ID]" class="sessionSubTag" data-status="待确认">待授权</span>
+      <span v-else-if="!['已完成','已归档'].includes(s.Status)" class="sessionSubTag" :data-status="s.Status">
+        {{ s.Status === '待确认' ? (s.AwaitingInput ? '待回答' : '待审批') : s.Status }} <component v-if="s.Status === '进行中' && s.Started" :is="RunTime" :started="s.Started" />
+      </span>
+      <span v-else class="sessionSubTag">{{ sessionTime(s) }}</span>
+    </template>
+  </button>
+  <div v-if="editingSession !== s.ID && providers.has(s.ID) && !busy(s) && !(s.Detached && s.Status === '已归档')" class="sessionActions">
+    <button v-if="!s.Detached && s.Status !== '已归档'" class="tinyBtn" :title="s.Pinned ? '取消置顶' : '置顶会话'"
+      :aria-label="(s.Pinned ? '取消置顶 · ' : '置顶会话 · ') + s.Title" @click="command(s.Pinned ? 'unpin' : 'pin', s.ID)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2h6M6 2v4l-3 4h10l-3-4V2M8 10v4"/><path v-if="s.Pinned" d="M2 2l12 12"/></svg>
+    </button>
+    <button v-if="s.Status === '已归档'" class="tinyBtn" title="恢复会话" :aria-label="'恢复会话 · ' + s.Title" @click="command('restore', s.ID)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h7a4 4 0 0 1 0 8H6M5 3 2 6l3 3"/></svg>
+    </button>
+    <button v-else class="tinyBtn" title="归档会话" :aria-label="'归档会话 · ' + s.Title" @click="command('archive', s.ID)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="13" height="3" rx=".8"/><path d="M3 5v8h10V5M6.5 8h3"/></svg>
+    </button>
+  </div>
+</div>

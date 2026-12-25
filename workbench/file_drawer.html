@@ -1,0 +1,52 @@
+<!-- ========== 右侧按需文件浏览抽屉 ========== -->
+<Transition name="drawerRight">
+<aside class="fileDrawer" v-if="fileDrawerOpen && project" :style="{ '--file-width': fileDrawerWidth ? fileDrawerWidth + 'px' : undefined }">
+  <div class="fileGrip" title="拖动调整项目文件宽度" @pointerdown.prevent="resizeFileDrawer"></div>
+  <div class="fileDrawerHead">
+    <div class="rowGap minW0">
+      <strong class="fileDrawerTitle">项目文件</strong>
+      <span class="mutedText monoText fileDrawerProj">{{ project.Name }}</span>
+    </div>
+    <div class="rowGapSm">
+      <button class="iconBtn xs" type="button" title="刷新目录" aria-label="刷新目录" @click="refreshFileTree()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
+      </button>
+      <button class="iconBtn xs" type="button" title="收起文件栏" aria-label="收起文件栏" @click="toggleFileDrawer(false)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="fileTreeFilterWrap">
+    <input class="modelSearchInput" v-model="fileTreeFilter" placeholder="筛选已展开文件名…" aria-label="筛选文件名">
+  </div>
+
+  <div class="fileTreeScroll">
+    <div class="fileTreeState" v-if="fileTreeLoading && !visibleFileRows.length">正在读取目录…</div>
+    <div class="fileTreeState err" v-else-if="fileTreeError">{{ fileTreeError }}</div>
+    <div class="fileTreeState" v-else-if="!visibleFileRows.length">暂无文件</div>
+    <button
+      v-for="row in visibleFileRows"
+      :key="row.Path"
+      class="fileTreeRow"
+      :data-tone="row.iconTone"
+      :data-git="row.GitStatus"
+      :class="{ active: filePreviewData?.Path === row.Path }"
+      :style="{ paddingLeft: (8 + row.depth * 14) + 'px' }"
+      type="button"
+      :title="row.GitStatus ? row.Path + ' · Git ' + row.GitStatus : row.Path"
+      @click="row.IsDir ? toggleFileDir(row.Path) : openFilePreview(row.Path)"
+    >
+      <span class="fileTreeChevron" aria-hidden="true">
+        <svg v-if="row.IsDir" :class="{ open: expandedDirs[row.Path] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></svg>
+      </span>
+      <svg v-if="row.IsDir" class="fileIcon dir" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+      <svg v-else class="fileIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13.5h-8.5v-11z"/><path d="M9 2.5V6h3.5"/></svg>
+      <span class="fileTreeName">{{ row.Name }}</span>
+      <span class="mutedText monoText fileTreeSize" v-if="!row.IsDir && row.Size">
+        {{ row.Size > 1024 ? Math.round(row.Size / 1024) + 'K' : row.Size + 'B' }}
+      </span>
+    </button>
+  </div>
+</aside>
+</Transition>

@@ -1,0 +1,194 @@
+/* ============ 模型选项、Agent 诊断、上下文、文件树与审查辅助区 ============ */
+.modelPicker :focus-visible { outline: 1.5px solid color-mix(in srgb, var(--action-fill) 52%, transparent); outline-offset: -1.5px; }
+.modelSearchInput {
+  width: 100%; height: 30px; padding: 0 10px; border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong); background: var(--input-bg); color: var(--ink);
+  box-shadow: var(--shadow-inset);
+  font-size: var(--fs-sm); transition: border-color .13s ease, box-shadow .13s ease;
+}
+.modelSearchInput:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
+@media (forced-colors: none) {
+  .modelSearchInput:is(:focus, :focus-visible) { outline: none; }
+}
+.modelOptionList { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.modelOption {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 9px; border-radius: var(--radius-sm); font-size: var(--fs-control); text-align: left; color: var(--ink-body);
+}
+.modelOption:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.modelOption.active { background: var(--selected); color: var(--ink); font-weight: var(--fw-medium); }
+.modelOptionMain { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.modelOptionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capRow { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.capBadge {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  font-size: var(--fs-xs); padding: 1px 6px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
+  box-shadow: var(--shadow-rim);
+}
+.capBadge.img { color: var(--blue); background: var(--blue-soft); border-color: color-mix(in srgb, var(--blue) 24%, transparent); }
+.capBadge.fast { color: var(--amber); background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 26%, transparent); }
+.capBadge.ctx { font-family: var(--font-mono); }
+
+.agentHubCard {
+  background: var(--surface); background-image: var(--sheen); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  padding: 16px 18px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 12px;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.agentHubCard:hover { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
+.diagBadge {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 9px; border-radius: var(--radius-pill);
+  border: 1px solid transparent; box-shadow: var(--shadow-rim); font-variant-numeric: tabular-nums;
+}
+.diagBadge.ok { background: var(--green-soft); color: var(--green); border-color: color-mix(in srgb, var(--green) 26%, transparent); }
+.diagBadge.warn { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 26%, transparent); }
+.diagBadge.err { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 26%, transparent); }
+.diagBadge.unknown { background: var(--surface-2); color: var(--muted); border-color: var(--line); }
+.diagMetaGrid { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 12px; font-size: var(--fs-sm); padding-top: 8px; }
+.diagMetaGrid dt { color: var(--muted); }
+.diagMetaGrid dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.diagAdvice {
+  padding: 10px 12px; border-radius: var(--radius-row); background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent); box-shadow: var(--shadow-rim);
+  color: var(--amber); font-size: var(--fs-sm); line-height: 1.55;
+}
+
+/* 上下文分级进度条 */
+.ctxBarTrack { height: 7px; border-radius: var(--radius-pill); background: var(--surface-2); box-shadow: var(--shadow-inset); overflow: hidden; }
+.ctxBarFill { height: 100%; border-radius: var(--radius-pill); background: var(--green); transition: width .2s ease; }
+.ctxBarFill.tier70 { background: var(--blue); }
+.ctxBarFill.tier85 { background: var(--amber); }
+.ctxBarFill.tier95 { background: var(--red); }
+
+/* 右侧按需项目文件树 */
+/* 窗口缩小时优先压缩文件栏，放大后恢复用户设定的宽度。 */
+.layoutSplit:has(.fileDrawer):not(:has(.servicesPage)) .workspace { flex: 1 0 340px; }
+.layoutSplit:has(.fileDrawer):has(.browserPane) .workspace { flex-shrink: 1; }
+.fileDrawer {
+  position: relative; width: var(--file-width, 284px); flex: 0 1 auto; min-width: 200px;
+  border-left: 1px solid var(--line); background: var(--side);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.fileGrip {
+  position: absolute; inset: 0 auto 0 -3px; width: 7px; z-index: 6;
+  cursor: col-resize; touch-action: none; user-select: none;
+}
+.fileGrip:hover, .fileGrip:active { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
+.fileDrawerHead {
+  height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.fileDrawerTitle { font-size: var(--fs-label); font-weight: var(--fw-semibold); flex: none; color: var(--ink); }
+.fileDrawerProj { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileTreeFilterWrap { padding: 8px; border-bottom: 1px solid var(--line); }
+.fileTreeScroll { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--side); }
+.fileTreeState { padding: 12px 8px; font-size: var(--fs-sm); color: var(--muted); }
+.fileTreeState.err {
+  margin: 4px; padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 24%, transparent);
+  color: var(--red);
+}
+.fileTreeRow {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); color: var(--ink-body); text-align: left;
+  transition: background-color .12s ease, color .12s ease;
+}
+.fileTreeRow:has(.dir) { color: var(--ink); font-weight: var(--fw-medium); }
+.fileTreeRow:hover { background: var(--surface-hover); color: var(--ink); }
+.fileTreeRow.active {
+  background: var(--selected); color: var(--ink); font-weight: var(--fw-medium);
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-rim);
+}
+/* Git 文件状态复用全局语义色，避免硬编码破坏明暗对比度。 */
+.fileTreeRow[data-git="已添加"] .fileTreeName { color: var(--green); }
+.fileTreeRow[data-git="已修改"] .fileTreeName { color: var(--blue); }
+.fileTreeRow[data-git="未跟踪"] .fileTreeName { color: var(--amber); }
+.fileTreeRow[data-git="冲突"] .fileTreeName { color: var(--red); }
+.fileTreeRow[data-git="已忽略"] .fileTreeName { color: var(--muted); }
+.fileTreeChevron { width: 12px; height: 12px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.fileTreeChevron svg { width: 11px; height: 11px; transition: transform .13s ease; }
+.fileTreeChevron svg.open { transform: rotate(90deg); }
+.fileTreeName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileTreeSize { font-size: var(--fs-xs); flex: none; font-variant-numeric: tabular-nums; }
+.codeLine.targetLine {
+  background: var(--amber-soft);
+  box-shadow: inset 3px 0 var(--amber);
+  outline: 1px solid color-mix(in srgb, var(--amber) 42%, transparent);
+}
+/* 文件预览弹窗顶部操作按钮固定不换行，优先省略过长文件路径。 */
+.filePreviewModal .modalHead > .rowGap { flex: none; }
+
+/* 日志重复折叠标记与可点击堆栈链接 */
+.logRepeatTag {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
+  background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent); color: var(--amber);
+}
+.logFileLink { color: var(--blue); text-decoration: underline; text-decoration-style: dotted; cursor: pointer; }
+.logFileLink:hover { color: var(--brand); text-decoration-style: solid; }
+
+/* 终端标签栏与收藏命令条（预留 2px 内边距防止选中阴影被横向滚动裁剪） */
+.termTabBar {
+  display: flex; align-items: center; gap: 3px; min-width: 0; padding: 2px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.termTabBar::-webkit-scrollbar { display: none; }
+.termTab {
+  display: inline-flex; align-items: center; gap: 3px; height: 25px; padding: 0 7px; flex: none;
+  border-radius: var(--radius-pill); font-size: var(--fs-xs); color: var(--dock-muted); white-space: nowrap;
+  transition: background-color .12s ease, color .12s ease;
+}
+.termTab button { height: 100%; padding-inline: 2px; }
+:is(.termTab, .logTabItem) .tabClose {
+  width: 18px; height: 18px; padding: 0; border-radius: var(--radius-pill); flex: none;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--muted);
+}
+.termTab .tabClose { margin-right: -3px; }
+:is(.termTab, .logTabItem) .tabClose svg,
+.dockPanel :is(.termTab, .logTabItem) .tabClose svg { width: 11px; height: 11px; }
+:is(.termTab, .logTabItem) .tabClose:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.termTabBar + button { flex: none; }
+.termTab:not(.active):hover { background: var(--surface-hover); color: var(--dock-ink); }
+.favCmdStrip {
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px; overflow-x: auto; flex: none;
+  background: var(--dock-bg); border-bottom: 1px solid var(--line);
+}
+.favCmdChip {
+  flex: none; height: 24px; display: inline-flex; align-items: center;
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 0 9px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-family: var(--font-mono); color: var(--ink-2);
+  background: var(--ctrl-grad); border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm); white-space: nowrap;
+}
+.favCmdChip:hover:not(:disabled) { border-color: var(--line-bright); color: var(--ink); background: var(--ctrl-grad-hover); }
+
+/* Git 增强区（分支折叠、远程操作、Worktree、行级评注、多轮检查点） */
+.reviewSection {
+  border: 1px solid var(--line); border-radius: var(--radius-row); background: var(--surface);
+  background-image: var(--sheen); box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.reviewSection summary {
+  padding: 7px 10px; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-body);
+  cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between;
+}
+.reviewSection summary:hover { background: var(--surface-hover); color: var(--ink); }
+.reviewSectionBody {
+  padding: 9px 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px;
+}
+.reviewListScroll { max-height: 22vh; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+.diffCommentBar {
+  margin: 5px 12px 7px clamp(12px, 8vw, 88px); padding: 10px 12px; border-radius: var(--radius-row);
+  background: var(--surface); background-image: var(--sheen); border: 1px solid var(--line-strong); box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column; gap: 7px; max-width: 560px; white-space: normal;
+}
+.diffCommentItem {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 6px 9px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--line);
+  font-size: var(--fs-sm); font-family: var(--font-sans);
+}
+.worktreeRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg-subtle);
+  font-size: var(--fs-sm); transition: border-color .13s ease, background-color .13s ease;
+}
+.worktreeRow:hover { border-color: var(--line-strong); }

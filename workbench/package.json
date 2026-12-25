@@ -3,9 +3,10 @@
   "private": true,
   "scripts": {
     "build": "tsc --noEmit && node build.cjs",
-    "test": "node --test panel.test.cjs"
+    "test": "node --test panel.test.cjs format.test.cjs git.test.cjs"
   },
   "dependencies": {
+    "heic-to": "1.6.7",
     "vue": "3.5.47"
   },
   "devDependencies": {

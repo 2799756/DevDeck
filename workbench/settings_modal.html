@@ -1,0 +1,424 @@
+<!-- ========== 弹窗：统一全局设置中心（6 分类） ========== -->
+<Transition name="veil">
+<div class="modalVeil" v-if="globalSettingsOpen" @click.self="requestCloseSettings()">
+  <section class="modalCard globalSettingsModal" role="dialog" aria-modal="true" aria-label="全局设置中心">
+    <div class="globalSettingsLayout">
+      <aside class="modalSide">
+        <h3>全局设置</h3>
+        <nav class="settingsNav" aria-label="设置分类" :inert="globalSaving">
+          <button
+            v-for="cat in settingsCategories"
+            :key="cat.key"
+            :aria-current="globalTab === cat.key ? 'page' : undefined"
+            class="settingsTabBtn"
+            type="button"
+            @click="globalTab = cat.key"
+          >
+            <svg v-if="cat.key==='general'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle class="duotoneFill" cx="11" cy="7" r="2"/><circle class="duotoneFill" cx="15" cy="17" r="2"/></svg>
+            <svg v-if="cat.key==='agent'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="4" y="7" width="16" height="13" rx="2"/><path d="M12 3v4M9 12v3m6-3v3"/></svg>
+            <svg v-if="cat.key==='git'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="5" cy="5" r="2"/><circle class="duotoneFill" cx="5" cy="19" r="2"/><circle class="duotoneFill" cx="18" cy="5" r="2"/><path d="M5 7v10m13-10c0 9-13 2-13 10"/></svg>
+            <svg v-if="cat.key==='notifications'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z"/><path d="M10 20q2 2 4 0"/></svg>
+            <svg v-if="cat.key==='shortcuts'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M7 15h10"/></svg>
+            <svg v-if="cat.key==='system'" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+            {{ cat.label }}
+            <span class="settingsCount" v-if="settingsQuery || modifiedOnly">{{ cat.fields.size }}</span>
+            <span v-if="changedTabs.has(cat.key)" class="settingsChanged" role="img" aria-label="未保存"></span>
+          </button>
+        </nav>
+        <button class="ghostBtn sm" type="button" :disabled="globalSaving" @click="resetGlobalSettingsToDefault()">全部恢复默认</button>
+      </aside>
+
+      <header class="modalPageHead">
+        <h4>{{ settingsPage?.label || '筛选结果' }}</h4>
+        <div class="modalPageActions">
+          <button v-if="framed" type="button" class="ghostBtn sm" :disabled="globalSaving" @click="restartForUpdate()">重启并更新</button>
+          <label class="settingsSearch">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" v-model="settingsQuery" placeholder="搜索设置" aria-label="搜索设置" aria-keyshortcuts="Control+F">
+            <span class="kbd" aria-hidden="true">Ctrl+F</span>
+          </label>
+          <button class="ghostBtn sm settingsFilter" :aria-pressed="modifiedOnly" @click="modifiedOnly = !modifiedOnly" title="只显示非默认项">仅看非默认</button>
+        </div>
+        <button class="iconBtn sm" type="button" aria-label="关闭设置" title="关闭 (Esc)" @click="requestCloseSettings()">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+        </button>
+      </header>
+
+      <div v-if="!settingsPage" class="settingsEmpty" :inert="globalSaving" role="status">
+        {{ modifiedOnly && !settingsQuery ? '所有设置均为默认值' : '没有匹配的设置分类' }}
+        <button class="ghostBtn sm" @click="clearSettingsSearch()">清除筛选</button>
+      </div>
+      <div v-else class="settingsBody" :key="globalTab" @vue:mounted="revealModalTab($event.el)" :inert="globalSaving">
+        <!-- 1. 通用与外观 -->
+        <div class="formStack" v-if="globalTab === 'general'">
+          <section v-if="hasVisibleSettings('autostart','startView','defaultOpener','rememberLayout')" class="settingGroupCard">
+            <h5 class="settingCardTitle">启动与布局</h5>
+            <div v-if="visibleSettings.has('autostart')" class="settingRow">
+              <div class="settingLabel">
+                <strong id="setting-general-autostart">开机自启</strong>
+                <small v-if="!autostartSupported">当前环境不支持</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-general-autostart" :disabled="!autostartSupported" v-model="globalDraft.general.autostart"><span class="toggleTrack"></span></label>
+            </div>
+            <div v-if="visibleSettings.has('startView')" class="settingRow">
+              <div class="settingLabel"><strong>启动时显示</strong></div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.general.startView === 'chat'" @click="globalDraft.general.startView = 'chat'">对话工作台</button>
+                <button type="button" :aria-pressed="globalDraft.general.startView === 'services'" @click="globalDraft.general.startView = 'services'">服务总览</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('defaultOpener')" class="settingRow">
+              <div class="settingLabel">
+                <strong>默认外部打开</strong>
+              </div>
+              <select class="selectCtrl" aria-label="默认外部打开" v-model="globalDraft.general.defaultOpener">
+                <option value="">自动（按项目类型）</option>
+                <option v-for="o in openers" :key="o.key" :value="o.key">{{ o.label }}</option>
+                <option v-if="globalDraft.general.defaultOpener && !openers.some(o => o.key === globalDraft.general.defaultOpener)" :value="globalDraft.general.defaultOpener">{{ globalDraft.general.defaultOpener }}</option>
+              </select>
+            </div>
+            <div v-if="visibleSettings.has('rememberLayout')" class="settingRow">
+              <div class="settingLabel">
+                <strong id="setting-workbench-rememberLayout">记忆窗口与面板布局</strong>
+              </div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="resetWorkbenchLayout()">重置布局</button>
+                <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-workbench-rememberLayout" v-model="globalDraft.workbench.rememberLayout"><span class="toggleTrack"></span></label>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="hasVisibleSettings('theme','fontSize','density','fontSans','fontMono')" class="settingGroupCard">
+            <h5 class="settingCardTitle">外观</h5>
+            <div v-if="visibleSettings.has('theme')" class="settingRow">
+              <div class="settingLabel"><strong>主题</strong></div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.appearance.theme === 'system'" @click="globalDraft.appearance.theme = 'system'">跟随系统</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.theme === 'light'" @click="globalDraft.appearance.theme = 'light'">浅色</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.theme === 'dark'" @click="globalDraft.appearance.theme = 'dark'">深色</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('fontSize')" class="settingRow">
+              <div class="settingLabel"><strong>界面字号</strong></div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.appearance.fontSize === 'sm'" @click="globalDraft.appearance.fontSize = 'sm'">小</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.fontSize === 'md'" @click="globalDraft.appearance.fontSize = 'md'">标准</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.fontSize === 'lg'" @click="globalDraft.appearance.fontSize = 'lg'">大</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('density')" class="settingRow">
+              <div class="settingLabel"><strong>界面密度</strong></div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.appearance.density === 'compact'" @click="globalDraft.appearance.density = 'compact'">紧凑</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.density === 'normal'" @click="globalDraft.appearance.density = 'normal'">适中</button>
+                <button type="button" :aria-pressed="globalDraft.appearance.density === 'comfortable'" @click="globalDraft.appearance.density = 'comfortable'">舒展</button>
+              </div>
+            </div>
+            <div v-if="hasVisibleSettings('fontSans','fontMono')" class="twoCol settingFontRow">
+              <div v-for="field in fontFields.filter(f => visibleSettings.has(f.key))" :key="field.key" class="fieldGroup">
+                <label :for="field.key">{{ field.label }}</label>
+                <select class="selectCtrl" :id="field.key"
+                  :value="customFont[field.key] ? 'custom' : globalDraft.appearance[field.key]"
+                  @change="selectFont(field.key, $event.target.value)">
+                  <option value="">应用默认</option>
+                  <option v-for="name in field.options" :key="name" :value="name" :style="{fontFamily:name}">{{ name }}</option>
+                  <option v-if="globalDraft.appearance[field.key] && !field.options.includes(globalDraft.appearance[field.key]) && !customFont[field.key]"
+                    :value="globalDraft.appearance[field.key]">{{ globalDraft.appearance[field.key] }}</option>
+                  <option value="custom">自定义…</option>
+                </select>
+                <input v-if="customFont[field.key]" class="textField xs" v-model="globalDraft.appearance[field.key]"
+                  :aria-label="'自定义'+field.label" placeholder="输入已安装的字体名称">
+              </div>
+            </div>
+            <div v-if="hasVisibleSettings('fontSans','fontMono')" class="fontPreviewCard" aria-label="字体实时预览">
+              <div class="fontPreviewHead">DevDeck 工作台 · Apple 排版预览</div>
+              <p class="fontPreviewSample">中英混排清晰自然，支持 <code class="inlineCode">tabular-nums</code> 与 <strong style="color:var(--ink)">0123456789</strong> 视觉对齐。</p>
+              <code class="fontPreviewCode"><span class="tok-kw">func</span> <span class="tok-fn">renderTypography</span>(scale <span class="tok-type">float64</span>) <span class="tok-type">string</span> { <span class="tok-kw">return</span> <span class="tok-str">"清爽可读"</span> } <span class="tok-com">// 1.74x</span></code>
+            </div>
+          </section>
+        </div>
+
+        <!-- 2. Agent -->
+        <div class="formStack" v-if="globalTab === 'agent'">
+          <section v-if="hasVisibleSettings('sendKey','steerByDefault','promptSuggestions','parallelLimit')" class="settingGroupCard">
+            <h5 class="settingCardTitle">对话与并发 <button type="button" class="textBtn" @click="openAgentHubFromSettings()">打开 Agent 管理</button></h5>
+            <div v-if="visibleSettings.has('sendKey')" class="settingRow">
+              <div class="settingLabel">
+                <strong>发送快捷键</strong>
+              </div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.agent.sendKey !== 'ctrl+enter'" @click="globalDraft.agent.sendKey = 'enter'">Enter</button>
+                <button type="button" :aria-pressed="globalDraft.agent.sendKey === 'ctrl+enter'" @click="globalDraft.agent.sendKey = 'ctrl+enter'">Ctrl+Enter</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('steerByDefault')" class="settingRow">
+              <div class="settingLabel">
+                <strong>运行中点击发送</strong>
+              </div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="!globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = false">排队</button>
+                <button type="button" :aria-pressed="globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = true">立即补充</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('promptSuggestions')" class="settingRow">
+              <div class="settingLabel">
+                <strong id="setting-agent-promptSuggestions">下一句建议</strong>
+                <small>Codex 和 Claude Code 在回答后预测下一句，会额外消耗额度。按 Tab 或 → 填入，Esc 忽略。</small>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-agent-promptSuggestions" v-model="globalDraft.agent.promptSuggestions"><span class="toggleTrack"></span></label>
+            </div>
+            <div v-if="visibleSettings.has('parallelLimit')" class="settingRow">
+              <div class="settingLabel"><strong>并行任务上限</strong></div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum" aria-label="并行任务上限" type="number" min="1" max="8" v-model.number="globalDraft.agent.parallelLimit">
+                <span class="settingUnit">1–8</span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="visibleSettings.has('customPrompts')" class="settingGroupCard">
+            <div class="rowBetween">
+              <div class="settingLabel">
+                <strong>常用提示词</strong>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="addCustomPrompt()">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                <span>新增</span>
+              </button>
+            </div>
+            <div v-for="(text,i) in customPrompts" :key="i" class="rowBetween">
+              <span style="white-space:pre-wrap;overflow-wrap:anywhere">{{ text }}</span>
+              <button class="tinyBtn danger" type="button" @click="deletePrompt(i)">删除</button>
+            </div>
+            <div class="emptyBox" v-if="!customPrompts.length && !globalDraft.agent.customPrompts.length" style="padding:14px">暂无常用提示词</div>
+            <div class="taskEditCard" v-for="(p, idx) in globalDraft.agent.customPrompts" :key="p.id || idx" style="padding:9px 11px">
+              <div class="rowGap" style="margin-bottom:6px">
+                <input class="textField xs" style="flex:1" v-model="p.name" placeholder="快捷名称（如：代码审查）">
+                <button class="tinyBtn danger" type="button" @click="removeCustomPrompt(idx)">删除</button>
+              </div>
+              <textarea class="textField xs" style="width:100%" rows="2" v-model="p.content" placeholder="提示词正文…"></textarea>
+            </div>
+          </section>
+        </div>
+
+        <!-- 3. Git 与终端 -->
+        <div class="formStack" v-if="globalTab === 'git'">
+          <section v-if="hasVisibleSettings('developmentMode','branchPrefix','worktreeDir')" class="settingGroupCard">
+            <h5 class="settingCardTitle">Git</h5>
+            <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
+              <div class="settingLabel">
+                <strong>默认开发模式</strong>
+                <small>自动模式下，仅当主目录已有写入任务时，新写入会话才创建独立工作树。</small>
+              </div>
+              <div class="segTabs">
+                <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'smart'" @click="globalDraft.git.developmentMode = 'smart'">自动</button>
+                <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'local'" @click="globalDraft.git.developmentMode = 'local'">当前目录</button>
+                <button type="button" :aria-pressed="globalDraft.git.developmentMode === 'parallel'" @click="globalDraft.git.developmentMode = 'parallel'">独立工作树</button>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('branchPrefix')" class="settingRow">
+              <div class="settingLabel"><strong>新建分支前缀</strong></div>
+              <input class="textField xs settingInlineInput" aria-label="新建分支前缀" v-model="globalDraft.git.branchPrefix" placeholder="feat/">
+            </div>
+            <div v-if="visibleSettings.has('worktreeDir')" class="settingRow settingRowStack">
+              <div class="settingLabel"><strong>Worktree 父目录</strong></div>
+              <div class="rowGap settingPathWrap">
+                <input class="textField xs monoText flex1" aria-label="Worktree 父目录" v-model="globalDraft.git.worktreeDir" placeholder="留空则建在项目同级目录">
+                <button class="ghostBtn sm" type="button" :disabled="browsingWorktreeDir" @click="browseWorktreeDir()">浏览…</button>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="hasVisibleSettings('defaultShell','termFontSize')" class="settingGroupCard">
+            <h5 class="settingCardTitle">终端</h5>
+            <div v-if="visibleSettings.has('defaultShell')" class="settingRow">
+              <div class="settingLabel"><strong>默认 Shell</strong></div>
+              <select class="selectCtrl" aria-label="默认 Shell" v-model="globalDraft.terminal.defaultShell">
+                <option v-for="shell in shells" :key="shell.Key" :value="shell.Key" :disabled="!shell.Available">{{ shell.Label }}{{ shell.Available ? '' : '（未安装）' }}</option>
+                <template v-if="!shells.length"><option value="cmd">CMD</option><option value="powershell">PowerShell</option><option value="gitbash">Git Bash</option></template>
+              </select>
+            </div>
+            <div v-if="visibleSettings.has('termFontSize')" class="settingRow">
+              <div class="settingLabel"><strong>终端字号</strong></div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum" aria-label="终端字号" type="number" min="10" max="18" v-model.number="globalDraft.terminal.fontSize">
+                <span class="settingUnit">px</span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="visibleSettings.has('favoriteCommands')" class="settingGroupCard">
+            <div class="rowBetween">
+              <div class="settingLabel">
+                <strong>常用命令收藏</strong>
+              </div>
+              <button class="ghostBtn sm" type="button" @click="addFavoriteCommand()">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+                <span>添加</span>
+              </button>
+            </div>
+            <div class="emptyBox" v-if="!globalDraft.terminal.favoriteCommands.length" style="padding:14px">暂无收藏命令</div>
+            <div class="envRow" v-for="(cmd, idx) in globalDraft.terminal.favoriteCommands" :key="cmd.id || idx">
+              <input class="textField xs" style="width:130px" v-model="cmd.label" placeholder="名称">
+              <input class="textField xs monoText" style="flex:1" v-model="cmd.command" placeholder="命令，如 git status">
+              <button class="tinyBtn danger" type="button" @click="removeFavoriteCommand(idx)">删除</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- 4. 通知与用量 -->
+        <div class="formStack" v-if="globalTab === 'notifications'">
+          <section v-if="hasVisibleSettings('flashTaskbar','soundEnabled','onApproval','onComplete','onFailure')" class="settingGroupCard">
+            <h5 class="settingCardTitle">任务提醒</h5>
+            <div v-if="visibleSettings.has('flashTaskbar')" class="settingRow">
+              <div class="settingLabel">
+                <strong id="setting-notifications-flashTaskbar">后台任务栏闪烁</strong>
+              </div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-flashTaskbar" v-model="globalDraft.notifications.flashTaskbar"><span class="toggleTrack"></span></label>
+            </div>
+            <div v-if="visibleSettings.has('soundEnabled')" class="settingRow">
+              <div class="settingLabel"><strong id="setting-notifications-soundEnabled">提示音</strong></div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-soundEnabled" v-model="globalDraft.notifications.soundEnabled"><span class="toggleTrack"></span></label>
+            </div>
+            <div v-if="visibleSettings.has('onApproval')" class="settingRow" :class="{ dimmed: !globalDraft.notifications.flashTaskbar && !globalDraft.notifications.soundEnabled }">
+              <div class="settingLabel"><strong id="setting-notifications-onApproval">等待审批</strong></div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="playNotificationTone('approval',true)">试听</button>
+                <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-onApproval" v-model="globalDraft.notifications.onApproval"><span class="toggleTrack"></span></label>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('onComplete')" class="settingRow" :class="{ dimmed: !globalDraft.notifications.flashTaskbar && !globalDraft.notifications.soundEnabled }">
+              <div class="settingLabel"><strong id="setting-notifications-onComplete">任务完成</strong></div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="playNotificationTone('complete',true)">试听</button>
+                <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-onComplete" v-model="globalDraft.notifications.onComplete"><span class="toggleTrack"></span></label>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('onFailure')" class="settingRow" :class="{ dimmed: !globalDraft.notifications.flashTaskbar && !globalDraft.notifications.soundEnabled }">
+              <div class="settingLabel"><strong id="setting-notifications-onFailure">任务失败或超时</strong></div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="playNotificationTone('failure',true)">试听</button>
+                <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-notifications-onFailure" v-model="globalDraft.notifications.onFailure"><span class="toggleTrack"></span></label>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="hasVisibleSettings('dailyTokenWarn','monthlyUSDWarn','quotaLowPercent')" class="settingGroupCard">
+            <h5 class="settingCardTitle">用量预警</h5>
+            <div v-if="visibleSettings.has('dailyTokenWarn')" class="settingRow">
+              <div class="settingLabel"><strong>每日 Token 预警</strong></div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum wide" aria-label="每日 Token 预警" type="number" min="0" step="10000" v-model.number="globalDraft.usage.dailyTokenWarn">
+                <span class="settingUnit">0 关闭</span>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('monthlyUSDWarn')" class="settingRow">
+              <div class="settingLabel"><strong>每月费用预警</strong></div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum wide" aria-label="每月费用预警" type="number" min="0" step="1" v-model.number="globalDraft.usage.monthlyUSDWarn">
+                <span class="settingUnit">USD · 0 关闭</span>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('quotaLowPercent')" class="settingRow">
+              <div class="settingLabel"><strong>官方低额度提醒</strong></div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum" aria-label="官方低额度提醒" type="number" min="0" max="100" v-model.number="globalDraft.usage.quotaLowPercent">
+                <span class="settingUnit">%</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 5. 快捷键 -->
+        <div class="formStack" v-if="globalTab === 'shortcuts'">
+          <section v-if="hasVisibleSettings('enabled','bindings')" class="settingGroupCard">
+            <div v-if="visibleSettings.has('enabled')" class="settingRow">
+              <div class="settingLabel"><strong id="setting-shortcuts-enabled">启用全局快捷键</strong></div>
+              <label class="toggleSwitch"><input type="checkbox" aria-labelledby="setting-shortcuts-enabled" v-model="globalDraft.shortcuts.enabled"><span class="toggleTrack"></span></label>
+            </div>
+            <div v-if="visibleSettings.has('bindings')" class="settingRow" :class="{ dimmed: !globalDraft.shortcuts.enabled }" v-for="item in shortcutDefs" :key="item.key">
+              <div class="settingLabel">
+                <strong>{{ item.label }}</strong>
+                <small v-if="globalDraft.shortcuts.bindings[item.key] !== item.default">{{ item.desc }}</small>
+              </div>
+              <button
+                class="kbdCaptureBtn"
+                :class="{ capturing: capturingShortcut === item.key }"
+                type="button"
+                @click="startShortcutCapture(item.key)"
+                @keydown.stop="recordShortcutKey($event, item.key)"
+              >
+                {{ capturingShortcut === item.key ? '按下组合键… (Esc 取消)' : (globalDraft.shortcuts.bindings[item.key] || '未绑定') }}
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- 6. 数据与系统 -->
+        <div class="formStack" v-if="globalTab === 'system'">
+          <section v-if="hasVisibleSettings('maxSessions','pollIntervalMs')" class="settingGroupCard">
+            <h5 class="settingCardTitle">会话与性能</h5>
+            <div v-if="visibleSettings.has('maxSessions')" class="settingRow">
+              <div class="settingLabel">
+                <strong>活跃会话上限</strong>
+                <small>超限时需先归档，不删除记录</small>
+              </div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum" aria-label="活跃会话上限" type="number" min="20" max="300" v-model.number="globalDraft.privacy.maxSessions">
+                <span class="settingUnit">20–300</span>
+              </div>
+            </div>
+            <div v-if="visibleSettings.has('pollIntervalMs')" class="settingRow">
+              <div class="settingLabel">
+                <strong>前台采样间隔</strong>
+              </div>
+              <div class="settingNumWrap">
+                <input class="textField xs settingNum" aria-label="前台采样间隔" type="number" min="500" max="5000" step="100" v-model.number="globalDraft.advanced.pollIntervalMs">
+                <span class="settingUnit">ms</span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="hasVisibleSettings('openDataDir','report','cleanup')" class="settingGroupCard">
+            <h5 class="settingCardTitle">数据与维护</h5>
+            <div v-if="visibleSettings.has('openDataDir')" class="settingRow">
+              <div class="settingLabel"><strong>配置数据目录</strong></div>
+              <button class="ghostBtn sm" type="button" @click="openDataDir()">打开目录</button>
+            </div>
+            <div v-if="visibleSettings.has('report')" class="settingRow">
+              <div class="settingLabel">
+                <strong>脱敏诊断报告</strong>
+              </div>
+              <button class="ghostBtn sm" type="button" :disabled="diagExportBusy" @click="exportDiagnosticReport()">
+                {{ diagExportBusy ? '生成中…' : '复制报告' }}
+              </button>
+            </div>
+            <div v-if="visibleSettings.has('cleanup')" class="dangerZone">
+              <div>
+                <strong>清理本地数据</strong>
+              </div>
+              <div class="rowGap">
+                <button class="ghostBtn sm" type="button" @click="runPrivacyCleanup('history')">清空终端历史</button>
+                <button class="dangerBtn sm" type="button" @click="runPrivacyCleanup('archived')">清理归档会话</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <footer class="modalFoot">
+        <div class="settingsFootLeft">
+          <button v-if="settingsIssue" class="settingsIssue" role="alert" @click="locateSettingsIssue()">{{ settingsIssue.message }}</button>
+          <span v-else-if="settingsDirty" class="settingsPending" role="status">{{ changedTabs.size }} 个分类有改动</span>
+          <button v-if="settingsPage && changedTabs.has(globalTab)" class="ghostBtn sm" type="button" :disabled="globalSaving" @click="restoreSettings(false, true)">撤销本页修改</button>
+          <button v-if="settingsPage" class="ghostBtn sm" type="button" :disabled="globalSaving" @click="restoreSettings(false)" title="恢复当前分类的全部默认设置">本页恢复默认</button>
+        </div>
+        <button class="ghostBtn sm" type="button" @click="closeGlobalSettings()">取消</button>
+        <button class="primaryBtn sm" type="button" title="保存设置 (Ctrl+S)" :disabled="globalSaving || !settingsDirty" @click="saveGlobalSettings()">
+          {{ globalSaving ? '保存中…' : '保存设置' }}
+        </button>
+      </footer>
+    </div>
+  </section>
+</div>
+</Transition>

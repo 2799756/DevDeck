@@ -1,0 +1,175 @@
+<!-- API 账号新建与详情编辑共用表单：直接平铺展示字段，支持可搜索模型选择、回车保存与 Esc 脏确认。 -->
+<form class="relayForm relayFormActive" autocomplete="off" @submit.prevent="relay.submit('saveRelay', api)" @keydown.esc.stop.prevent="handleRelayEsc()">
+  <fieldset class="fields" :disabled="relay.locked(api)">
+    <template v-if="!api.ID">
+      <label>供应商
+        <select :value="relay.preset" @change="relay.applyPreset($event.target.value)">
+          <option v-for="p in relay.presets" :key="p.name" :value="p.base">{{ p.name }}</option>
+        </select>
+      </label>
+      <label>请求协议
+        <select :value="api.Protocol" @change="relay.setProtocol($event.target.value)">
+          <option v-for="(label, id) in relay.protocols" :key="id" :value="id">{{ label }}</option>
+        </select>
+      </label>
+      <label v-if="!relay.preset" class="wide">接口根地址
+        <input type="url" required v-model.trim="api.Base" @input="relay.clearKeys()" spellcheck="false" placeholder="https://example.com/v1">
+      </label>
+      <div v-else class="relayReadonlyMeta wide" aria-label="接口根地址">
+        <code class="apiHost" :title="api.Base">{{ api.Base }}</code>
+      </div>
+    </template>
+
+    <div v-else class="relayReadonlyMeta wide">
+      <span class="relayPill relayProtoPill" :data-proto="api.Protocol">{{ relay.protocolShort(api.Protocol) }}</span>
+      <code class="apiHost" :title="api.Base">{{ api.Base }}</code>
+      <small class="relayLockHint">地址与协议已锁定，更换请新建</small>
+    </div>
+
+    <label>账号名称
+      <input type="text" required maxlength="64" data-relay-focus="name"
+             :aria-label="'账号名称 · ' + (api.Name || '新账号')"
+             :value="api.Name" @input="relay.change(api, { Name: $event.target.value })"
+             placeholder="如 工作账号">
+    </label>
+    <label>API 密钥
+      <input type="password" autocomplete="new-password" data-relay-focus="key" :required="!api.ID"
+             :value="relay.form?.ID === api.ID ? relay.key : ''"
+             @input="relay.changeKey(api, $event.target.value)"
+             :placeholder="api.ID ? '留空保留原密钥' : '粘贴主 API 密钥'">
+    </label>
+
+    <div class="relayModelField wide">
+      <label>模型
+        <div class="relayModelCombo">
+          <div class="relayModelInputWrap">
+            <input type="text" required maxlength="200" spellcheck="false" role="combobox"
+                   :aria-expanded="relay.modelMenuOpen && relay.models.length > 0"
+                   aria-autocomplete="list"
+                   :value="api.Model"
+                   placeholder="输入或选择模型 ID"
+                   @input="relay.onModelInput(api, $event.target.value)"
+                   @focus="relay.onModelFocus()"
+                   @blur="relay.onModelBlur()"
+                   @keydown="relay.onModelKeydown(api, $event)">
+            <button v-if="relay.models.length" type="button" class="relayModelDropBtn" tabindex="-1"
+                    aria-label="展开可用模型列表" :title="'浏览已拉取的 ' + relay.models.length + ' 个模型'"
+                    @mousedown.prevent="relay.toggleModelMenu()">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6 3.5 4 3.5-4"/></svg>
+            </button>
+          </div>
+          <div v-if="relay.modelMenuOpen && relay.models.length" class="relayModelList" role="listbox" aria-label="可用模型">
+            <div class="relayModelListHead">
+              <span>{{ relay.filteredModels.length === relay.models.length ? '可用模型（' + relay.models.length + '）' : '匹配 ' + relay.filteredModels.length + ' / ' + relay.models.length }}</span>
+            </div>
+            <button v-for="(m, idx) in relay.filteredModels.slice(0, 150)" :key="m" type="button"
+                    class="relayModelOption" role="option"
+                    :aria-selected="api.Model === m"
+                    :class="{ selected: api.Model === m, active: relay.modelHighlight === idx }"
+                    @mousedown.prevent="relay.pickModel(api, m)">
+              <code>{{ m }}</code>
+            </button>
+            <div v-if="!relay.filteredModels.length" class="relayModelEmpty">无匹配模型</div>
+            <div v-else-if="relay.filteredModels.length > 150" class="relayModelEmpty">仅显示前 150 项，请输入关键词缩小范围</div>
+          </div>
+        </div>
+      </label>
+      <small v-if="relay.modelUnlisted" class="relayFieldHint" role="status">
+        模型未列出，仍可保存
+      </small>
+      <div class="relayTestBar">
+        <button type="button"
+                :disabled="!(api.Base || '').trim() || (!api.ID && !relay.key) || relay.busy"
+                title="免费请求 /models 拉取可用模型目录"
+                @click="relay.submit('listRelayModels', api)">
+          {{ relay.checkingAction === 'listRelayModels' ? '获取中…' : '获取模型' }}
+        </button>
+        <button type="button"
+                :disabled="!(api.Base || '').trim() || !(api.Model || '').trim() || (!api.ID && !relay.key) || relay.busy"
+                title="发送 1 条极短测试消息以验证模型和协议可用性"
+                @click="relay.submit('testRelay', api)">
+          {{ relay.checkingAction === 'testRelay' && relay.checkingId === (api.ID || '__new__') ? '测试中…' : '测试调用' }}
+        </button>
+        <small class="relayTestHint">测试可能产生费用</small>
+      </div>
+    </div>
+
+    <details class="relayAdvanced wide" :open="relay.advancedOpen" @toggle="relay.advancedOpen = $event.target.open">
+      <summary>
+        <span>高级设置</span>
+        <small v-if="relay.advancedSummary(api)">{{ relay.advancedSummary(api) }}</small>
+      </summary>
+      <div class="relayAdvancedBody">
+        <div class="relayAdvancedGrid">
+          <label>推理强度
+            <select :value="api.Protocol === 'messages' ? '' : (api.Effort || '')"
+                    :disabled="api.Protocol === 'messages'"
+                    @change="relay.change(api, { Effort: $event.target.value })">
+              <option value="">{{ api.Protocol === 'messages' ? 'Messages 协议不支持' : '跟随模型' }}</option>
+              <option v-for="level in relay.effortLevels" :key="level" :value="level">{{ formatEffortLabel(level) }}</option>
+            </select>
+          </label>
+          <label>备用账号
+            <select :value="api.FallbackID || ''"
+                    :disabled="!relay.fallbackOptions(api.ID).length"
+                    @change="relay.change(api, { FallbackID: $event.target.value })">
+              <option value="">{{ relay.fallbackOptions(api.ID).length ? '不启用备用账号' : '暂无其他 API 账号' }}</option>
+              <option v-for="other in relay.fallbackOptions(api.ID)" :key="other.ID" :value="other.ID">{{ other.Name }} · {{ other.Model }}</option>
+            </select>
+            <small class="relayFieldHint">遇到 429 / 5xx / 连接异常时自动转发重试一次</small>
+          </label>
+        </div>
+
+        <div class="relayKeysSection">
+          <div class="relayKeysHead">
+            <strong>多密钥轮询</strong>
+            <span class="relayKeyCount">
+              {{ api.ID && !relay.replaceKeys && (api.KeyCount || 1) > 1 ? '已配置 ' + api.KeyCount + ' 个密钥' : '当前共 ' + relay.effectiveKeyCount(api) + ' / 16 个密钥' }}
+            </span>
+          </div>
+          <label class="accountOption">
+            <input type="checkbox" :checked="!!api.Rotate && relay.effectiveKeyCount(api) >= 2" :disabled="relay.effectiveKeyCount(api) < 2"
+                   @change="relay.change(api, { Rotate: $event.target.checked })">
+            <span>按发送顺序轮询密钥<template v-if="relay.effectiveKeyCount(api) < 2">（需配置至少 2 个密钥）</template></span>
+          </label>
+
+          <label v-if="api.ID && (api.KeyCount || 1) > 1" class="accountOption">
+            <input type="checkbox" :checked="relay.replaceKeys" @change="relay.setReplaceKeys($event.target.checked)">
+            <span>替换或清空全部额外密钥（未勾选时自动保留已保存的 {{ (api.KeyCount || 1) - 1 }} 个额外密钥）</span>
+          </label>
+
+          <template v-if="!api.ID || relay.replaceKeys || (api.KeyCount || 1) <= 1">
+            <small v-if="api.ID && relay.replaceKeys" class="relayFieldHint">
+              保存后将用下方列表替换全部额外密钥；全部留空并保存即清空额外密钥。
+            </small>
+            <div v-if="relay.extraKeys.length" class="relayExtraKeys">
+              <div v-for="(ek, idx) in relay.extraKeys" :key="idx" class="relayExtraKeyRow">
+                <input type="password" autocomplete="new-password" maxlength="4096"
+                       :aria-label="'额外密钥 ' + (idx + 1)" :placeholder="'额外密钥 #' + (idx + 1)"
+                       :value="ek" @input="relay.updateExtraKey(idx, $event.target.value)">
+                <button type="button" class="removeAccount" :aria-label="'删除额外密钥 ' + (idx + 1)" title="删除此额外密钥"
+                        @click="relay.removeExtraKey(idx)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+                </button>
+              </div>
+            </div>
+            <button v-if="relay.extraKeys.length < 15" type="button" class="rowLink relayAddKeyBtn" @click="relay.addExtraKey()">
+              + 添加额外密钥（{{ relay.extraKeys.length }}/15）
+            </button>
+          </template>
+        </div>
+      </div>
+    </details>
+  </fieldset>
+
+  <div v-if="relay.form?.ID === api.ID" class="relayActions">
+    <span class="relayFormStatus" :class="relay.error ? 'err' : relay.noticeTone" role="status">{{ relay.error || relay.notice }}</span>
+    <button v-if="(!api.ID && relay.accounts.length) || (api.ID && relay.formDirty)" type="button" :disabled="relay.busy" @click="cancelRelayForm()">
+      {{ api.ID ? '还原' : '取消' }}
+    </button>
+    <button class="primary" type="submit"
+            :disabled="relay.busy || !!relay.error || !(api.Name || '').trim() || (!!api.ID && !relay.formDirty)">
+      {{ api.ID ? '保存修改' : '添加账号' }}
+    </button>
+  </div>
+</form>

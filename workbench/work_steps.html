@@ -1,0 +1,42 @@
+<div v-if="group.note" class="workNote mdBody" v-html="renderMarkdown(group.note, active.ID)"></div>
+<div v-else-if="group.images" class="workSteps">
+  <div v-for="a in group.steps" :key="a.ID" class="workHeading imageRead" :title="a.Detail">
+    <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
+    </svg>
+    <span>{{ a.Status==='done' ? '已读取' : a.Status==='failed' ? '读取失败' : '正在读取' }} {{ a.Detail || '图片' }}</span>
+  </div>
+  <div v-if="group.images.size" class="mdBody viewedImages">
+    <button v-for="path in group.images" :key="path" type="button" class="chatPreview" :title="path">
+      <img loading="lazy" decoding="async" :src="'/api/chat-preview?session='+active.ID+'&path='+encodeURIComponent(path)" :alt="path.split(/[\\/]/).pop()">
+    </button>
+  </div>
+</div>
+<component v-else :is="group.expandable ? 'details' : 'div'" class="workSteps" :data-status="group.status">
+  <component :is="group.expandable ? 'summary' : 'div'" class="workHeading" :class="{ treeHeading: group.tree }">
+    <svg class="workIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path v-if="group.icon" :d="group.icon"/>
+      <circle v-else cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+    </svg>
+    <span>{{ workLabel(group.steps) }}</span>
+    <small v-if="group.steps.some(a=>a.Status==='running')">执行中</small>
+    <small v-if="group.steps.some(a=>a.Status==='waiting')">待确认</small>
+    <small v-if="group.steps.some(a=>a.Status==='failed')">失败</small>
+    <svg v-if="group.expandable" class="workChevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+  </component>
+  <template v-if="group.steps[0].Files?.length" v-for="diff in [{files:group.steps[0].Files,approval:false}]">
+    <!-- include:file_diffs.html -->
+  </template>
+  <div v-else-if="group.tree" class="workTree">
+    <div v-for="a in group.steps" :key="a.ID" class="workStep">
+      <span v-if="a.Kind==='search' && a.Title==='搜索资料' && a.Detail">{{a.Detail}}</span>
+      <details v-else-if="a.Detail"><summary>{{a.Title}}</summary><pre class="activityDetail">{{ a.Detail }}</pre></details>
+      <span v-else>{{a.Title}}</span>
+      <small v-if="a.Status==='failed'" class="workStepStatus" data-status="failed">失败</small>
+      <small v-else-if="a.Status==='running'" class="workStepStatus" data-status="running">执行中</small>
+      <small v-else-if="a.Status==='waiting'" class="workStepStatus" data-status="waiting">待确认</small>
+      <small v-if="a.Millis">{{ (a.Millis/1000).toFixed(1) }}s</small>
+    </div>
+  </div>
+  <pre v-else-if="group.steps[0].Detail" class="activityDetail">{{group.steps[0].Detail}}</pre>
+</component>

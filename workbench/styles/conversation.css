@@ -1,0 +1,546 @@
+/* ============ 对话流（高可读性文档排版） ============ */
+.chatScroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--pad-main) 28px 16px; scrollbar-gutter: stable both-edges; }
+.chatCanvas { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap-msg); }
+.treeResult { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
+.treeResult > span { overflow-wrap: anywhere; }
+.metaRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.metaPill {
+  display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--muted);
+  background: var(--bg-subtle); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 3px 10px;
+  box-shadow: var(--shadow-rim);
+}
+.metaPill:not(.subtle):hover { color: var(--ink); border-color: var(--line-strong); background: var(--surface); }
+.metaPill.subtle { cursor: default; }
+
+/* 计划进度卡与进度条采用苹果圆角卡片与柔滑进度轨道。 */
+.planCard {
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); border-radius: 14px; padding: 12px 15px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple);
+}
+.planSummary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink);
+  list-style: none; border-radius: var(--radius-xs);
+}
+.planSummary::-webkit-details-marker { display: none; }
+.planSummary > .mono {
+  padding: 1.5px 7px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--ink-2);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.35;
+}
+.planSummary::after, .taskProgress summary::after {
+  content: ""; width: 13px; height: 13px; flex: none; margin-left: auto;
+  background: currentColor; opacity: .54;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4l4 4-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform .18s var(--ease-apple), opacity .14s ease;
+}
+.planSummary:hover::after, .taskProgress summary:hover::after { opacity: .9; }
+.planCard[open] > .planSummary::after, .taskProgress[open] > summary::after { transform: rotate(90deg); }
+.planBar { flex: 1; height: 5px; accent-color: var(--green); border-radius: var(--radius-pill); }
+@media (forced-colors: none) {
+  .planBar { appearance: none; border: 0; overflow: hidden; background: var(--segment-bg); box-shadow: none; }
+  .planBar::-webkit-progress-bar { background: var(--segment-bg); border-radius: var(--radius-pill); }
+  .planBar::-webkit-progress-value { background: var(--green); border-radius: var(--radius-pill); transition: width .24s var(--ease-apple), background-color .2s ease; }
+}
+.planList { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
+.planRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.planLabel { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-label); cursor: pointer; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.planLabel input { margin-top: 3px; accent-color: var(--green); }
+
+.msgItem { display: flex; flex-direction: column; }
+/* 同会话原位切换 Agent / 账号的居中时间线分隔胶囊（两侧渐隐细线 + 苹果磨砂胶囊） */
+.msgSwitchDivider {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  margin: 6px 0; padding: 2px 0;
+}
+.msgSwitchDivider::before, .msgSwitchDivider::after {
+  content: ""; flex: 1; height: 1px;
+}
+.msgSwitchDivider::before { background: linear-gradient(90deg, transparent, var(--line)); }
+.msgSwitchDivider::after { background: linear-gradient(90deg, var(--line), transparent); }
+.msgSwitchPill {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 88%;
+  padding: 4px 13px; border-radius: var(--radius-pill);
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+  font-size: var(--fs-xs); line-height: 1.4; color: var(--muted);
+}
+.msgSwitchIcon { width: 13px; height: 13px; flex: none; color: var(--blue); opacity: .88; }
+.msgSwitchLabel { font-weight: var(--fw-medium); color: var(--ink-body); white-space: nowrap; }
+.msgSwitchBody { color: var(--muted); overflow-wrap: anywhere; }
+.msgSwitchDivider.highlightJump .msgSwitchPill {
+  border-color: var(--blue); background: var(--blue-soft); color: var(--ink);
+}
+.msgItem.isUser { align-items: flex-end; gap: 4px; }
+.userTools .msgHoverBar { justify-content: flex-end; }
+.sentFiles {
+  display: inline-flex; align-items: baseline; gap: 6px; margin-bottom: 7px; padding: 4px 9px;
+  border-radius: 9px; background: light-dark(rgb(255 255 255 / 62%), rgb(255 255 255 / 6.5%));
+  color: var(--ink-2); font-size: var(--fs-xs); overflow-wrap: anywhere;
+}
+.sentFiles svg { width: 13.5px; height: 13.5px; flex: none; align-self: flex-start; margin-top: 1.5px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.userBubble {
+  max-width: 78%; padding: 11px 16px;
+  background: var(--bubble-bg);
+  border: 1px solid color-mix(in srgb, var(--action-fill) 14%, var(--glass-border));
+  border-radius: 18px 18px 6px 18px;
+  box-shadow: 0 1px 4px light-dark(rgb(0 80 180 / 5%), rgb(0 0 0 / 22%));
+}
+.userText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-msg); line-height: 1.66; letter-spacing: .002em; color: var(--ink); }
+.promptToggle { display: block; margin-top: 6px; padding: 2px 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--blue); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
+.promptToggle:hover { text-decoration: underline; }
+.steerBadge {
+  display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; padding: 1.5px 8px; vertical-align: 1px;
+  border-radius: var(--radius-pill); background: var(--blue-soft); border: none;
+  color: var(--blue); font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap; user-select: none;
+}
+.steerBadge svg { width: 12.5px; height: 12.5px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.msgHoverBar { display: flex; align-items: center; gap: 3px; min-height: 22px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); opacity: 0; transition: opacity .14s var(--ease-apple); flex-wrap: wrap; }
+.msgItem:hover .msgHoverBar, .msgItem:focus-within .msgHoverBar { opacity: 1; }
+@media (hover: none) { .msgHoverBar { opacity: 1; } }
+
+.agentHead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; position: relative; }
+.replyHead { display: flex; align-items: center; margin-left: 32px; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; position: relative; }
+.replyHead::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent 95%); }
+button.replyToggle:active:not(:disabled) { transform: none; }
+.replyToggle::before { content: ""; position: absolute; inset: -2px -4px; cursor: pointer; border-radius: var(--radius-xs); }
+.replyStatus ~ .replyToggle { position: relative; }
+.replyToggle:hover::before { background: var(--surface-hover); }
+.replyToggle.iconBtn.xs { margin-left: -4px; color: var(--muted); }
+.replyToggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: transform .18s var(--ease-apple); }
+.replyToggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.replyTime { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+.replyTime::before {
+  content: ""; width: 11.5px; height: 11.5px; border: 1.35px solid currentColor; border-radius: 50%; box-sizing: border-box;
+  background: linear-gradient(currentColor, currentColor) center 25%/1px 3.8px no-repeat, linear-gradient(currentColor, currentColor) 66% 55%/2.8px 1px no-repeat;
+}
+.replyTime.live { color: var(--blue); }
+
+/* 执行状态行光纤彗星流光推进线 */
+.replyHead:has(.workTrack)::after { display: none; }
+.workTrack {
+  flex: 1 1 0; min-width: 0; height: 14px; position: relative; overflow: hidden;
+  display: flex; align-items: center; container-type: inline-size; pointer-events: none;
+}
+.workTrackRail {
+  width: 100%; height: 2px; border-radius: var(--radius-pill); position: relative; overflow: hidden;
+  background: color-mix(in srgb, var(--line) 88%, transparent);
+}
+/* 彗星流光头部混合 --ink，确保浅色主题下依然清晰锐利、深色主题下呈高光拖尾。 */
+.workTrackBeam {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 96px; border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--blue) 38%, transparent), var(--blue) 88%, color-mix(in srgb, var(--blue) 74%, var(--ink)));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workTrackBeam { animation: workTrackBeam 2.2s cubic-bezier(.45, 0, .25, 1) infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workTrackBeam { width: 100%; opacity: .35; }
+}
+.workTrack[data-state="waiting"] .workTrackRail {
+  background: color-mix(in srgb, var(--amber) 24%, var(--line));
+}
+.workTrack[data-state="waiting"] .workTrackBeam {
+  width: 100%;
+  background: linear-gradient(90deg, transparent, var(--amber), transparent);
+  opacity: .55;
+  animation: none;
+}
+@keyframes workTrackBeam {
+  0% { transform: translateX(-100px); }
+  100% { transform: translateX(calc(100cqi + 16px)); }
+}
+
+/* 专业品牌矢量图标徽标（Codex / Claude Code / Antigravity） */
+.agentIcon {
+  width: 20px; height: 20px; border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  color: var(--ink-2); background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.agentIcon svg { width: 12.5px; height: 12.5px; }
+.agentIcon.xs { width: 16px; height: 16px; }
+.agentIcon.xs svg { width: 10.5px; height: 10.5px; }
+.agentIcon.sm { width: 19px; height: 19px; }
+.agentIcon.sm svg { width: 12px; height: 12px; }
+.agentIcon.md { width: 26px; height: 26px; }
+.agentIcon.md svg { width: 15px; height: 15px; }
+.agentIcon.lg { width: 24px; height: 24px; }
+.agentIcon.lg svg { width: 14px; height: 14px; }
+.agentIcon[data-agent="Codex"]:is(.sm, .sessionModel) svg { width: 15px; height: 15px; }
+.agentIcon[data-agent="Claude Code"] {
+  color: var(--brand-claude);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.agentIcon[data-agent="Antigravity"] {
+  color: var(--brand-antigravity);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agentIcon.pulsing { animation: pulse 1.3s infinite; }
+}
+.agentName { font-size: var(--fs-label); font-weight: 600; letter-spacing: -.008em; color: var(--ink); }
+
+.mdBody {
+  font-size: var(--fs-msg); font-weight: 400; line-height: var(--lh-msg); letter-spacing: var(--ls-prose);
+  color: var(--ink-body); padding-left: 32px; overflow-wrap: anywhere;
+}
+.mdP { margin: 0 0 .78em; }
+.mdP:last-child { margin-bottom: 0; }
+.mdBody > :first-child { margin-top: 0; }
+.mdBody :is(.mdH1, .mdH2, .mdH3, .mdH4) {
+  font-family: var(--font-display); font-weight: 600; color: var(--ink); line-height: var(--lh-heading);
+}
+.mdBody > :is(.mdH1, .mdH2, .mdH3, .mdH4):first-child { margin-top: 0; }
+.mdBody .mdH1 { font-size: 1.38em; letter-spacing: -.02em; margin: 1.35em 0 .52em; }
+.mdBody .mdH2 { font-size: 1.2em; letter-spacing: -.015em; margin: 1.25em 0 .48em; }
+.mdBody .mdH3 { font-size: 1.07em; letter-spacing: -.008em; margin: 1.05em 0 .38em; }
+.mdBody .mdH4 { font-size: 1em; letter-spacing: 0; font-weight: var(--fw-medium); color: var(--ink); margin: .92em 0 .32em; }
+.mdHr { border: none; border-top: 1px solid color-mix(in srgb, var(--line) 90%, transparent); margin: 20px 0; }
+.mdList { margin: .45em 0 .85em; padding-left: 1.5em; }
+.mdBody .mdList li { margin-block: .34em; }
+.mdBody .mdList .mdList { padding-left: 1.32em; }
+.mdBody .mdList .mdList li { margin-block: .22em; }
+.mdBody .mdList li:has(> .mdList) + li { margin-top: .68em; }
+.mdBody .mdList li > :is(.mdList, .mdP) { margin: .34em 0; }
+.mdBody .mdList li > .codeBlock { margin: .6em 0; }
+.mdBody > :last-child { margin-bottom: 0; }
+.mdBody .mdList li::marker { color: color-mix(in srgb, var(--muted) 78%, transparent); font-weight: 600; }
+.mdBody ol.mdList li::marker { font-variant-numeric: tabular-nums; font-size: .92em; font-weight: 500; }
+.mdBody ul > li:has(> .mdFiles) { list-style: none; }
+.mdFiles { color: var(--ink-2); margin: .25em 0; }
+.mdFiles > summary { cursor: pointer; width: fit-content; font-size: .94em; }
+.mdFiles > summary::marker { color: var(--muted); }
+.mdFiles > summary:is(:hover, :focus-visible) { color: var(--blue); }
+.mdFiles > div {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: .24em 1em; margin: .35em 0 .6em 1em;
+}
+.mdBody .mdFiles .projectLink { text-align: left; font-size: .94em; }
+.mdTask { list-style: none; margin-left: -20px; display: flex; align-items: flex-start; gap: 9px; }
+.mdBox {
+  width: 16px; height: 16px; margin-top: 3.5px; border-radius: 50%;
+  border: 1.5px solid var(--line-bright); box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; line-height: 1; flex: none;
+}
+.mdTask > div { min-width: 0; }
+.mdTask.done > .mdBox { background: var(--green); border-color: var(--green); color: #ffffff; }
+.mdTask.done > div > .mdTaskLabel { text-decoration: line-through; color: var(--muted); }
+/* 引用采用温和的苹果备忘录淡蓝左条与极轻衬底，清晰区分引用与正文。 */
+.mdQuote {
+  margin: .85em 0; padding: 7px 14px; color: var(--ink-2);
+  border-left: 3px solid color-mix(in srgb, var(--blue) 56%, transparent);
+  border-radius: 0 9px 9px 0;
+  background: light-dark(rgb(0 122 255 / 3.8%), rgb(10 132 255 / 7%));
+}
+.mdBody .mdMeasure { display: inline-block; max-width: 100%; font-variant-numeric: tabular-nums; font-weight: 400; }
+.mdBody .mdLabel { color: var(--ink-2); font-weight: 500; }
+.mdBody .mdSnippet { font: 400 .88em/1.45 var(--font-mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.mdBody .kbd { vertical-align: .06em; }
+.inlineCode {
+  overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+  font: 400 .87em/1.4 var(--font-mono); padding: 1.5px 5.5px; border-radius: 5.5px;
+  background: light-dark(rgb(0 0 0 / 5.2%), rgb(255 255 255 / 8.5%));
+  box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6%));
+  color: light-dark(#1f2328, #e6edf3);
+}
+.mdBody .mdSymbol {
+  display: inline-block; width: 1em; height: 1em; vertical-align: -.15em; margin-right: .28em;
+  fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linejoin: round; stroke-linecap: round;
+}
+.mdValue { font-weight: 400; font-variant-numeric: tabular-nums; }
+.mdValue .mdSymbol { color: var(--muted); }
+.mdTaskLabel :is(.mdPositive, .mdNegative, .mdCaution) > .mdSymbol { display: none; }
+.mdAside { font-size: .92em; font-weight: 400; color: var(--muted); }
+.mdKind {
+  color: var(--blue); background: var(--blue-soft); font: 500 .88em/1.4 var(--font-mono);
+  padding: 1px .35em; border-radius: 4px;
+}
+.mdStats { font-weight: 400; font-variant-numeric: tabular-nums; }
+.mdStats span { display: inline-block; margin-inline-start: .22em; }
+.mdPush { font-weight: 400; }
+.mdPush > * { display: inline-block; max-width: 100%; vertical-align: top; }
+.mdRange { font-family: var(--font-mono); font-size: .92em; color: var(--ink-2); }
+.mdTarget { overflow-wrap: anywhere; }
+.mdPositive { color: light-dark(#1a7f37, #4ade80); }
+.mdNegative { color: light-dark(#cf222e, #ff7b72); }
+.mdCaution { color: light-dark(#ad5300, #ffb340); }
+.mdBody .githubMark { display: inline-block; width: 1.05em; height: 1.05em; vertical-align: -.16em; margin-right: .3em; }
+.mdBody a, .mdBody .projectLink {
+  color: var(--blue);
+  text-decoration: none;
+  text-decoration-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  border-radius: 5px;
+  transition: color .14s ease, background-color .14s ease, text-decoration-color .14s ease;
+}
+.mdBody :is(a, .projectLink):is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--blue) 68%, transparent);
+}
+.mdBody .projectLink { display: inline; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.mdBody strong { font-weight: 600; color: var(--ink); }
+
+.mdBody .chatPreview {
+  display: inline-flex; flex-direction: column; vertical-align: top; width: min(232px, 100%); margin: 6px 0 8px;
+  padding: 0; overflow: hidden; border: 1px solid var(--glass-border); border-radius: 12px;
+  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
+  color: inherit; cursor: zoom-in; font: inherit;
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple), transform .16s var(--ease-apple);
+}
+.mdBody .chatPreview:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--action-fill) 32%, var(--glass-border));
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1.5px);
+}
+.mdBody .chatPreview img { width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--bg-subtle); }
+.mdBody .chatPreview span {
+  padding: 7px 10px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-2);
+  white-space: normal; line-height: 1.45; overflow-wrap: anywhere; border-top: 1px solid var(--line);
+}
+.mdP > .chatPreview { margin-right: 6px; max-width: calc(100% - 6px); }
+.mdGallery {
+  display: grid; gap: 10px; max-width: 900px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+}
+.mdBody .mdGallery > .chatPreview { width: 100%; max-width: none; margin: 0; }
+.mdGallery .chatPreview span { text-wrap: balance; }
+.mdBody .chatPreview:disabled { padding-top: 8px; cursor: default; opacity: .7; }
+.imageRead span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workSteps .viewedImages { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; padding: 0; }
+.viewedImages .chatPreview { width: fit-content; max-width: 100%; margin: 0; }
+.viewedImages .chatPreview img { width: auto; max-width: 100%; max-height: 240px; aspect-ratio: auto; object-fit: contain; }
+.viewedImages .chatPreview:disabled { padding: 8px; }
+
+/* 任务进度卡与执行过程折叠头：采用 macOS 提醒事项清单风格（圆点状态徽标 + 右对齐状态胶囊）。 */
+.taskProgress, .workProcess { margin: 0 0 12px 32px; min-width: 0; }
+.taskProgress {
+  font-size: var(--fs-control); color: var(--ink-2); font-variant-numeric: tabular-nums;
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); border-radius: 14px; padding: 10px 14px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple);
+}
+.taskProgress:hover { border-color: var(--line-strong); }
+.taskProgress summary {
+  cursor: pointer; line-height: 1.5; font-weight: var(--fw-medium); color: var(--ink);
+  display: flex; align-items: center; gap: 9px;
+  list-style: none; border-radius: var(--radius-xs);
+}
+.taskProgress summary::-webkit-details-marker { display: none; }
+.taskProgress summary:hover { color: var(--ink); }
+.taskProgress summary > .mono {
+  padding: 1.5px 7px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--ink-2);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.35;
+}
+.taskProgress summary > small {
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--segment-bg); color: var(--muted);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.35;
+}
+.taskProgress summary > .taskDoneBadge {
+  background: var(--green-soft); color: var(--green); font-weight: var(--fw-medium);
+}
+.taskProgress .planBar { flex: none; width: min(26%, 124px); height: 5px; margin: 0 2px; vertical-align: middle; }
+/* 执行进行中时进度条切为 Apple 系统蓝，全部完成后转回语义绿。 */
+.taskProgress:has(li.current) .planBar { accent-color: var(--action-fill); }
+@media (forced-colors: none) {
+  .taskProgress:has(li.current) .planBar::-webkit-progress-value { background: var(--action-fill); }
+}
+.taskProgress ol {
+  list-style: none; margin: 10px 0 2px; padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 3px;
+  overflow-wrap: anywhere;
+}
+.taskProgress li {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 6.5px 9px; border-radius: 9px;
+  line-height: 1.5; color: var(--ink-body);
+  transition: background-color .14s ease;
+}
+.taskProgress li:hover { background: var(--surface-hover); }
+.taskProgress li::before {
+  content: ""; flex: none; width: 15px; height: 15px; margin-top: 2.5px; border-radius: 50%;
+  border: 1.5px solid var(--line-bright); box-sizing: border-box;
+  display: inline-grid; place-items: center;
+  font-size: 9.5px; font-weight: 700; line-height: 1;
+}
+.taskProgress li small {
+  margin-left: auto; margin-top: 1px; padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.35;
+  white-space: nowrap; flex: none;
+  background: var(--segment-bg); color: var(--muted);
+}
+.taskProgress li.current {
+  background: var(--blue-soft); color: var(--ink); font-weight: var(--fw-medium);
+}
+.taskProgress li.current::before {
+  background: var(--action-fill); border-color: var(--action-fill);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action-fill) 22%, transparent);
+}
+.taskProgress li.current small {
+  background: color-mix(in srgb, var(--action-fill) 16%, transparent);
+  color: var(--blue); font-weight: var(--fw-medium);
+}
+.taskProgress li.done { color: var(--muted); }
+.taskProgress li.done::before {
+  content: "✓"; background: var(--green); border-color: var(--green); color: #ffffff;
+}
+.taskProgress li.done small {
+  background: var(--green-soft); color: var(--green);
+}
+.taskProgress li.failed {
+  background: var(--red-soft); color: var(--ink);
+}
+.taskProgress li.failed::before {
+  content: "×"; background: var(--red); border-color: var(--red); color: #ffffff; font-size: 11px;
+}
+.taskProgress li.failed small {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red); font-weight: var(--fw-medium);
+}
+.workProcess > summary {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; margin-bottom: 4px;
+  border-radius: 8px; font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink-body);
+  cursor: pointer; list-style: none; transition: background-color .14s ease, color .14s ease;
+}
+.workProcess > summary::-webkit-details-marker { display: none; }
+.workProcess > summary:hover { background: var(--surface-hover); color: var(--ink); }
+.workProcess > summary small { font-size: var(--fs-xs); font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.workProcess .processRunning { color: var(--blue); }
+.workProcess .processWaiting { color: var(--amber); }
+.workProcess .processFailure { color: var(--red); }
+.chatCanvas .workProcess :is(.workSteps, .workNote) { margin-left: 0; padding-left: 13px; border-left: 1.5px solid color-mix(in srgb, var(--line) 85%, transparent); }
+.chatCanvas .workProcess .workNote { font-size: .93em; color: var(--ink-2); }
+@media (max-width: 600px) { .taskProgress, .workProcess, .testResult { margin-left: 0; } }
+
+/* 继承工作台的代码配色，采用 Xcode 文档风格圆角卡片与轻盈胶囊工具键。 */
+.codeBlock {
+  margin: 12px 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--code-bg);
+  border: 1px solid var(--glass-border);
+}
+.codeBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 10px 5px 14px;
+  background: color-mix(in srgb, var(--code-bar) 90%, var(--surface));
+  border-bottom: 1px solid var(--code-line);
+  font-size: var(--fs-sm);
+  color: var(--code-muted);
+}
+.codeLang { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: lowercase; }
+.codeBarActs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.codeCopyBtn, .codeToggleBtn, .codeRunBtn {
+  font: 500 var(--fs-xs)/1 var(--font-sans);
+  color: var(--code-ink);
+  height: 24px; padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.codeCopyBtn:hover, .codeToggleBtn:hover, .codeRunBtn:hover { background: var(--surface); border-color: var(--line-bright); color: var(--ink); }
+.codeBlock pre {
+  margin: 0; padding: 11px 14px; overflow-x: auto; white-space: pre;
+  font: var(--fs-code)/var(--lh-code) var(--font-mono);
+  color: var(--code-ink);
+}
+.codeBlock pre > code { font: inherit; font-variant-ligatures: none; }
+.codeBlock pre::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+.codeBlock pre:hover::-webkit-scrollbar-thumb { background: var(--scroll-thumb-hover); }
+
+/* 苹果卡片表格：圆角柔影表框、静谧浅表头、柔和隔行底色与右上角悬浮复制胶囊。 */
+.mdTableBlock { position: relative; margin: 14px 0; }
+.mdTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 13px;
+  background: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--shadow-sm);
+}
+.tableCopyBtn.iconBtn {
+  position: absolute; top: 6px; right: 7px; z-index: 2;
+  display: inline-flex; width: 26px; height: 24px; margin: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-sm);
+  color: var(--muted);
+  opacity: .48;
+  transition: opacity .16s var(--ease-apple), color .13s ease, background-color .13s ease, border-color .13s ease;
+}
+.mdTableBlock:is(:hover, :focus-within) .tableCopyBtn.iconBtn { opacity: 1; }
+.tableCopyBtn.iconBtn:hover { color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
+@media (hover: none) { .tableCopyBtn.iconBtn { opacity: .88; } }
+.tableCopyBtn svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+/* 表格字号跟随全局小/中/大字号缩放，表头采用 500 中等字重避免中文字重跳阶。 */
+.mdTable { width: 100%; border-collapse: collapse; font-size: max(var(--fs-sm), .91em); line-height: 1.58; font-variant-numeric: tabular-nums; }
+.mdTable th, .mdTable td { padding: 7px 11px; text-align: left; }
+.mdTable th {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); letter-spacing: var(--ls-caption); line-height: 1.45;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg-subtle) 82%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  vertical-align: bottom;
+}
+.mdTable th:last-child { padding-right: 38px; }
+.mdTable td {
+  color: var(--ink-body);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  vertical-align: top;
+  transition: background-color .12s ease;
+}
+.mdTable tbody td:first-child { font-weight: 500; color: var(--ink); }
+.mdTable tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-subtle) 36%, transparent); }
+.mdTable tbody tr:hover td { background: var(--surface-hover); }
+.mdTable tr:last-child td { border-bottom: none; }
+
+/* 测试失败结果条与代理回复主体对齐，采用柔和红语义卡。 */
+.testResult {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px;
+  margin: 0 0 11px 32px; padding: 9px 13px; border-radius: 12px;
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 22%, transparent);
+  color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.6; font-variant-numeric: tabular-nums;
+}
+.testResult strong { color: var(--red); font-weight: 600; }
+.testResult code {
+  font: var(--fs-xs)/1.5 var(--font-mono); color: var(--ink); overflow-wrap: anywhere;
+  padding: 1px 6px; border-radius: 6px; background: light-dark(rgb(255 255 255 / 62%), rgb(0 0 0 / 24%));
+}
+.testResult .testHint { width: 100%; color: var(--muted); }
+.approvalCard {
+  background: color-mix(in srgb, var(--amber-soft) 22%, var(--surface)); background-image: var(--sheen);
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--glass-border)); border-radius: 15px; padding: 15px 18px;
+  box-shadow: var(--shadow-card);
+}
+.approvalBadge {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 2px 9px; border-radius: var(--radius-pill);
+  background: var(--amber-soft); border: none; color: var(--amber);
+}
+.approvalDetail { margin: 10px 0 12px; padding: 10px 13px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--code-line); font: var(--fs-control)/1.55 var(--font-mono); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.approvalFoot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.typingRow { padding-left: 32px; font-size: var(--fs-label); color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.typingDots { display: inline-flex; gap: 4px; }
+.typingDots i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+.typingDots i:nth-child(2) { animation-delay: .2s; }
+.typingDots i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+/* 窄工作区下与 layout.css 对齐，收起左侧缩进并放宽用户气泡。 */
+@container workspace (max-width: 560px) {
+  .replyHead, .taskProgress, .testResult { margin-left: 0; }
+  .typingRow { padding-left: 0; }
+  .userBubble { max-width: 92%; }
+}

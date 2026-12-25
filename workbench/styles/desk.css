@@ -1,0 +1,340 @@
+.deskDialog {
+  margin:auto; padding:18px 20px; border:1px solid var(--line-strong); border-radius:var(--radius-lg);
+  color:var(--ink); background:var(--modal-bg); background-image:var(--sheen);
+  box-shadow:var(--shadow-modal);
+  width:min(520px,94vw); max-height:88vh; overflow:auto; font:inherit;
+  animation:modalIn .22s var(--ease-apple);
+}
+@media (forced-colors: none) {
+  .deskDialog[tabindex="-1"]:is(:focus, :focus-visible) { outline:none; }
+}
+.deskDialog[open],.deskSides,.deskSides>section { display:flex; flex-direction:column; min-height:0 }
+.deskDialog[open] { gap:12px }
+.deskDialog::backdrop { background:var(--scrim) }
+.deskDialog :is(header,nav,footer),.deskPaneHead,.deskLine,.deskNotes { display:flex; align-items:center; gap:8px }
+.deskDialog :is(header,footer) { justify-content:space-between }
+.deskDialog header {
+  font-family:var(--font-display); font-size:var(--fs-title); font-weight:var(--fw-semibold);
+  letter-spacing:var(--ls-heading);
+}
+.deskDialog strong,.deskRow strong { overflow-wrap:anywhere }
+.deskSub { display:block; margin-top:-4px; color:var(--muted); font-size:var(--fs-xs); line-height:1.5 }
+.deskQuoteHead { display:grid; gap:3px }
+.deskQuoteHead strong { font-size:var(--fs-label); color:var(--ink) }
+.deskDialog :is(input:not([type=color]),textarea) {
+  padding:8px 11px; resize:vertical; min-width:0;
+  border:1px solid var(--line-strong); background:var(--input-bg); color:var(--ink);
+  border-radius:var(--radius-sm); box-shadow:var(--shadow-inset);
+  font:inherit; font-size:var(--fs-label);
+  transition:border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
+}
+.deskDialog :is(input:not([type=color]),textarea)::placeholder { color:var(--muted) }
+.deskDialog :is(input:not([type=color]),textarea):hover:not(:disabled) { border-color:var(--line-bright) }
+.deskDialog :is(input:not([type=color]),textarea):focus { border-color:var(--line-bright); box-shadow:var(--focus-ring) }
+@media (forced-colors: none) {
+  .deskDialog :is(input:not([type=color]),textarea):is(:focus, :focus-visible) { outline:none }
+}
+.deskDialog :is(nav,footer) { flex-wrap:wrap }
+.deskDialog .deskSecondary, .deskDialog .deskRetryBtn {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  height:32px; padding:0 13px; border-radius:var(--radius-row);
+  background:var(--ctrl-grad); color:var(--ink-2);
+  border:1px solid var(--line-strong); box-shadow:var(--shadow-sm);
+  font-size:var(--fs-control); font-weight:var(--fw-medium); white-space:nowrap;
+}
+.deskDialog .deskSecondary:enabled:hover, .deskDialog .deskRetryBtn:enabled:hover {
+  background:var(--ctrl-grad-hover); color:var(--ink); border-color:var(--line-bright);
+}
+.deskDialog .deskRetryBtn { align-self:flex-start }
+.deskDialog .deskDangerBtn {
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+  height:28px; padding:0 10px; border-radius:var(--radius-sm);
+  background:transparent; color:var(--red); border:1px solid transparent;
+  font-size:var(--fs-sm); font-weight:var(--fw-medium); white-space:nowrap;
+}
+.deskDialog .deskDangerBtn:enabled:hover {
+  background:var(--red-soft); color:var(--red);
+  border-color:color-mix(in srgb,var(--red) 24%,transparent);
+}
+.deskDialog footer .deskPrimary {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  height:32px; padding:0 15px; border-radius:var(--radius-row);
+  background:var(--accent-grad); color:var(--accent-fg);
+  border:1px solid var(--accent-border); box-shadow:var(--shadow-primary);
+  font-size:var(--fs-control); font-weight:var(--fw-medium); white-space:nowrap;
+}
+.deskDialog footer .deskPrimary:enabled:hover {
+  background:var(--accent-grad-hover); color:var(--accent-fg); box-shadow:var(--shadow-primary-hover);
+}
+.deskDialog footer .deskPrimary:disabled {
+  background:var(--send-disabled-bg); color:var(--send-disabled-fg);
+  border-color:var(--line); box-shadow:none; opacity:1;
+}
+.deskDialog :disabled:not(.deskPrimary) { opacity:.48 }
+.deskDialog small,.deskRow small { font-size:var(--fs-xs); color:var(--muted); overflow-wrap:anywhere }
+.deskDialog .deskError {
+  color:var(--red); font-size:var(--fs-sm); font-weight:var(--fw-medium); overflow-wrap:anywhere;
+}
+.deskDialog .deskNotice {
+  color:var(--green); font-size:var(--fs-sm); font-weight:var(--fw-medium); overflow-wrap:anywhere;
+}
+.deskList { overflow:auto; min-height:0; display:flex; flex-direction:column; gap:2px }
+.deskLine { gap:6px; padding-right:2px }
+.deskRow,.planBoard button.deskRow {
+  display:flex; align-items:center; justify-content:flex-start; text-align:left;
+  width:100%; height:auto; gap:12px; border:0; border-bottom:1px solid var(--line);
+  background:transparent; padding:12px 10px; border-radius:var(--radius-sm);
+  color:var(--ink); white-space:normal;
+}
+.deskRow:active:not(:disabled),.planBoard button.deskRow:active:not(:disabled) { transform:none }
+.deskRow:hover,.planBoard button.deskRow:hover { background:var(--surface-hover) }
+.deskRow>span:not(.deskBadge):not(.deskUnread) { flex:1; min-width:0; overflow-wrap:anywhere }
+.deskRow small { display:block; margin-top:4px }
+.deskBadge {
+  padding:3px 9px; font-size:var(--fs-xs); font-weight:var(--fw-medium); line-height:1.4;
+  border-radius:var(--radius-pill); border:1px solid transparent; flex:none; white-space:nowrap;
+  color:var(--ink-2); background:var(--surface-2); border-color:var(--line);
+}
+.deskBadge[data-tone="brand"] {
+  color:var(--blue); background:var(--blue-soft);
+  border-color:color-mix(in srgb,var(--blue) 26%,transparent);
+}
+.deskBadge[data-tone="warn"] {
+  color:var(--amber); background:var(--amber-soft);
+  border-color:color-mix(in srgb,var(--amber) 26%,transparent);
+}
+.deskBadge[data-tone="done"] {
+  color:var(--green); background:var(--green-soft);
+  border-color:color-mix(in srgb,var(--green) 24%,transparent);
+}
+.deskBadge[data-tone="danger"], .deskBadge.urgent {
+  color:var(--red); background:var(--red-soft);
+  border-color:color-mix(in srgb,var(--red) 26%,transparent);
+}
+.deskUnread {
+  display:inline-flex; align-items:center; gap:5px; flex:none;
+  padding:2px 8px; border-radius:var(--radius-pill);
+  background:var(--blue-soft); border:1px solid color-mix(in srgb,var(--blue) 26%,transparent);
+  color:var(--blue); font-size:var(--fs-xs); font-weight:var(--fw-medium); white-space:nowrap;
+}
+.deskUnread::before {
+  content:""; width:6px; height:6px; border-radius:50%; background:var(--action-fill);
+}
+.deskInbox .deskFilters {
+  gap:6px; flex-wrap:wrap; border-bottom:0; margin-bottom:16px;
+}
+.deskInbox .deskFilters button {
+  height:30px; padding:0 12px; border-radius:var(--radius-pill);
+  font-size:var(--fs-control); font-weight:var(--fw-medium);
+  color:var(--ink-2); background:var(--bg-subtle); border:1px solid var(--line);
+}
+.deskInbox .deskFilters button:enabled:hover {
+  color:var(--ink); background:var(--surface-hover); border-color:var(--line-strong);
+}
+.deskInbox .deskFilters button[aria-pressed=true] {
+  color:var(--blue); background:var(--selected); border-color:var(--accent-border);
+}
+.deskInboxList { display:flex; flex-direction:column; border-top:1px solid var(--line) }
+.deskEmpty {
+  margin:8px 0 0; padding:34px 18px; text-align:center;
+  color:var(--muted); font-size:var(--fs-control); overflow-wrap:anywhere;
+  border:1px dashed var(--line-strong); border-radius:var(--radius-md); background:var(--bg-subtle);
+}
+.deskDialog .deskEmpty { margin:2px 0; padding:26px 16px }
+
+.deskDialog.deskArt {
+  width:95vw; height:92vh; max-width:96vw; max-height:96vh;
+  padding:0; gap:0; border-radius:var(--radius-lg); background:var(--modal-bg);
+}
+.deskArt::backdrop { background:var(--media-scrim) }
+.deskArt header,.deskArt footer { padding:12px 18px; flex:none }
+.deskArt header { border-bottom:1px solid var(--line) }
+.deskArt svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.artPosition {
+  color:var(--muted); font-size:var(--fs-xs); font-variant-numeric:tabular-nums;
+  background:var(--surface-2); border:1px solid var(--line); padding:2px 9px; border-radius:var(--radius-pill);
+}
+.artDivider { width:1px; height:18px; margin:0 5px; background:var(--line) }
+.deskArt .artTools { justify-content:center; padding:9px 8px; gap:4px; flex:none }
+.deskArt .artTools button,.deskArt .artZoom button {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  padding:0 11px; height:34px; background:transparent;
+  border:1px solid transparent; border-radius:var(--radius-sm);
+  font-size:var(--fs-control); font-weight:var(--fw-medium); color:var(--ink-body);
+}
+.deskArt :is(.artTools,.artZoom,.deskNotes) button:enabled:hover { background:var(--surface-hover); color:var(--ink) }
+.deskArt .artTools button[aria-pressed=true],.deskArt .artTools button[aria-pressed=true]:hover {
+  background:var(--selected); color:var(--blue); border-color:var(--accent-border);
+}
+.artColor {
+  display:block; position:relative; width:18px; height:18px; margin:0 9px; border-radius:50%;
+  box-shadow:0 0 0 3px var(--modal-bg), 0 0 0 4px var(--line-strong);
+}
+.artColor:focus-within { outline:2px solid var(--focus-outline); outline-offset:4px }
+.artColor input { position:absolute; inset:-5px; width:28px; height:28px; opacity:0; cursor:pointer }
+.deskDrawing {
+  position:relative; background-color:var(--surface-2);
+  background-image:radial-gradient(color-mix(in srgb,var(--muted) 18%,transparent) 1px,transparent 1px);
+  background-size:16px 16px;
+  display:grid; place-items:center; grid-template:minmax(0,1fr) / minmax(0,1fr);
+  flex:1; min-height:120px; overflow:hidden; padding:20px; border-block:1px solid var(--line);
+}
+.deskDrawing.multiple { padding-inline:clamp(50px,6vw,80px) }
+.deskDrawing canvas { max-width:100%; max-height:100%; cursor:crosshair; touch-action:none; box-shadow:var(--shadow-card) }
+.deskDrawing canvas.viewing { cursor:default }
+/* 标注画布上的切图按钮跟随主题明暗，避免浅色画布出现突兀黑底圆钮。 */
+.deskDrawing .previewArrow {
+  top:50%; transform:translateY(-50%); width:36px; height:36px;
+  color:var(--ink); background:var(--popover-bg); background-image:var(--sheen);
+  border:1px solid var(--glass-border); box-shadow:var(--shadow-pop);
+}
+.deskDrawing .previewArrow:enabled:hover {
+  background:var(--surface); border-color:var(--line-strong); color:var(--ink);
+}
+.deskDrawing .previewArrow svg { width:20px; height:20px }
+.artComment,.artZoom { display:flex; align-items:center; gap:10px }
+.artComment { padding:12px 18px 0 }
+.artComment input { flex:1; font-size:var(--fs-control) }
+.deskNotes { max-width:40%; overflow:auto; flex:none; padding:2px }
+.deskArt .deskNotes button {
+  border-radius:50%; width:28px; height:28px; padding:0; flex:none;
+  background:var(--surface-2); color:var(--ink-2); border:1px solid var(--line);
+  font-size:var(--fs-xs); font-weight:var(--fw-semibold);
+}
+.deskArt .deskNotes button[aria-pressed=true] {
+  background:var(--accent-grad); color:var(--accent-fg);
+  border-color:var(--accent-border); box-shadow:var(--shadow-primary);
+}
+.artZoom { gap:0; border-radius:var(--radius-row); border:1px solid var(--line-strong); background:var(--surface); padding:2px; box-shadow:var(--shadow-sm) }
+.deskArt .artZoom button { height:28px; padding:0 6px; font-size:var(--fs-xs); font-variant-numeric:tabular-nums }
+.deskArt .artZoom button:nth-child(2) { min-width:54px }
+.deskArt footer .deskPrimary { height:34px; padding:0 18px; border-radius:var(--radius-row); font-weight:var(--fw-semibold); font-size:var(--fs-control) }
+.deskArt footer small { flex:1; text-align:center }
+@media(max-width:840px){
+  .deskArt .artTools button span,.deskArt .artHint { display:none }
+  .deskArt .artTools button { padding:0; width:36px }
+}
+@media(max-width:480px){
+  .deskArt .artTools { gap:1px; padding-inline:2px }
+  .deskArt .artTools button { width:30px }
+  .deskArt header,.deskArt footer,.artComment { padding:8px }
+  .deskArt footer small { order:3; flex-basis:100% }
+}
+
+.workspaceStage.deskDragging { position:relative }
+.deskDropHint {
+  position:absolute; inset:52px 8px 10px auto;
+  width:calc(clamp(250px,var(--desk-width),max(250px,100% - 390px)) - 16px);
+  z-index:10; pointer-events:none;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+  padding:16px; border:1px solid var(--accent-border); border-radius:var(--radius-pop);
+  background:color-mix(in srgb,var(--blue) 9%,var(--popover-bg));
+  color:var(--blue); box-shadow:var(--shadow-card);
+}
+.deskDropHint.blocked { background:var(--popover-bg); color:var(--muted); border-color:var(--line-strong) }
+.deskDragTitle { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:var(--fs-control); color:var(--ink) }
+.deskBelow { display:none }
+
+/* 毛玻璃仅在系统允许透明且非高对比度模式时启用，降级保持实色高可读性。 */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .deskDialog::backdrop { backdrop-filter:blur(6px) }
+    .deskArt::backdrop { backdrop-filter:blur(7px) }
+    .deskDropHint {
+      background:color-mix(in srgb,var(--blue) 9%,var(--popover-glass));
+      backdrop-filter:blur(10px) saturate(160%);
+    }
+    .deskDropHint.blocked { background:var(--popover-glass) }
+    .deskDrawing .previewArrow {
+      background:var(--popover-glass);
+      backdrop-filter:blur(12px) saturate(160%);
+    }
+  }
+}
+
+.workspaceStage.deskSplit { flex-direction:row; position:relative }
+.deskSplit>.chatMain { min-width:0; container:workspaceStage / inline-size; overflow:hidden }
+.deskSplit>.inlineAlert { position:absolute; z-index:5; top:46px }
+.deskSides {
+  width:clamp(250px,var(--desk-width),max(250px,100% - 390px));
+  position:relative; background:var(--bg-subtle); border-left:1px solid var(--line);
+}
+/* 与侧栏、文件栏及浏览器分隔线统一采用 6px 命中区 + 2px 悬停蓝线。 */
+.deskGrip {
+  position:absolute; inset:0 auto 0 -3px; width:6px;
+  cursor:col-resize; touch-action:none; z-index:3; transition:background-color .15s ease;
+}
+.deskGrip:hover { background:var(--resize-line) }
+.deskGrip:active { background:var(--resize-line-active) }
+.deskSides>section { flex:1; border-bottom:1px solid var(--line); overflow:hidden; background:var(--bg); min-width:0 }
+.deskSides>section:last-of-type { border-bottom:0 }
+.deskPaneHead {
+  height:46px; min-height:46px; padding:0 12px; gap:6px; justify-content:flex-start;
+  border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--bg) 96%,transparent);
+}
+/* 仅在无边框模式且右侧无其他面板时，为第一副屏顶栏留出窗口三键避让区。 */
+.framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) .deskSides>section:first-of-type>.deskPaneHead {
+  padding-right:144px;
+}
+.framed .deskSplit .mainTop { padding-right:14px }
+.deskTitle {
+  flex:0 1 auto; max-width:100%; min-width:0;
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden; text-align:left;
+  font-family:var(--font-display); font-size:var(--fs-base); font-weight:var(--fw-medium);
+  letter-spacing:var(--ls-heading); color:var(--ink); cursor:grab;
+}
+.deskTitle:active { cursor:grabbing }
+.deskTitle:active:not(:disabled) { transform:none }
+.deskBefore,.deskAfter { position:relative }
+.deskBefore::after,.deskAfter::after {
+  content:""; position:absolute; inset:0 4px auto; height:2px;
+  background:var(--blue); pointer-events:none; z-index:4;
+}
+.deskAfter::after { top:auto; bottom:0 }
+.deskBody { container:workspaceStage / inline-size; min-width:0; min-height:0 }
+.deskSides:has(>section:nth-of-type(2)) .composerFooter { padding:4px 10px 8px }
+.deskSides:has(>section:nth-of-type(2)) .composerCard { padding:7px 10px }
+.deskSides:has(>section:nth-of-type(2)) .composerInput { min-height:30px; max-height:68px }
+
+@container stageOuter (max-width:680px) {
+  .deskDropHint { top:auto; left:8px; width:auto; height:calc(44% - 16px) }
+  .deskBelow { display:inline }
+  .deskRight { display:none }
+  .deskSides {
+    position:absolute; bottom:0; width:100%; height:44%;
+    border-left:0; border-top:1px solid var(--line-strong); overflow:auto;
+  }
+  .deskSides>section:not(.deskExpanded) { flex:none }
+  .deskSides>section:not(.deskExpanded)>.deskBody { display:none }
+  .deskPaneHead { height:36px; min-height:36px; padding:0 10px }
+  .deskTitle { flex:1; font-size:var(--fs-label) }
+  .deskSides>.deskExpanded>.deskPaneHead {
+    background:color-mix(in srgb,var(--blue) 9%,var(--bg-subtle));
+    border-bottom-color:color-mix(in srgb,var(--blue) 22%,var(--line));
+  }
+  .deskSides>.deskExpanded>.deskPaneHead .deskTitle { color:var(--blue); font-weight:var(--fw-semibold) }
+  .deskSides>.deskExpanded>.deskBody .chatScroll { padding:10px 10px 8px }
+  .deskSides .composerFooter { padding:4px 10px 6px }
+  .deskSides .composerCard { padding:7px 10px }
+  .deskSides .composerInput { min-height:28px; max-height:64px }
+  .deskSplit>.chatMain { align-self:flex-start; height:56% }
+  .deskGrip { display:none }
+  .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) .deskSides>section:first-of-type>.deskPaneHead {
+    padding-right:10px;
+  }
+  .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) .deskSplit>.chatMain>.mainTop {
+    padding-right:144px;
+  }
+}
+/* 窄窗无边框且右侧无其他面板时提前折行主顶栏操作组，避免标题被挤剩半个字。 */
+@container stageOuter (max-width:540px) {
+  .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) :is(.chatMain, .deskSplit>.chatMain)>.mainTop {
+    height:auto; min-height:46px; flex-wrap:wrap; padding:4px 10px 6px; row-gap:4px;
+  }
+  .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) :is(.chatMain, .deskSplit>.chatMain)>.mainTop>.topCrumb {
+    flex:1 1 100%; min-height:36px; padding-right:136px;
+  }
+  .framed .layoutSplit:not(:has(.browserPane)):not(:has(.fileDrawer)) .workspace:not(.dockRight) :is(.chatMain, .deskSplit>.chatMain)>.mainTop>.topRightActs {
+    margin-left:auto; max-width:100%; flex-wrap:wrap;
+  }
+}

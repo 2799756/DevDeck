@@ -1,0 +1,1250 @@
+/* Agent 管理中心：Master-Detail 双栏大窗（左侧单账号分组树 + 右侧整页详情、可用模型收藏与极简版本页脚）。 */
+
+/* ============ Master-Detail 主布局（大窗尺寸与无边框净空在 dialogs.css 统一维护） ============ */
+.modalCard.agentPage .hubLayout {
+  --page-inset: 28px;
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+.agentPage :is(button, summary, .modelCatalogRow):focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+/* ============ 左侧 Master 分组导航树（248px） ============ */
+.modalSide.hubMaster {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+}
+.hubMaster .hubSideHead {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: var(--page-head); padding: 0 20px;
+}
+.hubMaster .hubSideHead h3 { min-height: 0; padding: 0; }
+
+.railSearch {
+  position: relative; flex: none; display: flex; align-items: center;
+  margin: 0 10px 8px;
+}
+.railSearch > svg {
+  position: absolute; left: 10px; width: 13.5px; height: 13.5px;
+  color: var(--muted); pointer-events: none;
+}
+.railSearch input[type=search] {
+  width: 100%; height: 28px; min-width: 0; padding: 0 10px 0 30px;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-strong);
+  background: var(--input-bg); color: var(--ink); box-shadow: var(--shadow-inset);
+  font-size: var(--fs-sm);
+  transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
+}
+.railSearch input[type=search]::placeholder { color: var(--muted); opacity: .82; }
+.railSearch input[type=search]:hover:not(:disabled) { border-color: var(--line-bright); }
+.railSearch input[type=search]:focus { border-color: var(--line-bright); box-shadow: var(--focus-ring); }
+
+.hubMaster .providerRail {
+  flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 2px 10px 14px;
+}
+.railGroup { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.railGroup + .railGroup { padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
+
+.railGroupHead {
+  display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 4px 7px;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); cursor: default;
+}
+.railGroupHead .agentIcon.sm { width: 18px; height: 18px; border-radius: var(--radius-2xs); flex: none; }
+.railGroupHead .agentIcon.sm svg { width: 12px; height: 12px; }
+.railApiIcon {
+  width: 18px; height: 18px; padding: 2px; border-radius: var(--radius-2xs);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); flex: none;
+}
+.railApiIcon svg { width: 14px; height: 14px; }
+.railGroupName {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: .01em;
+}
+.railGroupTag {
+  flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.35; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--muted);
+}
+.railGroupTag.err {
+  background: var(--red-soft); color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 26%, transparent);
+}
+.railGroupTag.warn {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+
+.hubSideHead .railAddSelect {
+  flex: none; width: 5.2em; min-width: 0; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
+  background: var(--ctrl-grad); color: var(--ink-2); font: 500 var(--fs-sm)/1.4 var(--font-sans);
+  box-shadow: var(--shadow-sm);
+}
+.hubSideHead .railAddSelect:hover:enabled { background: var(--surface-hover); color: var(--ink); }
+.hubSideHead .railAddSelect option[hidden] { display: none; }
+
+.railAccountList { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Agent 管理左侧账号导航与主侧栏统一高可读墨色与苹果蓝玻璃选中胶囊。 */
+.railAccountItem {
+  width: 100%; min-width: 0; min-height: 40px;
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-row); border: 1px solid transparent;
+  text-align: left; color: var(--ink-body);
+}
+.railAccountItem:active:not(:disabled) { transform: none; }
+.railAccountItem:not([aria-pressed=true], .active):hover:enabled { background: var(--surface-hover); color: var(--ink); }
+.railAccountItem:is([aria-pressed=true], .active) {
+  background: var(--side-active-bg);
+  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
+  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
+  color: light-dark(#005ec4, #ffffff);
+  border-color: transparent;
+}
+.railAccountItem:is([aria-pressed=true], .active) .railAccountName { font-weight: var(--fw-medium); color: inherit; }
+.railAccountItem:is([aria-pressed=true], .active) .railAccountSub:not(.warn, .err) {
+  color: light-dark(color-mix(in srgb, #0066cc 76%, var(--ink)), rgb(255 255 255 / 76%));
+}
+.railAccountItem.disabled { opacity: .62; }
+.railAccountItem.disabled:hover:enabled { opacity: .84; }
+
+.railAccountDotWrap {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; min-width: 10px;
+}
+/* 状态圆点扩展 ok / saved 态与柔和外晕 */
+.badgeDot.ok { background: var(--green); }
+.badgeDot.saved { background: var(--blue); }
+.providerRail .badgeDot.ok { box-shadow: 0 0 0 2px var(--green-soft); }
+.providerRail .badgeDot.saved { box-shadow: 0 0 0 2px var(--blue-soft); }
+.providerRail .badgeDot.warn { box-shadow: 0 0 0 2px var(--amber-soft); }
+.providerRail .badgeDot.err { box-shadow: 0 0 0 2px var(--red-soft); }
+.providerRail .badgeDot.idle { box-shadow: 0 0 0 2px var(--surface-2); }
+
+.railAccountText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.railAccountName {
+  font-size: var(--fs-label); font-weight: 500; line-height: 1.3; color: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.railAccountSub {
+  font-size: var(--fs-2xs); line-height: 1.3; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.railAccountSub.warn { color: var(--amber); font-weight: var(--fw-medium); }
+.railAccountSub.err { color: var(--red); font-weight: var(--fw-medium); }
+
+.railCurrentMark {
+  flex: none; padding: 2px 7px; border-radius: var(--radius-pill);
+  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1.3; white-space: nowrap;
+  color: var(--blue); background: var(--blue-soft);
+}
+
+.railSearchEmpty {
+  padding: 18px 10px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  font-size: var(--fs-xs); color: var(--muted);
+}
+
+/* ============ 右侧页头与整页滚动容器 ============ */
+.hubHeading, .cliVersionBar {
+  display: flex; align-items: center; min-width: 0; gap: 4px 8px;
+}
+.hubHeading { flex-wrap: wrap; }
+.cliVersion {
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cliVersionBar .textBtn { flex: none; font-size: var(--fs-xs); color: var(--muted); padding: 3px 6px; }
+.cliVersionBar .cliUpdateBtn { color: var(--blue); font-weight: 500; }
+.cliVersionBar .cliUpdateBtn:hover:enabled { color: var(--blue); background: var(--blue-soft); }
+.hubPageTitle { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.hubPageTitle > span:not(.agentIcon):not(.hubApiTitleIcon) {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hubPageTitle .agentIcon.md { border-radius: var(--radius-sm); flex: none; }
+.hubPageTitle > svg,
+.hubApiTitleIcon {
+  width: 26px; height: 26px; padding: 5px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+}
+.hubApiTitleIcon svg { width: 15px; height: 15px; }
+
+.hubLayout .modalPageActions .selectCtrl { height: 28px; }
+.hubLayout .modalPageActions .removeAccount { height: 28px; }
+
+.providerBody {
+  overflow: auto; overscroll-behavior: contain; min-width: 0; min-height: 0;
+  padding: 18px var(--page-inset) var(--page-inset); container-type: inline-size;
+}
+.hubDetailBody { display: flex; flex-direction: column; gap: 16px; }
+.hubDetailBody > :is(.hubNotice, .diagNotice, .cliInfo) { margin-bottom: 0; }
+
+/* 未安装或无账号引导态统一采用轻抬升卡片与图标徽章 */
+.providerBody .instanceBlank {
+  padding: 36px 20px; border-radius: var(--radius-md);
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--line); box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
+}
+.providerBody .instanceBlank .agentIcon {
+  width: 44px; height: 44px; border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+}
+.providerBody .instanceBlank .agentIcon svg { width: 24px; height: 24px; }
+.providerBody .instanceBlank > strong { font-size: var(--fs-base); }
+.providerBody .instanceBlank + .directory { margin-top: 14px; }
+.cliSetupActions { justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+
+.hubNotice {
+  margin: 0 0 14px; padding: 8px 12px; border-radius: var(--radius-sm);
+  font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere;
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 24%, transparent);
+  color: var(--red);
+}
+/* 诊断提示和 CLI 状态条增加 1px 语义边框与内高光 */
+.diagNotice, .cliInfo {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 14px; padding: 8px 12px; border-radius: var(--radius-sm);
+  font-size: var(--fs-sm); overflow-wrap: anywhere; box-shadow: var(--shadow-rim);
+}
+.cliInfo {
+  background: var(--notice-bg); border: 1px solid var(--notice-border);
+  color: var(--notice-fg);
+}
+.cliInfo > span, .diagNotice > span { flex: 1; min-width: 0; }
+.diagNotice {
+  background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 28%, transparent);
+  color: var(--amber);
+}
+.cliInfo .textBtn, .diagNotice .textBtn { color: inherit; }
+
+/* ============ 实例与 API 统一表单及按钮基础体系 ============ */
+.instancePane { max-width: 100%; font-size: var(--fs-label); color: var(--ink); }
+.hubDetailBody .instancePane { display: flex; flex-direction: column; gap: 16px; }
+.instancePane > p, .instancePane small { color: var(--muted); line-height: 1.58; }
+.instancePane > p { margin: 0; font-size: var(--fs-control); }
+.instancePane > small[role=status] { display: block; font-size: var(--fs-sm); }
+.instancePane .tools, .instancePick, .instancePick label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 仅给未指定全局/专用按钮类的常规操作钮应用盒式控件外观，用 :where 保持低权重，避免覆盖菜单项和卡片钮。 */
+.instancePane button:where(:not(
+  .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
+  .rowLink, .removeAccount, .groupLink, .starBtn,
+  .relayModelDropBtn, .relayModelOption,
+  .addModeCard, .codexModelOption,
+  .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
+  .railAccountItem
+)) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; padding: 0 11px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
+  border: 1px solid var(--line-strong); background: var(--ctrl-grad); color: var(--ink-2);
+  box-shadow: var(--shadow-sm);
+}
+.instancePane button:where(:not(
+  .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
+  .rowLink, .removeAccount, .groupLink, .starBtn,
+  .relayModelDropBtn, .relayModelOption,
+  .addModeCard, .codexModelOption,
+  .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
+  .railAccountItem
+)) svg { width: 13.5px; height: 13.5px; }
+.instancePane button:where(:not(
+  .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
+  .rowLink, .removeAccount, .groupLink, .starBtn,
+  .relayModelDropBtn, .relayModelOption,
+  .addModeCard, .codexModelOption,
+  .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
+  .railAccountItem
+)):hover:enabled {
+  background: var(--ctrl-grad-hover); color: var(--ink); border-color: var(--line-bright);
+}
+.instancePane button:where(:not(
+  .menuItem, .iconBtn, .primaryBtn, .ghostBtn, .subtleBtn, .dangerBtn, .textBtn, .tinyBtn,
+  .rowLink, .removeAccount, .groupLink, .starBtn,
+  .relayModelDropBtn, .relayModelOption,
+  .addModeCard, .codexModelOption,
+  .modelStarBtn, .modelFavFilterBtn, .modelCatalogRow,
+  .railAccountItem
+))[aria-expanded=true] {
+  background: var(--selected); color: var(--ink); border-color: var(--line-bright);
+}
+.instancePane button.primary:not(.addModeCard) {
+  background: var(--accent-grad); color: var(--accent-fg);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-primary);
+}
+.instancePane button.primary:not(.addModeCard):hover:enabled {
+  background: var(--accent-grad-hover); color: var(--accent-fg);
+  box-shadow: var(--shadow-primary-hover);
+}
+
+.instancePane .warning,
+.modelCatalogCard .warning {
+  margin: 0; color: var(--red); font-size: var(--fs-sm);
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 26%, transparent);
+}
+.instancePane select,
+.instancePane input:not([type=checkbox]),
+.instancePane textarea {
+  font: inherit; font-size: var(--fs-label); color: var(--ink);
+  border: 1px solid var(--line-strong); background: var(--input-bg);
+  box-shadow: var(--shadow-inset);
+  padding: 6px 10px; min-height: 32px; border-radius: var(--radius-sm);
+  max-width: 100%; min-width: 0;
+  transition: border-color .13s ease, box-shadow .13s ease, background-color .13s ease;
+}
+.instancePane :is(input:not([type=checkbox]), textarea)::placeholder { color: var(--muted); opacity: .82; }
+.instancePane :is(input:not([type=checkbox]), textarea):disabled { opacity: .55; cursor: not-allowed; }
+.instancePane :is(input:not([type=checkbox]), textarea):hover:not(:disabled):not(:read-only) { border-color: var(--line-bright); }
+.instancePane select {
+  background-color: var(--surface); background-image: var(--ctrl-grad); box-shadow: var(--shadow-sm);
+}
+.instancePane select:enabled:hover {
+  background-image: var(--ctrl-grad-hover); border-color: var(--line-bright);
+}
+.instancePane select:focus,
+.instancePane input:not([type=checkbox]):focus,
+.instancePane textarea:focus {
+  border-color: var(--line-bright); box-shadow: var(--focus-ring);
+}
+
+.agentPage .rowLink,
+.instancePane .rowLink {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 28px; padding: 0 9px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
+  color: var(--ink-2); background: transparent; border: 0; box-shadow: none;
+}
+.agentPage .rowLink:hover:enabled,
+.instancePane .rowLink:hover:enabled { background: var(--surface-hover); color: var(--ink); }
+.agentPage .rowLink[aria-expanded=true],
+.instancePane .rowLink[aria-expanded=true] { background: var(--selected); color: var(--ink); }
+
+/* 页头与行内移除钮：直白文字，额外密钥行内图标移除钮自动保持 28px 正方尺寸。 */
+.agentPage .removeAccount,
+.instancePane .removeAccount {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; padding: 0 9px; border-radius: var(--radius-sm);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.2; white-space: nowrap;
+  color: var(--muted); background: transparent; border: 0; box-shadow: none; flex: none;
+}
+.agentPage .removeAccount:has(> svg),
+.instancePane .removeAccount:has(> svg) { width: 28px; padding: 0; }
+.agentPage .removeAccount svg,
+.instancePane .removeAccount svg { width: 15px; height: 15px; }
+.agentPage .removeAccount:hover:enabled,
+.instancePane .removeAccount:hover:enabled { background: var(--red-soft); color: var(--red); }
+
+.agentPage button.groupLink,
+.instancePane button.groupLink {
+  display: inline-flex; align-items: center;
+  background: transparent; border: 0; padding: 0; height: auto;
+  font-size: var(--fs-xs); line-height: 1.5; box-shadow: none;
+  color: var(--blue); max-width: 100%; overflow-wrap: anywhere;
+}
+.agentPage button.groupLink:hover:enabled,
+.instancePane button.groupLink:hover:enabled { background: transparent; text-decoration: underline; }
+
+.accountOption {
+  display: flex; align-items: center; gap: 7px; margin: 10px 0 0;
+  color: var(--ink-2); font-size: var(--fs-sm); cursor: pointer;
+}
+.accountOption input[type=checkbox] { margin: 0; }
+.instancePane .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 0; }
+.instancePane .fields label { display: grid; gap: 5px; font-size: var(--fs-sm); font-weight: 500; color: var(--ink-2); }
+.instancePane .wide { grid-column: 1 / -1; }
+.instancePane .checkline {
+  background: var(--surface); background-image: var(--sheen); border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm);
+  padding: 9px 13px; border-radius: var(--radius-sm); overflow-wrap: anywhere; white-space: pre-wrap;
+  font-size: var(--fs-sm); color: var(--ink-2); margin: 0;
+}
+
+/* ============ 右侧 Detail 整页分段卡片体系（macOS 圆角分组卡片与轻玻璃描边） ============ */
+.detailHeroCard,
+.detailSectionCard {
+  position: relative; padding: 18px 20px; border-radius: 14px;
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 14px;
+  min-width: 0; overflow-wrap: anywhere;
+}
+.detailHeroCard.disabled .detailIdentity,
+.detailHeroCard.disabled .detailStatusRow { color: var(--muted); }
+.detailHeroCard.disabled .accountColorDot { opacity: .45; }
+.detailSectionCard:has(.relayModelList, .codexModelDrop) { z-index: 25; }
+
+.detailHeroTop {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 16px; flex-wrap: wrap; min-height: 34px;
+}
+.detailIdentity {
+  flex: 1 1 240px; min-width: 0;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.detailHeroToggle { display: flex; align-items: center; gap: 8px; flex: none; }
+
+.accountColorDot {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line-strong);
+  margin-right: 2px;
+}
+.agentPage .detailIdentity input.accountLabel[type=text],
+.agentPage input.accountLabel.detailTitleInput[type=text] {
+  field-sizing: content; min-width: 56px; max-width: 100%; min-height: 32px;
+  margin-left: -6px; padding: 2px 8px;
+  font-size: calc(var(--fs-title) + 1px); font-weight: var(--fw-semibold); letter-spacing: -.015em;
+  color: var(--ink); text-overflow: ellipsis;
+  border-radius: var(--radius-xs); border: 1px solid transparent;
+  background: transparent; box-shadow: none;
+  transition: background-color .13s ease, border-color .13s ease, box-shadow .13s ease;
+}
+.agentPage .detailIdentity input.accountLabel[type=text]:enabled:not(:read-only):hover,
+.agentPage input.accountLabel.detailTitleInput[type=text]:enabled:not(:read-only):hover {
+  background: var(--surface-hover); border-color: var(--line);
+}
+.agentPage .detailIdentity input.accountLabel[type=text]:not(:read-only):focus,
+.agentPage input.accountLabel.detailTitleInput[type=text]:not(:read-only):focus {
+  background: var(--input-bg); border-color: var(--line-bright); box-shadow: var(--focus-ring);
+}
+
+.accountBadge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.4; white-space: nowrap; flex: none;
+  color: var(--ink-2); background: var(--segment-bg);
+}
+.accountBadge.current { color: var(--blue); background: var(--blue-soft); }
+.accountBadge.default { color: var(--ink-2); background: var(--segment-bg); }
+.accountBadge.activeLogin { color: var(--green); background: var(--green-soft); }
+.accountBadge.saved { color: var(--blue); background: var(--blue-soft); }
+.accountBadge.running {
+  color: var(--green); background: var(--green-soft);
+  font-variant-numeric: tabular-nums;
+}
+.accountBadge.roleTag {
+  padding: 2px 8px; border-radius: var(--radius-pill); font-weight: var(--fw-medium);
+  color: var(--purple); background: var(--purple-soft);
+}
+
+/* 状态行：登录状态、套餐、模型、端点、并发与测通结果一页平铺 */
+.quotaPlan { text-transform: capitalize; }
+.accountMeta, .detailStatusRow {
+  display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap;
+  color: var(--muted); font-size: var(--fs-sm); line-height: 1.55;
+}
+.accountMeta .signedIn, .detailStatusRow .signedIn { color: var(--green); font-weight: 500; }
+.accountMeta .needsLogin, .detailStatusRow .needsLogin { color: var(--amber); font-weight: 500; }
+.detailInlineStatus {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; flex: none;
+}
+.detailInlineStatus.signedIn { color: var(--green); font-weight: 500; }
+.inlineStatusDot {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none;
+}
+
+/* 清晰错误/未登录修复提示条（支持 warn / err 两态） */
+.detailAlertBanner {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 14px; flex-wrap: wrap;
+  padding: 11px 14px; border-radius: var(--radius-row); box-shadow: var(--shadow-rim);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 30%, transparent);
+  color: var(--amber);
+}
+.detailAlertBanner.err {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 30%, transparent);
+  color: var(--red);
+}
+.detailAlertBanner.info {
+  background: var(--notice-bg);
+  border-color: var(--notice-border);
+  color: var(--notice-fg);
+}
+.detailAlertText {
+  flex: 1 1 240px; min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: var(--fs-sm); line-height: 1.5;
+}
+.detailAlertText strong { font-size: var(--fs-control); font-weight: 600; color: inherit; }
+.detailAlertText span { color: var(--ink-2); overflow-wrap: anywhere; }
+.detailAlertActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+
+/* Codex 认证模式与端点徽标、测通状态及只读目录标识 */
+.authModePill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+}
+.authModePill.chatgpt {
+  background: var(--green-soft); color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 24%, transparent);
+}
+.authModePill.apikey {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.authModePill.relay {
+  color: var(--purple); background: var(--purple-soft);
+  border-color: color-mix(in srgb, var(--purple) 24%, transparent);
+}
+.authModePill.custom {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
+}
+.codexProbeBadge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
+  font-variant-numeric: tabular-nums; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+}
+.codexProbeBadge.ok {
+  background: var(--green-soft); color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 24%, transparent);
+}
+.codexProbeBadge.err {
+  background: var(--red-soft); color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 24%, transparent);
+}
+.codexProbeBadge.checking {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.unmanagedTag {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap;
+  background: var(--amber-soft); color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
+}
+
+/* 轻量额度摘要行（Codex OAuth 与 Antigravity 共用，完整监控与节奏分析统一归口「用量中心 → 账号额度」） */
+.accountQuotaRow {
+  display: flex; align-items: flex-start; gap: 8px 10px; min-width: 0;
+  padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.accountQuotaLabel {
+  flex: none; min-height: 24px; display: inline-flex; align-items: center;
+  font-weight: 500; color: var(--muted); white-space: nowrap;
+}
+.accountQuotaList {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.accountQuotaItem {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 24px; max-width: 100%; padding: 2px 9px 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  color: var(--ink-2); line-height: 1.35;
+}
+.accountQuotaItem.low {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.accountQuotaItem.expired { color: var(--muted); }
+.accountQuotaName { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.accountQuotaItem strong { flex: none; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.accountQuotaItem.low strong { color: var(--amber); }
+.accountQuotaItem.expired button.groupLink { font-size: var(--fs-xs); line-height: 1.35; }
+.accountQuotaLink {
+  flex: none; margin-left: auto; min-height: 24px;
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px 7px; font-size: var(--fs-xs); font-weight: 500; color: var(--blue);
+  white-space: nowrap;
+}
+.accountQuotaLink svg { width: 12px; height: 12px; flex: none; }
+.accountQuotaLink:hover:enabled { background: var(--blue-soft); color: var(--blue); }
+.accountQuota { font-size: var(--fs-xs); color: var(--muted); }
+
+/* ============ 概览卡只读配置目录、自动换号条与托管接口配置卡 ============ */
+.detailHomeLine {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0;
+  padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: var(--fs-xs); color: var(--muted);
+}
+.detailHomeLabel { flex: none; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.detailHomePath {
+  flex: 1 1 180px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
+  user-select: text;
+}
+.detailHomeCopy {
+  flex: none; padding: 2px 7px; font-size: var(--fs-xs); color: var(--muted);
+}
+.detailHomeCopy:hover:enabled { color: var(--ink); }
+
+.autoSwitchRow {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px 14px; flex-wrap: wrap;
+  padding: 12px 18px; border-radius: 14px;
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+}
+.autoSwitchLabel {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: var(--fs-sm); font-weight: 500; color: var(--ink);
+  cursor: pointer; user-select: none;
+}
+.autoSwitchLabel input[type=checkbox] { margin: 0; }
+.autoSwitchHint { font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+
+.detailSectionHead {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 12px; flex-wrap: wrap;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line);
+}
+.detailSectionHead strong { font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
+.detailSectionHead :is(small, span) { font-size: var(--fs-xs); color: var(--muted); }
+
+.accountConfigCard > form { display: flex; flex-direction: column; gap: 14px; }
+.configProviderSection { display: flex; flex-direction: column; gap: 12px; }
+
+.accountConfigGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.configField {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-body);
+}
+.configField > span { color: var(--ink-body); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.configField.wide { grid-column: 1 / -1; }
+.configField :is(input:not([type=checkbox]), select, textarea) { width: 100%; min-width: 0; }
+
+.configSwitchRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 34px; padding: 0 12px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.configSwitchRow.compact {
+  min-height: 28px; padding: 0; gap: 9px;
+  border: none; border-radius: 0; background: transparent;
+}
+.configSwitchRow > span {
+  font-size: var(--fs-sm); font-weight: var(--fw-normal); color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.configActions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+.detailFormFooter {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 12px; flex-wrap: wrap;
+  padding-top: 12px; border-top: 1px solid var(--line);
+}
+.detailDirtyHint {
+  flex: 1 1 160px; min-width: 0;
+  font-size: var(--fs-xs); font-weight: 500; color: var(--amber); overflow-wrap: anywhere;
+}
+.detailDirtyHint.ok { color: var(--green); }
+.detailDirtyHint.err { color: var(--red); }
+.detailFormFooter .configActions { margin-left: auto; }
+
+/* ============ 添加账号页、方式选择大卡片与 Codex 供应商表单 ============ */
+.addPageWrap { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.addPageWrap .addModeGrid { max-width: none; margin-top: 0; }
+
+.inlineActionCard {
+  padding: 16px 18px; border-radius: var(--radius-md);
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--line-strong));
+  box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.inlineActionHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.inlineActionHead strong { font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
+.inlineActionGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.inlinePathRow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.inlinePathRow input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.inlinePathRow button { flex: none; }
+.inlineActionFoot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+  padding-top: 12px; border-top: 1px solid var(--line);
+}
+.inlineActionFoot > .rowLink:first-child { margin-right: auto; }
+
+/* 多方式添加大卡片（Codex 三列一排 / Claude Code 两列一排） */
+.addModeGrid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  width: 100%; max-width: 720px; margin-top: 12px; text-align: left;
+}
+.addModeGrid.threeCol { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 860px; }
+.addModeCard {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  width: 100%; height: auto; padding: 16px 18px; border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong); background: var(--surface); background-image: var(--sheen);
+  box-shadow: var(--shadow-sm); text-align: left; color: var(--ink); white-space: normal;
+  transition: border-color .14s ease, box-shadow .14s ease, transform .12s ease, background-color .14s ease;
+}
+.addModeCard:hover:enabled {
+  border-color: var(--line-bright); box-shadow: var(--shadow-card); transform: translateY(-1px);
+}
+.addModeGrid .addModeCard strong { font-size: var(--fs-label); font-weight: 600; color: var(--ink); line-height: 1.35; }
+.addModeGrid .addModeCard small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.55; }
+.addModeGrid .addModeCard.primary {
+  background: var(--surface);
+  background-image: var(--sheen), linear-gradient(135deg, var(--blue-soft), transparent 72%);
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--line-strong));
+}
+.addModeGrid .addModeCard.primary strong { color: var(--blue); }
+.addModeGrid .addModeCard.primary:hover:enabled {
+  border-color: color-mix(in srgb, var(--blue) 58%, var(--line-bright)); box-shadow: var(--shadow-card);
+}
+.addModeGrid .addModeCard:is(.active, [aria-pressed=true]) {
+  background: var(--surface);
+  background-image: var(--sheen), linear-gradient(135deg, var(--blue-soft), transparent 72%);
+  border-color: var(--blue);
+  box-shadow: var(--shadow-card), 0 0 0 1px color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.addModeGrid .addModeCard:is(.active, [aria-pressed=true]) strong { color: var(--blue); }
+
+/* Codex API Key / 第三方 Responses 中转站表单细节 */
+.codexProviderCard > form { display: flex; flex-direction: column; gap: 14px; }
+.codexProtocolHint {
+  margin: 0; padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  color: var(--ink-2); font-size: var(--fs-xs); line-height: 1.55;
+}
+.codexProtocolHint strong { color: var(--ink); font-weight: 600; }
+.codexProtocolHint code {
+  font-family: var(--font-mono); font-size: .95em; padding: 1px 5px; border-radius: var(--radius-2xs);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid var(--line); color: var(--blue);
+}
+:is(.codexProviderCard, .configProviderSection) input[type=url] {
+  font-family: var(--font-mono); font-size: var(--fs-sm);
+}
+:is(.codexProviderCard, .configProviderSection) input[readonly] {
+  background: var(--bg-subtle); color: var(--muted);
+}
+.codexKeyHint { font-size: var(--fs-xs); font-weight: 400; color: var(--amber); line-height: 1.45; }
+.codexModelCombo { position: relative; width: 100%; }
+.codexModelCombo > input { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.codexModelDrop {
+  position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 50;
+  max-height: 220px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 5px; border-radius: var(--radius-pop);
+  background: var(--popover-bg); background-image: var(--sheen); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.codexModelOption {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 30px; height: auto; padding: 5px 9px; border-radius: var(--radius-sm);
+  border: 0; background: transparent; box-shadow: none;
+  text-align: left; color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 400;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.codexModelOption[aria-selected=true] { background: var(--selected); font-weight: var(--fw-medium); }
+.codexModelOption:hover:enabled { background: var(--action-fill); color: var(--action-fg); }
+.codexProbeRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.codexProbeStatus { font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.codexProbeStatus.ok { color: var(--green); }
+.codexProbeStatus.err { color: var(--red); }
+
+/* ============ Antigravity 多账号详情、快照状态、告警与一键恢复 ============ */
+.agySourcePill {
+  display: inline-flex; align-items: center; padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+}
+.agySourcePill.google {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.agySourcePill.gemini {
+  background: var(--green-soft); color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 24%, transparent);
+}
+.agySourcePill.custom {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
+}
+.agySharedHint {
+  margin: 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.55;
+}
+
+/* Antigravity 凭据库异常、无快照与任务运行中告警条 */
+.detailAlertBanner.agyVaultAlert {
+  margin: 0; align-items: flex-start;
+  border-color: color-mix(in srgb, var(--red) 34%, transparent);
+}
+.detailAlertBanner:is(.agyNoSnapshotBanner, .agyBusyBanner) {
+  margin: 0;
+  border-color: color-mix(in srgb, var(--amber) 34%, transparent);
+}
+
+/* 非活跃已保存 Antigravity 账号详情卡：轻降层级与当前活跃登录区分 */
+.detailHeroCard.agyCard.agyInactiveCard {
+  background: color-mix(in srgb, var(--bg-subtle) 65%, var(--surface));
+  background-image: var(--sheen);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-rim);
+}
+
+/* 快照状态徽标与时间元信息 */
+.agySnapshotBadge {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+  box-shadow: var(--shadow-rim);
+}
+.agySnapshotBadge.saved {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 24%, transparent);
+}
+.agySnapshotBadge.unsaved {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.agySnapshotMeta {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-sm); line-height: 1.5; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.agySnapshotMeta.unsaved { color: var(--amber); font-weight: 500; }
+.agySnapshotMeta.missing { color: var(--red); font-weight: 500; }
+
+/* 未登录空态与已保存账号一键恢复列表 */
+.providerBody .instanceBlank.agyBlankCard {
+  padding: 28px 20px; gap: 9px;
+}
+.providerBody .instanceBlank.agyBlankCard > span {
+  max-width: 440px; line-height: 1.58;
+}
+.detailSectionCard.agyRestoreSection { gap: 10px; }
+.agyRestoreList {
+  display: flex; flex-direction: column;
+  border-radius: var(--radius-row);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  overflow: hidden;
+}
+.agyRestoreRow {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 14px; flex-wrap: wrap; min-width: 0;
+  padding: 10px 12px;
+  transition: background-color .12s ease;
+}
+.agyRestoreRow + .agyRestoreRow { border-top: 1px solid var(--line); }
+.agyRestoreRow:hover { background: var(--surface-hover); }
+.agyRestoreInfo {
+  flex: 1 1 180px; min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.agyRestoreName {
+  font-size: var(--fs-label); font-weight: 600; line-height: 1.35; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agyRestoreMeta {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: var(--fs-xs); line-height: 1.4; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.agyRestoreBtn { flex: none; }
+
+/* ============ 对话内账号选择与模型浮层快捷入口 ============ */
+.relayInfo { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: var(--fs-sm); color: var(--muted); }
+.relayInfo span { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relayChoice select, .instancePick .selectCtrl {
+  font: inherit; font-size: var(--fs-sm); max-width: 190px; color: var(--ink-2);
+  background-color: var(--surface); background-image: var(--ctrl-grad); box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); padding: 4px 8px; height: 28px;
+  transition: border-color .13s ease, box-shadow .13s ease;
+}
+.relayChoice select:enabled:hover, .instancePick .selectCtrl:enabled:hover {
+  background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); color: var(--ink);
+}
+.relayChoice select:focus, .instancePick :is(select, .selectCtrl):focus {
+  border-color: var(--line-bright); box-shadow: var(--focus-ring);
+}
+/* 非高对比度下以单层焦点光晕替代双轮廓，高对比度保留系统焦点框 */
+@media (forced-colors: none) {
+  .railSearch input[type=search]:is(:focus, :focus-visible),
+  .agentPage .detailIdentity input.accountLabel[type=text]:is(:focus, :focus-visible),
+  .agentPage input.accountLabel.detailTitleInput[type=text]:is(:focus, :focus-visible),
+  .instancePane :is(select, input:not([type=checkbox]), textarea):is(:focus, :focus-visible),
+  .relayChoice select:is(:focus, :focus-visible),
+  .instancePick :is(select, .selectCtrl):is(:focus, :focus-visible) { outline: none; }
+}
+.composerLeft .instancePick { padding: 0; gap: 2px; }
+.composerLeft .instancePick select {
+  font-size: var(--fs-sm); max-width: 120px; padding: 4px 7px; border: 1px solid var(--line-strong);
+  color: var(--ink); background-color: var(--surface); background-image: var(--ctrl-grad);
+  box-shadow: var(--shadow-sm); border-radius: var(--radius-pill);
+}
+.instancePick select:disabled { appearance: none; opacity: 1; color: var(--muted); }
+.composerLeft .instancePick select:enabled:hover { background-image: var(--ctrl-grad-hover); border-color: var(--line-bright); }
+.accountFallback { color: var(--amber); font-size: var(--fs-sm); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* ============ API 账号整页详情：状态胶囊、直展表单、模型浮层与高级区 ============ */
+.detailSectionCard.newRelay {
+  border-color: color-mix(in srgb, var(--blue) 30%, var(--line-strong));
+  box-shadow: var(--shadow-card);
+}
+.relayName {
+  font-size: calc(var(--fs-title) + 1px); font-weight: var(--fw-semibold); letter-spacing: -.015em;
+  color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.relayMeta { gap: 6px 8px; }
+.relayPill {
+  display: inline-flex; align-items: center; padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+}
+.relayProtoPill[data-proto="chat"] {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.relayProtoPill[data-proto="responses"] {
+  color: var(--purple); background: var(--purple-soft);
+  border-color: color-mix(in srgb, var(--purple) 24%, transparent);
+}
+.relayProtoPill[data-proto="messages"] {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
+}
+.relayModelId {
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+  padding: 1.5px 7px; border-radius: var(--radius-xs);
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.relayCapPill { background: var(--bg-subtle); color: var(--ink-2); font-weight: 500; }
+
+.relayProbeBadge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1.5px 8px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
+  font-variant-numeric: tabular-nums; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+}
+.relayProbeBadge.ok {
+  background: var(--green-soft); color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 24%, transparent);
+}
+.relayProbeBadge.warn {
+  background: var(--amber-soft); color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 24%, transparent);
+}
+.relayProbeBadge.err {
+  background: var(--red-soft); color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 24%, transparent);
+}
+.relayProbeBadge.checking {
+  background: var(--blue-soft); color: var(--blue);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+
+.relayForm .fields { min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px 16px; }
+.relayForm .fields label { min-width: 0; }
+.relayForm .fields .accountOption { display: flex; margin-top: 0; font-weight: var(--fw-normal); }
+.relayForm .fields input:not([type=checkbox]), .relayForm .fields select { width: 100%; min-width: 0; }
+.relayForm .apiHost { font: var(--fs-xs) var(--font-mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+
+.relayReadonlyMeta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;
+  padding: 6px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.relayReadonlyMeta .apiHost { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relayLockHint { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+
+.relayModelField { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.relayModelCombo { position: relative; width: 100%; }
+.relayModelInputWrap { position: relative; display: flex; align-items: center; }
+.relayModelInputWrap input { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.relayModelInputWrap:has(.relayModelDropBtn) input { padding-right: 34px; }
+.relayModelDropBtn {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--muted); box-shadow: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.relayModelDropBtn svg { width: 14px; height: 14px; }
+.relayModelDropBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
+
+.relayModelList {
+  position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 50;
+  max-height: 232px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 5px; border-radius: var(--radius-pop);
+  background: var(--popover-bg); background-image: var(--sheen); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.relayModelListHead {
+  padding: 4px 8px 5px; margin-bottom: 2px; border-bottom: 1px solid var(--line);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted);
+}
+.relayModelOption {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 30px; height: auto; padding: 5px 9px; border-radius: var(--radius-sm);
+  border: 0; background: transparent; box-shadow: none;
+  text-align: left; color: var(--ink); font-size: var(--fs-sm); font-weight: 400;
+}
+.relayModelOption code { font-family: var(--font-mono); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relayModelOption.selected { background: var(--selected); font-weight: var(--fw-medium); }
+.relayModelOption:hover:enabled, .relayModelOption.active { background: var(--action-fill); color: var(--action-fg); }
+.relayModelEmpty { padding: 10px 8px; text-align: center; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
+
+.relayTestBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.relayTestHint, .relayFieldHint { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.45; }
+.relayModelField > .relayFieldHint { color: var(--amber); }
+
+.relayAdvanced {
+  border: 1px solid var(--line-strong); border-radius: var(--radius-row);
+  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.relayAdvanced > summary {
+  display: flex; align-items: center; gap: 8px; padding: 9px 13px;
+  cursor: pointer; list-style: none; font-size: var(--fs-control); font-weight: var(--fw-medium);
+  color: var(--ink-2); user-select: none;
+}
+.relayAdvanced > summary::-webkit-details-marker { display: none; }
+.relayAdvanced > summary:hover { background: var(--surface-hover); color: var(--ink); }
+.relayAdvanced > summary small {
+  margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.relayAdvanced > summary::after {
+  content: ""; width: 13px; height: 13px; flex: none;
+  background: currentColor; opacity: .65;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4l4 4-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform .14s ease;
+}
+.relayAdvanced[open] > summary::after { transform: rotate(90deg); }
+.relayAdvancedBody {
+  padding: 13px 14px; border-top: 1px solid var(--line); background: var(--bg-subtle);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.relayAdvancedGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.relayAdvancedGrid label {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  font-size: var(--fs-sm); font-weight: 500; color: var(--ink-2);
+}
+
+.relayKeysSection {
+  padding: 11px 13px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.relayKeysHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.relayKeysHead strong { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
+.relayKeyCount {
+  font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--muted);
+  padding: 1px 7px; border-radius: var(--radius-pill);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.relayExtraKeys { display: flex; flex-direction: column; gap: 6px; }
+.relayExtraKeyRow { display: flex; align-items: center; gap: 6px; }
+.relayExtraKeyRow input { flex: 1; min-width: 0; }
+.instancePane .relayAddKeyBtn {
+  align-self: flex-start; height: 26px; padding: 0 8px;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--blue);
+}
+.instancePane .relayAddKeyBtn:hover:enabled { background: var(--blue-soft); color: var(--blue); }
+
+.relayActions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.relayActions > span, .relayFormStatus { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.relayFormStatus.ok { color: var(--green); }
+.relayFormStatus.warn { color: var(--amber); }
+.relayFormStatus.err { color: var(--red); }
+.relayActions button { flex: none; }
+
+/* ============ 新版「可用模型与收藏」卡片（统一 14px 圆角、柔和模型胶囊行与去噪计数标） ============ */
+.modelCatalogCard {
+  padding: 18px 20px; border-radius: 14px;
+  background: var(--surface); background-image: var(--sheen);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.modelCatalogHead {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 14px; flex-wrap: wrap;
+}
+.modelCatalogTitleGroup {
+  display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; min-width: 0;
+}
+.modelCatalogTitle { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--ink); white-space: nowrap; }
+.modelCatalogCount {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 19px; padding: 0 7px; border-radius: var(--radius-pill);
+  background: var(--segment-bg);
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.modelCatalogHint { font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+.modelCatalogTools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+
+.modelFavFilterBtn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 30px; height: 30px; padding: 0; border-radius: var(--radius-pill);
+  color: var(--muted); background: var(--segment-bg);
+  border: 1px solid transparent;
+}
+.modelFavFilterBtn svg { width: 14px; height: 14px; color: currentColor; }
+.modelFavFilterBtn:hover:enabled {
+  background: var(--surface-hover); color: var(--star);
+}
+.modelFavFilterBtn[aria-pressed=true] {
+  background: var(--amber-soft); color: var(--star);
+}
+.modelFavFilterBtn[aria-pressed=true] svg { color: var(--star); fill: currentColor; }
+
+.modelCatalogGrid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 8px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
+}
+.modelCatalogRow {
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0; min-height: 38px; padding: 5px 12px 5px 6px;
+  border-radius: 10px;
+  background: light-dark(#f5f5f7, rgb(255 255 255 / 4.2%));
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  cursor: pointer; user-select: none;
+  transition: background-color .15s var(--ease-apple), border-color .15s var(--ease-apple), box-shadow .16s var(--ease-apple);
+}
+.modelCatalogRow:hover {
+  background: light-dark(#eef0f4, rgb(255 255 255 / 7.5%));
+  border-color: var(--line-strong);
+}
+.modelCatalogRow.starred {
+  background: color-mix(in srgb, var(--star) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--star) 28%, transparent);
+}
+.modelCatalogRow.starred:hover {
+  background: color-mix(in srgb, var(--star) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--star) 42%, transparent);
+}
+
+.modelStarBtn {
+  width: 26px; height: 26px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-pill); color: var(--muted);
+  background: transparent; border: 0; box-shadow: none;
+}
+.modelStarBtn svg { width: 14px; height: 14px; transition: transform .12s ease, color .12s ease; }
+.modelCatalogRow:hover .modelStarBtn,
+.modelStarBtn:hover:enabled { background: var(--amber-soft); color: var(--star); }
+.modelStarBtn:is(.starred, [aria-pressed=true]) { color: var(--star); }
+.modelStarBtn:is(.starred, [aria-pressed=true]) svg { fill: currentColor; }
+.modelStarBtn:active:not(:disabled) svg { transform: scale(.88); }
+
+.modelCatalogName {
+  flex: 1; min-width: 0;
+  font-size: var(--fs-control); font-weight: var(--fw-medium); line-height: 1.35; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.modelCatalogCtx {
+  flex: none; font-size: var(--fs-xs); color: var(--muted); opacity: .78;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+.modelCatalogEmpty {
+  padding: 22px 14px; text-align: center;
+  border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px dashed var(--line-strong);
+  color: var(--muted); font-size: var(--fs-sm);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.modelCatalogEmpty p { margin: 0; }
+
+/* ============ 玻璃质感、界面密度与动效支持 ============ */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    .relayModelList, .codexModelDrop {
+      background: var(--popover-glass);
+      background-image: var(--sheen);
+      border-color: var(--glass-border);
+      backdrop-filter: blur(24px) saturate(185%);
+    }
+  }
+}
+
+:root[data-density=compact] .detailHeroCard,
+:root[data-density=compact] .detailSectionCard,
+:root[data-density=compact] .modelCatalogCard { padding: 14px 16px; gap: 11px; }
+:root[data-density=compact] .providerBody .instanceBlank.agyBlankCard { padding: 22px 16px; }
+:root[data-density=compact] .detailAlertBanner:is(.agyVaultAlert, .agyNoSnapshotBanner, .agyBusyBanner) { padding: 9px 12px; gap: 8px 10px; }
+:root[data-density=compact] .agyRestoreRow { padding: 8px 10px; }
+:root[data-density=compact] .railAccountItem { min-height: 36px; padding: 5px 8px; }
+:root[data-density=compact] .modelCatalogRow { min-height: 34px; padding: 4px 10px 4px 5px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .refreshAccounts[aria-busy=true] svg { animation: spin 1s linear infinite; }
+
+  .relayModelList, .codexModelDrop { animation: popIn .1s cubic-bezier(.16, 1, .3, 1); }
+
+  .relayProbeBadge.checking, .codexProbeBadge.checking { animation: pulse 1.3s ease-in-out infinite; }
+}
+
+/* ============ 容器响应式断点 ============ */
+@container (max-width: 680px) {
+  .addModeGrid.threeCol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detailHeroCard, .detailSectionCard, .modelCatalogCard { padding: 15px 16px; }
+}
+@container (max-width: 560px) {
+  .accountConfigGrid, .inlineActionGrid, .relayForm .fields, .relayAdvancedGrid,
+  .addModeGrid, .addModeGrid.threeCol, .modelCatalogGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .accountQuotaRow { flex-wrap: wrap; row-gap: 6px; }
+  .accountQuotaList { flex: 1 0 100%; order: 2; }
+  .modelCatalogTools { margin-left: auto; }
+  .relayActions { flex-wrap: wrap; gap: 6px; }
+  .relayActions > span:not(:empty), .relayFormStatus:not(:empty) { order: -1; flex-basis: 100%; }
+}
+@container (max-width: 440px) {
+  .detailHeroTop { flex-direction: column; align-items: stretch; gap: 8px; }
+  .detailAlertBanner { flex-direction: column; align-items: stretch; }
+  .detailAlertActions { justify-content: flex-start; }
+}
+
+/* 中等宽度下将成组的账号操作移至下一行，标题、版本和关闭按钮保持在一起。 */
+@container settingsDialog (760px < width <= 950px) {
+  .hubLayout .modalPageHead:has(.cliVersionBar):has(.modalPageActions > button:nth-of-type(2)) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
+  }
+  .hubLayout .modalPageHead > .iconBtn { grid-area: 1 / 2; }
+  .hubLayout .modalPageActions { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
+  .hubLayout .modalPageHead:has(.cliVersionBar) .modalPageActions:has(> button:nth-of-type(2)) { justify-content: flex-start; }
+}
+@container settingsDialog (max-width: 850px) {
+  .modalCard.agentPage .hubLayout { --page-inset: 20px; grid-template-columns: 220px minmax(0, 1fr); }
+}
+@container settingsDialog (max-width: 760px) {
+  .modalCard.agentPage .hubLayout { --page-inset: 16px; grid-template-columns: 196px minmax(0, 1fr); }
+  .hubMaster .railCurrentMark { display: none; }
+  .hubMaster .railAccountItem { padding: 5px 7px; gap: 6px; }
+}
+@container settingsDialog (max-width: 590px) {
+  .modalCard.agentPage .hubLayout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .modalCard.agentPage .modalSide.hubMaster {
+    flex-direction: column; align-items: stretch; max-height: 220px;
+    border-right: 0; border-bottom: 1px solid var(--line);
+  }
+  .modalCard.agentPage .hubMaster .hubSideHead { min-height: 40px; padding: 0 var(--page-inset); }
+  .modalCard.agentPage .hubMaster .providerRail {
+    flex-direction: row; align-items: flex-start; gap: 10px;
+    overflow-x: auto; overflow-y: auto; padding: 4px var(--page-inset) 10px;
+  }
+  .modalCard.agentPage .hubMaster .railGroup { flex: 0 0 180px; padding-top: 0; border-top: 0; }
+  .providerBody { padding-top: 14px; }
+}
+@container settingsDialog (max-width: 530px) {
+  .modalCard.agentPage .hubMaster .railSearch { margin: 8px var(--page-inset) 4px; }
+}

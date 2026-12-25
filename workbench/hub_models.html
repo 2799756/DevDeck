@@ -1,0 +1,58 @@
+<!-- 可用模型与一键收藏卡片：直接平铺展示当前账户的模型列表，点亮星标即可在外面对话栏优先显示。 -->
+<section class="modelCatalogCard" :aria-label="hubProvider + ' 可用模型与收藏'">
+  <div class="modelCatalogHead">
+    <div class="modelCatalogTitleGroup">
+      <strong class="modelCatalogTitle">可用模型</strong>
+      <span class="modelCatalogCount">{{ activeAccountTotalModels }}</span>
+    </div>
+
+    <div class="modelCatalogTools">
+      <button type="button" class="modelFavFilterBtn"
+              :aria-pressed="modelsFavOnly"
+              :aria-label="modelsFavOnly ? '显示全部可用模型' : ('仅看已收藏（' + activeAccountStarCount + '）')"
+              :title="modelsFavOnly ? '显示全部可用模型' : ('仅看已收藏（' + activeAccountStarCount + '）')"
+              @click="modelsFavOnly = !modelsFavOnly">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
+      </button>
+
+      <button type="button" class="iconBtn sm refreshAccounts"
+              aria-label="刷新模型列表"
+              :aria-busy="hubViewProvider === 'Antigravity' ? agyChecking : false"
+              :disabled="hubLocked || (hubViewProvider === 'Antigravity' && agyChecking)"
+              title="刷新当前账号的可用模型目录"
+              @click="refreshActiveAccountModels()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" aria-hidden="true"><path d="M13.6 7a5.7 5.7 0 1 0-1 4.4M13.6 3v4H9.7"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <p v-if="activeAccountModelError" class="warning" role="status">{{ activeAccountModelError }}</p>
+
+  <div v-if="activeAccountModels.length" class="modelCatalogGrid" role="list" :aria-label="hubProvider + ' 模型列表'">
+    <div v-for="m in activeAccountModels" :key="m.id" class="modelCatalogRow" :class="{ starred: m.starred }" role="listitem"
+         :title="[m.id, m.context, m.image ? '支持图片' : '', m.fast ? '支持 Fast' : ''].filter(Boolean).join(' · ')"
+         @click="toggleModelFavorite(hubViewProvider, m.id)">
+      <button type="button" class="modelStarBtn" :class="{ starred: m.starred }"
+              :aria-pressed="m.starred"
+              :aria-label="(m.starred ? '取消收藏 ' : '收藏 ') + m.label"
+              :title="m.starred ? '点击取消收藏' : '点击收藏（对话栏优先显示）'"
+              @click.stop="toggleModelFavorite(hubViewProvider, m.id)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
+      </button>
+
+      <strong class="modelCatalogName">{{ m.label }}</strong>
+      <span v-if="m.context" class="modelCatalogCtx">{{ m.context }}</span>
+    </div>
+  </div>
+
+  <div v-else class="modelCatalogEmpty" role="status">
+    <template v-if="modelsFavOnly && !activeAccountStarCount">
+      <span>暂无收藏模型</span>
+      <button type="button" class="textBtn" @click="modelsFavOnly = false">查看全部模型</button>
+    </template>
+    <template v-else>
+      <span>暂无可用模型</span>
+      <button type="button" class="textBtn" :disabled="hubLocked" @click="refreshActiveAccountModels()">刷新目录</button>
+    </template>
+  </div>
+</section>
