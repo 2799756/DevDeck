@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orvix — Local development with parallel AI agents</title>
+<meta name="description" content="A free, open-source Windows workbench for AI agents, local services and Git worktrees.">
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="site.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 1a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.1c-3.12.68-3.78-1.32-3.78-1.32-.51-1.29-1.25-1.63-1.25-1.63-1.02-.7.08-.68.08-.68 1.13.08 1.72 1.16 1.72 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.49-.28-5.11-1.24-5.11-5.54 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.97 0 0 .95-.3 3.08 1.15a10.8 10.8 0 0 1 5.61 0c2.14-1.45 3.08-1.15 3.08-1.15.62 1.54.23 2.69.12 2.97.72.79 1.15 1.79 1.15 3.02 0 4.31-2.63 5.25-5.13 5.53.41.35.77 1.03.77 2.09v3.06c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 1Z"/></symbol>
+<symbol id="win" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M1 1h8.2v8.2H1zM10.8 1H19v8.2h-8.2zM1 10.8h8.2V19H1zM10.8 10.8H19V19h-8.2z"/></symbol>
+</defs></svg>
+<header>
+<a class="logo" href="./"><img src="mark.svg" alt="">Orvix</a>
+<nav><a href="#features" data-zh="功能">Features</a><a href="#start" data-zh="快速上手">Quick start</a><a id="guide" href="https://github.com/2799756/Orvix#readme" data-zh="文档 ↗">Docs ↗</a></nav>
+<div class="tools"><button id="lang"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span>中文</span></button><a href="https://github.com/2799756/Orvix"><svg><use href="#git"/></svg>GitHub ↗</a></div>
+</header>
+<main>
+<section class="hero">
+<div class="land"></div>
+<div class="intro">
+<p class="kicker"><i></i><span data-zh="开源 · Windows 开发工作台">Open source · Windows workbench</span></p>
+<h1><span data-zh="多个任务，">Build in </span><em data-zh="同时推进。">parallel.</em></h1>
+<p class="lead" data-zh="在一个窗口里与多个 AI Agent 协作、运行本地服务，用独立的 Git 工作树隔离每个任务的改动。">Run AI agents side by side, manage local services, and review changes in isolated Git worktrees. All in one Windows app.</p>
+<div class="actions"><a class="primary" href="#start"><svg><use href="#win"/></svg><span data-zh="开始使用 Orvix">Get started</span></a><a class="secondary" href="https://github.com/2799756/Orvix"><svg><use href="#git"/></svg><span data-zh="在 GitHub 查看">View on GitHub</span></a></div>
+</div>
+<a class="preview" href="workbench.webp" target="_blank" rel="noopener"><img width="2025" height="1176" src="workbench.webp" alt="Orvix workbench with sample conversations across two projects" fetchpriority="high"></a>
+</section>
+<section id="features">
+<h2 data-zh="从排查问题到审查改动">From a failed run to a reviewed fix</h2>
+<div class="grid">
+<article><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><h3 data-zh="定位服务故障">Trace the failure</h3><p data-zh="启动 Maven、Gradle、Node.js 或 Go 项目，查看监听端口和实时日志。选中相关报错，检查后再交给 Agent。">Start a Maven, Gradle, Node.js, or Go project. Inspect ports and live logs, then review the relevant lines before sharing them with an agent.</p></article>
+<article><svg viewBox="0 0 24 24"><path d="M5 16H3V4h15v4M8 9h13v10h-3v3l-5-3H8z"/></svg><h3 data-zh="并行尝试修复">Try fixes in parallel</h3><p data-zh="让 Codex 或 Claude Code 在不同工作树中尝试修复。打开 Agent 收件箱，集中查看需要审批的操作。">Give Codex or Claude Code a separate Git worktree for each task. Check the Agent Inbox for actions that need your approval.</p></article>
+<article><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8v8m12-7c0 5-3 6-9 6"/></svg><h3 data-zh="逐个审查改动">Review each change</h3><p data-zh="逐个文件查看差异、添加评注，确认后应用到主目录。遇到冲突时，Orvix 会保留工作树供你检查。">Read file diffs and leave comments before applying a fix to your working directory. If edits conflict, Orvix keeps the worktree for inspection.</p></article>
+</div></section>
+<section id="start"><h2 data-zh="从源码构建 Orvix">Build Orvix from source</h2>
+<p data-zh="目前提供源码。请在 Windows 10 或 11 上安装 Git、Go 1.27.5、Node.js、npm 和 WebView2 Runtime，然后在 PowerShell 中运行以下命令。">Orvix is currently distributed as source. On Windows 10 or 11, install Git, Go 1.27.5, Node.js, npm, and the WebView2 Runtime. Run these commands in PowerShell.</p>
+<div class="code"><pre><code>git clone https://github.com/2799756/Orvix.git
+cd Orvix
+npm --prefix workbench ci
+npm --prefix workbench run build
+go build -ldflags '-H windowsgui' -o Orvix.exe .
+.\Orvix.exe</code></pre><button id="copy" data-zh="复制">Copy</button></div>
+<p data-zh="桌面应用目前使用中文界面。使用 Codex 或 Claude Code 需另行配置对应的 CLI 和账号。">The desktop interface is currently in Chinese. To use Codex or Claude Code, set up the corresponding CLI and account separately.</p>
+<a class="download" href="https://github.com/2799756/Orvix/archive/refs/heads/main.zip" data-zh="下载源码 ZIP ↓">Download source ZIP ↓</a></section>
+</main>
+<footer><a class="logo" href="./"><img src="mark.svg" alt="">Orvix</a><a href="https://github.com/2799756/Orvix/blob/main/LICENSE" data-zh="MIT 许可证 ↗">MIT License ↗</a></footer>
+</body></html>
