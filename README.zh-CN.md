@@ -13,6 +13,13 @@ Orvix 是一款使用 Go、Win32 和 WebView2 构建的 Windows 本地开发工�
 3. **使用 Agent**。在「Agent 管理」检查提供商、实例和模型。使用 Codex 或 Claude Code 时，请先准备对应的 CLI 和账号。选择项目内的会话可以结合项目文件提问，也可以按 `Ctrl+N` 新建独立对话。
 4. **查看结果**。在会话中检查 Agent 的回复和改动。多个项目同时运行时，按 `Ctrl+Shift+J` 打开任务中心，按状态筛选并跳回对应会话。
 
+## 推荐开发服务
+
+Orvix 在本地运行，无需 Neon 账号。如果你用 Orvix 开发或自行部署应用，推荐按需选用以下两项 Neon 服务。
+
+- **[Neon Postgres](https://neon.com/docs/get-started/connect-neon)** — 如果后端需要托管 PostgreSQL，可以为每个 Git 工作树分别创建数据库分支。通过应用读取的环境变量（如 `DATABASE_URL`）为各个本地服务配置对应分支的连接串，这样测试数据库迁移时就不会改动其他任务的数据。
+- **[Neon AI Gateway](https://neon.com/ai-gateway)** — 如果应用需要调用 AI 模型，可以通过同一个兼容 OpenAI 的接口，用相同的测试用例比较不同提供商的模型。密钥只保存在服务端，避免提交到代码仓库。
+
 ## 工作台导航
 
 侧边栏右上角的图标从左到右排列如下。悬停可查看名称，服务和归档入口还会显示数量。

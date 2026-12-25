@@ -32,12 +32,17 @@ em{font-family:Georgia,"Times New Roman",serif;font-weight:400;color:var(--blue)
 .actions a:hover{transform:translateY(-2px);box-shadow:0 6px 20px #3930c337}
 .preview{display:block;width:min(80%,1100px);margin:auto;border:1px solid #ffffffba;border-radius:24px;padding:9px;background:#ffffff54;box-shadow:0 35px 75px -24px #19195950;cursor:zoom-in}
 .preview img{display:block;width:100%;height:auto;border-radius:15px}
-#features,#start{width:min(88%,1100px);margin:0 auto;padding-top:110px}
+#features,#neon,#start{width:min(88%,1100px);margin:0 auto;padding-top:110px}
+#neon{margin-top:clamp(52px,7vw,96px);padding-top:clamp(32px,4vw,56px);border-top:1px solid #dedfee;scroll-margin-top:12px}
+#neon a{color:var(--blue)}
+#neon a:hover{text-decoration:underline;text-underline-offset:4px}
+#neon .grid{margin-top:32px}
+@media(min-width:801px){#neon .grid{grid-template-columns:1fr 1fr}}
 h2{font-size:clamp(32px,3.5vw,55px);letter-spacing:-.045em;line-height:1.16;text-wrap:balance}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;margin-top:46px}
 article svg{width:31px;height:31px;color:var(--blue);margin-bottom:16px}
 h3{font-size:22px;letter-spacing:-.035em}
-article p,#start p{margin-top:14px;color:#51556b;line-height:1.7;font-size:17px}
+article p,#neon>p,#start p{margin-top:14px;color:#51556b;line-height:1.7;font-size:17px}
 #start{margin:96px auto;padding:54px;background:#ebebfe;border-radius:24px}
 .code{margin:24px 0;position:relative;background:#181932;border-radius:14px;color:white}
 pre{padding:24px 84px 24px 24px;overflow:auto;font:15px/1.8 Consolas,monospace}

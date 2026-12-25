@@ -37,6 +37,20 @@
 <article><svg viewBox="0 0 24 24"><path d="M5 16H3V4h15v4M8 9h13v10h-3v3l-5-3H8z"/></svg><h3 data-zh="并行尝试修复">Try fixes in parallel</h3><p data-zh="让 Codex 或 Claude Code 在不同工作树中尝试修复。打开 Agent 收件箱，集中查看需要审批的操作。">Give Codex or Claude Code a separate Git worktree for each task. Check the Agent Inbox for actions that need your approval.</p></article>
 <article><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8v8m12-7c0 5-3 6-9 6"/></svg><h3 data-zh="逐个审查改动">Review each change</h3><p data-zh="逐个文件查看差异、添加评注，确认后应用到主目录。遇到冲突时，Orvix 会保留工作树供你检查。">Read file diffs and leave comments before applying a fix to your working directory. If edits conflict, Orvix keeps the worktree for inspection.</p></article>
 </div></section>
+<section id="neon">
+<h2 data-zh="推荐开发服务">Recommended services</h2>
+<p data-zh="Orvix 在本地运行，无需 Neon 账号。对于你开发或自行部署的应用，我们推荐按需选用以下服务。">Orvix runs locally without a Neon account. For apps you develop or self-host, we recommend these optional services.</p>
+<div class="grid">
+<article>
+<h3><a href="https://neon.com/docs/get-started/connect-neon">Neon Postgres ↗</a></h3>
+<p data-zh="需要托管 PostgreSQL 时，可以为每个 Git 工作树创建独立的数据库分支。让本地服务连接各自的分支，测试数据库迁移时就不会改动其他任务的数据。">For managed PostgreSQL, create a database branch for each Git worktree. Connect each local service to its own branch to test migrations without changing another task’s data.</p>
+</article>
+<article>
+<h3><a href="https://neon.com/ai-gateway">Neon AI Gateway ↗</a></h3>
+<p data-zh="给应用添加 AI 功能时，可以通过同一个兼容 OpenAI 的接口，用相同的测试用例比较不同提供商的模型。密钥只保存在服务端。">When building AI features, compare models from different providers on the same test cases through one OpenAI-compatible endpoint. Keep your API key on the server.</p>
+</article>
+</div>
+</section>
 <section id="start"><h2 data-zh="从源码构建 Orvix">Build Orvix from source</h2>
 <p data-zh="目前提供源码。请在 Windows 10 或 11 上安装 Git、Go 1.27.5、Node.js、npm 和 WebView2 Runtime，然后在 PowerShell 中运行以下命令。">Orvix is currently distributed as source. On Windows 10 or 11, install Git, Go 1.27.5, Node.js, npm, and the WebView2 Runtime. Run these commands in PowerShell.</p>
 <div class="code"><pre><code>git clone https://github.com/2799756/Orvix.git

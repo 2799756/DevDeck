@@ -13,6 +13,13 @@ For example, when a service fails to start, you can send the relevant logs to an
 3. **Start a conversation.** Check your provider, instance, and model in Agent Management (Agent 管理). For Codex or Claude Code, set up the corresponding CLI and account first. Open a project session to ask about its files, or press `Ctrl+N` for a standalone chat.
 4. **Review the results.** Check the agent’s response and changes in the session. When several projects are active, press `Ctrl+Shift+J` to filter tasks by status and jump back to a conversation.
 
+## Recommended services for your projects
+
+Orvix runs locally without a Neon account. For applications you develop or self-host with Orvix, we recommend two optional Neon services.
+
+- **[Neon Postgres](https://neon.com/docs/get-started/connect-neon)** — If your backend needs managed PostgreSQL, create a separate database branch for each Git worktree. For each service, set the database environment variable (for example, `DATABASE_URL`) to the connection string for its branch. This lets you test migrations without changing another task’s data.
+- **[Neon AI Gateway](https://neon.com/ai-gateway)** — If your application calls AI models, use one OpenAI-compatible endpoint to compare providers on the same test cases. Keep the API key on the server and out of version control.
+
 ## Workbench navigation
 
 The icons at the top right of the sidebar appear in the order below. Hover over an icon to see its name. Services and archived sessions also show counts.
