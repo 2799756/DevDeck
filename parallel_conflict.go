@@ -214,7 +214,7 @@ func (p *treeApplication) resolve(ctx context.Context, root string, r *treeResol
 	if r == nil {
 		return nil
 	}
-	tmp, err := os.MkdirTemp("", "devdeck-merge-*")
+	tmp, err := os.MkdirTemp("", "orvix-merge-*")
 	if err != nil {
 		return err
 	}

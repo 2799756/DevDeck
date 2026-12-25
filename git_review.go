@@ -207,7 +207,7 @@ func gitFiles(ctx context.Context, dir, mode string, paths ...string) ([]reviewF
 
 // pairDiff 使用隔离的临时目录比较内存快照，不创建 Git 对象或修改项目文件。
 func pairDiff(ctx context.Context, a, b fileImage) (string, error) {
-	dir, err := os.MkdirTemp("", "devdeck-diff-")
+	dir, err := os.MkdirTemp("", "orvix-diff-")
 	if err != nil {
 		return "", err
 	}

@@ -8,10 +8,10 @@ import (
 	"unicode/utf8"
 )
 
-const hintMarker = "<!--devdeck:"
+const hintMarker = "<!--orvix:"
 
 // titleInstruction 仅在首轮请求侧栏标题。
-const titleInstruction = "\n\n[DevDeck 界面] 仅在回答末尾另起一行按模板填写会话标题。用用户的语言概括核心目标，突出对象和动作或问题，保留关键技术名，中文 6 至 16 字。省略寒暄、编号、引号和凭据。严格输出格式时跳过。\n" + hintMarker + `{"title":""}-->`
+const titleInstruction = "\n\n[Orvix 界面] 仅在回答末尾另起一行按模板填写会话标题。用用户的语言概括核心目标，突出对象和动作或问题，保留关键技术名，中文 6 至 16 字。省略寒暄、编号、引号和凭据。严格输出格式时跳过。\n" + hintMarker + `{"title":""}-->`
 
 // splitChatTitle 提取末行标题，兼容旧会话返回的界面数据。
 func splitChatTitle(answer string) (body, title string) {
@@ -34,7 +34,7 @@ func splitChatTitle(answer string) (body, title string) {
 // cleanChatTitle 统一校验原生标题与首轮生成标题，拒绝多行内容和敏感信息。
 func cleanChatTitle(title string) string {
 	title = strings.Trim(strings.TrimSpace(title), "“”\"《》`。！？， ")
-	if title == "" || utf8.RuneCountInString(title) > 48 || strings.IndexFunc(title, unicode.IsControl) >= 0 || redactExcerpt(title) != title || strings.Contains(title, hintMarker) || strings.HasPrefix(title, "[DevDeck") {
+	if title == "" || utf8.RuneCountInString(title) > 48 || strings.IndexFunc(title, unicode.IsControl) >= 0 || redactExcerpt(title) != title || strings.Contains(title, hintMarker) || strings.HasPrefix(title, "[Orvix") {
 		return ""
 	}
 	return title

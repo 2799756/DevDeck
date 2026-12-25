@@ -1,5 +1,5 @@
 {
-  "name": "devdeck-workbench",
+  "name": "orvix-workbench",
   "private": true,
   "scripts": {
     "build": "tsc --noEmit && node build.cjs",

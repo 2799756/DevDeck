@@ -48,7 +48,7 @@ func connectCodex(r io.Reader, w io.Writer) (*codexRPC, error) {
 func initializeCodex(r io.Reader, w io.Writer, predict bool) (*codexRPC, error) {
 	c := &codexRPC{scan: bufio.NewScanner(r), out: json.NewEncoder(w)}
 	c.scan.Buffer(make([]byte, 65536), 16<<20)
-	init := rpcFields{"clientInfo": rpcFields{"name": "devdeck", "title": "DevDeck", "version": "1.0.0"}}
+	init := rpcFields{"clientInfo": rpcFields{"name": "orvix", "title": "Orvix", "version": "1.0.0"}}
 	if predict {
 		init["capabilities"] = rpcFields{"experimentalApi": true}
 	}

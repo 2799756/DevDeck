@@ -344,9 +344,9 @@ func (a *App) startWithInput(p Project, t Task, workDir string, env []string, st
 	resetSeq := logEntryCounter.Add(1)
 	a.notifyLogResetSeq(t.ID, resetSeq)
 	if cmdText := strings.TrimSpace(t.Command); cmdText != "" {
-		r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d): %s\n", t.Name, r.PID, cmdText))
+		r.writeSystem(fmt.Sprintf("[Orvix] 启动 %s (PID %d): %s\n", t.Name, r.PID, cmdText))
 	} else {
-		r.writeSystem(fmt.Sprintf("[DevDeck] 启动 %s (PID %d)\n", t.Name, r.PID))
+		r.writeSystem(fmt.Sprintf("[Orvix] 启动 %s (PID %d)\n", t.Name, r.PID))
 	}
 
 	ioDone := make(chan struct{})
@@ -453,7 +453,7 @@ func (a *App) startWithInput(p Project, t Task, workDir string, env []string, st
 					r.RestartAt = time.Now().Add(delay).UnixMilli()
 					r.restartTimer = time.AfterFunc(delay, func() {
 						if err := a.runTask(p.ID, t.ID, r); err != nil {
-							r.writeSystem(fmt.Sprintf("[DevDeck] 自动重启失败：%s\n", err))
+							r.writeSystem(fmt.Sprintf("[Orvix] 自动重启失败：%s\n", err))
 							a.mu.Lock()
 							if a.runs[t.ID] == r && !r.active() {
 								r.Phase = "failed"
@@ -466,9 +466,9 @@ func (a *App) startWithInput(p Project, t Task, workDir string, env []string, st
 					})
 				}
 			}
-			r.writeSystem(fmt.Sprintf("\n[DevDeck] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds))
+			r.writeSystem(fmt.Sprintf("\n[Orvix] 运行失败 (%s) · 耗时 %ds\n", runErr, r.Seconds))
 		} else {
-			r.writeSystem(fmt.Sprintf("\n[DevDeck] 已结束 · 耗时 %ds\n", r.Seconds))
+			r.writeSystem(fmt.Sprintf("\n[Orvix] 已结束 · 耗时 %ds\n", r.Seconds))
 		}
 		r.mu.Lock()
 		if cap(r.log)-len(r.log) > 16384 {

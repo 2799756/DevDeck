@@ -1,9 +1,9 @@
 {
-  "name": "devdeck",
+  "name": "orvix",
   "private": true,
   "scripts": {
     "test": "node regression.cjs",
     "test:workflow": "npm --prefix workbench run build && node --test --test-name-pattern=需求管理浏览器 workbench/workflow.browser.test.cjs",
-    "编译DevDeck": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\local-update.ps1"
+    "编译Orvix": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\local-update.ps1"
   }
 }

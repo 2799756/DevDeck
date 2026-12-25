@@ -3373,7 +3373,7 @@ test('运行态单服务卡片极简收敛、多服务或折叠恢复卡片头�
 
 test('观测区右侧独立工具栏、渐进隐藏空态按钮、单多日志标签收敛与更多菜单完整项',async()=>{
   const {vm,window}=panel(undefined,{innerWidth:1440})
-  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'RuoYi-Vue3'},{ID:'q',Name:'DevDeck'}]}})
+  window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'RuoYi-Vue3'},{ID:'q',Name:'Orvix'}]}})
   window.receiveDesktop({Tasks:{
     p:[
       {ID:'web',Name:'前端',Service:true,Info:{pid:10}},
@@ -3818,7 +3818,7 @@ test('终端按上限持久化，关闭持久化及清空命令会删除存储',
     vm.submitLine()
     sandbox.window.receiveDesktop({})
   }
-  const history=JSON.parse(storage.get('devdeck.shellHistory')).p
+  const history=JSON.parse(storage.get('orvix.shellHistory')).p
   assert.equal(history.length,10)
   assert.equal(history[0],'echo 2')
   vm.globalSettings.terminal.persistHistory=false
@@ -5873,7 +5873,7 @@ test('侧栏模型图标优先显示执行记录，缺失时标注会话配置',
 test('侧栏完成提醒在主动查看后清除，新一轮完成再次提醒', async () => {
   const {vm,push,window}=panel()
   let stored
-  window.localStorage={setItem(key,value){if(key==='devdeck.pendingView.v1') stored=JSON.parse(value)}}
+  window.localStorage={setItem(key,value){if(key==='orvix.pendingView.v1') stored=JSON.parse(value)}}
   const done={...vm.active,ID:77,Status:'已完成',SendID:1,Pinned:true}
   push([done])
   assert.match(await renderPanel(vm),/已完成，已查看/)
@@ -8525,7 +8525,7 @@ test('账号额度页支持人性化倒计时、多账号展示、消耗节奏�
   const today = new Date(now)
   const todayStr = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-')
   window.receiveWorkspace({
-    State: { Projects: [{ ID: 'p1', Name: 'DevDeck' }], Select: 'p1' },
+    State: { Projects: [{ ID: 'p1', Name: 'Orvix' }], Select: 'p1' },
     Selected: 0,
     Chats: [],
     InstanceReady: true,
@@ -9403,31 +9403,31 @@ test('Agent 管理中账号额度采用轻摘要行并支持一键直达用量�
 
 test('关闭当前项目最后的草稿不会选中首个项目的草稿', () => {
   const { vm, window } = panel()
-  const packet = { Chats: [], State: { Projects: [{ID:'first'}, {ID:'devdeck'}] } }
+  const packet = { Chats: [], State: { Projects: [{ID:'first'}, {ID:'orvix'}] } }
   window.receiveWorkspace(packet)
   vm.create('first')
   const first = vm.current
   vm.draft.text = '保留首个项目的输入'
-  vm.create('devdeck')
+  vm.create('orvix')
   const last = vm.active
   vm.openSessionContextMenu({clientX:20,clientY:20},last)
   vm.ctxMenu.items.find(i=>i.label==='关闭草稿').run()
   window.receiveWorkspace(packet)
-  assert.equal(vm.project.ID, 'devdeck')
+  assert.equal(vm.project.ID, 'orvix')
   assert.equal(vm.current, 0)
-  assert.equal(vm.visible('devdeck').length, 0)
-  assert.equal(vm.projectExpanded('devdeck'),false)
+  assert.equal(vm.visible('orvix').length, 0)
+  assert.equal(vm.projectExpanded('orvix'),false)
   assert.equal(vm.projectExpanded('first'),true)
   assert.equal(vm.drafts[last.ID], undefined)
   assert.equal(vm.drafts[first].text, '保留首个项目的输入')
   vm.paletteKey({key:'n',ctrlKey:true,preventDefault(){}})
-  assert.equal(vm.active.Project,'devdeck')
-  assert.equal(vm.visible('devdeck').length,1)
-  assert.equal(vm.projectExpanded('devdeck'),true)
+  assert.equal(vm.active.Project,'orvix')
+  assert.equal(vm.visible('orvix').length,1)
+  assert.equal(vm.projectExpanded('orvix'),true)
   vm.query='没有匹配项'
-  assert.equal(vm.projectExpanded('devdeck'),false)
+  assert.equal(vm.projectExpanded('orvix'),false)
   vm.query=''
-  assert.equal(vm.projectExpanded('devdeck'),true)
+  assert.equal(vm.projectExpanded('orvix'),true)
 })
 
 test('删除或归档当前项目的最后一个会话时收起空项目并保留选中状态', async () => {
@@ -9435,7 +9435,7 @@ test('删除或归档当前项目的最后一个会话时收起空项目并保�
   const projects = [
     { ID: 'ruoyi_egg_vue', Name: 'ruoyi_egg_vue' },
     { ID: 'egg_ruoyi_api', Name: 'egg_ruoyi_api' },
-    { ID: 'devdeck', Name: 'DevDeck' },
+    { ID: 'orvix', Name: 'Orvix' },
   ]
   const chat = (id, project, title, status = '已完成') => ({
     ID: id,
@@ -9449,44 +9449,44 @@ test('删除或归档当前项目的最后一个会话时收起空项目并保�
     window.receiveWorkspace({ Chats, Selected, State: { Projects } })
 
   // 1. 删除最后一个会话后选中原项目，保留终端输出。
-  pushAll([chat(301, 'devdeck', '唯一会话')])
+  pushAll([chat(301, 'orvix', '唯一会话')])
   vm.create('ruoyi_egg_vue')
   const firstDraftID = vm.current
   vm.select(vm.saved.find(s => s.ID === 301))
   await vue.nextTick()
-  vm.shellText = 'devdeck shell output'
-  assert.equal(vm.project.ID, 'devdeck')
+  vm.shellText = 'orvix shell output'
+  assert.equal(vm.project.ID, 'orvix')
 
   pushAll([])
-  assert.equal(vm.project?.ID, 'devdeck')
+  assert.equal(vm.project?.ID, 'orvix')
   assert.equal(vm.active, undefined)
   assert.notEqual(vm.current, firstDraftID)
-  assert.equal(vm.projectExpanded('devdeck'), false)
-  assert.equal(vm.shellText, 'devdeck shell output')
+  assert.equal(vm.projectExpanded('orvix'), false)
+  assert.equal(vm.shellText, 'orvix shell output')
 
-  // 2. DevDeck 存在多条会话时，删除中间会话优先留在 DevDeck 并选中原邻近会话，不跳回首个项目。
-  const list = [chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(301, 'devdeck', '第一条'), chat(302, 'devdeck', '第二条'), chat(303, 'devdeck', '第三条')]
+  // 2. Orvix 存在多条会话时，删除中间会话优先留在 Orvix 并选中原邻近会话，不跳回首个项目。
+  const list = [chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(301, 'orvix', '第一条'), chat(302, 'orvix', '第二条'), chat(303, 'orvix', '第三条')]
   pushAll(list)
   vm.select(vm.saved.find(s => s.ID === 302))
   pushAll([list[0], list[1], list[3]])
-  assert.equal(vm.project?.ID, 'devdeck')
+  assert.equal(vm.project?.ID, 'orvix')
   assert.equal(vm.current, 303)
 
   // 3. 归档最后一个活动会话后同样收起项目。
-  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(304, 'devdeck', '待归档')])
+  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(304, 'orvix', '待归档')])
   vm.select(vm.saved.find(s => s.ID === 304))
-  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(304, 'devdeck', '待归档', '已归档')])
-  assert.equal(vm.project?.ID, 'devdeck')
+  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(304, 'orvix', '待归档', '已归档')])
+  assert.equal(vm.project?.ID, 'orvix')
   assert.equal(vm.active, undefined)
-  assert.equal(vm.projectExpanded('devdeck'), false)
+  assert.equal(vm.projectExpanded('orvix'), false)
 
-  // 4. 在服务总览页后台删除当前背景会话时，保留服务总览视图且背景会话仍停留在 DevDeck。
-  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(305, 'devdeck', '后台会话')])
+  // 4. 在服务总览页后台删除当前背景会话时，保留服务总览视图且背景会话仍停留在 Orvix。
+  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(305, 'orvix', '后台会话')])
   vm.select(vm.saved.find(s => s.ID === 305))
   vm.servicesOpen = true
   pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话')])
   assert.equal(vm.servicesOpen, true)
-  assert.equal(vm.project?.ID, 'devdeck')
+  assert.equal(vm.project?.ID, 'orvix')
 
   // 5. 归档视图或存在搜索关键词时删除原项目最后一个匹配会话，不清空筛选也不误建活动草稿；同项目仍有归档时优先留在同项目。
   vm.servicesOpen = false
@@ -9494,37 +9494,37 @@ test('删除或归档当前项目的最后一个会话时收起空项目并保�
   for (const d of vm.empty.slice()) vm.closeDraft(d)
   pushAll([
     chat(101, 'ruoyi_egg_vue', '项目一归档', '已归档'),
-    chat(306, 'devdeck', 'DevDeck 归档一', '已归档'),
-    chat(307, 'devdeck', 'DevDeck 归档二', '已归档'),
+    chat(306, 'orvix', 'Orvix 归档一', '已归档'),
+    chat(307, 'orvix', 'Orvix 归档二', '已归档'),
   ])
   vm.filter = '已归档'
   vm.select(vm.saved.find(s => s.ID === 306))
-  pushAll([chat(101, 'ruoyi_egg_vue', '项目一归档', '已归档'), chat(307, 'devdeck', 'DevDeck 归档二', '已归档')])
+  pushAll([chat(101, 'ruoyi_egg_vue', '项目一归档', '已归档'), chat(307, 'orvix', 'Orvix 归档二', '已归档')])
   assert.equal(vm.filter, '已归档')
   assert.equal(vm.current, 307)
   pushAll([chat(101, 'ruoyi_egg_vue', '项目一归档', '已归档')])
   assert.equal(vm.filter, '已归档')
   assert.equal(vm.current, 101)
-  assert.equal(vm.empty.some(s => s.Project === 'devdeck'), false)
+  assert.equal(vm.empty.some(s => s.Project === 'orvix'), false)
 
   vm.filter = '全部'
-  pushAll([chat(102, 'ruoyi_egg_vue', '匹配项'), chat(309, 'devdeck', '匹配项')])
+  pushAll([chat(102, 'ruoyi_egg_vue', '匹配项'), chat(309, 'orvix', '匹配项')])
   vm.select(vm.saved.find(s => s.ID === 309))
   vm.query = '匹配项'
   pushAll([chat(102, 'ruoyi_egg_vue', '匹配项')])
   assert.equal(vm.query, '匹配项')
   assert.equal(vm.current, 102)
-  assert.equal(vm.empty.some(s => s.Project === 'devdeck'), false)
+  assert.equal(vm.empty.some(s => s.Project === 'orvix'), false)
   vm.query = ''
 
-  // 6. 移除 DevDeck 项目本身时不再为已删除项目重建草稿。
-  vm.create('devdeck')
+  // 6. 移除 Orvix 项目本身时不再为已删除项目重建草稿。
+  vm.create('orvix')
   pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话')], projects.slice(0, 2))
   assert.equal(vm.project?.ID, 'ruoyi_egg_vue')
-  assert.equal(vm.empty.some(s => s.Project === 'devdeck'), false)
+  assert.equal(vm.empty.some(s => s.Project === 'orvix'), false)
 
   // 7. 关闭其他项目的空白草稿不切走当前项目，非空草稿会切过去确认；关闭当前项目草稿优先留在同项目，关闭唯一草稿时不自动重生。
-  pushAll([chat(308, 'devdeck', 'DevDeck 会话')], projects)
+  pushAll([chat(308, 'orvix', 'Orvix 会话')], projects)
   vm.select(vm.saved.find(s => s.ID === 308))
   for (const d of vm.empty.slice()) vm.closeDraft(d)
   vm.create('ruoyi_egg_vue')
@@ -9547,26 +9547,26 @@ test('删除或归档当前项目的最后一个会话时收起空项目并保�
   assert.equal(vm.empty.some(s => s.ID === otherDirtyDraft.ID), false)
   assert.equal(vm.current, 308)
 
-  vm.create('devdeck')
-  const devDeckDraft = vm.active
-  vm.closeDraft(devDeckDraft)
+  vm.create('orvix')
+  const orvixDraft = vm.active
+  vm.closeDraft(orvixDraft)
   assert.equal(vm.current, 308)
 
   pushAll([], projects)
-  vm.newSession('devdeck')
+  vm.newSession('orvix')
   const soleDraft = vm.active
-  assert.equal(soleDraft.Project, 'devdeck')
+  assert.equal(soleDraft.Project, 'orvix')
   vm.closeDraft(soleDraft)
   assert.equal(vm.empty.some(s => s.ID === soleDraft.ID), false)
   assert.equal(vm.current, 0)
 
   // 8. 在归档视图删光归档后返回活动会话，仍优先回到原项目而不是跳回首个项目。
-  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(310, 'devdeck', 'DevDeck 归档', '已归档')], projects)
+  pushAll([chat(101, 'ruoyi_egg_vue', '项目一会话'), chat(310, 'orvix', 'Orvix 归档', '已归档')], projects)
   vm.select(vm.saved.find(s => s.ID === 310))
   vm.filter = '已归档'
   vm.toggleArchive()
   assert.equal(vm.filter, '全部')
-  assert.equal(vm.project?.ID, 'devdeck')
+  assert.equal(vm.project?.ID, 'orvix')
 })
 
 test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内置浏览器不出现孤立分隔点或截断', async () => {
@@ -9631,14 +9631,14 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
     return { vm, posted, dialogEl, window }
   }
 
-  // 1. 内置浏览器或普通 WebView2 虽暴露 chrome.webview，但缺少 __devdeckShell 标记时不得误入无边框模式。
+  // 1. 内置浏览器或普通 WebView2 虽暴露 chrome.webview，但缺少 __orvixShell 标记时不得误入无边框模式。
   const embedded = mountInBrowser()
   assert.equal(embedded.vm.framed, false)
   assert.equal(embedded.posted.length, 0)
   embedded.vm.receiveBrowserState({
     open: true,
     activeTabId: 'tab-1',
-    tabs: [{ id: 'tab-1', url: 'http://127.0.0.1:41937/', title: 'DevDeck', loading: false, canGoBack: false, canGoForward: false }],
+    tabs: [{ id: 'tab-1', url: 'http://127.0.0.1:41937/', title: 'Orvix', loading: false, canGoBack: false, canGoForward: false }],
     agentBusy: false,
     pickerActive: false,
     consoleErrors: 0,
@@ -9650,7 +9650,7 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
   assert.match(embeddedHtml, /class="browserWebFallback"/)
 
   // 2. 带有原生主壳标记时正常进入无边框模式，打开模态确认框期间自动暂隐原生内置浏览器子窗口。
-  const host = mountInBrowser({ __devdeckShell: true })
+  const host = mountInBrowser({ __orvixShell: true })
   assert.equal(host.vm.framed, true)
   assert.equal(host.posted[0]?.op, 'sync')
   host.vm.browserViewportEl = {
@@ -9732,7 +9732,7 @@ test('原生桌面壳失焦后收到聚焦、点击或按键应立即恢复激�
     removeEventListener() {},
   }
   const win = {
-    __devdeckShell: true,
+    __orvixShell: true,
     document: doc,
     devicePixelRatio: 1,
     innerWidth: 1280,
@@ -9832,7 +9832,7 @@ test('需求管理、收件箱、分屏与标注弹窗的语义色、窗口拖�
       { ID: 13, Project: 'p', Title: '待验收会话', Lead: 'Codex', Status: '已完成', SendID: 4 },
       { ID: 14, Project: 'p', Title: '已合并会话', Lead: 'Codex', Status: '已完成', SendID: 5, TreeApplied: true },
     ],
-    State: { Projects: [{ ID: 'p', Name: 'DevDeck' }] },
+    State: { Projects: [{ ID: 'p', Name: 'Orvix' }] },
     Models: [],
     Selected: 10,
   })

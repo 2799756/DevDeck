@@ -379,7 +379,7 @@ func (v *roundChanges) restoreFile(path string) error {
 func replaceCheckedImage(root *os.Root, path string, from, to fileImage, applied func()) error {
 	var err error
 	name := filepath.FromSlash(path)
-	backup := filepath.Join(filepath.Dir(name), ".devdeck-"+id()+".tmp")
+	backup := filepath.Join(filepath.Dir(name), ".orvix-"+id()+".tmp")
 	if from.present {
 		if err = root.Rename(name, backup); err != nil {
 			return err
@@ -780,7 +780,7 @@ func (v *roundChanges) archiveFiles() {
 	if v.cache != "" || len(v.files) == 0 {
 		return
 	}
-	dir, err := os.MkdirTemp("", "devdeck-round-*")
+	dir, err := os.MkdirTemp("", "orvix-round-*")
 	if err != nil {
 		return
 	}

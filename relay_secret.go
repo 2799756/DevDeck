@@ -15,7 +15,7 @@ func (a relayAccount) callWithSecret(ctx context.Context, path string, payload r
 	tool := secretTool()
 	props := tool.InputSchema["properties"].(map[string]any)
 	props["mode"] = rpcFields{"type": "string", "enum": []string{"https"}}
-	desc := "通过 DevDeck 保险箱请求用户授权一次 HTTPS 代调，严禁要求用户在聊天中填写密钥。每次仅能调用一次。"
+	desc := "通过 Orvix 保险箱请求用户授权一次 HTTPS 代调，严禁要求用户在聊天中填写密钥。每次仅能调用一次。"
 	fn := rpcFields{"name": tool.Name, "description": desc, "parameters": tool.InputSchema}
 	switch a.Protocol {
 	case "messages":

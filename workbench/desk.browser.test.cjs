@@ -10,7 +10,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   const exe=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p))).find(p=>fs.existsSync(p))
   assert.ok(exe,'未找到 Chrome 或 Edge')
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devdeck-check-'))
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orvix-check-'))
   for(const ext of ['js','css'])fs.copyFileSync(path.join(__dirname,'assets/ui.'+ext),path.join(dir,'ui.'+ext))
   const html=path.join(dir,'preview.html')
   const defaults=require('esbuild').buildSync({stdin:{contents:"import {defaultGlobalSettings} from './settings';window.previewSettings=defaultGlobalSettings()",resolveDir:__dirname},bundle:true,write:false,format:'iife',minify:true}).outputFiles[0].text
@@ -20,7 +20,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   let sends=[]
   if(location.hash==='#paneSend')window.previewSettings.agent.permissions={Antigravity:'review'}
   const logo='data:image/png;base64,${fs.readFileSync(path.join(__dirname,'assets/mascot.png')).toString('base64')}'
-  window.__devdeckShell=true
+  window.__orvixShell=true
   window.chrome=window.chrome||{}
   window.chrome.webview={postMessage(){}}
   window.EventSource=class {constructor(){setTimeout(()=>this.onopen?.(),1)} addEventListener(){} close(){}}
@@ -58,7 +58,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
       Object.assign(Chats[1],{Lead:'Antigravity',AgyModel:'gemini-helium',Status:location.hash==='#paneSend'?'失败':'进行中'})
       Chats[1].Messages[1].Label='Antigravity'
     }
-    window.receiveWorkspace({Chats,AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'DevDeck'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
+    window.receiveWorkspace({Chats,AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
     await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo);await click('Agent 收件箱')
     if($('.deskInbox .deskRow')===null)throw Error('收件箱为空')
     if(location.hash==='#inbox')return

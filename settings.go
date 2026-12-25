@@ -484,7 +484,7 @@ func saveGlobalSettings(path string, s globalSettings) (globalSettings, error) {
 	return s, nil
 }
 
-// syncWindowsAutostart 仅更新当前用户的 DevDeck 启动项。
+// syncWindowsAutostart 仅更新当前用户的 Orvix 启动项。
 func syncWindowsAutostart(enable bool, exePath string) error {
 	const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 	var key registry.Key
@@ -505,15 +505,15 @@ func syncWindowsAutostart(enable bool, exePath string) error {
 	}
 	defer key.Close()
 	if enable {
-		err = key.SetStringValue("DevDeck", `"`+exePath+`"`)
+		err = key.SetStringValue("Orvix", `"`+exePath+`"`)
 	} else {
-		err = key.DeleteValue("DevDeck")
+		err = key.DeleteValue("Orvix")
 		if errors.Is(err, registry.ErrNotExist) {
 			return nil
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("更新 DevDeck 启动项: %w", err)
+		return fmt.Errorf("更新 Orvix 启动项: %w", err)
 	}
 	return nil
 }

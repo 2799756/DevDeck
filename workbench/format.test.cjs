@@ -170,10 +170,10 @@ test('本机文件 URI 显示可点击标题且不会自动加载外部图片', 
 
 test('聊天文件名和绝对路径显示链接，命令、网址和代码块保持原样', () => {
   const {renderMarkdown} = loadFormat()
-  const html = renderMarkdown('已写入 AGENTS.md，查看 `workbench/chat.ts`。打开 D:\\DevDeck\\build\\run\\DevDeck-Lite.exe。')
+  const html = renderMarkdown('已写入 AGENTS.md，查看 `workbench/chat.ts`。打开 D:\\Orvix\\build\\run\\Orvix.exe。')
   assert.match(html, /data-project-file="AGENTS.md"[^>]*>AGENTS.md<\/button>/)
   assert.match(html, /data-project-file="workbench\/chat.ts"/)
-  assert.match(html, /data-local-file="D:\/DevDeck\/build\/run\/DevDeck-Lite.exe"[^>]*>DevDeck-Lite.exe<\/button>/)
+  assert.match(html, /data-local-file="D:\/Orvix\/build\/run\/Orvix.exe"[^>]*>Orvix.exe<\/button>/)
   assert.match(renderMarkdown('`D:\\My App\\新 (1).exe`'), />新 \(1\).exe<\/button>/)
   assert.doesNotMatch(renderMarkdown('https://example.com/a.md `go run main.go` ../secret.md\n```\nmain.go\n```'), /projectLink/)
 })
@@ -195,10 +195,10 @@ test('聊天正文和行内代码识别行列号，打开与复制只使用文�
 
 test('项目链接保留可读名称并拒绝越界路径',()=>{
  const {renderMarkdown}=loadFormat()
- const html=renderMarkdown('## 完成\n**结果** [打开新版 DevDeck-Lite.exe](./build/DevDeck-Lite.exe)')
+ const html=renderMarkdown('## 完成\n**结果** [打开新版 Orvix.exe](./build/Orvix.exe)')
  assert.match(html,/<h2 .*完成<\/h2>/)
  assert.match(html,/<strong>结果<\/strong>/)
- assert.match(html,/data-project-file="build\/DevDeck-Lite.exe"[^>]*>打开新版 DevDeck-Lite.exe<\/button>/)
+ assert.match(html,/data-project-file="build\/Orvix.exe"[^>]*>打开新版 Orvix.exe<\/button>/)
  assert.doesNotMatch(renderMarkdown('[外部](../other.exe) [脚本](javascript:alert(1))'),/projectLink|href=/)
 })
 
@@ -374,9 +374,9 @@ test('聊天通用摘要支持分支、提交、文件、版本、服务和测�
 test('聊天长文件清单可展开，单工作树摘要保留原文，异常说明不折叠', () => {
   const {renderMarkdown, createMarkdownStream} = loadFormat()
   const files = ['main.go','agent.go','read.go','relay.go','workbench/chat.ts'].map(f => '`'+f+'`').join('、')
-  const body = '- **工作树列表：** 仅 `D:/DevDeck ff222d1 [feat/demo]`（无其他工作树）\n- 当前改动：98 个文件（`+4144 / -1941`）\n  - 未跟踪文件：'+files
+  const body = '- **工作树列表：** 仅 `D:/Orvix ff222d1 [feat/demo]`（无其他工作树）\n- 当前改动：98 个文件（`+4144 / -1941`）\n  - 未跟踪文件：'+files
   const html = renderMarkdown(body)
-  assert.match(html, /工作树（1） · ff222d1<\/summary>.*D:\/DevDeck ff222d1 \[feat\/demo\]/)
+  assert.match(html, /工作树（1） · ff222d1<\/summary>.*D:\/Orvix ff222d1 \[feat\/demo\]/)
   assert.match(html, /mdPositive">\+4,144.*mdNegative">−1,941/)
   assert.match(html, /<summary>未跟踪文件（5）<\/summary>/)
   assert.equal((html.match(/data-project-file=/g)||[]).length,5)
@@ -388,11 +388,11 @@ test('聊天长文件清单可展开，单工作树摘要保留原文，异常�
 
 test('聊天仓库链接简写名称，保留克隆地址、指定标题和深层链接', () => {
   const {renderMarkdown} = loadFormat()
-  const url = 'https://github.com/2799756/DevDeck.git'
+  const url = 'https://github.com/2799756/Orvix.git'
   for (const value of [url, '`'+url+'`', '['+url+']('+url+')']) {
     const html = renderMarkdown('远程仓库：'+value)
-    assert.ok(html.includes('href="https://github.com/2799756/DevDeck" title="'+url+'"'))
-    assert.match(html, /<svg class="githubMark".*<\/svg>2799756\/DevDeck<\/a>/)
+    assert.ok(html.includes('href="https://github.com/2799756/Orvix" title="'+url+'"'))
+    assert.match(html, /<svg class="githubMark".*<\/svg>2799756\/Orvix<\/a>/)
   }
   assert.match(renderMarkdown('[查看项目]('+url+')'), />查看项目<\/a>/)
   assert.match(renderMarkdown('https://gitlab.com/team/project.name/'), />team\/project.name<\/a>/)

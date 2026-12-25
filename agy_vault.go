@@ -109,7 +109,7 @@ func isolatedAgyLogin(ctx context.Context) (string, *agyCredSnapshot, error) {
 
 // loginInAgyHome 让授权前后两次身份检查与登录使用同一临时目录。
 func loginInAgyHome(ctx context.Context, status func(context.Context, string) (string, error), login func(context.Context) error) (string, *agyCredSnapshot, error) {
-	home, err := os.MkdirTemp("", "devdeck-agy-login-")
+	home, err := os.MkdirTemp("", "orvix-agy-login-")
 	if err != nil {
 		return "", nil, fmt.Errorf("创建独立登录目录失败：%w", err)
 	}

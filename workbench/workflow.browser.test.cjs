@@ -10,13 +10,13 @@ test('需求管理浏览器走查',()=>{
   const exe=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p))).find(p=>fs.existsSync(p))
   assert.ok(exe,'未找到 Chrome 或 Edge')
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devdeck-check-'))
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'orvix-check-'))
   for(const ext of ['js','css'])fs.copyFileSync(path.join(__dirname,'assets/ui.'+ext),path.join(dir,'ui.'+ext))
   const html=path.join(dir,'preview.html')
   fs.writeFileSync(html,`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="app"></div>
   <script>
   let data={Version:0}, sends=[]
-  window.__devdeckShell=true
+  window.__orvixShell=true
   window.chrome=window.chrome||{}
   window.chrome.webview={postMessage(){}}
   window.workbenchCommand=async c=>{if(c.Action==='send')sends.push(c)}
@@ -47,7 +47,7 @@ test('需求管理浏览器走查',()=>{
     }
   }
   async function check(){
-    window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'DevDeck'}]},Models:[],Selected:0})
+    window.receiveWorkspace({Chats:[],State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[],Selected:0})
     await wait()
     await click('需求管理')
     if(!document.querySelector('.workspaceStage > main.planBoard') || document.querySelector('dialog[open]'))throw Error('未进入需求主页面')

@@ -30,8 +30,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   } = usage
   const { visible, select, create, closeDraft, forkAt, togglePalette } = actions
 
-  // 仅原生无边框主壳注入 __devdeckShell 标记，避免内置预览浏览器或其他 WebView2 页面误进入无边框模式。
-  const shellBridge = isBrowser && window.__devdeckShell === true && typeof window.chrome?.webview?.postMessage === 'function'
+  // 仅原生无边框主壳注入 __orvixShell 标记，避免内置预览浏览器或其他 WebView2 页面误进入无边框模式。
+  const shellBridge = isBrowser && window.__orvixShell === true && typeof window.chrome?.webview?.postMessage === 'function'
     ? window.chrome.webview
     : null
   const framed = ref(!!shellBridge)
@@ -155,21 +155,21 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const dockRightSize = ref(460)
   const dockPlacement = ref<DockPlacement>('bottom')
   try {
-    const savedPlacement = localStorage.getItem('devdeck.dockPlacement')
+    const savedPlacement = localStorage.getItem('orvix.dockPlacement')
     if (savedPlacement === 'bottom' || savedPlacement === 'right') dockPlacement.value = savedPlacement
-    const savedRight = Number(localStorage.getItem('devdeck.dockRightSize'))
+    const savedRight = Number(localStorage.getItem('orvix.dockRightSize'))
     if (Number.isFinite(savedRight) && savedRight >= 320 && savedRight <= 880) dockRightSize.value = Math.round(savedRight)
   } catch {}
-  watch(dockPlacement, mode => { try { localStorage.setItem('devdeck.dockPlacement', mode) } catch {} })
-  watch(dockRightSize, width => { try { localStorage.setItem('devdeck.dockRightSize', String(Math.round(width))) } catch {} })
+  watch(dockPlacement, mode => { try { localStorage.setItem('orvix.dockPlacement', mode) } catch {} })
+  watch(dockRightSize, width => { try { localStorage.setItem('orvix.dockRightSize', String(Math.round(width))) } catch {} })
 
   const fileDrawerWidth = ref(0)
   try {
-    const width = Number(localStorage.getItem('devdeck.fileDrawerWidth'))
+    const width = Number(localStorage.getItem('orvix.fileDrawerWidth'))
     if (width >= 200 && width <= 880) fileDrawerWidth.value = Math.round(width)
   } catch {}
   watch(fileDrawerWidth, width => {
-    try { localStorage.setItem('devdeck.fileDrawerWidth', String(width)) } catch {}
+    try { localStorage.setItem('orvix.fileDrawerWidth', String(width)) } catch {}
   })
 
   // 文件栏或浏览器占用空间时，按工作区的实际宽度决定能否并排显示日志。

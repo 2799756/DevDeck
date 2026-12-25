@@ -51,10 +51,10 @@ func TestUsageDesktop(t *testing.T) {
 	if out := runChild(ctx); !strings.Contains(out, name) {
 		t.Fatalf("显式隐藏桌面不符 %q", out)
 	}
-	if out := runChild(base); strings.Contains(out, name) || !strings.Contains(out, "DevDeckUsage-") {
+	if out := runChild(base); strings.Contains(out, name) || !strings.Contains(out, "OrvixUsage-") {
 		t.Fatalf("默认受管 CLI 未自动隔离到独立隐藏桌面 %q", out)
 	}
-	if out := runChild(withInteractiveDesktop(base)); strings.Contains(out, "DevDeckUsage-") {
+	if out := runChild(withInteractiveDesktop(base)); strings.Contains(out, "OrvixUsage-") {
 		t.Fatalf("交互式登录桌面不应被隔离到隐藏桌面 %q", out)
 	}
 }

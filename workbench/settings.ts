@@ -334,7 +334,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     // 仅在没有持久化偏好时尝试迁移当前端口可读的旧版排序。
     if (!globalSettings.value.workbench.projectSort) {
       try {
-        const old = window.localStorage.getItem('devdeck.projectSort')
+        const old = window.localStorage.getItem('orvix.projectSort')
         if (old === 'recent' || old === 'name' || old === 'running') projectSort.value = old
       } catch {}
     }
@@ -509,7 +509,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     } catch(err){ showToast('选择目录失败：'+err) }
     finally { browsingWorktreeDir.value=false }
   }
-  // 在系统资源管理器中打开 DevDeck 本地配置与数据目录。
+  // 在系统资源管理器中打开 Orvix 本地配置与数据目录。
   async function openDataDir(){
     if(offline) return showToast('离线时无法打开目录')
     try { await apiRequest('/api/settings/open-data-dir','POST',{}) }

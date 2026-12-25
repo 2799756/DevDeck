@@ -477,7 +477,7 @@ func onControllerCompleted(this *shellHandler, hr uintptr, ctrl *shellComObj) ui
 		s.splashTimeout = time.AfterFunc(10*time.Second, func() { w.PostMessage(hwnd, shellPaintedMsg, 0, 0) })
 	}
 	// 仅在无边框主窗口注入宿主标记，避免内置预览浏览器中的页面误判为桌面主壳。
-	initScript := "window.__devdeckShell=true;"
+	initScript := "window.__orvixShell=true;"
 	hrScript, _, _ := syscall.SyscallN(wv.vtbl[27], wvPtr, uintptr(unsafe.Pointer(u(initScript))), uintptr(unsafe.Pointer(s.scriptHandler)))
 	if int32(hrScript) < 0 {
 		s.navigateInitial()
@@ -1159,14 +1159,14 @@ func runUIShell() error {
 	if err != nil {
 		return err
 	}
-	dataDir := filepath.Join(cacheDir, "DevDeck", "WebView2Shell")
+	dataDir := filepath.Join(cacheDir, "Orvix", "WebView2Shell")
 
 	initShellVtbls()
 	inst := w.GetModuleHandle(nil)
 	icon := buildAppIcon()
 	defer w.DestroyIcon(icon)
 
-	clsName := u("DevDeck.FramelessShell.01")
+	clsName := u("Orvix.FramelessShell.01")
 	cls := w.WNDCLASSEX{
 		HInstance:     inst,
 		LpszClassName: clsName,
@@ -1207,7 +1207,7 @@ func runUIShell() error {
 		winH = min(screenH*4/5, screenH-120)
 	}
 	hwnd := w.CreateWindowEx(
-		0, clsName, u("DevDeck"),
+		0, clsName, u("Orvix"),
 		w.WS_OVERLAPPEDWINDOW|w.WS_CLIPCHILDREN,
 		(screenW-winW)/2, (screenH-winH)/2, winW, winH,
 		0, 0, inst, nil,

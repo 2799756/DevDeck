@@ -11,7 +11,7 @@ func TestCodexSharedLoginHome(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("APPDATA", base)
 	t.Setenv("USERPROFILE", base)
-	shared, dir := filepath.Join(base, ".codex"), filepath.Join(base, "DevDeck")
+	shared, dir := filepath.Join(base, ".codex"), filepath.Join(base, "Orvix")
 	write := func(home, name, body string) {
 		t.Helper()
 		path := filepath.Join(home, name)
@@ -97,7 +97,7 @@ func TestCodexShareBoundaries(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("APPDATA", base)
 	t.Setenv("USERPROFILE", base)
-	for _, home := range []string{filepath.Join(base, "login-codex-external"), filepath.Join(base, "DevDeck", "agent-homes", "codex-api")} {
+	for _, home := range []string{filepath.Join(base, "login-codex-external"), filepath.Join(base, "Orvix", "agent-homes", "codex-api")} {
 		if codexResourceHome(home) != home {
 			t.Fatal("不应共享", home)
 		}

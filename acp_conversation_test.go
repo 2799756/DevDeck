@@ -235,7 +235,7 @@ func TestCodexConsecutiveChanges(t *testing.T) {
 
 // TestSignedInACPQuestion 仅显式启用时使用本机登录进行临时只读问答，不打印账号、原始诊断或响应。
 func TestSignedInACPQuestion(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_SIGNED_AGY") != "1" {
+	if os.Getenv("ORVIX_TEST_SIGNED_AGY") != "1" {
 		t.Skip("需显式启用已登录的 Antigravity 测试")
 	}
 	dir := t.TempDir()

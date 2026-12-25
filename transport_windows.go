@@ -582,9 +582,9 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 						release = cleanup
 						args = append(args, "--mcp-config", mcpFile)
 						if turn.browserMCP.SecretOnly {
-							tools := "mcp__devdeck_browser__handoff_read"
+							tools := "mcp__orvix_browser__handoff_read"
 							if stage != "汇总" {
-								tools += ",mcp__devdeck_browser__request_secret"
+								tools += ",mcp__orvix_browser__request_secret"
 							}
 							args = append(args, "--allowedTools", tools)
 						}

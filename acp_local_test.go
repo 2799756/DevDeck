@@ -19,7 +19,7 @@ import (
 // localACPFixture 让真实 agy 只向回环地址发送合成测试数据，登录、配置和项目均使用临时目录。
 func localACPFixture(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
-	if os.Getenv("DEVDECK_TEST_AGY_ACP") != "1" {
+	if os.Getenv("ORVIX_TEST_AGY_ACP") != "1" {
 		t.Skip("仅显式验证本地 Antigravity ACP")
 	}
 	home := t.TempDir()
@@ -29,7 +29,7 @@ func localACPFixture(t *testing.T, handler http.HandlerFunc) {
 	t.Setenv("LOCALAPPDATA", home)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	t.Setenv("GEMINI_API_KEY", "devdeck-local-test-only")
+	t.Setenv("GEMINI_API_KEY", "orvix-local-test-only")
 	t.Setenv("GOOGLE_GEMINI_BASE_URL", server.URL)
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	base := filepath.Join(home, ".gemini", "antigravity-cli")
@@ -323,11 +323,11 @@ func TestLocalACPParallel(t *testing.T) {
 		switch {
 		case len(input.Tools) == 0:
 			localACPReply(w, rpcFields{"text": "title"})
-		case strings.Contains(body, "devdeck-steer"):
+		case strings.Contains(body, "orvix-steer"):
 			localACPReply(w, rpcFields{"text": "after steer"})
 		default:
 			id := 1
-			if strings.Contains(body, "devdeck-keep") {
+			if strings.Contains(body, "orvix-keep") {
 				id = 2
 			}
 			select {
@@ -345,7 +345,7 @@ func TestLocalACPParallel(t *testing.T) {
 	})
 	dirs := map[string]string{"p": t.TempDir()}
 	st := chatStore{jobs: agentSessions{}}
-	for i, text := range []string{"devdeck-cancel", "devdeck-keep"} {
+	for i, text := range []string{"orvix-cancel", "orvix-keep"} {
 		q := agentRequest{Project: "p", Lead: "Antigravity", Prompt: text}
 		if err := st.handle(chatCommand{ID: i + 1, Action: "send", SendID: 1, Request: q}, dirs); err != nil {
 			t.Fatal(err)
@@ -374,7 +374,7 @@ func TestLocalACPParallel(t *testing.T) {
 		}
 		if !sent && len(running) == 2 && second.CanSteer {
 			st.stop(first)
-			q := agentRequest{Project: "p", Prompt: "devdeck-steer"}
+			q := agentRequest{Project: "p", Prompt: "orvix-steer"}
 			if err := st.handle(chatCommand{ID: 2, Action: "steer", SendID: 1, FollowID: 2, Request: q}, dirs); err != nil {
 				t.Fatal(err)
 			}
@@ -390,7 +390,7 @@ func TestLocalACPParallel(t *testing.T) {
 		t.Fatalf("调度或用量错误：%s / %s，引导 %v / %v", first.Status, second.Status, sent, released)
 	}
 	messages := second.Messages
-	if len(messages) != 3 || messages[1].Body != "devdeck-steer" || messages[2].Body != "reply 2\n\nafter steer" {
+	if len(messages) != 3 || messages[1].Body != "orvix-steer" || messages[2].Body != "reply 2\n\nafter steer" {
 		t.Fatalf("原请求和引导的回复未连续到达：%+v", messages)
 	}
 }

@@ -1,4 +1,4 @@
-param([string]$OutputPath = 'build/DevDeck-Lite.exe', [switch]$SkipWorkbench)
+param([string]$OutputPath = 'build/Orvix.exe', [switch]$SkipWorkbench)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:Path="$PSScriptRoot\.tools\go\bin;$env:Path"

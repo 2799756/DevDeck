@@ -189,7 +189,7 @@ func TestRuleFiles(t *testing.T) {
 // TestDiagnosticReportPrivacy 防止设置、环境和异常 CLI 文本泄漏。
 func TestDiagnosticReportPrivacy(t *testing.T) {
 	const secret = "SENSITIVE_SENTINEL"
-	t.Setenv("DEVDECK_TEST_SECRET", secret)
+	t.Setenv("ORVIX_TEST_SECRET", secret)
 	s := defaultGlobalSettings()
 	s.Agent.CustomPrompts = []customPrompt{{Content: secret}}
 	s.Git.WorktreeDir = filepath.Join(t.TempDir(), secret)

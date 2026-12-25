@@ -280,7 +280,7 @@ func TestSessionSidebar(t *testing.T) {
 
 // TestCodexLocalThread 验证真实临时线程的沙箱协商，不发送用户消息。
 func TestCodexLocalThread(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_CODEX") != "1" {
+	if os.Getenv("ORVIX_TEST_CODEX") != "1" {
 		t.Skip("仅在本机集成验证时运行")
 	}
 	dir := t.TempDir()

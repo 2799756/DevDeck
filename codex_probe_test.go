@@ -79,7 +79,7 @@ func TestCodexProbeFallback(t *testing.T) {
 
 // TestConfiguredProbe 仅在指定实例的本地集成测试中检查脱敏结果。
 func TestConfiguredProbe(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_CODEX") != "1" || os.Getenv("CODEX_HOME") == "" {
+	if os.Getenv("ORVIX_TEST_CODEX") != "1" || os.Getenv("CODEX_HOME") == "" {
 		t.Skip("仅在显式指定实例时运行")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)

@@ -696,7 +696,7 @@ func (r *run) Write(b []byte) (int, error) {
 	return r.writeStream("stdout", b)
 }
 
-// writeSystem 写入由 DevDeck 生成的生命周期或分隔日志行。
+// writeSystem 写入由 Orvix 生成的生命周期或分隔日志行。
 func (r *run) writeSystem(text string) {
 	if text == "" {
 		return
@@ -1081,7 +1081,7 @@ func sanitizeLogFilename(name string, prev bool) string {
 	}
 	base := strings.Trim(b.String(), " .")
 	if base == "" {
-		base = "devdeck"
+		base = "orvix"
 	}
 	if prev {
 		base += "-prev"

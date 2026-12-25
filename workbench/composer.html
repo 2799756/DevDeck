@@ -281,7 +281,7 @@
                   @input="suggest()"
                   @paste="pasteImage"
                   @dragover.prevent
-                  @drop.prevent.stop="$event.dataTransfer.types.includes('application/x-devdeck-session')?dropSession($event):desk.drop($event)"
+                  @drop.prevent.stop="$event.dataTransfer.types.includes('application/x-orvix-session')?dropSession($event):desk.drop($event)"
                   @keydown.ctrl.s.prevent.stop="!$event.isComposing && desk.stash()"
                   @keydown="keydown"
                 ></textarea>

@@ -146,7 +146,7 @@ func sanitizeCodexPublicURL(raw string) (host, cleanURL string) {
 	return host, out
 }
 
-// isManagedCodexHome 仅将 DevDeck 数据目录下非符号链接的 agent-homes/codex-* 目录视为托管目录。
+// isManagedCodexHome 仅将 Orvix 数据目录下非符号链接的 agent-homes/codex-* 目录视为托管目录。
 func isManagedCodexHome(dataDir, home string) bool {
 	if dataDir == "" || home == "" || !filepath.IsAbs(dataDir) || !filepath.IsAbs(home) {
 		return false
@@ -637,7 +637,7 @@ func validateCodexProviderFields(input codexProviderInput) (baseURL string, offi
 	return baseURL, official, label, providerName, model, effort, color, nil
 }
 
-// addCodexProvider 创建 DevDeck 托管的独立 Codex API/中转站目录并原子写入合规配置与凭据。
+// addCodexProvider 创建 Orvix 托管的独立 Codex API/中转站目录并原子写入合规配置与凭据。
 func (s *chatStore) addCodexProvider(input codexProviderInput) (agentProfile, error) {
 	if !filepath.IsAbs(s.file) {
 		return agentProfile{}, fmt.Errorf("请检查账号数据目录状态")
@@ -708,7 +708,7 @@ func (s *chatStore) addCodexProvider(input codexProviderInput) (agentProfile, er
 	return p, nil
 }
 
-// saveCodexProvider 更新 DevDeck 托管 Codex 账号的接口、模型与密钥，严禁覆写用户手动挂载的非托管目录。
+// saveCodexProvider 更新 Orvix 托管 Codex 账号的接口、模型与密钥，严禁覆写用户手动挂载的非托管目录。
 func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, error) {
 	name := strings.TrimSpace(input.Profile)
 	if name == "" {
@@ -720,7 +720,7 @@ func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, e
 	}
 	existing := s.profiles[idx]
 	if !isManagedCodexHome(filepath.Dir(s.file), existing.Home) {
-		return agentProfile{}, fmt.Errorf("仅允许修改 DevDeck 托管的 Codex 账号，手动挂载的目录不可覆盖")
+		return agentProfile{}, fmt.Errorf("仅允许修改 Orvix 托管的 Codex 账号，手动挂载的目录不可覆盖")
 	}
 	if s.running(name) > 0 || slices.ContainsFunc(s.queue, func(q agentRequest) bool { return q.codex.Name == name }) {
 		return agentProfile{}, fmt.Errorf("请先结束该账号运行或排队中的任务")

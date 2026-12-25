@@ -51,13 +51,13 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   })
 
   try {
-    const savedW = Number(localStorage.getItem('devdeck.browserWidth'))
+    const savedW = Number(localStorage.getItem('orvix.browserWidth'))
     if (Number.isFinite(savedW) && savedW >= 240 && savedW <= 1080) {
       browserWidth.value = Math.round(savedW)
     }
   } catch {}
   watch(browserWidth, w => {
-    try { localStorage.setItem('devdeck.browserWidth', String(Math.round(w))) } catch {}
+    try { localStorage.setItem('orvix.browserWidth', String(Math.round(w))) } catch {}
   })
 
   const browserActiveTab = computed(() =>

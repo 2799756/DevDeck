@@ -212,14 +212,14 @@ func TestAgyWorkspaceLoopCommands(t *testing.T) {
 
 // TestLocalLegacyAgyLogin 仅在显式启用时用临时目录核对本机旧登录，不改写账号。
 func TestLocalLegacyAgyLogin(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_AGY_LEGACY") != "1" {
+	if os.Getenv("ORVIX_TEST_AGY_LEGACY") != "1" {
 		t.Skip("仅本机检查旧登录")
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(base, "DevDeck")
+	dir := filepath.Join(base, "Orvix")
 	accounts, err := loadAgyAccounts(filepath.Join(dir, "agy-accounts.json"))
 	if err != nil {
 		t.Fatal(err)

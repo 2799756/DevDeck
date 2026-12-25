@@ -155,7 +155,7 @@ func TestCLIWinGetPath(t *testing.T) {
 func TestAgentCLIHelp(t *testing.T) {
 	for _, name := range []string{"Codex", "Claude Code"} {
 		t.Run(name, func(t *testing.T) {
-			if name == "Codex" && os.Getenv("DEVDECK_TEST_CODEX") != "1" {
+			if name == "Codex" && os.Getenv("ORVIX_TEST_CODEX") != "1" {
 				t.Skip("仅显式测试指定实例")
 			}
 			args := agentArgs(name)
@@ -176,7 +176,7 @@ func TestAgentCLIHelp(t *testing.T) {
 
 // TestLocalCodexHandshake 按需验证本机官方服务握手和模型清单，不发起推理。
 func TestLocalCodexHandshake(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_CODEX") != "1" {
+	if os.Getenv("ORVIX_TEST_CODEX") != "1" {
 		t.Skip("仅在本机集成验证时运行")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)

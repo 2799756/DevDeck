@@ -111,12 +111,12 @@ func createSessionTree(root string, cmd chatCommand) (tree *parallelTree, err er
 	return t, nil
 }
 
-// devDeckBuildFile 仅识别本项目本地编译生成的普通文件。
-func devDeckBuildFile(dir, name string) bool {
+// orvixBuildFile 仅识别本项目本地编译生成的普通文件。
+func orvixBuildFile(dir, name string) bool {
 	switch name {
 	case "workbench/assets/heic.js", "workbench/assets/ui.css", "workbench/assets/ui.js",
-		"build/DevDeck-Lite.exe", "build/WebView2Loader.dll",
-		"build/run/DevDeck-Lite.exe", "build/run/WebView2Loader.dll":
+		"build/Orvix.exe", "build/WebView2Loader.dll",
+		"build/run/Orvix.exe", "build/run/WebView2Loader.dll":
 		info, err := os.Lstat(filepath.Join(dir, name))
 		return err == nil && info.Mode().IsRegular()
 	}
@@ -131,19 +131,19 @@ func parallelIgnoredNotice(ctx context.Context, dir string) (string, error) {
 	}
 	var paths []string
 	count := 0
-	devDeck := false
+	orvix := false
 	if strings.Contains(string(raw), "build/") || strings.Contains(string(raw), "workbench/assets/ui.") {
 		mod, e := os.ReadFile(filepath.Join(dir, "go.mod"))
 		line, _, _ := strings.Cut(string(mod), "\n")
-		devDeck = e == nil && strings.TrimSpace(line) == "module devdeck"
+		orvix = e == nil && strings.TrimSpace(line) == "module orvix"
 	}
 	var checkIgnored func(string)
 	checkIgnored = func(name string) {
-		if devDeck && devDeckBuildFile(dir, name) {
+		if orvix && orvixBuildFile(dir, name) {
 			return
 		}
 		// Git 会折叠整个忽略目录，仅展开已知层级，未知内容仍阻止清理。
-		if devDeck && (name == "build/" || name == "build/run/") {
+		if orvix && (name == "build/" || name == "build/run/") {
 			path := filepath.Join(dir, name)
 			if info, e := os.Lstat(path); e == nil && info.IsDir() {
 				if entries, e := os.ReadDir(path); e == nil {
@@ -390,7 +390,7 @@ func (store *chatStore) applyParallelResult(s *chatSession, dirs map[string]stri
 		if p.legacy {
 			old = ""
 		}
-		if _, e := runGit(ctx, t.Path, "update-ref", "refs/worktree/devdeck-base", p.source, old); e != nil {
+		if _, e := runGit(ctx, t.Path, "update-ref", "refs/worktree/orvix-base", p.source, old); e != nil {
 			return fmt.Errorf("已应用，工作树保留，更新任务基线失败：%w", e)
 		}
 		t.Snapshot = p.source

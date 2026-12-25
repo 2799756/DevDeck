@@ -58,7 +58,7 @@ func newBrowserBridge(origin string, onEvent func(name string, payload any)) *br
 		pending:       make(map[uint64]chan shellOutbound),
 		latest:        browserSnapshotState{Tabs: []browserTabState{}},
 		origin:        origin,
-		screenshotDir: filepath.Join(os.TempDir(), "devdeck-browser"),
+		screenshotDir: filepath.Join(os.TempDir(), "orvix-browser"),
 		onEvent:       onEvent,
 		sendFn:        sendShellDirective,
 	}
@@ -70,7 +70,7 @@ func sendShellDirective(d shellDirective) error {
 	p := activeProc
 	shellHostMu.Unlock()
 	if p == nil {
-		return fmt.Errorf("内置浏览器仅在 DevDeck 桌面窗口中可用，请先打开 DevDeck 窗口")
+		return fmt.Errorf("内置浏览器仅在 Orvix 桌面窗口中可用，请先打开 Orvix 窗口")
 	}
 	return p.send(d)
 }

@@ -1334,20 +1334,20 @@ const AGENT_ICON_SVG: Record<string, string> = {
     '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="2.4" x2="12" y2="21.6"/><line x1="2.4" y1="12" x2="21.6" y2="12"/><line x1="4.7" y1="5.6" x2="19.3" y2="18.4"/><line x1="19.3" y1="5.6" x2="4.7" y2="18.4"/><line x1="8.1" y1="3.3" x2="15.9" y2="20.7"/><line x1="15.9" y1="3.3" x2="8.1" y2="20.7"/></g><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg>',
   Antigravity:
     '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.8 2.2c.65 5.2 4.55 9.1 9.75 9.75-5.2.65-9.1 4.55-9.75 9.75-.65-5.2-4.55-9.1-9.75-9.75 5.2-.65 9.1-4.55 9.75-9.75Z"/><path d="M19.3 2.3c.25 1.75 1.55 3.05 3.3 3.3-1.75.25-3.05 1.55-3.3 3.3-.25-1.75-1.55-3.05-3.3-3.3 1.75-.25 3.05-1.55 3.3-3.3Z" opacity=".88"/></svg>',
-  DevDeck:
+  Orvix:
     '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.8" fill="currentColor"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.8" fill="currentColor" opacity=".35"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.8" fill="currentColor" opacity=".35"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.8" fill="#10b981"/></svg>',
 }
 
 // 获取 Agent 品牌展示元数据。
 export function agentMeta(name: string): AgentMeta {
   const key = (name || '').trim()
-  return AGENT_META_MAP[key] || { id: key, name: key || 'DevDeck', vendor: '', short: key || 'DevDeck', defaultModel: '自动（默认模型）' }
+  return AGENT_META_MAP[key] || { id: key, name: key || 'Orvix', vendor: '', short: key || 'Orvix', defaultModel: '自动（默认模型）' }
 }
 
 // 获取对应 Agent 的矢量品牌图标 SVG。
 export function agentIconSvg(name: string): string {
   const key = (name || '').trim()
-  return AGENT_ICON_SVG[key] || AGENT_ICON_SVG.DevDeck
+  return AGENT_ICON_SVG[key] || AGENT_ICON_SVG.Orvix
 }
 
 const MODEL_ALIASES: Record<string, string> = {

@@ -56,7 +56,7 @@ func TestCodexVerification(t *testing.T) {
 func TestCodexVerificationBroaderRetry(t *testing.T) {
 	dir, ok, fail := t.TempDir(), 0, 1
 	for _, tc := range []struct{ failed, retry, unrelated string }{
-		{`D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestShellWndProcFrameless" D:\DevDeck`, `D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestShell|TestDashboardWallpaper" D:\DevDeck`, `D:\DevDeck\.tools\go\bin\go.exe test -v -run "TestDashboardWallpaper" D:\DevDeck`},
+		{`D:\Orvix\.tools\go\bin\go.exe test -v -run "TestShellWndProcFrameless" D:\Orvix`, `D:\Orvix\.tools\go\bin\go.exe test -v -run "TestShell|TestDashboardWallpaper" D:\Orvix`, `D:\Orvix\.tools\go\bin\go.exe test -v -run "TestDashboardWallpaper" D:\Orvix`},
 		{`node --test --test-name-pattern "窗口聚焦" panel.test.cjs`, `node --test --test-name-pattern "回调|窗口聚焦|无边框" panel.test.cjs`, `node --test --test-name-pattern "窗口聚焦" other.test.cjs`},
 		{`go test -run 'TestA|TestB' .`, "go test .", "go test -run TestA ."},
 	} {

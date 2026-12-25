@@ -61,7 +61,7 @@ func compareCLI(local, latest string) cliResult {
 
 // runAgyLogin 在独立临时目录启动官方浏览器授权登录，不暴露项目路径。
 func runAgyLogin(parent context.Context) error {
-	cwd, err := os.MkdirTemp("", "devdeck-agy-")
+	cwd, err := os.MkdirTemp("", "orvix-agy-")
 	if err != nil {
 		return fmt.Errorf("创建登录目录失败：%w", err)
 	}
@@ -126,7 +126,7 @@ func manageCLI(parent context.Context, dir, agent, action string) (cliResult, er
 		return result, nil
 	}
 	if _, err = resolveAgentCLI(agentArgs(agent)[0]); err != nil {
-		return cliResult{}, fmt.Errorf("安装后仍未找到 %s，请重新打开 DevDeck 再试", agent)
+		return cliResult{}, fmt.Errorf("安装后仍未找到 %s，请重新打开 Orvix 再试", agent)
 	}
 	return cliResult{}, nil
 }

@@ -15,7 +15,7 @@ func TestChatHints(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := store.find(1)
-	answer := "正文\n<!--devdeck:" + `{"title":"排查启动端口冲突"}-->`
+	answer := "正文\n<!--orvix:" + `{"title":"排查启动端口冲突"}-->`
 	runAgentFlow(t.Context(), store.queue[0], dir, func(_ context.Context, _, _, prompt string) (string, error) {
 		if !strings.Contains(prompt, hintMarker) || !strings.Contains(prompt, "核心目标") || strings.Contains(prompt, "next") {
 			t.Fatal(prompt)
@@ -71,7 +71,7 @@ func TestReplyGuidance(t *testing.T) {
 
 // TestChatHintsFallback 验证缺少提示、错误格式和旧版数据时的回退。
 func TestChatHintsFallback(t *testing.T) {
-	for _, suffix := range []string{"", "\n<!--devdeck:bad-->", "\n<!--devdeck:" + `{"next":"/review"}-->`} {
+	for _, suffix := range []string{"", "\n<!--orvix:bad-->", "\n<!--orvix:" + `{"next":"/review"}-->`} {
 		if body, title := splitChatTitle("正文" + suffix); body != "正文" || title != "" {
 			t.Fatal(body, title)
 		}

@@ -54,7 +54,7 @@ func u(s string) *uint16 { v, _ := syscall.UTF16PtrFromString(s); return v }
 // warn 弹出简短错误提示。
 func warn(e error) {
 	if e != nil {
-		w.MessageBox(wnd, u(e.Error()), u("DevDeck"), w.MB_ICONWARNING)
+		w.MessageBox(wnd, u(e.Error()), u("Orvix"), w.MB_ICONWARNING)
 	}
 }
 
@@ -166,13 +166,13 @@ func main() {
 		return
 	}
 	runtime.LockOSThread()
-	mutex, err := windows.CreateMutex(nil, false, u("Local\\DevDeck.Native.03"))
+	mutex, err := windows.CreateMutex(nil, false, u("Local\\Orvix.Native.03"))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
 	}
 	if err == windows.ERROR_ALREADY_EXISTS {
 		for i := 0; i < 100; i++ {
-			if h := w.FindWindow(u("DevDeck.Native.03"), nil); h != 0 {
+			if h := w.FindWindow(u("Orvix.Native.03"), nil); h != 0 {
 				w.PostMessage(h, wakeMsg, 0, 0)
 				return
 			}
@@ -186,7 +186,7 @@ func main() {
 	}
 	w.OleInitialize()
 	defer w.OleUninitialize()
-	name := u("DevDeck.Native.03")
+	name := u("Orvix.Native.03")
 	if h := w.FindWindow(name, nil); h != 0 {
 		w.PostMessage(h, wakeMsg, 0, 0)
 		return
@@ -196,7 +196,7 @@ func main() {
 		warn(e)
 		return
 	}
-	dir = filepath.Join(dir, "DevDeck")
+	dir = filepath.Join(dir, "Orvix")
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		warn(e)
 		return

@@ -137,7 +137,7 @@ func TestBrowserMCPProtocolAndTools(t *testing.T) {
 
 	// 2. initialize + notifications/initialized + tools/list。
 	initRec := post("secret-token-123", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`)
-	if initRec.Code != http.StatusOK || initRec.Header().Get("Mcp-Session-Id") == "" || !strings.Contains(initRec.Body.String(), `"devdeck_browser"`) {
+	if initRec.Code != http.StatusOK || initRec.Header().Get("Mcp-Session-Id") == "" || !strings.Contains(initRec.Body.String(), `"orvix_browser"`) {
 		t.Fatalf("initialize 响应异常: %d %s", initRec.Code, initRec.Body.String())
 	}
 	notifRec := post("secret-token-123", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
@@ -221,7 +221,7 @@ func TestBrowserBridgeIPCAndClients(t *testing.T) {
 	// Codex CLI 参数不含明文令牌，令牌仅放进子进程环境。
 	cfg := &browserMCPConfig{URL: "http://127.0.0.1:42000/api/browser-mcp", Token: "tok-xyz"}
 	cArgs, cEnv := codexBrowserMCPArgs(cfg)
-	if len(cArgs) != 4 || strings.Contains(strings.Join(cArgs, " "), "tok-xyz") || len(cEnv) != 1 || cEnv[0] != "DEVDECK_BROWSER_MCP_TOKEN=tok-xyz" {
+	if len(cArgs) != 4 || strings.Contains(strings.Join(cArgs, " "), "tok-xyz") || len(cEnv) != 1 || cEnv[0] != "ORVIX_BROWSER_MCP_TOKEN=tok-xyz" {
 		t.Fatalf("Codex MCP 参数生成异常: args=%v env=%v", cArgs, cEnv)
 	}
 
@@ -239,7 +239,7 @@ func TestBrowserBridgeIPCAndClients(t *testing.T) {
 		t.Fatalf("Claude MCP 临时文件未清理: %v", err)
 	}
 
-	// Antigravity ACP 在服务端声明 mcpCapabilities.http 时自动注入 devdeck_browser。
+	// Antigravity ACP 在服务端声明 mcpCapabilities.http 时自动注入 orvix_browser。
 	dir := t.TempDir()
 	var out bytes.Buffer
 	initHTTP := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"close":{}}}}}`
@@ -254,8 +254,8 @@ func TestBrowserBridgeIPCAndClients(t *testing.T) {
 	if err != nil || body != "ok" {
 		t.Fatalf("agyTurn 注入 MCP 失败: %v body=%q", err, body)
 	}
-	if !strings.Contains(out.String(), `"devdeck_browser"`) || !strings.Contains(out.String(), cfg.URL) {
-		t.Fatalf("ACP session/new 未包含 devdeck_browser MCP: %s", out.String())
+	if !strings.Contains(out.String(), `"orvix_browser"`) || !strings.Contains(out.String(), cfg.URL) {
+		t.Fatalf("ACP session/new 未包含 orvix_browser MCP: %s", out.String())
 	}
 }
 
@@ -273,7 +273,7 @@ func TestBrowserMCPInstruction(t *testing.T) {
 		t.Fatal("无连接时不应提示工具")
 	}
 	hint := browserMCPInstruction(&cfg)
-	if !strings.Contains(hint, "devdeck_browser") || !strings.Contains(hint, cfg.ServiceURLs[0]) || strings.Contains(hint, "request_secret") || strings.Contains(hint, "browser_open") {
+	if !strings.Contains(hint, "orvix_browser") || !strings.Contains(hint, cfg.ServiceURLs[0]) || strings.Contains(hint, "request_secret") || strings.Contains(hint, "browser_open") {
 		t.Fatal(hint)
 	}
 	for _, readOnly := range []bool{false, true} {
@@ -281,7 +281,7 @@ func TestBrowserMCPInstruction(t *testing.T) {
 		release := bindSecretScope(&bound, 42, &secretScope{readOnly: readOnly, ctx: t.Context()})
 		got := browserMCPInstruction(&bound)
 		release()
-		if !strings.Contains(got, "request_secret") || strings.Contains(got, "devdeck_browser") == readOnly || strings.Contains(got, "GET/HEAD") != readOnly || strings.Contains(got, cfg.ServiceURLs[0]) == readOnly {
+		if !strings.Contains(got, "request_secret") || strings.Contains(got, "orvix_browser") == readOnly || strings.Contains(got, "GET/HEAD") != readOnly || strings.Contains(got, cfg.ServiceURLs[0]) == readOnly {
 			t.Fatal(got)
 		}
 		if strings.Contains(browserMCPInstruction(&bound), "request_secret") {

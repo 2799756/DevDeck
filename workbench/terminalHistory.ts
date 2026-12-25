@@ -1,7 +1,7 @@
 import { computed, nextTick, reactive, ref, watch, type Ref } from 'vue'
 import type { GlobalSettings } from './types'
 
-const historyStorage = 'devdeck.shellHistory'
+const historyStorage = 'orvix.shellHistory'
 const sensitiveInput = /(?:password|passwd|secret|api[_-]?key|token|authorization|cookie|credential)["']?\s*(?:[=:]|\s+\S)|\bbearer\s+\S|(?:sk-|gh[pousr]_|github_pat_)[\w-]{8,}|:\/\/[^/\s]+@|private key/i
 
 // 过滤不适合写入历史或收藏的输入，包括旧版本已保存的敏感命令。

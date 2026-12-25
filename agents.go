@@ -348,7 +348,7 @@ func (q agentRequest) canWrite(name, stage string) bool {
 }
 
 // replyGuidance 统一面向用户的答复结构，不改写历史消息或模型输出。
-const replyGuidance = `[DevDeck 回复偏好] 用户指定的格式、语言和详略优先。以下仅适用于自然语言答复，不要复述这些提示。
+const replyGuidance = `[Orvix 回复偏好] 用户指定的格式、语言和详略优先。以下仅适用于自然语言答复，不要复述这些提示。
 先回答用户最关心的问题。纠错时直接说正确结论和影响，省略附和、核对过程和重复总结。简单问题一两句即可。复杂问题按重要性分组，每点一件事，少用加粗和行内代码。
 同一事实只说一次。优先汇总数量和例外，不逐项列出常规文件、命令、日志或协作过程。路径、分支等标识只在定位、复现、区分对象或用户要求时列出。风险、异常和操作范围必须保留。
 需要确认时只问尚未决定的事项，说明操作及影响，不再复述前面的统计。不要把状态查询扩展成无关的操作建议。
@@ -607,7 +607,7 @@ func agentDiagnosis(stage, body string) string {
 	case has("timeout", "timed out", "deadline exceeded"):
 		return "请求超时，请检查网络连接。"
 	case has("请安装", "executable file not found"):
-		return "找不到 CLI。检查安装位置和 PATH，重启 DevDeck 后重新检测。"
+		return "找不到 CLI。检查安装位置和 PATH，重启 Orvix 后重新检测。"
 	case has("401", "unauthorized", "not logged", "authentication", "invalid api key", "token_revoked", "refresh token", "access token", "sign in again", "revoked", "请检查 cli 登录状态", "尚未登录", "登录已失效", "身份验证失败", "密钥无效", "授权已过期", "授权失效"):
 		return "身份验证失败。当前账号登录已失效或被撤销，请重新登录或检查账号配置。"
 	case has("403", "permission_denied", "forbidden") && !sandboxProblem(body):

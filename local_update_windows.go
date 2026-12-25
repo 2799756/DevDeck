@@ -21,8 +21,8 @@ func localBuildPath(exe string) (string, error) {
 	dir := filepath.Dir(exe)
 	build := filepath.Dir(dir)
 	if !strings.EqualFold(filepath.Base(dir), "run") || !strings.EqualFold(filepath.Base(build), "build") ||
-		!strings.EqualFold(filepath.Base(exe), "DevDeck-Lite.exe") {
-		return "", fmt.Errorf("请先运行 local-update.ps1，再从 build\\run 打开 DevDeck-Lite.exe")
+		!strings.EqualFold(filepath.Base(exe), "Orvix.exe") {
+		return "", fmt.Errorf("请先运行 local-update.ps1，再从 build\\run 打开 Orvix.exe")
 	}
 	return filepath.Join(build, filepath.Base(exe)), nil
 }
@@ -101,7 +101,7 @@ func replaceLocalExe(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.CreateTemp(filepath.Dir(dst), "devdeck-*.tmp")
+	out, err := os.CreateTemp(filepath.Dir(dst), "orvix-*.tmp")
 	if err != nil {
 		return err
 	}

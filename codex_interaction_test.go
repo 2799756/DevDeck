@@ -88,7 +88,7 @@ func TestScopedPermissions(t *testing.T) {
 
 // TestLocalInputTurn 仅在显式开启时用虚构选项验证临时只读线程，不读取真实项目。
 func TestLocalInputTurn(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_INPUT") != "1" || os.Getenv("CODEX_HOME") == "" {
+	if os.Getenv("ORVIX_TEST_INPUT") != "1" || os.Getenv("CODEX_HOME") == "" {
 		t.Skip("仅手动运行真实交互测试")
 	}
 	dir := t.TempDir()
@@ -180,7 +180,7 @@ func TestNonBlockingInput(t *testing.T) {
 // TestLocalPlainTurn 用临时空目录验证非工具轮次可以完整结束。
 func TestLocalPlainTurn(t *testing.T) {
 	home := os.Getenv("CODEX_HOME")
-	if os.Getenv("DEVDECK_TEST_INPUT") != "1" || !filepath.IsAbs(home) {
+	if os.Getenv("ORVIX_TEST_INPUT") != "1" || !filepath.IsAbs(home) {
 		t.Skip("仅手动运行真实会话测试")
 	}
 	ctx, cancel := context.WithTimeout(withInstances(t.Context(), home, ""), 70*time.Second)

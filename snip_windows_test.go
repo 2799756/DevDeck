@@ -126,7 +126,7 @@ func TestSnipCancel(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	inst := w.GetModuleHandle(nil)
-	name := u("DevDeckSnipTest")
+	name := u("OrvixSnipTest")
 	cls := w.WNDCLASSEX{HInstance: inst, LpszClassName: name, LpfnWndProc: syscall.NewCallback(snipProc)}
 	cls.CbSize = uint32(unsafe.Sizeof(cls))
 	if w.RegisterClassEx(&cls) == 0 {

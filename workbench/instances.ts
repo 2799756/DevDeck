@@ -33,7 +33,7 @@ export function createInstances(state:PanelState, usageState:ReturnType<typeof c
   let codexPendingProfile = ''
   let codexPendingFromForm = false
   const autoSwitch = ref(false)
-  const switchKey = 'devdeck.codex.newSessionFallback'
+  const switchKey = 'orvix.codex.newSessionFallback'
   try { autoSwitch.value = window.localStorage?.getItem(switchKey)==='1' } catch {}
   watch(autoSwitch,on=>{
     try { window.localStorage?.setItem(switchKey,on?'1':'0') } catch { feedback.value='仅本次启动生效' }

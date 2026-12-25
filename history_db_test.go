@@ -35,7 +35,7 @@ func TestSentImages(t *testing.T) {
 	}
 	d := dashboard{history: store.db, port: "8080", sessionToken: "test", latest: workspacePacket{Selected: 1, Chats: []chatSession{*s}}}
 	req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/chat-image?id="+m.ImageIDs[0], nil)
-	req.Header.Set("X-DevDeck-Token", "test")
+	req.Header.Set("X-Orvix-Token", "test")
 	out := httptest.NewRecorder()
 	d.ServeHTTP(out, req)
 	if out.Code != 200 || out.Header().Get("Content-Type") != "image/png" || !bytes.HasPrefix(out.Body.Bytes(), []byte("\x89PNG")) {

@@ -120,7 +120,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    query.value='';excerpt.value='';edited.value=false;quoteError.value='';source.value=s?.ID||0;mode.value=kind
    if(s)extract(s)
  }
- const sessionType='application/x-devdeck-session'
+ const sessionType='application/x-orvix-session'
  const dragging=ref(0)
  const dragTitle=computed(()=>find(dragging.value)?.Title||'对话')
  const fromPane=ref(false),moving=ref(0),before=ref(0),after=ref(0)

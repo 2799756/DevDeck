@@ -181,7 +181,7 @@ func (s *acpSession) catalog(image bool) (*agyCatalog, error) {
 
 // agyModels 在临时目录查询 ACP 会话配置，不发送提示词，不向用户历史插入空会话。
 func agyModels(ctx context.Context) (*agyCatalog, error) {
-	tmp, err := os.MkdirTemp("", "devdeck-agy-catalog-")
+	tmp, err := os.MkdirTemp("", "orvix-agy-catalog-")
 	if err != nil {
 		return nil, fmt.Errorf("创建 ACP 探测目录失败：%w", err)
 	}
@@ -263,7 +263,7 @@ type usageDesktopKey struct{}
 
 // usageDesktop 将受管 CLI 及其子进程的窗口隔离到临时桌面，不切换用户桌面。
 func usageDesktop(ctx context.Context) (context.Context, func(), error) {
-	name := u("DevDeckUsage-" + rand.Text())
+	name := u("OrvixUsage-" + rand.Text())
 	const desktopCreateWindow = 0x0002
 	handle, _, err := user32.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(name)), 0, 0, 0, desktopCreateWindow, 0)
 	if handle == 0 {

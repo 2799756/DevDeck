@@ -163,7 +163,7 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 	if q.browserMCP != nil && q.browserMCP.URL != "" && c.caps.MCPCapabilities.HTTP {
 		mcpServers = append(mcpServers, rpcFields{
 			"type": "http",
-			"name": "devdeck_browser",
+			"name": "orvix_browser",
 			"url":  q.browserMCP.URL,
 			"headers": []rpcFields{
 				{"name": "Authorization", "value": "Bearer " + q.browserMCP.Token},

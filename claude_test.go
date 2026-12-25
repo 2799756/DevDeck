@@ -115,7 +115,7 @@ func TestClaudeProfileLifecycle(t *testing.T) {
 
 // TestLocalClaudeStatus 按需测试真实 CLI 状态，避免调用推理或回显账号。
 func TestLocalClaudeStatus(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_CLAUDE") != "1" {
+	if os.Getenv("ORVIX_TEST_CLAUDE") != "1" {
 		t.Skip("仅在显式开启时运行")
 	}
 	if _, err := exec.LookPath("claude.exe"); err != nil {

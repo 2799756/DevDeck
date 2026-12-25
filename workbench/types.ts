@@ -606,7 +606,7 @@ declare global {
     receiveScreenshot?: (png:string, fresh:boolean) => Promise<void>
     receiveWindowState?: (maximized: boolean) => void
     receiveWindowActive?: (active: boolean) => void
-    __devdeckShell?: boolean
+    __orvixShell?: boolean
     chrome?: { webview?: { postMessage(msg: string): void } }
     workbenchCommand(cmd: WorkbenchCmd): Promise<void>
     receiveWorkspace(packet: Packet): void

@@ -356,7 +356,7 @@ func startSnip(fresh bool) {
 		return
 	}
 	inst := w.GetModuleHandle(nil)
-	name := u("DevDeckSnip")
+	name := u("OrvixSnip")
 	if snipClass == 0 {
 		cls := w.WNDCLASSEX{HInstance: inst, LpszClassName: name, LpfnWndProc: syscall.NewCallback(snipProc), HCursor: w.LoadCursor(0, w.MAKEINTRESOURCE(32515))}
 		cls.CbSize = uint32(unsafe.Sizeof(cls))

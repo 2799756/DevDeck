@@ -16,13 +16,13 @@ const codexLoginPrefix = "login-codex-"
 
 var codexShareMu sync.Mutex
 
-// codexResourceHome 仅让 DevDeck 新建的登录账号使用默认资源，不接管外部挂载或 API 账号。
+// codexResourceHome 仅让 Orvix 新建的登录账号使用默认资源，不接管外部挂载或 API 账号。
 func codexResourceHome(home string) string {
 	if !strings.HasPrefix(filepath.Base(home), codexLoginPrefix) {
 		return home
 	}
 	base, err := os.UserConfigDir()
-	if err != nil || !strings.EqualFold(filepath.Dir(home), filepath.Join(base, "DevDeck", "agent-homes")) {
+	if err != nil || !strings.EqualFold(filepath.Dir(home), filepath.Join(base, "Orvix", "agent-homes")) {
 		return home
 	}
 	user, err := os.UserHomeDir()

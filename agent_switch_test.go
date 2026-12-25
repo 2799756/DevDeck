@@ -14,8 +14,8 @@ func initSwitchGitRepo(t *testing.T) string {
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"init"},
-		{"config", "user.name", "DevDeck Test"},
-		{"config", "user.email", "test@devdeck.local"},
+		{"config", "user.name", "Orvix Test"},
+		{"config", "user.email", "test@orvix.local"},
 	} {
 		if _, err := runGit(t.Context(), dir, args...); err != nil {
 			t.Fatalf("git %v: %v", args, err)

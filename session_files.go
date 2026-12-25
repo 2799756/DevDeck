@@ -117,7 +117,7 @@ func (s *chatSession) recoverInterrupted() {
 	s.ClaudeCost = nil
 	s.Approval, s.ApprovalID, s.Partial = "", "", ""
 	s.excludeLastPrompt()
-	s.append(chatMessage{Label: "DevDeck", Body: "上次运行已中断，未自动重试。"})
+	s.append(chatMessage{Label: "Orvix", Body: "上次运行已中断，未自动重试。"})
 	s.saved = false
 }
 

@@ -88,7 +88,7 @@ func connectACP(ctx context.Context, r io.Reader, w io.Writer) (*acpClient, erro
 	}
 	params := rpcFields{
 		"protocolVersion":    1,
-		"clientInfo":         rpcFields{"name": "devdeck", "title": "DevDeck", "version": "1.0.0"},
+		"clientInfo":         rpcFields{"name": "orvix", "title": "Orvix", "version": "1.0.0"},
 		"clientCapabilities": rpcFields{},
 	}
 	if err := c.request("initialize", params, &init); err != nil {

@@ -644,19 +644,19 @@ func TestParallelConflictBatch(t *testing.T) {
 	}
 }
 
-// TestParallelDevDeckBuild 验证仅本项目的已知产物可随工作树清理。
-func TestParallelDevDeckBuild(t *testing.T) {
+// TestParallelOrvixBuild 验证仅本项目的已知产物可随工作树清理。
+func TestParallelOrvixBuild(t *testing.T) {
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	writePreviewFixture(t, root, ".gitignore", "build/\nworkbench/assets/ui.css\nworkbench/assets/ui.js\n")
 	writePreviewFixture(t, root, "workbench/assets/index.html", "<html>")
-	writePreviewFixture(t, root, "go.mod", "module devdeck\r\n")
+	writePreviewFixture(t, root, "go.mod", "module orvix\r\n")
 	commitParallelFixture(t, root)
 	tree, err := newParallelTree(root, 11)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/DevDeck-Lite.exe", "build/WebView2Loader.dll", "build/run/DevDeck-Lite.exe", "build/run/WebView2Loader.dll"} {
+	for _, name := range []string{"workbench/assets/ui.css", "workbench/assets/ui.js", "build/Orvix.exe", "build/WebView2Loader.dll", "build/run/Orvix.exe", "build/run/WebView2Loader.dll"} {
 		writePreviewFixture(t, tree.Path, name, "generated")
 	}
 	writePreviewFixture(t, tree.Path, "task.txt", "task")
@@ -679,7 +679,7 @@ func TestParallelDevDeckBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	writePreviewFixture(t, root, "go.mod", "module other\n")
-	writePreviewFixture(t, root, "build/DevDeck-Lite.exe", "keep")
+	writePreviewFixture(t, root, "build/Orvix.exe", "keep")
 	writePreviewFixture(t, root, "workbench/assets/ui.js", "keep")
 	notice, err := parallelIgnoredNotice(ctx, root)
 	if err != nil || !strings.Contains(notice, "build/") || !strings.Contains(notice, "workbench/assets/ui.js") {

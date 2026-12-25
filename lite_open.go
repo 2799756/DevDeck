@@ -96,7 +96,7 @@ func defaultOpener(p Project) string {
 	return "folder"
 }
 
-// startExternal 启动独立桌面程序，退出 DevDeck 时保留编辑器。
+// startExternal 启动独立桌面程序，退出 Orvix 时保留编辑器。
 func startExternal(path string, args ...string) error {
 	c := exec.Command(path, args...)
 	if err := c.Start(); err != nil {
@@ -184,7 +184,7 @@ func openChatLocalFile(name string) error {
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".exe":
-		if w.MessageBox(0, u("确定运行此程序吗？请确认文件来源可信。\n\n"+path), u("DevDeck · 打开程序"), w.MB_YESNO|w.MB_ICONWARNING|w.MB_DEFBUTTON2) != w.IDYES {
+		if w.MessageBox(0, u("确定运行此程序吗？请确认文件来源可信。\n\n"+path), u("Orvix · 打开程序"), w.MB_YESNO|w.MB_ICONWARNING|w.MB_DEFBUTTON2) != w.IDYES {
 			return nil
 		}
 		fallthrough

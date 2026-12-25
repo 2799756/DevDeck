@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 devdeck_browser。"
+const browserMCPGuidance = "预览或调试网页时，优先使用与用户共享的内置浏览器 orvix_browser。"
 
 type mcpRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -65,7 +65,7 @@ func browserMCPTools() []mcpToolDef {
 	return []mcpToolDef{
 		{
 			Name:        "browser_open",
-			Description: "Open a URL in DevDeck's built-in interactive browser pane (visible to both the agent and the user). Automatically opens the browser pane.",
+			Description: "Open a URL in Orvix's built-in interactive browser pane (visible to both the agent and the user). Automatically opens the browser pane.",
 			InputSchema: obj(map[string]any{
 				"url":     str("Target http:// or https:// URL (e.g. http://localhost:5173)"),
 				"new_tab": boolean("Open in a new tab instead of reusing the active tab"),
@@ -226,7 +226,7 @@ func (m *browserMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := m.dispatch(ctx, req)
 	if req.Method == "initialize" {
-		w.Header().Set("Mcp-Session-Id", "devdeck-browser-1")
+		w.Header().Set("Mcp-Session-Id", "orvix-browser-1")
 	}
 	m.writeRPC(w, resp)
 }
@@ -251,7 +251,7 @@ func (m *browserMCPServer) dispatch(ctx context.Context, req mcpRPCRequest) mcpR
 		resp.Result = map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "devdeck_browser", "version": "1.0.0"},
+			"serverInfo":      map[string]any{"name": "orvix_browser", "version": "1.0.0"},
 		}
 	case "ping":
 		resp.Result = map[string]any{}
@@ -644,10 +644,10 @@ func codexBrowserMCPArgs(cfg *browserMCPConfig) ([]string, []string) {
 		return nil, nil
 	}
 	args := []string{
-		"-c", "mcp_servers.devdeck_browser.url=" + tomlString(cfg.URL),
-		"-c", `mcp_servers.devdeck_browser.bearer_token_env_var="DEVDECK_BROWSER_MCP_TOKEN"`,
+		"-c", "mcp_servers.orvix_browser.url=" + tomlString(cfg.URL),
+		"-c", `mcp_servers.orvix_browser.bearer_token_env_var="ORVIX_BROWSER_MCP_TOKEN"`,
 	}
-	env := []string{"DEVDECK_BROWSER_MCP_TOKEN=" + cfg.Token}
+	env := []string{"ORVIX_BROWSER_MCP_TOKEN=" + cfg.Token}
 	return args, env
 }
 
@@ -658,7 +658,7 @@ func writeClaudeBrowserMCPConfig(cfg *browserMCPConfig) (string, func(), error) 
 	}
 	payload := map[string]any{
 		"mcpServers": map[string]any{
-			"devdeck_browser": map[string]any{
+			"orvix_browser": map[string]any{
 				"type": "http",
 				"url":  cfg.URL,
 				"headers": map[string]string{
@@ -671,7 +671,7 @@ func writeClaudeBrowserMCPConfig(cfg *browserMCPConfig) (string, func(), error) 
 	if err != nil {
 		return "", nil, err
 	}
-	f, err := os.CreateTemp("", "devdeck-claude-mcp-*.json")
+	f, err := os.CreateTemp("", "orvix-claude-mcp-*.json")
 	if err != nil {
 		return "", nil, fmt.Errorf("创建 Claude MCP 临时配置失败：%w", err)
 	}

@@ -103,7 +103,7 @@ func TestShellWndProcFrameless(t *testing.T) {
 	defer func() { currentShell = prev }()
 
 	inst := w.GetModuleHandle(nil)
-	clsName := u("DevDeck.TestFrameless.01")
+	clsName := u("Orvix.TestFrameless.01")
 	cls := w.WNDCLASSEX{
 		HInstance:     inst,
 		LpszClassName: clsName,

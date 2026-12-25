@@ -58,7 +58,7 @@ func readTemplate(file string) (*profileTemplate, error) {
 	dec.DisallowUnknownFields()
 	var t profileTemplate
 	if dec.Decode(&t) != nil || dec.Decode(new(any)) != io.EOF || t.Version != 1 || (t.Provider != "Codex" && t.Provider != "Claude Code") || t.Limit < 1 || t.Timeout < 1 {
-		return nil, fmt.Errorf("请选择 DevDeck 导出的版本 1 实例模板")
+		return nil, fmt.Errorf("请选择 Orvix 导出的版本 1 实例模板")
 	}
 	p := agentProfile{Name: "preview", Home: filepath.Dir(file), Claude: t.Provider == "Claude Code", Label: t.Label, Color: t.Color, Model: t.Model, Effort: t.Effort, Role: t.Role, Limit: t.Limit, Timeout: t.Timeout}
 	if err := (agentProfiles{p}).validate(); err != nil {
@@ -85,8 +85,8 @@ func finishDialog(kind, path string, p agentProfile, withRole bool) (out dialogR
 			out.Template = t
 		}
 	case "export":
-		if dir, err := os.UserConfigDir(); err != nil || strings.EqualFold(filepath.Dir(path), filepath.Join(dir, "DevDeck")) {
-			out.Error = "请在 DevDeck 配置目录以外保存模板"
+		if dir, err := os.UserConfigDir(); err != nil || strings.EqualFold(filepath.Dir(path), filepath.Join(dir, "Orvix")) {
+			out.Error = "请在 Orvix 配置目录以外保存模板"
 			return
 		}
 		if err := writeProfileJSON(path, makeTemplate(p, withRole)); err != nil {

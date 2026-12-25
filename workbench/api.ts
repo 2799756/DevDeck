@@ -81,7 +81,7 @@ export function createApi(state: PanelState) {
     })
     if (res.status === 401) {
       connectionState.value = 'unauthorized'
-      throw new Error('登录令牌已失效，请按 Ctrl+Alt+D 重新打开 DevDeck')
+      throw new Error('登录令牌已失效，请按 Ctrl+Alt+D 重新打开 Orvix')
     }
     const text = await res.text()
     let data: any = {}

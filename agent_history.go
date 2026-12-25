@@ -299,7 +299,7 @@ func (s *chatSession) append(m chatMessage) {
 	}
 	s.LastMessageAt = m.At
 	// 恢复中断会话时将未完成活动归入中断消息。
-	if s.Status == "失败" && !m.User && m.Label == "DevDeck" && (len(s.Activities) > 0 || len(s.Tasks) > 0) {
+	if s.Status == "失败" && !m.User && m.Label == "Orvix" && (len(s.Activities) > 0 || len(s.Tasks) > 0) {
 		m.Tasks, s.Tasks = s.Tasks, nil
 		m.Activities = slices.Clone(s.Activities)
 		for i, a := range m.Activities {
@@ -991,7 +991,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			if len(s.Follows) > 0 {
 				s.Follows[0].Paused = true
 			}
-			s.append(chatMessage{Label: "DevDeck", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
+			s.append(chatMessage{Label: "Orvix", Body: "已解除原生线程关联。下次发送将使用最近约 48 KB 的有效本地历史，原始附件不会重发。"})
 		case "fork":
 			if s.ParentID > 0 {
 				return fmt.Errorf("子线程不支持分支，请直接继续对话或同步回主会话")
@@ -1326,7 +1326,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	s.Diagnosis, s.FailedAgent = "", ""
 	s.Started = 0
 	if s.Parallel != nil && !q.Compact {
-		const scope = "\n[DevDeck 工作树] 本任务由 DevDeck 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
+		const scope = "\n[Orvix 工作树] 本任务由 Orvix 统一应用到主目录，请只在当前工作树修改并验证，保留未暂存状态，不执行自动提交、合并或清理。"
 		q.Prompt += scope
 		if q.summaryThread != "" {
 			q.summaryPrompt += scope
@@ -1368,7 +1368,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	s.Progress = "等待可用执行名额"
 	s.Actual = ""
 	if q.Compact {
-		s.append(chatMessage{Label: "DevDeck", Body: body, User: true, Maintenance: true})
+		s.append(chatMessage{Label: "Orvix", Body: body, User: true, Maintenance: true})
 	} else {
 		label := "你"
 		if n := len(q.images()); n > 0 {

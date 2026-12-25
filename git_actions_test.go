@@ -47,7 +47,7 @@ func TestGitActions(t *testing.T) {
 		return string(b)
 	}
 	git("init", "-q")
-	git("config", "user.name", "DevDeck test")
+	git("config", "user.name", "Orvix test")
 	git("config", "user.email", "test@example.invalid")
 	name := "示例 [1].txt"
 	write := func(path, body string) {

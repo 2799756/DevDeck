@@ -234,7 +234,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     })
   }
   const checking = ref(false)
-  const usageRangeKey = 'devdeck.usageRange'
+  const usageRangeKey = 'orvix.usageRange'
   const validRanges = new Set(['今日', '本周', '本月', '全部'])
   const savedRange = (() => {
     try { const v = localStorage.getItem(usageRangeKey); return v && validRanges.has(v) ? v : '' } catch { return '' }
@@ -447,7 +447,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
     }
   }
 
-  // 汇总 Claude Code 在 DevDeck 本机的今日与本月调用，用于补充无官方额度接口时的上下文参考。
+  // 汇总 Claude Code 在 Orvix 本机的今日与本月调用，用于补充无官方额度接口时的上下文参考。
   function claudeLocalSummary(nowMs: number) {
     const now = new Date(nowMs)
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
@@ -764,7 +764,7 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
         title: claudeParts.length ? `本机记录：${claudeParts.join(' / ')}` : 'Claude Code CLI 目前未开放官方剩余额度查询接口',
         detail: claudeParts.length
           ? 'Claude Code CLI 暂未暴露 5 小时与每周订阅余量接口，可打开官网用量页查看实时窗口。'
-          : '可打开 Anthropic 官网用量页查看实时 5 小时与每周窗口，或在概览查看 DevDeck 内的调用统计。',
+          : '可打开 Anthropic 官网用量页查看实时 5 小时与每周窗口，或在概览查看 Orvix 内的调用统计。',
         actions: [
           { label: '查看消耗概览', kind: 'overview', agent: 'Claude Code' },
           { label: '官网用量页 ↗', kind: 'link', href: 'https://claude.ai/settings/usage' },

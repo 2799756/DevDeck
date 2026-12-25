@@ -23,7 +23,7 @@ func secretFile(ctx context.Context, value string) (string, error) {
 	if err != nil {
 		return "", fail
 	}
-	path := filepath.Join(os.TempDir(), "devdeck-"+rand.Text()+".key")
+	path := filepath.Join(os.TempDir(), "orvix-"+rand.Text()+".key")
 	if !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 {
 		return "", fail
 	}

@@ -48,7 +48,7 @@ func TestChatPreview(t *testing.T) {
 		{"1", "图 1.png", 200}, {"1", filepath.ToSlash(tmp), 200}, {"2", tmp, 404}, {"1", "../demo.png", 404}, {"1", "fake.png", 404}, {"1", "missing.png", 404}, {"1", ".git/test.png", 404},
 	} {
 		req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/chat-preview?session="+tc.session+"&path="+url.QueryEscape(tc.path), nil)
-		req.Header.Set("X-DevDeck-Token", "test")
+		req.Header.Set("X-Orvix-Token", "test")
 		out := httptest.NewRecorder()
 		d.ServeHTTP(out, req)
 		if out.Code != tc.code || tc.code == 200 && (!bytes.Equal(out.Body.Bytes(), pic) || out.Header().Get("Content-Type") != "image/png") {

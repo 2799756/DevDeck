@@ -156,7 +156,7 @@ func TestRelayMessages(t *testing.T) {
 					t.Error("Chat 回复偏好与正文未分离")
 				}
 			}
-		} else if strings.Contains(string(raw), "DevDeck 回复偏好") {
+		} else if strings.Contains(string(raw), "Orvix 回复偏好") {
 			t.Error("探测请求不应包含回复偏好")
 		}
 		switch r.URL.Path {

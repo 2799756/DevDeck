@@ -31,7 +31,7 @@ func parallelPatch(ctx context.Context, dir, from, to string) (p diskPatch, err 
 	if from == to {
 		return p, nil
 	}
-	f, err := os.CreateTemp("", "devdeck-patch-*")
+	f, err := os.CreateTemp("", "orvix-patch-*")
 	if err != nil {
 		return p, fmt.Errorf("创建补丁临时文件失败：%w", err)
 	}

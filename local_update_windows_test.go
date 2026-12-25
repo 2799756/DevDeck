@@ -13,9 +13,9 @@ func TestLocalUpdate(t *testing.T) {
 	if err := os.MkdirAll(run, 0700); err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(run, "DevDeck-Lite.exe")
+	dst := filepath.Join(run, "Orvix.exe")
 	src, err := localBuildPath(dst)
-	if err != nil || src != filepath.Join(dir, "DevDeck-Lite.exe") {
+	if err != nil || src != filepath.Join(dir, "Orvix.exe") {
 		t.Fatal(src, err)
 	}
 	if _, err := localBuildPath(src); err == nil {

@@ -114,7 +114,7 @@ func TestAgyAccountIsolation(t *testing.T) {
 
 // TestLocalAgyIdentity 仅检查本机官方登录回执，不写入账号或发出对话。
 func TestLocalAgyIdentity(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_AGY_STATUS") != "1" {
+	if os.Getenv("ORVIX_TEST_AGY_STATUS") != "1" {
 		t.Skip("只在本机显式检查登录状态")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -123,7 +123,7 @@ func TestLocalAgyIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base = filepath.Join(base, "DevDeck")
+	base = filepath.Join(base, "Orvix")
 	accounts, err := loadAgyAccounts(filepath.Join(base, "agy-accounts.json"))
 	if err != nil {
 		t.Fatal(err)

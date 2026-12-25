@@ -34,7 +34,7 @@ func parallelSnapshot(ctx context.Context, dir string) (string, error) {
 
 // snapshotFiles 只操作临时索引，允许调用方同时检查真实索引。
 func snapshotFiles(ctx context.Context, dir string) (string, error) {
-	tmp, err := os.MkdirTemp("", "devdeck-index-*")
+	tmp, err := os.MkdirTemp("", "orvix-index-*")
 	if err != nil {
 		return "", err
 	}
@@ -52,7 +52,7 @@ func snapshotFiles(ctx context.Context, dir string) (string, error) {
 
 // parallelBase 工作树专属引用让初始快照随工作树保存和回收。
 func parallelBase(ctx context.Context, dir string) (string, error) {
-	raw, err := runGit(ctx, dir, "rev-parse", "--verify", "refs/worktree/devdeck-base^{tree}")
+	raw, err := runGit(ctx, dir, "rev-parse", "--verify", "refs/worktree/orvix-base^{tree}")
 	if err != nil {
 		return "", fmt.Errorf("缺少工作树初始快照，请保留目录并手动处理：%w", err)
 	}
@@ -77,7 +77,7 @@ func seedParallel(parent context.Context, root string, t *parallelTree, report f
 	if err != nil {
 		return err
 	}
-	if _, err = runGit(ctx, t.Path, "update-ref", "refs/worktree/devdeck-base", base); err != nil {
+	if _, err = runGit(ctx, t.Path, "update-ref", "refs/worktree/orvix-base", base); err != nil {
 		return err
 	}
 	// .gitattributes 也可能未提交。新目录尚未写入规则时，按初始快照转换换行。
@@ -138,7 +138,7 @@ func prepareMerge(ctx context.Context, root, path string, preview bool) (p treeA
 	var sourceErr, targetErr, ignoredErr, stagedErr, rootErr, baseErr error
 
 	wg.Go(func() {
-		raw, e := runGit(ctx, path, "rev-parse", p.sourceHead+"^{tree}", "refs/worktree/devdeck-base^{tree}")
+		raw, e := runGit(ctx, path, "rev-parse", p.sourceHead+"^{tree}", "refs/worktree/orvix-base^{tree}")
 		baseErr = e
 		if e == nil {
 			p.headTree, p.initial, _ = strings.Cut(strings.TrimSpace(string(raw)), "\n")

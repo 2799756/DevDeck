@@ -17,9 +17,9 @@ func TestLifecycle(t *testing.T) {
 	d := t.TempDir()
 	a := &App{runs: map[string]*run{}, file: filepath.Join(d, "projects.json")}
 	os.WriteFile(filepath.Join(d, "package.json"), []byte(`{"scripts":{"dev":"node server.js"}}`), 0600)
-	os.WriteFile(filepath.Join(d, "server.js"), []byte(`require("net").createServer().listen(0,"127.0.0.1",()=>console.log(process.env.DEVDECK_TEST))`), 0600)
+	os.WriteFile(filepath.Join(d, "server.js"), []byte(`require("net").createServer().listen(0,"127.0.0.1",()=>console.log(process.env.ORVIX_TEST))`), 0600)
 	p := a.Detect(d)
-	p.Env = "DEVDECK_TEST=ready"
+	p.Env = "ORVIX_TEST=ready"
 	if len(p.Tasks) != 1 {
 		t.Fatal(p)
 	}
@@ -109,7 +109,7 @@ func TestTaskDirAndStreamSeparation(t *testing.T) {
 	entries, _, _, _ := a.LogEntriesSnapshot([]string{"t"}, false, 0, false)
 	var sawStartCmd, sawOut, sawErr bool
 	for _, e := range entries {
-		if e.Stream == "system" && strings.Contains(e.Raw, "[DevDeck] 启动 emit") && strings.Contains(e.Raw, "node emit.js") && !strings.Contains(e.Raw, "命令参数已隐藏") {
+		if e.Stream == "system" && strings.Contains(e.Raw, "[Orvix] 启动 emit") && strings.Contains(e.Raw, "node emit.js") && !strings.Contains(e.Raw, "命令参数已隐藏") {
 			sawStartCmd = true
 		}
 		if e.Stream == "stdout" && strings.Contains(e.Raw, "OUT:from-task:") && strings.Contains(strings.ToLower(e.Raw), strings.ToLower(sub)) {

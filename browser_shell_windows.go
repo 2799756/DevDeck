@@ -191,7 +191,7 @@ func validateBrowserURL(raw, forbiddenOrigin string) (string, error) {
 	if forbiddenOrigin != "" {
 		if f, err := url.Parse(forbiddenOrigin); err == nil && f.Port() != "" {
 			if strings.EqualFold(u.Scheme, f.Scheme) && u.Port() == f.Port() && isLoopbackHost(u.Hostname()) && isLoopbackHost(f.Hostname()) {
-				return "", fmt.Errorf("出于安全限制，内置浏览器不能打开当前运行中的 DevDeck 工作台自身端口")
+				return "", fmt.Errorf("出于安全限制，内置浏览器不能打开当前运行中的 Orvix 工作台自身端口")
 			}
 		}
 	}
@@ -290,7 +290,7 @@ func newBrowserShell(ui *uiShell) *browserShell {
 		cdpCalls: make(map[uint64]*browserPendingCDP),
 	}
 	inst := w.GetModuleHandle(nil)
-	clsName := u("DevDeck.BrowserHost.01")
+	clsName := u("Orvix.BrowserHost.01")
 	cls := w.WNDCLASSEX{
 		HInstance:     inst,
 		LpszClassName: clsName,
@@ -479,7 +479,7 @@ func (b *browserShell) ensureEnv(done func(error)) {
 	b.envLoading = true
 	b.savedEnvArgs, b.hasSavedEnv = os.LookupEnv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
 	_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", previewBrowserArg)
-	dataDir := filepath.Join(b.ui.cacheDir, "DevDeck", "WebView2Browser")
+	dataDir := filepath.Join(b.ui.cacheDir, "Orvix", "WebView2Browser")
 	b.envHandler = (&browserComHandler{vtbl: &browserEnvVtbl, shell: b}).pin()
 	hr, _, _ := syscall.SyscallN(b.ui.createEnvProc, 1, 0, uintptr(unsafe.Pointer(u(dataDir))), 0, uintptr(unsafe.Pointer(b.envHandler)))
 	if int32(hr) < 0 {
@@ -695,7 +695,7 @@ func (tab *browserTab) attachCDPObservers() {
 	tab.callCDP("Log.enable", "{}", nil)
 	tab.callCDP("Network.enable", "{}", nil)
 	tab.callCDP("Page.enable", "{}", nil)
-	tab.callCDP("Runtime.addBinding", `{"name":"__devdeckPick"}`, nil)
+	tab.callCDP("Runtime.addBinding", `{"name":"__orvixPick"}`, nil)
 }
 
 // callCDP 在当前标签页上异步调用 WebView2 原生 Chrome DevTools Protocol 方法。
@@ -948,7 +948,7 @@ func (tab *browserTab) handleCDPEvent(event, raw string) {
 			Name    string `json:"name"`
 			Payload string `json:"payload"`
 		}
-		if json.Unmarshal([]byte(raw), &p) != nil || p.Name != "__devdeckPick" || !tab.shell.pickerActive {
+		if json.Unmarshal([]byte(raw), &p) != nil || p.Name != "__orvixPick" || !tab.shell.pickerActive {
 			return
 		}
 		var el browserPickedElement
@@ -1974,7 +1974,7 @@ const browserSnapshotScript = `(() => {
   const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
   const isVisible = el => {
     if (!el || el.nodeType !== 1) return false;
-    if (el.hasAttribute('data-devdeck-overlay') || el.closest('[data-devdeck-overlay]')) return false;
+    if (el.hasAttribute('data-orvix-overlay') || el.closest('[data-orvix-overlay]')) return false;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
     const r = el.getBoundingClientRect();
@@ -2009,7 +2009,7 @@ const browserSnapshotScript = `(() => {
     const children = root.children || [];
     for (const el of children) {
       if (seq >= maxNodes) break;
-      if (el.hasAttribute && el.hasAttribute('data-devdeck-overlay')) continue;
+      if (el.hasAttribute && el.hasAttribute('data-orvix-overlay')) continue;
       if (isVisible(el)) {
         const tag = el.tagName;
         const role = clean(el.getAttribute('role')).toLowerCase();
@@ -2044,7 +2044,7 @@ const browserSnapshotScript = `(() => {
     }
   };
   walk(document.body || document.documentElement);
-  window.__devdeckRefs = refs;
+  window.__orvixRefs = refs;
   const cloneText = clean((document.body?.innerText || '')).slice(0, 2600);
   const header = 'Page: ' + clean(document.title || '(无标题)') + ' (' + location.href + ') [' + window.innerWidth + 'x' + window.innerHeight + ']';
   const tree = [header, ...lines, '', 'Visible text:', cloneText].join('\n').slice(0, 16000);
@@ -2052,7 +2052,7 @@ const browserSnapshotScript = `(() => {
 })()`
 
 const browserResolveScript = `(opts) => {
-  const refs = window.__devdeckRefs || {};
+  const refs = window.__orvixRefs || {};
   let el = null;
   if (opts.ref) {
     el = refs[opts.ref] || null;
@@ -2079,7 +2079,7 @@ const browserResolveScript = `(opts) => {
 }`
 
 const browserScrollScript = `(opts) => {
-  const refs = window.__devdeckRefs || {};
+  const refs = window.__orvixRefs || {};
   let target = null;
   if (opts.ref) target = refs[opts.ref] || null;
   else if (opts.selector) target = document.querySelector(opts.selector);
@@ -2103,7 +2103,7 @@ const browserScrollScript = `(opts) => {
 }`
 
 const browserAgentOverlayScript = `(state) => {
-  const attr = 'data-devdeck-overlay';
+  const attr = 'data-orvix-overlay';
   let host = document.querySelector('div[' + attr + '="agent"]');
   if (!state || !state.active) {
     if (host) host.remove();
@@ -2153,9 +2153,9 @@ const browserAgentOverlayScript = `(state) => {
 }`
 
 const browserPickerStartScript = `(() => {
-  if (window.__devdeckPickerCleanup) window.__devdeckPickerCleanup();
+  if (window.__orvixPickerCleanup) window.__orvixPickerCleanup();
   const host = document.createElement('div');
-  host.setAttribute('data-devdeck-overlay', 'picker');
+  host.setAttribute('data-orvix-overlay', 'picker');
   host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = '<style>' +
@@ -2189,7 +2189,7 @@ const browserPickerStartScript = `(() => {
   let lastEl = null;
   const onMove = e => {
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el.closest('[data-devdeck-overlay]')) return;
+    if (!el || el.closest('[data-orvix-overlay]')) return;
     lastEl = el;
     const r = el.getBoundingClientRect();
     hl.style.display = 'block';
@@ -2208,7 +2208,7 @@ const browserPickerStartScript = `(() => {
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('keydown', onKey, true);
     host.remove();
-    delete window.__devdeckPickerCleanup;
+    delete window.__orvixPickerCleanup;
   };
   const onClick = e => {
     e.preventDefault();
@@ -2216,7 +2216,7 @@ const browserPickerStartScript = `(() => {
     const el = lastEl || document.elementFromPoint(e.clientX, e.clientY);
     cleanup();
     if (!el) {
-      window.__devdeckPick?.(JSON.stringify({ cancelled: true }));
+      window.__orvixPick?.(JSON.stringify({ cancelled: true }));
       return;
     }
     const r = el.getBoundingClientRect();
@@ -2232,17 +2232,17 @@ const browserPickerStartScript = `(() => {
       width: Math.round(r.width),
       height: Math.round(r.height)
     };
-    window.__devdeckPick?.(JSON.stringify(info));
+    window.__orvixPick?.(JSON.stringify(info));
   };
   const onKey = e => {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       cleanup();
-      window.__devdeckPick?.(JSON.stringify({ cancelled: true }));
+      window.__orvixPick?.(JSON.stringify({ cancelled: true }));
     }
   };
-  window.__devdeckPickerCleanup = cleanup;
+  window.__orvixPickerCleanup = cleanup;
   window.addEventListener('mousemove', onMove, true);
   window.addEventListener('click', onClick, true);
   window.addEventListener('keydown', onKey, true);
@@ -2250,6 +2250,6 @@ const browserPickerStartScript = `(() => {
 })()`
 
 const browserPickerStopScript = `(() => {
-  if (window.__devdeckPickerCleanup) window.__devdeckPickerCleanup();
+  if (window.__orvixPickerCleanup) window.__orvixPickerCleanup();
   return true;
 })()`

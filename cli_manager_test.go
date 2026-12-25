@@ -45,7 +45,7 @@ func TestCLIManager(t *testing.T) {
 
 // TestLocalCLIVersions 仅在显式启用时读取已安装的 CLI 和 WinGet 版本，不触发安装或登录。
 func TestLocalCLIVersions(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_CLI_VERSIONS") != "1" {
+	if os.Getenv("ORVIX_TEST_CLI_VERSIONS") != "1" {
 		t.Skip("需要本机 CLI 和 WinGet 官方源")
 	}
 	dir := t.TempDir()

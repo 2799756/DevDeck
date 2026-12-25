@@ -308,13 +308,13 @@ func TestStructuredRunLog(t *testing.T) {
 	r2 := &run{taskID: "t2", projectID: "p1", taskName: "web", onLog: a.notifyLogAppend}
 	a.runs["t2"] = r2
 	_, _ = r2.writeStream("stderr", []byte("Error: listen EADDRINUSE: address already in use :::3000\n"))
-	r2.writeSystem("\n[DevDeck] 运行失败 (exit status 1) · 耗时 1s\n")
+	r2.writeSystem("\n[Orvix] 运行失败 (exit status 1) · 耗时 1s\n")
 	if a.LogErrorCount("t2") != 1 || !strings.Contains(a.LastErrorLine("t2"), "EADDRINUSE") {
 		t.Fatalf("系统退出行覆写了真实根因或重复计数: count=%d line=%q", a.LogErrorCount("t2"), a.LastErrorLine("t2"))
 	}
 	r3 := &run{taskID: "t3", projectID: "p1", taskName: "silent", onLog: a.notifyLogAppend}
 	a.runs["t3"] = r3
-	r3.writeSystem("\n[DevDeck] 运行失败 (exit status 1) · 耗时 0s\n")
+	r3.writeSystem("\n[Orvix] 运行失败 (exit status 1) · 耗时 0s\n")
 	if a.LogErrorCount("t3") != 0 || !strings.Contains(a.LastErrorLine("t3"), "运行失败") {
 		t.Fatalf("静默退出兜底摘要异常: count=%d line=%q", a.LogErrorCount("t3"), a.LastErrorLine("t3"))
 	}

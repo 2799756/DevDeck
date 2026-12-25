@@ -181,11 +181,11 @@ export function createServiceOverview(
   const serviceGroup = ref('')
   const overviewMode = ref<OverviewMode>('cards')
   try {
-    const saved = localStorage.getItem('devdeck.overviewMode')
+    const saved = localStorage.getItem('orvix.overviewMode')
     if (saved === 'cards' || saved === 'table') overviewMode.value = saved
   } catch {}
   watch(overviewMode, mode => {
-    try { localStorage.setItem('devdeck.overviewMode', mode) } catch {}
+    try { localStorage.setItem('orvix.overviewMode', mode) } catch {}
   })
 
   const collapsedGroups = ref<Record<string, boolean>>({})

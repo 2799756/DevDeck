@@ -1,4 +1,4 @@
-module devdeck
+module orvix
 
 go 1.27.5
 

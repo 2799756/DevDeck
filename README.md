@@ -1,15 +1,15 @@
-# DevDeck
+# Orvix
 
 **English** | [简体中文](README.zh-CN.md)
 
-DevDeck is a local development workbench for Windows built with Go, Win32, and WebView2. Run projects, read logs, work with multiple AI agents, and review Git diffs in one window.
+Orvix is a local development workbench for Windows built with Go, Win32, and WebView2. Run projects, read logs, work with multiple AI agents, and review Git diffs in one window.
 
 For example, when a service fails to start, you can send the relevant logs to an agent, try a fix in a separate Git worktree, and review the diff before applying it to your main working directory.
 
 ## Quick start
 
-1. **Launch DevDeck.** Make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed, then run `DevDeck-Lite.exe`. If you cloned the repository, [build from source](#build-from-source) first.
-2. **Run a project.** Open Services (服务总览), import a project directory, and check the detected command and runtime before starting the service. DevDeck supports Maven, Gradle, Node.js, and Go projects.
+1. **Launch Orvix.** Make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed, then run `Orvix.exe`. If you cloned the repository, [build from source](#build-from-source) first.
+2. **Run a project.** Open Services (服务总览), import a project directory, and check the detected command and runtime before starting the service. Orvix supports Maven, Gradle, Node.js, and Go projects.
 3. **Start a conversation.** Check your provider, instance, and model in Agent Management (Agent 管理). For Codex or Claude Code, set up the corresponding CLI and account first. Open a project session to ask about its files, or press `Ctrl+N` for a standalone chat.
 4. **Review the results.** Check the agent’s response and changes in the session. When several projects are active, press `Ctrl+Shift+J` to filter tasks by status and jump back to a conversation.
 
@@ -29,28 +29,28 @@ The icons at the top right of the sidebar appear in the order below. Hover over 
 ### Approvals and notifications
 
 - Sessions marked 待审批 need approval. Those marked 待回答 need an answer. Open the session and check the command, working directory, and requested permissions before responding.
-- DevDeck groups consecutive permission requests into a single row, such as 权限审批 · 3 条. Expand it to read or copy individual records. Search expands the group automatically when it finds a match.
+- Orvix groups consecutive permission requests into a single row, such as 权限审批 · 3 条. Expand it to read or copy individual records. Search expands the group automatically when it finds a match.
 - Status updates appear in the relevant session. Brief messages about clipboard actions or input limits appear above the composer and disappear automatically.
 - In Global Settings (全局设置), open Notifications (通知) to choose separate sounds for approval requests, completed tasks, and failures. Windows tray alerts are reserved for local services that exit unexpectedly.
 
 ### Services and code review
 
 - **Runtimes.** Select a JDK or Node.js version per project, check which module starts a Maven application, or sync scripts from `package.json`.
-- **Processes.** DevDeck uses Windows Job Objects to manage the process trees it starts. To free a port, stop the corresponding service in Services.
+- **Processes.** Orvix uses Windows Job Objects to manage the process trees it starts. To free a port, stop the corresponding service in Services.
 - **Troubleshooting.** Read logs or open a terminal in the project’s bottom panel. When using Send to Agent (交给 Agent), check the draft for credentials or other sensitive data before sending it.
 - **Git review.** Inspect file diffs, add review comments, and isolate changes in separate worktrees.
 
 ### Parallel tasks
 
-Give each task in a project its own Git worktree. A new worktree starts with your uncommitted changes. DevDeck records that initial state so it can distinguish your existing edits from the changes made by the task.
+Give each task in a project its own Git worktree. A new worktree starts with your uncommitted changes. Orvix records that initial state so it can distinguish your existing edits from the changes made by the task.
 
-In manual mode, review the diff and choose when to apply it. In automatic mode, DevDeck applies completed tasks one at a time. If a change conflicts with newer edits in your main working directory, DevDeck pauses that operation and keeps the worktree for inspection.
+In manual mode, review the diff and choose when to apply it. In automatic mode, Orvix applies completed tasks one at a time. If a change conflicts with newer edits in your main working directory, Orvix pauses that operation and keeps the worktree for inspection.
 
 ## Default shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Alt+D` | Show DevDeck or bring it to the foreground from anywhere in Windows |
+| `Ctrl+Alt+D` | Show Orvix or bring it to the foreground from anywhere in Windows |
 | `Ctrl+N` | Start a standalone chat |
 | `Ctrl+K` | Search conversation history |
 | `Ctrl+Shift+J` | Open Task Center |
@@ -68,9 +68,9 @@ Open PowerShell in the repository root and run the following command.
 .\build.ps1
 ```
 
-The script runs frontend tests, checks TypeScript, and bundles the UI. It then verifies Go modules, runs Go tests and `go vet`, and builds `build/DevDeck-Lite.exe`.
+The script runs frontend tests, checks TypeScript, and bundles the UI. It then verifies Go modules, runs Go tests and `go vet`, and builds `build/Orvix.exe`.
 
-If Windows reports that the executable is in use, exit the running copy of DevDeck from the system tray and run the script again. Closing the window may leave DevDeck running in the tray.
+If Windows reports that the executable is in use, exit the running copy of Orvix from the system tray and run the script again. Closing the window may leave Orvix running in the tray.
 
 ## Source guide
 
@@ -86,7 +86,7 @@ If Windows reports that the executable is in use, exit the running copy of DevDe
 
 ## Local data and security
 
-DevDeck stores project configuration, UI preferences, and global settings in `projects.json`, `ui.json`, and `settings.json` under `%APPDATA%\DevDeck` for the current Windows user.
+Orvix stores project configuration, UI preferences, and global settings in `projects.json`, `ui.json`, and `settings.json` under `%APPDATA%\Orvix` for the current Windows user.
 
 Custom project environment variables may contain plaintext credentials. Protect your configuration files and run commands only in projects you trust. Before sending code, logs, or attachments to an external model, review the content and check which provider is selected.
 

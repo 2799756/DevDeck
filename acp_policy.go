@@ -105,7 +105,7 @@ func agyPolicyArgs(args []string, root, mode string) ([]string, func(), error) {
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return nil, nil, fmt.Errorf("创建 Antigravity 配置目录失败：%w", err)
 	}
-	tmp, err := os.MkdirTemp(base, "devdeck-acp-")
+	tmp, err := os.MkdirTemp(base, "orvix-acp-")
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 ACP 临时配置失败：%w", err)
 	}

@@ -15,7 +15,7 @@ build/
 *.tmp
 *.bak
 
-# 本地配置与敏感环境变量（实际运行时保存在 %APPDATA%\DevDeck\）
+# 本地配置与敏感环境变量（实际运行时保存在 %APPDATA%\Orvix\）
 .env
 .env.*
 *.env

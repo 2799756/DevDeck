@@ -469,17 +469,17 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/" && r.Method == "GET" && d.matches(r.URL.Query().Get("token")) {
-		http.SetCookie(out, &http.Cookie{Name: "devdeck_session", Value: d.sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.SetCookie(out, &http.Cookie{Name: "orvix_session", Value: d.sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		h.Del("Content-Type")
 		http.Redirect(out, r, "/", http.StatusFound)
 		return
 	}
-	cookie, e := r.Cookie("devdeck_session")
-	if (e != nil || !d.matches(cookie.Value)) && !d.matches(r.Header.Get("X-DevDeck-Token")) {
+	cookie, e := r.Cookie("orvix_session")
+	if (e != nil || !d.matches(cookie.Value)) && !d.matches(r.Header.Get("X-Orvix-Token")) {
 		if path == "/" {
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			out.WriteHeader(401)
-			io.WriteString(out, "请按 Ctrl+Alt+D 重新打开 DevDeck。")
+			io.WriteString(out, "请按 Ctrl+Alt+D 重新打开 Orvix。")
 		} else {
 			fail(401, "会话已失效")
 		}

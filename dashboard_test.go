@@ -36,7 +36,7 @@ func callDashboard(t *testing.T, d *dashboard, path string, body any, status int
 		method = "GET"
 	}
 	r := httptest.NewRequest(method, "http://127.0.0.1:"+d.port+path, bytes.NewReader(raw))
-	r.Header.Set("X-DevDeck-Token", d.sessionToken)
+	r.Header.Set("X-Orvix-Token", d.sessionToken)
 	w := httptest.NewRecorder()
 	d.ServeHTTP(w, r)
 	if w.Code != status {
@@ -102,7 +102,7 @@ func TestDashboardAuth(t *testing.T) {
 	if bg := request("/wallpaper.jpg", "", host, c); bg.Code != 200 || bg.Header().Get("Content-Type") != "image/jpeg" {
 		t.Fatal("无法加载工作台背景")
 	}
-	if c.Name != "devdeck_session" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
+	if c.Name != "orvix_session" || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
 		t.Fatal(c)
 	}
 	page := request("/", "", host, c)
@@ -146,7 +146,7 @@ func TestDashboardEvents(t *testing.T) {
 	defer cancel()
 	for i := 0; i < 2; i++ {
 		req, _ := http.NewRequestWithContext(ctx, "GET", server.URL+"/events", nil)
-		req.Header.Set("X-DevDeck-Token", d.sessionToken)
+		req.Header.Set("X-Orvix-Token", d.sessionToken)
 		resp, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -299,7 +299,7 @@ func TestDashboardLifecycle(t *testing.T) {
 		t.Fatal("监听地址或会话令牌无效")
 	}
 	req, _ := http.NewRequest("POST", "http://"+u.Host+"/api/command", strings.NewReader(`{"Action":"ready"}`))
-	req.Header.Set("X-DevDeck-Token", u.Query().Get("token"))
+	req.Header.Set("X-Orvix-Token", u.Query().Get("token"))
 	client := http.Client{Timeout: 5 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {
@@ -468,7 +468,7 @@ func TestDashboardLogStreamAndExport(t *testing.T) {
 
 	// 验证导出接口返回纯文本日志文件。
 	reqExport := httptest.NewRequest("GET", "http://127.0.0.1:"+d.port+"/api/logs/export?task=t1", nil)
-	reqExport.Header.Set("X-DevDeck-Token", d.sessionToken)
+	reqExport.Header.Set("X-Orvix-Token", d.sessionToken)
 	wExport := httptest.NewRecorder()
 	d.ServeHTTP(wExport, reqExport)
 	if wExport.Code != 200 || !strings.HasPrefix(wExport.Header().Get("Content-Type"), "text/plain") || !strings.Contains(wExport.Body.String(), "[stderr] ERROR boom") {
@@ -489,7 +489,7 @@ func TestDashboardLogStreamAndExport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+ln.Addr().String()+"/api/logs/stream?tasks=t1", nil)
-	req.Header.Set("X-DevDeck-Token", d.sessionToken)
+	req.Header.Set("X-Orvix-Token", d.sessionToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("订阅日志流失败: %v %v", err, resp)

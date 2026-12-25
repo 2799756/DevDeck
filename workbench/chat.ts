@@ -1656,7 +1656,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function startModelDrag(event: DragEvent, from: number) {
     if (!event.dataTransfer) return
     event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('application/x-devdeck-model', String(from))
+    event.dataTransfer.setData('application/x-orvix-model', String(from))
     modelDrag.value = {from, slot:-1, rows:pickerRows.value}
   }
   // 依据模型行中点显示插入线，指针靠近列表边缘时滚动。
@@ -2076,7 +2076,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 只保存手动调整过的项目顺序，新增对话仍排在同组最前。
-  const orderKey='devdeck.sessionOrder.v1'
+  const orderKey='orvix.sessionOrder.v1'
   const sessionOrder=ref(new Map<string,number[]>())
   try{
     const stored=JSON.parse(window.localStorage?.getItem(orderKey)||'[]')
@@ -2212,7 +2212,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 只记录执行中和完成后尚未打开的会话，首次加载不提醒旧历史。
   const pendingView = shallowReactive(new Set<number>())
-  const viewKey = 'devdeck.pendingView.v1'
+  const viewKey = 'orvix.pendingView.v1'
   try {
     const ids = JSON.parse(window.localStorage?.getItem(viewKey) || '[]')
     if (Array.isArray(ids)) for (const id of ids) if (Number.isSafeInteger(id)) pendingView.add(id)
@@ -3296,7 +3296,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   let historyIndex=-1, historyDraft=''
   // 斜杠命令兼容旧版快捷提示，并追加设置中心模板。
   const promptOptions=computed(()=>[...customPrompts.value,...globalSettings.value.agent.customPrompts.map(p=>p.content)])
-  const promptKey='devdeck.quickPrompts'
+  const promptKey='orvix.quickPrompts'
   try{
     const value=JSON.parse(window.localStorage?.getItem(promptKey)||'[]')
     if(Array.isArray(value))customPrompts.value=value.filter(v=>typeof v==='string'&&v.trim()&&v.length<=4000).slice(0,20)
@@ -4249,7 +4249,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(cliBusy.value || cliPicking.value)return false
     if(['installCLI','updateCLI'].includes(action)){
       const verb=action==='installCLI'?'安装':'更新'
-      if(!await confirmAction(verb+' '+agent,'DevDeck 将通过 Windows 程序包管理器'+verb+' '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
+      if(!await confirmAction(verb+' '+agent,'Orvix 将通过 Windows 程序包管理器'+verb+' '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
     }
     if(cliBusy.value || cliPicking.value)return false
     try {

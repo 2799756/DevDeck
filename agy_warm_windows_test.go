@@ -239,7 +239,7 @@ func TestAgyWarmAdopt(t *testing.T) {
 
 // TestLocalAgyEmptyHome 用真实 CLI 检查临时登录环境不会继承本机已有账号。
 func TestLocalAgyEmptyHome(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_AGY_WARM") != "1" {
+	if os.Getenv("ORVIX_TEST_AGY_WARM") != "1" {
 		t.Skip("仅显式检查本机 CLI 隔离")
 	}
 	home := t.TempDir()
@@ -255,7 +255,7 @@ func TestLocalAgyEmptyHome(t *testing.T) {
 
 // TestLocalAgyWarm 用真实 CLI 验证登录、预热和打开空会话，不发送消息。
 func TestLocalAgyWarm(t *testing.T) {
-	if os.Getenv("DEVDECK_TEST_AGY_WARM") != "1" {
+	if os.Getenv("ORVIX_TEST_AGY_WARM") != "1" {
 		t.Skip("仅显式检查本机预热")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
@@ -265,7 +265,7 @@ func TestLocalAgyWarm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base = filepath.Join(base, "DevDeck")
+	base = filepath.Join(base, "Orvix")
 	accounts, err := loadAgyAccounts(filepath.Join(base, "agy-accounts.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -72,8 +72,8 @@
   <!-- 连接异常悬浮提示条 -->
   <div v-if="connectionState !== 'online'" class="connBanner" :class="connectionState">
     <span v-if="connectionState === 'loading'" role="status">正在加载会话和配置…</span>
-    <span v-else-if="connectionState === 'unauthorized'">登录令牌已失效，请按 Ctrl+Alt+D 重新打开 DevDeck。</span>
-    <span v-else>与本地 DevDeck 服务连接中断，正在自动重连…</span>
+    <span v-else-if="connectionState === 'unauthorized'">登录令牌已失效，请按 Ctrl+Alt+D 重新打开 Orvix。</span>
+    <span v-else>与本地 Orvix 服务连接中断，正在自动重连…</span>
   </div>
 
   <Transition name="fade">
@@ -110,7 +110,7 @@
         <div class="brandMark">
           <span class="brandLogo" aria-hidden="true"><!-- include:brand.html -->
           </span>
-          <span class="brandText">DevDeck</span>
+          <span class="brandText">Orvix</span>
         </div>
         <div class="sideTools">
           <button class="iconBtn sm" @click.stop="togglePalette" title="搜索历史对话 (Ctrl+K)" aria-label="搜索历史对话">
@@ -723,7 +723,7 @@
               <button role="tab" :aria-selected="!servicesOpen" class="active" @click="servicesOpen = false">对话工作台</button>
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>
-            <strong class="pageTitle">{{ project?.Name || 'DevDeck' }}</strong>
+            <strong class="pageTitle">{{ project?.Name || 'Orvix' }}</strong>
           </div>
           <div class="topRightActs">
             <button type="button" class="topBtn browserToggle" :class="{ active: browserOpen }" @click="toggleBrowser()" :title="browserOpen ? '收起内置浏览器' : '打开内置调试浏览器'" aria-label="内置调试浏览器" :aria-pressed="browserOpen">
@@ -741,7 +741,7 @@
               <button class="subtleBtn" @click="toggleArchive()">返回会话</button>
             </template>
             <template v-else>
-            <h1 class="heroTitle">{{ projects.length ? '选择或新建一个会话' : '欢迎使用 DevDeck' }}</h1>
+            <h1 class="heroTitle">{{ projects.length ? '选择或新建一个会话' : '欢迎使用 Orvix' }}</h1>
             <button class="primaryBtn" @click="newSession(project?.ID || standaloneChat)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
               <span>{{ project ? '新建项目会话' : '新建对话' }}</span>
@@ -906,7 +906,7 @@
             </label>
             <div v-if="!settingsIsNew && settingsDraft.id" class="dangerZone">
               <div>
-                <strong>从 DevDeck 移除项目</strong>
+                <strong>从 Orvix 移除项目</strong>
                 <p>仅删除本地配置，保留磁盘源代码。</p>
               </div>
               <button v-if="!settingsDeleteConfirm" class="subtleBtn dangerText" @click="settingsDeleteConfirm = true">移除项目</button>
