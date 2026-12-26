@@ -33,6 +33,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   for(let i=0;i<3;i++){ctx.fillStyle='white';ctx.fillRect(40+i*260,100,240,226);ctx.fillStyle='#243652';ctx.fillText(['前端工作台','业务接口','消息服务'][i],64+i*260,152);ctx.fillStyle='#2073db';ctx.fillRect(64+i*260,239,120,46);ctx.fillStyle='white';ctx.fillText('启动',98+i*260,270)}
   window.fetch=async(url,opt={})=>{
     if(url==='/api/settings')return new Response(JSON.stringify({settings:window.previewSettings}))
+    if(url.startsWith('/api/files/list?'))return new Response(JSON.stringify([{Name:'main.go',Path:'main.go'}]))
     let v={}
     if(url==='/api/command' && JSON.parse(opt.body).Action==='send')sends.push(opt.body)
     if(url.startsWith('/api/prompts')){
@@ -65,6 +66,46 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
     await click('已完成')
     $('.deskInbox .deskRow').click();await wait()
     const box=$('.composerInput')
+    // 校验实际命中元素，避免脚本 click 穿透窗口按钮或停靠面板。
+    function reachable(selector){
+      const el=$(selector),r=el?.getBoundingClientRect()
+      if(!r?.width||!r.height)throw Error(selector+' 不可见')
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      if(!el.contains(hit))throw Error(selector+' 被遮挡 '+(hit?.closest('button')?.getAttribute('aria-label')||hit?.className))
+      return el
+    }
+    if(location.hash.startsWith('#splitPicker')){
+      await dragSession(1)
+      reachable('.deskSplit>.chatMain .modelTrigger').click();await wait()
+      if($('.modelPicker').getBoundingClientRect().top<$('.windowButtons').getBoundingClientRect().bottom)throw Error('模型菜单侵入窗口按钮区域')
+      reachable('.pickerRefreshBtn')
+      reachable('.modelOption')
+      return
+    }
+    if(location.hash==='#shortTerminal'){
+      await click('项目终端')
+      input(box,'第一行\\n第二行\\n第三行\\n第四行');await wait()
+      await Promise.all(box.getAnimations().map(a=>a.finished))
+      if($('.composerCard').getBoundingClientRect().bottom>$('.dockPanel').getBoundingClientRect().top)throw Error('终端遮挡输入栏')
+      for(const selector of ['.sendBtn','.modelTrigger','.permissionTrigger','[aria-label="添加附件"]','.shellBar input'])reachable(selector)
+      return
+    }
+    if(location.hash.startsWith('#fileDrawer')){
+      await click('项目文件')
+      // 后台窗口可能尚未绘制首帧，等 Vue 完成入场再测量右边界。
+      const drawer=$('.fileDrawer')
+      if(drawer.classList.contains('drawerRight-enter-active'))await new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if(!drawer.classList.contains('drawerRight-enter-active')){observer.disconnect();resolve()}
+        })
+        observer.observe(drawer,{attributes:true,attributeFilter:['class']})
+      })
+      if(drawer.getBoundingClientRect().right>innerWidth+.5)throw Error('文件栏超出窗口')
+      for(const name of ['收起文件栏','刷新目录','筛选文件名'])reachable('[aria-label="'+name+'"]')
+      reachable('.fileTreeRow')
+      reachable('.sendBtn')
+      return
+    }
     if(location.hash==='#snip'||location.hash==='#snipNew'){
       const png=sample.toDataURL().split(',')[1]
       input(box,'保留原草稿')
@@ -335,7 +376,9 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   }
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
-  for(const [name,size] of [['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['inbox','1000,720'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
+  for(const [name,size] of [
+    ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],
+    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['inbox','1000,720'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
     const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(name==='markup'?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})

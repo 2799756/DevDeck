@@ -52,6 +52,7 @@ export type ShellSlotMeta = {
   WorktreeDir?: string
 }
 export type DesktopSnapshot = {
+  Revision?: number
   Shells?: ShellOption[]; ShellKind?: string; Projects?: Record<string, DesktopProjectMeta>
   ShellSlots?: ShellSlotMeta[]
   Health?: string

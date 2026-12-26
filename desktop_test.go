@@ -143,7 +143,11 @@ func TestDesktopIsolation(t *testing.T) {
 	if len(s.Tasks["a"]) != 1 || !strings.Contains(s.Tasks["a"][0].Command, "npm run dev") {
 		t.Fatal("缺少脱敏后的命令预览", s.Tasks["a"])
 	}
-	if a.snapshot(q).Log != nil {
+	next := a.snapshot(q)
+	if s.Revision == 0 || next.Revision <= s.Revision {
+		t.Fatal("桌面快照版本未递增")
+	}
+	if next.Log != nil {
 		t.Fatal("unchanged log")
 	}
 	if err := a.desktopAction(desktopRequest{Op: "clear", Project: "a", Task: "one"}); err != nil {

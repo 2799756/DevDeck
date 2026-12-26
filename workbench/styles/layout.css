@@ -202,6 +202,12 @@ summary.workHeading:hover { color: var(--ink); background: var(--surface-hover);
 }
 @media (max-height: 680px) {
   .dockPanel:not(.expanded) { max-height: 40%; }
+  /* 窄窗终端工具栏换行后的最小高度也要服从停靠上限，给草稿及发送栏留空间。 */
+  @container workspace (max-width: 640px) {
+    .dockPanel:not(.expanded):has(.shellBar,.logSearchBar) { min-height: 35vh; }
+    .workspaceStage:has(+ .dockPanel:not(.expanded)) .chatScrollWrap { overflow: clip; }
+    .workspaceStage:has(+ .dockPanel:not(.expanded)) .composerFooter { padding-block: 4px 6px; }
+  }
   .composerFooter .composerCard:not(.fullscreen) .composerInput { max-height: 15vh; }
 }
 @media (max-height: 620px) {

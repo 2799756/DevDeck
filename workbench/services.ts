@@ -580,6 +580,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const shellKey = computed(() => slot.value ? JSON.stringify([terminalScope.value,slot.value]) : terminalScope.value)
   const history = createTerminalHistory(shellKey, shellInput, shellField, terminal, !isBrowser || mockHost)
   let desktopGen = 0
+  let taskRevision = 0
+  let taskGen = 0
   let shellResetGen = 0
   let watchResetGen1 = 0
   let watchResetGen2 = 0
@@ -1217,8 +1219,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (!fromSSE) releaseFlight(gen)
     // 旧桌面主题字段不能覆盖设置页预览或已保存的偏好。
     if (typeof s.Pinned === 'boolean') pinned.value = s.Pinned
-    if (s.Tasks) taskMap.value = s.Tasks
-    if (s.Projects) projectMeta.value = s.Projects
+    // HTTP 和 SSE 共用采集版本。旧宿主缺少版本时按请求顺序兜底。
+    const fresh = s.Revision !== undefined ? s.Revision > taskRevision : gen === undefined || gen >= taskGen
+    if (fresh && (s.Tasks || s.Projects)) {
+      if (s.Revision !== undefined) taskRevision = s.Revision
+      if (gen !== undefined) taskGen = Math.max(taskGen, gen)
+      if (s.Tasks) taskMap.value = s.Tasks
+      if (s.Projects) projectMeta.value = s.Projects
+    }
     if (s.Shells) shells.value = s.Shells
     if (s.Error) serviceError.value = s.Error
     if (s.Health) showToast(s.Health)

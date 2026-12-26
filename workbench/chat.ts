@@ -1690,11 +1690,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (!agentPopover.value) return
       const rect = pickerTrigger.value?.getBoundingClientRect?.()
       if (rect && pickerRoot.value) {
+        const width = pickerRoot.value.offsetWidth
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+        // 分屏主对话的按钮可能靠近顶栏，弹层与窗口三键横向重叠时为其留出高度。
+        const buttons = pickerRoot.value.ownerDocument?.querySelector('.windowButtons')?.getBoundingClientRect()
+        const inset = buttons && left + width > buttons.left ? buttons.bottom : 0
+        const room = Math.max(0, rect.top - 14 - inset)
         pickerStyle.value = {
           top: 'auto',
           bottom: window.innerHeight - rect.top + 6 + 'px',
-          left: Math.max(8, Math.min(rect.left, window.innerWidth - pickerRoot.value.offsetWidth - 8)) + 'px',
-          maxHeight: Math.max(0, rect.top - 14) + 'px',
+          left: left + 'px',
+          minHeight: Math.min(224, room) + 'px',
+          maxHeight: room + 'px',
         }
         await nextTick()
         if (!agentPopover.value) return

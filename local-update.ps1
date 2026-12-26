@@ -1,9 +1,12 @@
 # Build locally. Only initialize the running copy on first use.
 $ErrorActionPreference = 'Stop'
-Push-Location $PSScriptRoot
+Push-Location -LiteralPath (Join-Path $PSScriptRoot 'workbench')
 try {
-    npm.cmd --prefix workbench run build
+    & .\node_modules\.bin\tsc.cmd --noEmit --incremental --tsBuildInfoFile ../build/workbench.tsbuildinfo
+    if ($LASTEXITCODE) { throw 'Workbench type check failed' }
+    node.exe build.cjs
     if ($LASTEXITCODE) { throw 'Workbench build failed' }
+    Set-Location -LiteralPath $PSScriptRoot
     & .\.tools\go\bin\go.exe build -trimpath -ldflags '-s -w -H windowsgui' -o build/Orvix.exe .
     if ($LASTEXITCODE) { throw 'Build failed. If build/Orvix.exe is running, exit it and retry.' }
     $run = 'build/run/Orvix.exe'

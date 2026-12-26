@@ -2,9 +2,21 @@ const { mockDialog } = require('./dialog.fixture.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { readFileSync } = require('node:fs')
-const { runInNewContext } = require('node:vm')
-const { transformSync } = require('esbuild')
+const { Script } = require('node:vm')
+const { buildSync, transformSync } = require('esbuild')
 const vue = require('vue')
+
+// 进程内按入口复用编译结果，每次仍在新上下文中初始化模块和 Vue 状态。
+const moduleScripts = new Map()
+function moduleScript(entry) {
+  if (!moduleScripts.has(entry)) {
+    const { outputFiles } = buildSync({
+      entryPoints: [require.resolve(entry)], bundle: true, external: ['vue'], format: 'cjs', write: false,
+    })
+    moduleScripts.set(entry, new Script(outputFiles[0].text, { filename: entry }))
+  }
+  return moduleScripts.get(entry)
+}
 
 // 使用真实 Vue 响应式逻辑和模拟的窗口管道，避免启动外部模型。
 function panel(fetch, windowExtra, initialWorkspace) {
@@ -12,9 +24,6 @@ function panel(fetch, windowExtra, initialWorkspace) {
   const window = { document: mockDialog(text => window.confirm(text)), workbenchCommand: async cmd => actions.push(cmd), ...windowExtra }
   let vm
   const runtime = { ...vue, createApp: ({setup}) => ({mount() { vm = vue.proxyRefs(setup()) }}) }
-  const code = require('esbuild').buildSync({
-    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
-  }).outputFiles[0].text
   const sandbox = {
     window, fetch, module: { exports: {} },
     render() {},
@@ -23,7 +32,7 @@ function panel(fetch, windowExtra, initialWorkspace) {
       return runtime
     },
   }
-  runInNewContext(code, sandbox)
+  moduleScript('./panel.ts').runInNewContext(sandbox)
   const push = (Chats, ProcessedSend = 0) => window.receiveWorkspace({
     Chats, ProcessedSend, State:{Projects:[{ID:'p', Name:'项目'}], Select:''},
     Models:[], Notice:'', ModelError:'', Selected:0
@@ -362,7 +371,8 @@ test('发送消息后点击 Git 可立即查看加载状态并接收预览', asy
   const chat={...vm.active,SendID:1,Status:'已完成',Messages:[{User:true,Body:'测试'},{Label:'Codex',Body:'收到'}]}
   push([chat],1)
   await vm.openChanges(vm.gitEntry.mode)
-  assert.equal(actions.at(-1).ID,chat.ID)
+  // 额度刷新也可能在同一轮发出，只核对 Git 预览请求。
+  assert.equal(actions.findLast(cmd=>cmd.Action==='review')?.ID,chat.ID)
   assert.match(await renderPanel(vm),/正在读取变更/)
   const Review={Session:chat.ID,Project:'p',Mode:'work',Busy:false,Git:{Branch:'main'}}
   window.receiveWorkspace({Chats:[chat],Selected:chat.ID,State:{Projects:[{ID:'p'}]},Review})
@@ -2061,15 +2071,9 @@ test('诊断由用户触发，重复请求被锁定，快照返回后解锁', ()
 
 test('编译后的共享输入框与历史消息均可渲染',async()=>{
  const {vm,push}=panel()
- const template = require('./template.cjs')()
- const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
- const {code}=transformSync(compiled,{loader:'ts',format:'cjs'})
- const mod={exports:{}}
- runInNewContext(code,{module:mod,exports:mod.exports,require:()=>vue})
- const render=()=>require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
- assert.match(await render(),/消息输入框/)
+ assert.match(await renderPanel(vm),/消息输入框/)
  push([{...vm.active,Messages:[{Body:'用户',User:true,Label:'提问'},{Body:'收到',Label:'Codex'}]}])
- const html = await render()
+ const html = await renderPanel(vm)
  assert.match(html,/编辑重发/)
  assert.doesNotMatch(html,/任务与通知中心|Windows 托盘提醒/)
 })
@@ -2715,13 +2719,17 @@ test('压缩节省受筛选影响，全局预警不受影响，缺少官方重�
   assert.equal(vm.quotaForecast,'')
 })
 
-// 用生产模板展开和编译路径验证所有覆盖层。
+// 按需编译生产模板，渲染函数和静态节点随每次 SSR 独立创建。
+let templateScript
 async function renderPanel(vm){
-  const template=require('./template.cjs')()
-  const compiled=require('@vue/compiler-dom').compile(template,{mode:'module',hoistStatic:true}).code
-  const {code}=transformSync(compiled,{loader:'ts',format:'cjs'})
+  if (!templateScript) {
+    const template = require('./template.cjs')()
+    const compiled = require('@vue/compiler-dom').compile(template, { mode: 'module', hoistStatic: true }).code
+    const { code } = transformSync(compiled, { loader: 'ts', format: 'cjs' })
+    templateScript = new Script(code, { filename: 'panel.render.js' })
+  }
   const mod={exports:{}}
-  runInNewContext(code,{module:mod,exports:mod.exports,require:()=>vue})
+  templateScript.runInNewContext({module:mod,exports:mod.exports,require:()=>vue})
   return require('vue/server-renderer').renderToString(vue.createSSRApp({setup:()=>vm,render:mod.exports.render}))
 }
 
@@ -2850,10 +2858,7 @@ test('设置中心提示词按名称搜索且只填入只读草稿，布局可�
 // 独立加载模块，用可控的接口响应覆盖在线路径。
 function loadModule(entry,window={}){
   const mod={exports:{}}
-  const code=require('esbuild').buildSync({
-    entryPoints:[require.resolve(entry)],bundle:true,external:['vue'],format:'cjs',write:false,
-  }).outputFiles[0].text
-  runInNewContext(code,{window,module:mod,exports:mod.exports,require:()=>vue})
+  moduleScript(entry).runInNewContext({window,module:mod,exports:mod.exports,require:()=>vue})
   return mod.exports
 }
 
@@ -7051,6 +7056,39 @@ test('细粒度操作锁按任务与终端槽位隔离，代际号拦截旧快�
   assert.equal(vm.shellText, '')
 })
 
+test('服务快照乱序不回退启动状态，保留错误反馈、解锁和轮询', () => {
+  const {vm, window, sandbox} = panel()
+  const delays = []
+  sandbox.document = {hidden:false}
+  window.setTimeout = (_, ms) => delays.push(ms)
+  window.clearTimeout = () => {}
+  const snap = pid => ({Tasks:{p:[{ID:'web', Service:true, Info:{pid}}]}})
+  vm.desktop()
+  vm.desktop('start','p','web')
+  window.receiveDesktop(snap(88), false, 2)
+  window.receiveDesktop({...snap(0), Error:'旧请求反馈'}, false, 1)
+  assert.equal(vm.taskMap.p[0].Info.pid, 88)
+  assert.equal(vm.isTaskPending('web','p'), false)
+  assert.equal(vm.serviceError, '旧请求反馈')
+  assert.equal(delays.at(-1), vm.pollInterval)
+})
+
+test('服务快照按后端采集顺序合并慢操作和 SSE，不依赖请求发起顺序', () => {
+  const {vm, window} = panel()
+  const snap = (Revision,pid) => ({Revision,Tasks:{p:[{ID:'web',Service:true,Info:{pid}}]},Projects:{p:{LastUsed:Revision}}})
+  vm.desktop('start','p','web')
+  vm.desktop()
+  window.receiveDesktop(snap(1,0), false, 2)
+  window.receiveDesktop(snap(3,88), false, 1)
+  assert.equal(vm.taskMap.p[0].Info.pid,88)
+  window.receiveDesktop(snap(2,0), true)
+  assert.equal(vm.taskMap.p[0].Info.pid,88)
+  window.receiveDesktop(snap(5,0), true)
+  window.receiveDesktop(snap(4,88), false, 3)
+  assert.equal(vm.taskMap.p[0].Info.pid,0)
+  assert.equal(vm.projectMeta.p.LastUsed,5)
+})
+
 test('空闲态停止桌面轮询实现 0 RPS 节能，失焦降频且 desktop-dirty 可唤醒刷新', () => {
   const { vm, window, sandbox, actions } = panel()
   const delays = []
@@ -7350,9 +7388,6 @@ test('SSE 日志流在窗口隐藏与快速恢复后按 since 增量续传并保
   }
   let vm
   const runtime = { ...vue, createApp: ({ setup }) => ({ mount() { vm = vue.proxyRefs(setup()) } }) }
-  const code = require('esbuild').buildSync({
-    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
-  }).outputFiles[0].text
   const mockFetch = async url => {
     if (String(url).startsWith('/api/settings')) return { ok: false, status: 500, text: async () => '' }
     return waveResponse({
@@ -7360,7 +7395,7 @@ test('SSE 日志流在窗口隐藏与快速恢复后按 since 增量续传并保
       Tasks: { p: [{ ID: 'api', Name: '接口', Service: true, Info: { pid: 101 } }] },
     })
   }
-  runInNewContext(code, {
+  moduleScript('./panel.ts').runInNewContext({
     window: windowObj, document: doc, fetch: mockFetch, EventSource: MockEventSource,
     module: { exports: {} }, render() {},
     require(name) { assert.equal(name, 'vue'); return runtime },
@@ -9570,9 +9605,6 @@ test('删除或归档当前项目的最后一个会话时收起空项目并保�
 })
 
 test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内置浏览器不出现孤立分隔点或截断', async () => {
-  const code = require('esbuild').buildSync({
-    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
-  }).outputFiles[0].text
   const mountInBrowser = (extraWindow = {}) => {
     const posted = []
     let dialogEl
@@ -9618,7 +9650,7 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
     }
     let vm
     const runtime = { ...vue, createApp: ({ setup }) => ({ mount() { vm = vue.proxyRefs(setup()) } }) }
-    runInNewContext(code, {
+    moduleScript('./panel.ts').runInNewContext({
       window,
       document: doc,
       requestAnimationFrame(fn) { fn(); return 1 },
@@ -9708,9 +9740,6 @@ test('仅原生桌面主壳标记激活无边框模式，窄状态栏与窄内�
 
 
 test('原生桌面壳失焦后收到聚焦、点击或按键应立即恢复激活态并同步宿主', () => {
-  const code = require('esbuild').buildSync({
-    entryPoints: [require.resolve('./panel.ts')], bundle: true, external: ['vue'], format: 'cjs', write: false,
-  }).outputFiles[0].text
   const listeners = new Map()
   const posted = []
   const classSet = new Set()
@@ -9753,7 +9782,7 @@ test('原生桌面壳失焦后收到聚焦、点击或按键应立即恢复激�
     chrome: { webview: { postMessage: raw => posted.push(JSON.parse(raw)) } },
   }
   const runtime = { ...vue, createApp: ({ setup }) => ({ mount() { vue.proxyRefs(setup()) } }) }
-  runInNewContext(code, {
+  moduleScript('./panel.ts').runInNewContext({
     window: win,
     document: doc,
     requestAnimationFrame(fn) { fn(); return 1 },

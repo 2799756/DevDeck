@@ -50,6 +50,7 @@ type desktopProject struct {
 }
 
 type desktopSnapshot struct {
+	Revision        uint64
 	WorktreeDir     string `json:",omitempty"`
 	Shells          []shellOption
 	ShellSlots      []shellSlotMeta `json:",omitempty"`
@@ -315,6 +316,7 @@ func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 	state := a.State()
 	runs := state["runs"].(map[string]Info)
 	s := &desktopSnapshot{
+		Revision:  state["revision"].(uint64),
 		Projects:  map[string]desktopProject{},
 		ShellKind: "cmd",
 		Shells:    shellOptions(),
@@ -525,59 +527,61 @@ func (a *App) waitReady(parent context.Context, t Task) error {
 	defer unregister()
 	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil {
-				return fmt.Errorf("%s 就绪超时", t.Name)
-			}
-			return fmt.Errorf("%s 已取消启动", t.Name)
-		}
+	httpProbe := strings.TrimSpace(t.HealthURL) != ""
+	var target *run
+	for ctx.Err() == nil {
 		a.mu.Lock()
 		r := a.runs[t.ID]
-		var doneCh <-chan struct{}
-		if r != nil {
-			doneCh = r.done
-		}
-		a.mu.Unlock()
-		info := a.State()["runs"].(map[string]Info)[t.ID]
-		if info.PID <= 0 {
+		if r == nil || !r.active() || r.PID <= 0 || r.stop || (target != nil && target != r) {
+			a.mu.Unlock()
 			return fmt.Errorf("%s 已退出", t.Name)
 		}
-		if t.HealthURL == "" && len(info.Ports) > 0 {
+		target = r
+		a.mu.Unlock()
+
+		// 指定健康地址时直接探测 HTTP，无需枚举系统监听端口。
+		var ready bool
+		var status, detail string
+		if httpProbe {
+			status, detail = probeTaskHealth(ctx, t, nil)
+			ready = status == "healthy"
+		} else {
+			ready = a.runHasListener(r)
+		}
+		if ready {
 			a.mu.Lock()
-			if cur := a.runs[t.ID]; cur != nil && (r == nil || cur == r) && cur.active() {
-				cur.Phase = "running"
+			// 锁外探测期间可能发生停止或重启，旧实例的成功不能放行下游。
+			if ctx.Err() != nil {
+				a.mu.Unlock()
+				break
+			}
+			if a.runs[t.ID] != r || !r.active() || r.stop {
+				a.mu.Unlock()
+				return fmt.Errorf("%s 已退出", t.Name)
+			}
+			r.recordReadyLocked()
+			r.Phase = "running"
+			if httpProbe {
+				r.HealthStatus = status
+				r.HealthDetail = detail
+				r.HealthAt = time.Now().UnixMilli()
+				r.healthProbed = true
 			}
 			a.mu.Unlock()
 			a.notifyDirty()
 			return nil
 		}
-		if t.HealthURL != "" {
-			status, detail := probeTaskHealth(ctx, t, info.Ports)
-			if status == "healthy" {
-				now := time.Now().UnixMilli()
-				a.mu.Lock()
-				if cur := a.runs[t.ID]; cur != nil && (r == nil || cur == r) && cur.active() {
-					cur.HealthStatus = status
-					cur.HealthDetail = detail
-					cur.HealthAt = now
-					cur.Phase = "running"
-					cur.healthProbed = true
-				}
-				a.mu.Unlock()
-				a.notifyDirty()
-				return nil
-			}
-		}
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
-				return fmt.Errorf("%s 就绪超时", t.Name)
+		case <-r.done:
+			if ctx.Err() == nil {
+				return fmt.Errorf("%s 已退出", t.Name)
 			}
-			return fmt.Errorf("%s 已取消启动", t.Name)
-		case <-doneCh:
-			return fmt.Errorf("%s 已退出", t.Name)
 		case <-tick.C:
 		}
 	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+		return fmt.Errorf("%s 就绪超时", t.Name)
+	}
+	return fmt.Errorf("%s 已取消启动", t.Name)
 }

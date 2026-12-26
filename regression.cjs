@@ -3,7 +3,12 @@ const fs=require('node:fs')
 const path=require('node:path')
 const {execFileSync,spawnSync}=require('node:child_process')
 const root=__dirname
+// 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
+const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^project\.go$/,['ProjectOrderAndDetect','ProjectManagementStage1','DesktopIsolation'],''],
+  [/^(desktop|metrics)\.go$/,['DesktopIsolation','WaitReady.*'],'服务快照|空闲态停止桌面轮询'],
+  [/^workbench\/(services|types)\.ts$/,[],'服务快照|服务总览|服务卡片|细粒度操作锁|空闲态停止桌面轮询|SSE 日志流|统一观测区|项目终端|双栏日志'],
   [/^workflow|^workbench\/(styles\/)?workflow/,['WorkflowPlan','WorkflowApply','ReplyGuidance'],'需求管理|项目偏好只记录|并行开发随首次发送'],
   [/^(agents|agent_history|chat_title|codex_verification|codex_server)\.go$/,['ReplyGuidance','AgentValidation','CodexVerification.*'],'Codex 测试失败|侧栏收尾'],
   [/^parallel_/,['Parallel.*'],'工作树准备|工作树直接应用|工作树冲突|并行开发随首次发送'],
@@ -30,9 +35,10 @@ function select(files){
       names.forEach(name=>go.add(name))
       if(terms)node.add(terms)
     }
-    if(/^[\w-]+\.go$/.test(file) && (!found || file.endsWith('_test.go'))){
+    if(/^[\w-]+\.go$/.test(file)){
       const source=path.join(root,file.replace(/(_test)?\.go$/,'_test.go'))
       if(fs.existsSync(source))for(const [,name] of fs.readFileSync(source,'utf8').matchAll(/^func Test(\w+)\(/gm)){
+        if(integration.has(name))continue
         found=true
         go.add(name)
       }
@@ -50,11 +56,17 @@ function run(bin,args){
   if(result.status!==0 || emptyNode || /\[no tests to run\]|^# pass 0$|^ℹ pass 0$/m.test(output)){
     console.error(output)
     process.exitCode=1
-  }else console.log(output.split(/\r?\n/).filter(line=>/^(ok\s|[#ℹ] (fail|duration_ms))/.test(line) && !line.endsWith('.test.cjs')).join('\n'))
+  }else console.log(output.split(/\r?\n/).filter(line=>/^(ok\s|[#ℹ] (pass|fail|duration_ms))/.test(line) && !line.includes('# SKIP') && !line.endsWith('.test.cjs')).join('\n'))
 }
 // 默认仅执行命中的局部组，保留未映射路径供人工补测。
 function main(files){
-  const {go,node,missing}=select(files.length?files:changed())
+  const paths=files.length?files:changed()
+  const sources=paths.filter(file=>!/^regression(\.test)?\.cjs$/.test(path.relative(root,path.resolve(root,file))))
+  if(sources.length!==paths.length){
+    run(process.execPath,['--test','--test-reporter=tap','regression.test.cjs'])
+    if(!sources.length)return
+  }
+  const {go,node,missing}=select(sources)
   if(missing.length)console.warn('未映射，需另选相关测试：'+missing.join('、'))
   if(!go.length&&!node.length){console.warn('没有匹配的回归组');process.exitCode=2;return}
   if(go.length){

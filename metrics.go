@@ -46,8 +46,8 @@ func workingSet(pid uint32) float64 {
 	return 0
 }
 
-// collectListeningPorts 通过系统 IP Helper API 收集受管进程正在监听的本地 TCP 端口。
-func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
+// visitListeningPorts 遍历 IPv4 和 IPv6 监听表，回调返回 true 时提前结束。
+func visitListeningPorts(visit func(uint32, int) bool) bool {
 	for _, spec := range []struct {
 		family  uint32
 		rowSize int
@@ -64,7 +64,7 @@ func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
 			if len(buf) > 0 {
 				ptr = uintptr(unsafe.Pointer(&buf[0]))
 			}
-			r1, _, _ := procGetExtendedTCPTable.Call(ptr, uintptr(unsafe.Pointer(&size)), 1, uintptr(spec.family), tcpTableOwnerPidListener, 0)
+			r1, _, _ := procGetExtendedTCPTable.Call(ptr, uintptr(unsafe.Pointer(&size)), 0, uintptr(spec.family), tcpTableOwnerPidListener, 0)
 			if r1 == 0 {
 				break
 			}
@@ -85,14 +85,19 @@ func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
 				break
 			}
 			pid := binary.LittleEndian.Uint32(buf[off+spec.pidOff : off+spec.pidOff+4])
-			k, ok := owners[pid]
-			if !ok {
-				continue
-			}
 			port := int(binary.BigEndian.Uint16(buf[off+spec.portOff : off+spec.portOff+2]))
-			if port <= 0 {
-				continue
+			if port > 0 && visit(pid, port) {
+				return true
 			}
+		}
+	}
+	return false
+}
+
+// collectListeningPorts 为完整状态快照收集各任务去重、排序后的监听端口。
+func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
+	visitListeningPorts(func(pid uint32, port int) bool {
+		if k, ok := owners[pid]; ok {
 			info := out[k]
 			if !slices.Contains(info.Ports, port) {
 				info.Ports = append(info.Ports, port)
@@ -100,7 +105,8 @@ func collectListeningPorts(owners map[uint32]string, out map[string]Info) {
 				out[k] = info
 			}
 		}
-	}
+		return false
+	})
 }
 
 type jobAccounting struct {
@@ -120,6 +126,50 @@ type sampleJob struct {
 	key string
 }
 
+// duplicateJobLocked 在持有 App.mu 时复制活跃实例的作业句柄，由调用方在锁外关闭。
+func (r *run) duplicateJobLocked() windows.Handle {
+	self := windows.CurrentProcess()
+	var dup windows.Handle
+	if !r.active() || windows.DuplicateHandle(self, r.job, self, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS) != nil {
+		return 0
+	}
+	return dup
+}
+
+// visitJobPIDs 枚举作业内的主进程和子进程，查询失败时等待下一次采样。
+func visitJobPIDs(job windows.Handle, visit func(uint32)) {
+	var ids struct {
+		Assigned, Count uint32
+		IDs             [2048]uintptr
+	}
+	if windows.QueryInformationJobObject(job, 3, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids)), nil) == nil {
+		for _, n := range ids.IDs[:ids.Count] {
+			visit(uint32(n))
+		}
+	}
+}
+
+// runHasListener 只匹配本次启动所属的进程树，找到首个监听端口即可。
+func (a *App) runHasListener(r *run) bool {
+	a.mu.Lock()
+	job := r.duplicateJobLocked()
+	a.mu.Unlock()
+	if job == 0 {
+		return false
+	}
+	defer windows.CloseHandle(job)
+	owners := make(map[uint32]bool)
+	visitJobPIDs(job, func(pid uint32) { owners[pid] = true })
+	return len(owners) > 0 && visitListeningPorts(func(pid uint32, _ int) bool { return owners[pid] })
+}
+
+// recordReadyLocked 保留首次观察到服务就绪的耗时。
+func (r *run) recordReadyLocked() {
+	if r.ReadySeconds == 0 {
+		r.ReadySeconds = max(1, int(time.Since(r.start).Seconds()))
+	}
+}
+
 // measure 在全局锁外采样，副本仅在系统查询期间持有。
 func (j sampleJob) measure(owners map[uint32]string, now time.Time, info Info, a *App) Info {
 	defer windows.CloseHandle(j.job)
@@ -135,17 +185,10 @@ func (j sampleJob) measure(owners map[uint32]string, now time.Time, info Info, a
 		}
 		a.mu.Unlock()
 	}
-	var ids struct {
-		Assigned, Count uint32
-		IDs             [2048]uintptr
-	}
-	if windows.QueryInformationJobObject(j.job, 3, uintptr(unsafe.Pointer(&ids)), uint32(unsafe.Sizeof(ids)), nil) == nil {
-		for _, n := range ids.IDs[:ids.Count] {
-			pid := uint32(n)
-			owners[pid] = j.key
-			info.Memory += workingSet(pid)
-		}
-	}
+	visitJobPIDs(j.job, func(pid uint32) {
+		owners[pid] = j.key
+		info.Memory += workingSet(pid)
+	})
 	return info
 }
 
@@ -156,12 +199,10 @@ func (a *App) State() map[string]any {
 	var jobs []sampleJob
 	instances := make(map[string]*run)
 	a.mu.Lock()
-	self := windows.CurrentProcess()
 	for k, r := range a.runs {
 		out[k] = r.Info
 		instances[k] = r
-		var dup windows.Handle
-		if r.active() && windows.DuplicateHandle(self, r.job, self, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS) == nil {
+		if dup := r.duplicateJobLocked(); dup != 0 {
 			jobs = append(jobs, sampleJob{r, dup, k})
 		}
 	}
@@ -184,12 +225,12 @@ func (a *App) State() map[string]any {
 		if !r.active() || instances[k] != r {
 			out[k] = r.Info
 		} else if info := out[k]; len(info.Ports) > 0 {
-			if r.ReadySeconds == 0 {
-				r.ReadySeconds = max(1, int(time.Since(r.start).Seconds()))
-			}
+			r.recordReadyLocked()
 			info.ReadySeconds = r.ReadySeconds
 			out[k] = info
 		}
 	}
-	return map[string]any{"projects": slices.Clone(a.projects), "runs": out}
+	// 按最终核对任务状态的顺序编号，慢启动完成后的快照也能覆盖较早的查询。
+	a.stateRevision++
+	return map[string]any{"projects": slices.Clone(a.projects), "runs": out, "revision": a.stateRevision}
 }

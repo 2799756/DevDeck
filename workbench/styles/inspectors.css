@@ -64,6 +64,10 @@
 /* 右侧按需项目文件树 */
 /* 窗口缩小时优先压缩文件栏，放大后恢复用户设定的宽度。 */
 .layoutSplit:has(.fileDrawer):not(:has(.servicesPage)) .workspace { flex: 1 0 340px; }
+/* 侧栏和文件栏各保留 180px、200px，余下空间不足时允许对话区继续收窄。 */
+.layoutSplit:has(.fileDrawer):has(.sidebar:not([style*="display: none"])) .workspace {
+  flex-basis: min(340px, 100% - 380px);
+}
 .layoutSplit:has(.fileDrawer):has(.browserPane) .workspace { flex-shrink: 1; }
 .fileDrawer {
   position: relative; width: var(--file-width, 284px); flex: 0 1 auto; min-width: 200px;

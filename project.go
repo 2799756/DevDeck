@@ -49,9 +49,10 @@ type Project struct {
 type App struct {
 	mu sync.Mutex
 
-	projects []Project
-	runs     map[string]*run
-	file     string
+	stateRevision uint64
+	projects      []Project
+	runs          map[string]*run
+	file          string
 }
 
 // Detect 识别项目中的构建和启动命令。
