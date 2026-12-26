@@ -11,6 +11,27 @@ import (
 	w "github.com/lxn/win"
 )
 
+func TestShellIconSizes(t *testing.T) {
+	for _, size := range []int32{48, 24, 40, 20, 32, 16} {
+		icon := buildAppIcon(size)
+		if icon == 0 {
+			t.Fatalf("missing %dpx icon", size)
+		}
+		defer w.DestroyIcon(icon)
+		var info w.ICONINFO
+		if !w.GetIconInfo(icon, &info) {
+			t.Fatal("GetIconInfo failed")
+		}
+		defer w.DeleteObject(w.HGDIOBJ(info.HbmColor))
+		defer w.DeleteObject(w.HGDIOBJ(info.HbmMask))
+		var bitmap w.BITMAP
+		if w.GetObject(w.HGDIOBJ(info.HbmColor), unsafe.Sizeof(bitmap), unsafe.Pointer(&bitmap)) == 0 ||
+			bitmap.BmWidth != size || bitmap.BmHeight != size {
+			t.Errorf("wanted %dpx icon, got %dx%d", size, bitmap.BmWidth, bitmap.BmHeight)
+		}
+	}
+}
+
 // TestShellSplash 验证头像资源可解码，首帧和超时消息重复到达也只释放一次。
 func TestShellSplash(t *testing.T) {
 	prev := currentShell

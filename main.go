@@ -18,6 +18,7 @@ var (
 	user32             = windows.NewLazySystemDLL("user32.dll")
 	procRegisterHotKey = user32.NewProc("RegisterHotKey")
 	procCreateIconRes  = user32.NewProc("CreateIconFromResourceEx")
+	procLoadIconScaled = comctl32DLL.NewProc("LoadIconWithScaleDown")
 )
 
 var (
@@ -119,9 +120,16 @@ func storeSettings(s globalSettings) {
 	}
 }
 
-// buildAppIcon 从工作台共用的透明 PNG 创建原生图标。
-func buildAppIcon() w.HICON {
-	return mascotIcon(32)
+// 优先使用 EXE 图标组中的对应尺寸，缺少该尺寸时从较大图标缩小。
+func buildAppIcon(size int32) w.HICON {
+	if procLoadIconScaled.Find() == nil {
+		var icon w.HICON
+		hr, _, _ := procLoadIconScaled.Call(uintptr(w.GetModuleHandle(nil)), 1, uintptr(size), uintptr(size), uintptr(unsafe.Pointer(&icon)))
+		if hr == 0 && icon != 0 {
+			return icon
+		}
+	}
+	return mascotIcon(size)
 }
 
 // mascotIcon 让 Windows 按目标像素尺寸解码头像。
@@ -223,11 +231,15 @@ func main() {
 		deck.projects[i].upgradeMavenStart()
 	}
 	inst := w.GetModuleHandle(nil)
-	appIcon = buildAppIcon()
+	appIcon = buildAppIcon(w.GetSystemMetrics(w.SM_CXICON))
 	if appIcon != 0 {
 		defer w.DestroyIcon(appIcon)
 	} else {
 		appIcon = w.LoadIcon(0, w.MAKEINTRESOURCE(32512))
+	}
+	smallIcon := buildAppIcon(w.GetSystemMetrics(w.SM_CXSMICON))
+	if smallIcon != 0 {
+		defer w.DestroyIcon(smallIcon)
 	}
 	cls := w.WNDCLASSEX{
 		HInstance:     inst,
@@ -235,7 +247,7 @@ func main() {
 		LpfnWndProc:   syscall.NewCallback(proc),
 
 		HIcon:   appIcon,
-		HIconSm: appIcon,
+		HIconSm: smallIcon,
 	}
 	cls.CbSize = uint32(unsafe.Sizeof(cls))
 	if w.RegisterClassEx(&cls) == 0 {

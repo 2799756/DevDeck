@@ -352,6 +352,7 @@ type uiShell struct {
 	viewHidden    bool
 	navigated     bool
 	splash        w.HICON
+	icons         [2]w.HICON
 	splashTimeout *time.Timer
 	createEnvProc uintptr
 	cacheDir      string
@@ -667,6 +668,21 @@ func onWebMessageReceived(this *shellHandler, sender uintptr, args *shellComObj)
 		w.PostMessage(s.hwnd, shellFlashMsg, 0, 0)
 	}
 	return 0
+}
+
+func (s *uiShell) updateIcons() {
+	// WM_SETICON 的 ICON_SMALL 和 ICON_BIG 分别为 0、1。
+	for kind, size := range []int32{16, 32} {
+		icon := buildAppIcon(s.px(size))
+		if icon == 0 {
+			continue
+		}
+		w.SendMessage(s.hwnd, w.WM_SETICON, uintptr(kind), uintptr(icon))
+		if old := s.icons[kind]; old != 0 {
+			w.DestroyIcon(old)
+		}
+		s.icons[kind] = icon
+	}
 }
 
 func (s *uiShell) px(v int32) int32 {
@@ -990,6 +1006,7 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	case 0x02E0: // WM_DPICHANGED
 		if s != nil && b != nil {
 			s.dpi = int32(a & 0xFFFF)
+			s.updateIcons()
 			rc := (*w.RECT)(b)
 			w.SetWindowPos(h, 0, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, w.SWP_NOZORDER|w.SWP_NOACTIVATE)
 			s.resizeWebView()
@@ -1286,8 +1303,6 @@ func runUIShell() error {
 
 	initShellVtbls()
 	inst := w.GetModuleHandle(nil)
-	icon := buildAppIcon()
-	defer w.DestroyIcon(icon)
 
 	clsName := u("Orvix.FramelessShell.01")
 	cls := w.WNDCLASSEX{
@@ -1295,8 +1310,6 @@ func runUIShell() error {
 		LpszClassName: clsName,
 		LpfnWndProc:   syscall.NewCallback(shellWndProc),
 		HCursor:       w.LoadCursor(0, w.MAKEINTRESOURCE(32512)),
-		HIcon:         icon,
-		HIconSm:       icon,
 	}
 	cls.CbSize = uint32(unsafe.Sizeof(cls))
 	if w.RegisterClassEx(&cls) == 0 {
@@ -1345,6 +1358,14 @@ func runUIShell() error {
 			s.dpi = int32(d)
 		}
 	}
+	s.updateIcons()
+	defer func() {
+		for _, icon := range s.icons {
+			if icon != 0 {
+				w.DestroyIcon(icon)
+			}
+		}
+	}()
 	s.splash = mascotIcon(s.px(152))
 	defer s.clearSplash()
 	s.applyDwm()
