@@ -285,7 +285,7 @@ func (c *acpClient) runSession(s acpSession, q agentRequest, dir, prompt string,
 	if !validSlug(effort) {
 		effort = q.AgyEffort
 	}
-	emit(agentEvent{ID: q.ID, Agent: "Antigravity", Model: stat.Model, Effort: effort})
+	emit(agentEvent{ID: q.ID, Agent: "Antigravity", Model: stat.Model, Effort: effort, agySession: s.SessionID})
 	t := &acpTurn{q: q, dir: dir, session: s.SessionID, stat: stat, emit: emit, tools: make(map[string]*acpTool)}
 	return c.prompt(t, prompt, decisions)
 }

@@ -233,6 +233,7 @@ export type Session = {
   Tasks?: AgentTask[]
   Follows?: FollowItem[] | null
   ForkOf?: number
+  AgyChild?: string
   ParentID?: number
   SubTask?: string
   ActiveSubtasks?: number[]
@@ -317,11 +318,6 @@ export type Draft = {
   model: string
   effort: string
   write: boolean
-}
-// 子线程右侧抽屉专用草稿与权限配置，与主对话草稿严格隔离。
-export type SubtaskDraft = {
-  text: string
-  mode: string
 }
 export type Profile = {
   Claude?:boolean

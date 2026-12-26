@@ -1,29 +1,13 @@
 /* ============ 交互式子线程卡片、右侧分栏抽屉与同步结论卡 ============ */
 
-/* 侧栏主会话上的超紧凑子线程计数徽标（约 24-30px，避免挤压主会话标题） */
-.sessionSubtasksBadge {
-  display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: none;
-  height: 17px; min-width: 24px; padding: 0 6px; border-radius: var(--radius-pill);
-  font-size: var(--fs-2xs); font-weight: var(--fw-medium); line-height: 1; white-space: nowrap;
-  background: var(--segment-bg); color: var(--muted); border: none;
-  font-variant-numeric: tabular-nums;
-}
-.sessionSubtasksIcon { width: 10.5px; height: 10.5px; flex: none; opacity: .82; }
-.sessionSubtasksBadge .subtaskLiveDot { width: 5px; height: 5px; }
-.sessionSubtasksBadge.live {
-  background: var(--blue-soft); color: var(--blue);
-}
-.sessionSubtasksBadge.waiting {
-  background: var(--amber-soft); color: var(--amber);
-}
+
 .subtaskLiveDot {
   width: 6px; height: 6px; border-radius: 50%; flex: none;
   background: var(--blue);
   box-shadow: 0 0 0 2px var(--blue-soft);
 }
 .subtaskLiveDot.waiting,
-.subtaskStatusBadge.waiting .subtaskLiveDot,
-.sessionSubtasksBadge.waiting .subtaskLiveDot {
+.subtaskStatusBadge.waiting .subtaskLiveDot {
   background: var(--amber);
   box-shadow: 0 0 0 2px var(--amber-soft);
 }
@@ -34,12 +18,6 @@
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.86); }
 }
-
-/* 顶栏「子线程 (N)」切换按钮 */
-.topBtn.subtaskTopBtn { padding: 0 10px; gap: 5px; font-size: var(--fs-xs); font-weight: var(--fw-medium); }
-.topBtn.subtaskTopBtn.waiting { color: var(--amber); }
-.topBtn.subtaskTopBtn .badgeDot.running { background: var(--blue); }
-.topBtn.subtaskTopBtn .badgeDot.waiting { background: var(--amber); }
 
 /* 主对话区域与右侧子线程抽屉的分栏容器 */
 .chatSplitBody {
@@ -143,7 +121,8 @@
 
 /* 右侧分栏子线程抽屉 */
 .subtaskDrawer {
-  width: clamp(360px, 42%, 540px);
+  position: relative;
+  width: clamp(280px, var(--child-width, 42%), 100% - 360px);
   flex: none; min-width: 0; min-height: 0;
   display: flex; flex-direction: column;
   border-left: 1px solid var(--line-strong);
@@ -156,35 +135,10 @@
   background: var(--surface); background-image: var(--sheen);
   border-bottom: 1px solid var(--line);
 }
-.subtaskTabBar {
-  display: flex; align-items: center; gap: 4px;
-  overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
-}
-.subtaskTabBar::-webkit-scrollbar { display: none; }
-.subtaskTab {
-  display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 200px;
-  height: 26px; padding: 0 9px; border-radius: var(--radius-pill);
-  font-size: var(--fs-xs); color: var(--muted);
-  background: var(--surface-2); border: 1px solid var(--line);
-  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
-}
-.subtaskTab:hover { color: var(--ink); border-color: var(--line-strong); }
-.subtaskTab.active {
-  background: var(--selected); color: var(--ink); font-weight: var(--fw-medium);
-  border-color: color-mix(in srgb, var(--blue) 42%, var(--line-strong));
-  box-shadow: var(--shadow-rim);
-}
-.subtaskTabName { white-space: nowrap; flex: none; }
-.subtaskTabTask {
-  color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-weight: 400;
-}
 .subtaskHeadRow {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
 }
-.subtaskHeadIdentity {
-  display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
-}
+.childIdentity { display: grid; flex: 1; min-width: 0; gap: 2px; text-align: left; }
 .subtaskHeadAgent {
   font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
@@ -194,8 +148,6 @@
   font-size: var(--fs-xs); color: var(--muted); line-height: 1.4;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.subtaskHeadTaskText { color: var(--ink-body); }
-.subtaskHeadModel { color: var(--muted); opacity: .88; font-size: var(--fs-xs); }
 .subtaskHeadActions { display: flex; align-items: center; gap: 4px; flex: none; }
 .subtaskSyncBtn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -214,7 +166,6 @@
   display: flex; flex-direction: column; align-items: center; gap: 8px;
 }
 .subtaskEmptyState.err { color: var(--red); }
-.subtaskUserBubble { max-width: 90%; padding: 9px 13px; }
 .subtaskOriginBadge {
   display: inline-flex; align-items: center; margin-right: 6px; padding: 1px 6px;
   border-radius: var(--radius-pill); font-size: var(--fs-2xs); font-weight: var(--fw-medium);
@@ -222,65 +173,28 @@
   border: 1px solid color-mix(in srgb, var(--blue) 26%, transparent);
   vertical-align: 1px;
 }
-.subtaskApprovalCard { padding: 12px 14px; }
-
-/* 抽屉底部专属输入区 */
-.subtaskDrawerFoot {
-  flex: none; padding: 10px 12px 12px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-.subtaskComposerCard {
-  background: var(--composer-sheen), var(--composer-bg);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-md);
-  padding: 8px 10px 7px; box-shadow: var(--shadow-sm);
-  transition: border-color .14s ease, box-shadow .14s ease;
-}
-.subtaskComposerCard:focus-within {
-  border-color: var(--line-bright); box-shadow: var(--focus-ring), var(--shadow-sm);
-}
-.subtaskComposerInput {
-  width: 100%; border: none; resize: none; background: transparent;
-  font-size: var(--fs-label); line-height: 1.55; min-height: 40px; max-height: 150px;
-}
-@media (forced-colors: none) {
-  .subtaskComposerInput:is(:focus, :focus-visible) { outline: none; }
-}
-.subtaskComposerInput::placeholder { color: var(--muted); font-size: var(--fs-sm); }
-.subtaskComposerBar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
-}
-.subtaskComposerLeft { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
-.subtaskComposerRight { display: flex; align-items: center; gap: 6px; flex: none; }
-.subtaskPermSelect { height: 24px; padding: 0 8px; font-size: var(--fs-xs); border-radius: var(--radius-sm); }
-.subtaskModeHint { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
-.subtaskModeHint.writable { color: var(--amber); font-weight: var(--fw-medium); }
-.subtaskStopBtn {
-  background: var(--red-soft); color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 32%, transparent);
-  box-shadow: var(--shadow-sm);
-}
-.subtaskStopBtn:hover:enabled {
-  background: var(--danger-solid); color: var(--action-fg);
-  border-color: transparent; box-shadow: var(--shadow-danger);
-}
-
-/* 窄工作区 (< 980px)：抽屉优雅滑覆在右侧，避免双栏同时挤压截断 */
-@container chatSplit (max-width: 979px) {
+/* 宽度不足时覆盖在主对话上方，仍可拖动左边缘。 */
+@container chatSplit (max-width: 679px) {
   .subtaskDrawer {
     position: absolute; inset: 0 0 0 auto; z-index: 40;
-    width: min(100%, 460px);
+    width: clamp(min(280px, 100%), var(--child-overlay-width, 100%), 100%);
     box-shadow: var(--shadow-modal);
   }
+  .subtaskDrawer > .deskGrip { left: 0; width: 8px; }
 }
-@media (max-width: 980px) {
-  .subtaskDrawer {
-    position: absolute; inset: 0 0 0 auto; z-index: 40;
-    width: min(100%, 460px);
-    box-shadow: var(--shadow-modal);
-  }
+.subtaskDrawer > .deskGrip { display: block; }
+.chatSplitBody:has(> .childPopover) > .chatMainColumn .chatCanvas {
+  padding-top: var(--child-list-height, 0px);
 }
+.childPopover {
+  position: absolute; z-index: 45; top: 8px; right: 10px;
+  display: flex; flex-direction: column;
+  width: min(320px, 100% - 20px); max-height: min(360px, 40%);
+  overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-md);
+  background: var(--surface); box-shadow: var(--shadow-card);
+}
+.childPopover .childList { flex: 0 1 auto; overscroll-behavior: contain; }
+.childPopover .childRow { flex: none; padding: 9px 10px; }
 @container workspace (max-width: 560px) {
   .subtaskStrip { margin-left: 0; grid-template-columns: 1fr; }
 }
@@ -294,3 +208,14 @@
     }
   }
 }
+
+.childList { padding: 4px; gap: 2px; }
+.childRow { display: flex; align-items: center; gap: 9px; padding: 12px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.childRow:hover, .childRow:focus-visible { background: var(--blue-soft); }
+.childRow > svg { flex: none; }
+.subtaskDrawer { container: childPane / inline-size; }
+@container childPane (max-width: 420px) {
+  .subtaskSyncBtn span { display: none; }
+  .subtaskHeadRow { gap: 5px; }
+}
+.subtaskDrawer > .deskBody { overflow: hidden; }

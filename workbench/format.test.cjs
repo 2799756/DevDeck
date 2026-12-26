@@ -16,6 +16,18 @@ function loadFormat() {
   return mod.exports
 }
 
+test('子代理会话链接与临时工作区显示短标签', () => {
+  const {renderMarkdown}=loadFormat()
+  const id='12345678-abcd-4321-abcd-123456789abc'
+  const dir='C:\\Users\\Test\\AppData\\Roaming\\Orvix\\chat-workspaces\\123456789'
+  const html=renderMarkdown('[`'+id+'`](conversation://'+id+') `'+dir+'` '+dir+'。')
+  assert.ok(html.includes('data-conversation="'+id+'"'))
+  assert.equal(html.replace(/<[^>]+>/g,''),'查看过程 对话目录 对话目录。')
+  assert.match(renderMarkdown('[检查目录](conversation://'+id+')'),/>检查目录<\/button>/)
+  assert.doesNotMatch(renderMarkdown('[x](conversation://../other) `[x](conversation://'+id+')`'),/data-conversation/)
+  assert.match(renderMarkdown('`'+dir+'\\hello.ts`'),/data-local-file=/)
+})
+
 test('流式 Markdown 跨分片与完整渲染一致，切换会话和改写正文不复用旧内容', () => {
   const { createMarkdownStream, renderMarkdown } = loadFormat()
   const stream = createMarkdownStream()

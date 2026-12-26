@@ -556,6 +556,22 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		d.handleProjectReorder(out, r)
 		return
 	}
+	if path == "/api/agy-children" && r.Method == "GET" {
+		id, _ := strconv.Atoi(r.URL.Query().Get("session"))
+		d.mu.Lock()
+		var parent, profile string
+		for _, s := range d.latest.Chats {
+			if id > 0 && s.ID == id && s.Lead == "Antigravity" {
+				parent, profile = s.agySession, s.AgyProfile
+				break
+			}
+		}
+		d.mu.Unlock()
+		home := agyProfileHome(filepath.Dir(d.app.file), profile)
+		children := agyChildren(home, parent, r.URL.Query().Get("child"))
+		_ = json.NewEncoder(out).Encode(children)
+		return
+	}
 	if path == "/api/chat-preview" && r.Method == "GET" {
 		if !d.serveChatPreview(out, r) {
 			fail(404, "图片已失效或不可访问")

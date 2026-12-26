@@ -223,6 +223,10 @@ function spaceMixedText(text: string): string {
 }
 
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
+function workspaceLabel(path: string) {
+  return '<span class="mdValue" title="' + path + '">对话目录</span>'
+}
+
 function inlineMarkdown(raw: string, session: number): string {
   const tokens: string[] = []
   const stash = (html: string) => {
@@ -235,7 +239,8 @@ function inlineMarkdown(raw: string, session: number): string {
   const codeLabels = new Map<string, string>()
   text = text.replace(/`([^`\n]+)`/g, (_, code: string) => {
     const url = /^https?:\/\/[^\s<>]+$/i.test(code) ? webLink(code) : ''
-    const token = stash(url || changeSummary(code) || pushSummary(code) || technicalValue(code) || chatFileButton(code) || inlineValue(code))
+    const workspace = /^[a-z]:[\\/].*?[\\/]Orvix[\\/]chat-workspaces[\\/]\d+[\\/]?$/i.test(code) ? workspaceLabel(code) : ''
+    const token = stash(workspace || url || changeSummary(code) || pushSummary(code) || technicalValue(code) || chatFileButton(code) || inlineValue(code))
     codeLabels.set(token, code)
     return token
   })
@@ -243,6 +248,11 @@ function inlineMarkdown(raw: string, session: number): string {
   text = text.replace(/!?\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (original, label: string, value: string) => {
     const { path: target, location } = chatFileTarget(value)
     label = label.replace(/\x00T\d+\x00/g, token => codeLabels.get(token) ?? '')
+    const conversation = /^conversation:\/\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(target)
+    if (conversation && !original.startsWith('!')) {
+      const id = conversation[1].toLowerCase()
+      const caption = !label || label.toLowerCase() === id ? '查看过程' : label
+      return stash('<button type="button" class="projectLink" data-conversation="' + id + '" title="子代理会话 ' + id + '">' + caption + '</button>')
     }
     const uri = /^file:/i.test(target)
     const path = uri ? localFilePath(target) : target.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -278,6 +288,8 @@ function inlineMarkdown(raw: string, session: number): string {
     text = text.replace(/[（(](\d+)\s*\/\s*(\d+)[）)]/g, (all, passed, total) =>
       passed === total && Number(total) > 0 ? stash(`<span class="mdPositive">${all}</span>`) : all)
   }
+  text = text.replace(/(^|[\s（(：，。*])([a-z]:[\\/][^\s\x00，。；！？、（）()*<>|":]+?[\\/]Orvix[\\/]chat-workspaces[\\/]\d+[\\/]?)(?=$|[\s，。；！？、）)*,;])/gi,
+    (_, prefix, path) => prefix + stash(workspaceLabel(path)))
   // 普通正文以空白或标点为界，含空格的路径可用行内代码包裹。
   text = text.replace(/(^|[\s（(：，。*])((?:(?:file:\/\/(?:localhost)?\/|\/)?[a-z]:[\\/])?[^\s\x00，。；！？、（）()*<>|":]+?\.[\w-]+(?:#L[\dCL-]+|:\d+(?:[:-]\d+)?)?)(?=$|[\s\x00，。；！？、）)*,;]|\.(?:\s|$))/gi,
     (all, prefix, path) => {
@@ -479,7 +491,7 @@ export function createMarkdownStream() {
 
 // 只折叠纯文件枚举，包含原因、风险或其他正文时保持整段可见。
 function fileDisclosure(html: string): string {
-  if (!html.includes('class="projectLink"')) return ''
+  if (!html.includes('class="projectLink"') || html.includes('data-conversation=')) return ''
   const start = html.indexOf('<button type="button" class="projectLink"')
   if (start < 0) return ''
   const label = html.slice(0, start).replace(/<\/?strong>|<svg class="mdSymbol"[^>]*>.*?<\/svg>/g, '').trim()

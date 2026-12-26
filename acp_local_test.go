@@ -394,3 +394,54 @@ func TestLocalACPParallel(t *testing.T) {
 		t.Fatalf("原请求和引导的回复未连续到达：%+v", messages)
 	}
 }
+
+// 使用本地模拟模型驱动真实 CLI 派发，再从独立 ACP 连接恢复同一个子会话。
+func TestLocalACPChildFollowup(t *testing.T) {
+	var calls atomic.Int32
+	localACPFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		count := calls.Add(1)
+		if count == 1 {
+			if !strings.Contains(string(body), "invoke_subagent") {
+				t.Error("缺少原生子代理工具")
+			}
+			localACPReply(w, rpcFields{"functionCall": rpcFields{"name": "invoke_subagent", "args": rpcFields{"Role": "Worker", "TypeName": "research", "Prompt": "Reply worker pong"}}})
+		} else if strings.Contains(string(body), "direct followup") {
+			localACPReply(w, rpcFields{"text": "direct reply"})
+		} else {
+			localACPReply(w, rpcFields{"text": "worker pong"})
+		}
+	})
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	run := func(thread, prompt string) string {
+		q := agentRequest{ID: 1, Project: "p", Lead: "Antigravity", Thread: thread, Prompt: prompt, requireOriginal: true}
+		args, err := sessionArgs(q.Lead, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, cleanup, err := agyRestrictedArgs(args, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		var stat callStat
+		body, err := agyTransport(ctx, append(args, "--disable-telemetry"), dir, func(r, w *os.File) (string, error) {
+			return agyTurn(ctx, r, w, q, dir, prompt, &stat, nil, func(e agentEvent) {})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if thread != "" && (thread != stat.nativeID || body != "direct reply") {
+			t.Fatal("追问未恢复原子会话")
+		}
+		return stat.nativeID
+	}
+	parent := run("", "delegate")
+	rows := agyChildren(os.Getenv("USERPROFILE"), parent, "")
+	if len(rows) != 1 {
+		t.Fatal("派发后的子会话数量异常", len(rows))
+	}
+	run(rows[0].ID, "direct followup")
+}

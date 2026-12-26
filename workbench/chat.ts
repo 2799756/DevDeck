@@ -4,11 +4,12 @@ import { confirmAction } from './confirm'
 import { useHistoryWindow } from './history'
 import { useHistoryPages } from './historyPages'
 import { isSteer, maxAttachments, maxTextMiB, standaloneChat } from './types'
+import { formatModelName } from './modelNames'
 import { createRelays } from './relays'
 import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, reactive, ref, shallowReactive, watch, onScopeDispose } from 'vue'
-import type { AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
+import type { Message, Activity, AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
 import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode, pathSearchTerm } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
@@ -36,7 +37,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const {diagnostics,missing}=usage
   const {
     isBrowser, mockHost, connectionState, hasFork, openers, agentPopover, permissionPopoverOpen,
-    projects, saved, empty, sessions, drafts, subtaskDrafts, current,
+    projects, saved, empty, sessions, drafts, current,
     filter, active, project, idleProjectID, draft, models, history,
     editor, notice, modelError, pending, deleting, limit,
     targetProject, query,
@@ -502,7 +503,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const agents = ['Codex', 'Claude Code', 'Antigravity']
   // 判断已保存 CLI 会话当前是否允许原位切换（排除 API、忙碌、失联、已归档与含待发队列的会话）。
   function canInPlaceSwitch(s?: Session, targetProvider?: string) {
-    if (!s || !providers.value.has(s.ID)) return false
+    if (!s || s.AgyChild || !providers.value.has(s.ID)) return false
     if (s.Lead === 'API' || targetProvider === 'API') return false
     if (targetProvider && !agents.includes(targetProvider)) return false
     if (busy(s) || s.Detached || s.Status === '已归档' || !!s.Follows?.length) return false
@@ -692,37 +693,30 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function subtaskById(id: number) {
     return saved.value.find(s => s.ID === id && !!s.ParentID)
   }
-  // 统计指定主会话下的子线程总数、运行中与待确认数量，供侧栏和顶栏徽标复用。
-  function parentSubtaskStats(parentId: number) {
-    const list = childrenByParent.value.get(parentId)
-    if (!list?.length) return null
-    let activeCount = 0
-    let waitingCount = 0
-    for (const c of list) {
-      if (c.Status === '待确认') waitingCount++
-      if (busy(c)) activeCount++
-    }
-    return { count: list.length, activeCount, waitingCount }
-  }
   const openSubtaskId = ref(0)
-  const subtaskBodyEl = ref<HTMLElement>()
-  const subtaskInputEl = ref<HTMLTextAreaElement>()
   const syncingSubtaskId = ref(0)
-  const subtaskHistoryLoading = ref(0)
-  const subtaskHistoryError = ref('')
   // 当前主对话挂载的全部子线程与汇总状态。
   const activeSubtasks = computed(() => {
     const s = active.value
     if (!s || s.ParentID) return []
     return childrenByParent.value.get(s.ID) ?? []
   })
-  const activeSubtaskStats = computed(() => active.value ? parentSubtaskStats(active.value.ID) : null)
   // 当前右侧分栏打开的子线程（严格限定归属当前主对话，避免跨会话串台）。
   const activeSubtask = computed<Session | undefined>(() => {
     const id = openSubtaskId.value
     if (!id || !active.value) return undefined
     return saved.value.find(s => s.ID === id && s.ParentID === active.value!.ID)
   })
+  function childStatus(c?:Session, native?:string) {
+    const status = c && busy(c) ? c.Status : native || c?.Status
+    const failed = c && !native && testsFailed(c)
+    if (status === '待确认') return {statusKey:'waiting', statusLabel:c?.AwaitingInput ? '待回答' : '待确认'}
+    if (status === '等待中') return {statusKey:'queued', statusLabel:'排队中'}
+    if (status === '进行中' || (c && pending.value.has(c.ID))) return {statusKey:'running', statusLabel:'执行中'}
+    if (failed || status === '失败' || status === '超时') return {statusKey:'failed', statusLabel:failed ? '测试失败' : status}
+    if (status === '已完成') return {statusKey:'done', statusLabel:status}
+    return {statusKey:'stopped', statusLabel:status || '暂无状态'}
+  }
   // 将子线程 ID 列表转为内联卡片渲染模型，同时兼容进行中 ActiveSubtasks 与历史持久化 m.Subtasks。
   function subtaskCardsFor(ids?: number[]) {
     if (!ids?.length) return []
@@ -731,16 +725,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const c = subtaskById(id)
       if (!c) continue
       const isBusy = busy(c)
-      const statusKey = c.Status === '待确认' ? 'waiting'
-        : c.Status === '进行中' || pending.value.has(c.ID) ? 'running'
-        : c.Status === '等待中' ? 'queued'
-        : testsFailed(c) || c.Status === '失败' || c.Status === '超时' ? 'failed'
-        : c.Status === '已停止' ? 'stopped' : 'done'
-      const statusLabel = statusKey === 'waiting' ? (c.AwaitingInput ? '待回答' : '待确认')
-        : statusKey === 'running' ? '执行中'
-        : statusKey === 'queued' ? '排队中'
-        : statusKey === 'failed' ? (testsFailed(c) ? '测试失败' : c.Status)
-        : statusKey === 'stopped' ? '已停止' : '已完成'
+      const {statusKey, statusLabel} = childStatus(c)
       let millis = c.Finish?.Millis || 0
       if (!millis) {
         for (const st of c.Stats ?? []) millis += st.Millis || 0
@@ -764,15 +749,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     return cards
   }
   // 读取或初始化指定子线程的独立草稿与权限（避免 ??= 返回未代理原对象导致 Vue 丢失响应式追踪）。
-  function subtaskDraft(id: number) {
-    if (!subtaskDrafts.value[id]) subtaskDrafts.value[id] = { text: '', mode: 'read' }
-    return subtaskDrafts.value[id]
-  }
-  // 当前打开子线程的响应式草稿对象，供抽屉输入框直接双向绑定并避免在渲染期创建状态。
-  const activeSubtaskDraft = computed(() => activeSubtask.value ? subtaskDraft(activeSubtask.value.ID) : undefined)
-  watch(activeSubtask, c => {
-    if (c && !subtaskDrafts.value[c.ID]) subtaskDrafts.value[c.ID] = { text: '', mode: 'read' }
-  }, { flush: 'sync', immediate: true })
   // 计算子线程目标 Agent 允许选择的权限列表，沿用各 CLI 自身的能力边界。
   function subtaskPermissionOptions(c?: Session) {
     const lead = c?.Lead || ''
@@ -787,19 +763,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       ? lead === 'Antigravity' && !!state.agyCatalog.value?.AcceptEdits
       : item.id !== 'review' || lead === 'Codex' || lead === 'Antigravity')
   }
-  // 读取子线程当前生效的权限档位，不兼容时回退只读。
-  function subtaskMode(c?: Session) {
-    if (!c) return 'read'
-    const currentMode = subtaskDraft(c.ID).mode || 'read'
-    const opts = subtaskPermissionOptions(c)
-    return opts.some(o => o.id === currentMode && !o.disabled) ? currentMode : 'read'
-  }
-  // 更新子线程后续直接对话的权限档位。
-  function setSubtaskMode(c: Session, mode: string) {
-    if (!subtaskPermissionOptions(c).some(o => o.id === mode && !o.disabled)) return
-    subtaskDraft(c.ID).mode = mode
-  }
-  // 打开右侧子线程分栏并自动聚焦子线程输入框。
   function openSubtask(id: number) {
     const c = subtaskById(id)
     if (!c) return
@@ -807,122 +770,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       const parent = saved.value.find(p => p.ID === c.ParentID)
       if (parent) select(parent)
     }
+    childID.value = c.AgyChild || ''
     openSubtaskId.value = c.ID
-    subtaskDraft(c.ID)
+    ensureDraft(c)
     agentPopover.value = false
     permissionPopoverOpen.value = false
-    void loadSubtaskHistory(c)
-    nextTick(() => {
-      if (subtaskBodyEl.value) subtaskBodyEl.value.scrollTop = subtaskBodyEl.value.scrollHeight
-      subtaskInputEl.value?.focus?.()
-    })
   }
-  // 关闭右侧子线程分栏并归还焦点至主输入框。
   function closeSubtaskDrawer() {
+    childID.value = ''
     if (!openSubtaskId.value) return
     openSubtaskId.value = 0
     nextTick(() => editor.value?.focus?.())
-  }
-  // 顶栏按钮一键展开/收起子线程分栏，优先定位待确认或运行中的子线程。
-  function toggleSubtaskDrawer() {
-    if (activeSubtask.value) {
-      closeSubtaskDrawer()
-      return
-    }
-    const list = activeSubtasks.value
-    if (!list.length) return
-    const target = list.find(c => c.Status === '待确认') || list.find(c => busy(c)) || list[list.length - 1]
-    if (target) openSubtask(target.ID)
-  }
-  // 兜底按需拉取懒加载子线程历史（正常情况下后端已在父会话快照中一并下发）。
-  async function loadSubtaskHistory(c: Session) {
-    if (!c || c.Messages !== null || !c.HistoryKey || !c.HistoryCount) return
-    const id = c.ID, key = c.HistoryKey, total = c.HistoryCount
-    subtaskHistoryLoading.value = id
-    subtaskHistoryError.value = ''
-    try {
-      const page = await apiRequest<{ Key: string; Messages: NonNullable<Session['Messages']> }>(
-        '/api/chat/history?id=' + id + '&key=' + encodeURIComponent(key) + '&before=' + total,
-      )
-      const latest = subtaskById(id)
-      if (latest && latest.HistoryKey === key && !latest.Messages?.length) {
-        latest.Messages = page.Messages
-      }
-    } catch (err) {
-      if (openSubtaskId.value === id) subtaskHistoryError.value = String((err as Error)?.message || err)
-    } finally {
-      if (subtaskHistoryLoading.value === id) subtaskHistoryLoading.value = 0
-    }
-  }
-  // 子线程流式输出和回执期间的待确认气泡。
-  const subtaskOutgoing = computed(() => {
-    const c = activeSubtask.value
-    if (!c) return undefined
-    const request = pending.value.get(c.ID)
-    if (!request?.prompt || request.seq === c.SendID) return undefined
-    return { text: request.prompt }
-  })
-  // 子线程与主对话分别维护流式解析进度。
-  const subtaskStream = createMarkdownStream()
-  const subtaskPartialHTML = computed(() => {
-    const c = activeSubtask.value
-    return subtaskStream(pageHidden.value ? '' : c?.Partial || '', c?.ID || 0)
-  })
-  // 在右侧抽屉直接向子线程续聊发送标准 Action: 'send'，绝不改动主对话草稿。
-  function sendSubtask(c = activeSubtask.value) {
-    if (!c || !c.ParentID || c.Detached || c.Status === '已归档' || busy(c)) return
-    const d = subtaskDraft(c.ID)
-    if (d.text.length > 4000) {
-      showToast('消息不能超过 4000 字符')
-      return
-    }
-    const prompt = d.text.trim()
-    if (!prompt) return
-    const mode = subtaskMode(c)
-    const write = mode === 'auto' || mode === 'full' || mode === 'accept-edits'
-    const seq = ++serial
-    pending.value.set(c.ID, {
-      seq, text: d.text, prompt, files: [], images: [],
-      prevMsgCount: c.Messages?.length || 0,
-    })
-    d.text = ''
-    if (subtaskInputEl.value && subtaskInputEl.value.value !== '') subtaskInputEl.value.value = ''
-    void command(
-      'send',
-      c.ID,
-      {
-        Project: c.Project,
-        Profile: c.Profile,
-        ClaudeProfile: c.ClaudeProfile,
-        WorktreeDir: c.WorktreeDir || '',
-        Lead: c.Lead,
-        Helper: '',
-        Second: '',
-        Model: c.Lead === 'API' ? '' : c.Model,
-        Effort: c.Lead === 'API' ? '' : c.Effort,
-        ClaudeModel: c.ClaudeModel,
-        ClaudeEffort: c.ClaudeEffort,
-        AgyModel: c.AgyModel,
-        AgyEffort: c.AgyEffort,
-        Prompt: prompt,
-        Write: write,
-        Review: mode === 'review',
-        Permission: write ? mode : '',
-      },
-      undefined,
-      seq,
-    )
-    nextTick(() => {
-      if (subtaskBodyEl.value) subtaskBodyEl.value.scrollTop = subtaskBodyEl.value.scrollHeight
-    })
-  }
-  // 子线程输入框 Enter 发送、Shift+Enter 换行。
-  function subtaskKeydown(e: KeyboardEvent, c = activeSubtask.value) {
-    if (e.isComposing || e.repeat) return
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      sendSubtask(c)
-    }
   }
   // 校验子线程是否具备可同步回主对话的已完成有效结论。
   function canSyncSubtask(c = activeSubtask.value) {
@@ -944,31 +802,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (syncingSubtaskId.value === c.ID) syncingSubtaskId.value = 0
     }
   }
-  // 子线程独立交互式提问/审批状态，避免与主对话审批表单互相覆盖。
-  const subtaskReplies = ref<string[]>([])
-  const subtaskCheckedReplies = ref<string[][]>([])
-  const subtaskQuestions = computed(() => activeSubtask.value?.Interaction?.Questions || [])
-  const subtaskFileApproval = computed(() => activeSubtask.value?.Interaction?.FileChange)
-  const subtaskReplyValues = computed(() => subtaskQuestions.value.map((q, i) => q.Multi
-    ? [...(subtaskCheckedReplies.value[i] || []), subtaskReplies.value[i]?.trim()].filter(Boolean).join('、')
-    : subtaskReplies.value[i] || ''))
-  const subtaskAnswersComplete = computed(() => subtaskReplyValues.value.length > 0 && subtaskReplyValues.value.every(v => v.trim()))
-  watch([openSubtaskId, () => activeSubtask.value?.ApprovalID], () => {
-    subtaskReplies.value = []
-    subtaskCheckedReplies.value = subtaskQuestions.value.map(() => [])
-  }, { flush: 'sync', immediate: true })
-  // 提交子线程交互提问答案。
-  async function answerSubtaskQuestions() {
-    const c = activeSubtask.value
-    if (!c || !subtaskAnswersComplete.value || !c.ApprovalID) return
-    try {
-      await window.workbenchCommand({ Action: 'answer', ID: c.ID, ApprovalID: c.ApprovalID, Answers: subtaskReplyValues.value })
-    } catch (err) {
-      notice.value = String((err as Error)?.message || err)
-    }
-  }
   // 切换主对话或进入服务总览时自动收起不属于当前主对话的子线程抽屉。
   watch([current, servicesOpen], ([nextCur, srvOpen]) => {
+    childID.value = ''
     if (srvOpen) {
       openSubtaskId.value = 0
       return
@@ -978,21 +814,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (!c || c.ParentID !== nextCur) openSubtaskId.value = 0
     }
   }, { flush: 'sync' })
-  // 子线程消息或流式输出增长时自动滚动抽屉到底部。
-  watch(
-    [() => activeSubtask.value?.ID, () => activeSubtask.value?.Messages?.length, () => activeSubtask.value?.Partial, () => activeSubtask.value?.Activities?.length],
-    () => {
-      if (!activeSubtask.value) return
-      nextTick(() => {
-        const el = subtaskBodyEl.value
-        if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
-          el.scrollTop = el.scrollHeight
-        }
-      })
-    },
-    { flush: 'post' },
-  )
-
   // 将 @ 提及或自然语言委派中的 Agent 别称规范化为标准名称。
   function normalizeAgentToken(raw: string): 'Codex' | 'Claude Code' | 'Antigravity' {
     const token = raw.trim().toLowerCase()
@@ -2179,6 +2000,151 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 编辑草稿时复用流式正文，窗口隐藏时暂停 Markdown 解析。
   const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
+  type NativeChild = { ID:string; Role:string; Model?:string; Status?:string; Unavailable:boolean; Steps?:{At:string; Title:string; Detail:string}[] }
+  const nativeChildren = ref<NativeChild[]>([])
+  // 浮层不占分屏宽度，首条消息在滚动起点避开浮层。
+  const childPopover = ref<HTMLElement>()
+  watch(childPopover, (el, _, cleanup) => {
+    const stage = el?.parentElement
+    if (!el || !stage || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => stage.style.setProperty('--child-list-height', el.offsetHeight + 'px'))
+    observer.observe(el)
+    cleanup(() => {
+      observer.disconnect()
+      stage.style.removeProperty('--child-list-height')
+    })
+  })
+  const childID = ref('')
+  const childError = ref('')
+  const selectedChild = computed(() => nativeChildren.value.find(c => c.ID === childID.value))
+  // 原生委派和用户直接追问可能交替发生，按会话时间合并两条消息来源。
+  const subtaskMessages = computed<Message[] | undefined>(() => {
+    const child = activeSubtask.value
+    if (!child?.AgyChild || !selectedChild.value?.Steps?.length) return
+    const messages: Message[] = []
+    let activities: Activity[] = []
+    let start = 0
+    function reply(body: string, at: number) {
+      messages.push({ User:false, Label:'Antigravity', Body:body, At:at,
+        Millis:start && at > start ? at - start : 0, Activities:activities })
+      activities = []
+      start = 0
+    }
+    for (const step of selectedChild.value.Steps) {
+      const at = Date.parse(step.At)
+      if (step.Title === '主代理派发') {
+        if (activities.length) reply('', activities[activities.length-1].StartedAt)
+        messages.push({ User:true, Label:'主代理派发', Role:'assignment', Body:step.Detail, At:at })
+        start = at
+      } else if (step.Title === '发送消息' || step.Title === '回复') {
+        reply(step.Detail, at)
+      } else if (step.Title === '工具结果' && activities.length) {
+        const tool = activities[activities.length-1]
+        tool.Detail = [tool.Detail, step.Detail].filter(Boolean).join('\n')
+        tool.Millis = Math.max(0,at-tool.StartedAt)
+        tool.Status = 'done'
+      } else if (step.Title !== '工具结果') {
+        const command = step.Title === '运行命令'
+        activities.push({ ID:'native-'+at+'-'+activities.length, Kind:command?'command':'tool',
+          Title:command && step.Detail ? step.Detail : step.Title, Detail:command?'':step.Detail,
+          StartedAt:at, Millis:0, Status:'running' })
+      }
+    }
+    if (activities.length) {
+      if (['已停止','失败'].includes(selectedChild.value.Status || '')) {
+        for (const tool of activities) if (tool.Status === 'running') tool.Status = 'failed'
+      }
+      reply('', activities[activities.length-1].StartedAt)
+    }
+    return [...messages,...(child.Messages||[])].sort((a,b) => (a.At || Number.MAX_SAFE_INTEGER) - (b.At || Number.MAX_SAFE_INTEGER))
+  })
+  const childRetry = ref(0)
+  // 同一个原生子代理在首次打开后有本地会话，列表按原生编号合并。
+  function childRow(session?:Session, worker?:NativeChild) {
+    const lead = session?.Lead || 'Antigravity'
+    const model = session?.Actual || worker?.Model || (lead === 'Antigravity' ? session?.AgyModel
+      : lead === 'Claude Code' ? session?.ClaudeModel : session?.Model)
+    const title = session?.SubTask || worker?.Role || session?.Title || '子代理'
+    const prefix = lead + ' · '
+    const slug = model?.startsWith(prefix) ? model.slice(prefix.length) : model
+    const name = formatModelName(slug || '',lead)
+    const status = worker?.Status || (worker?.Unavailable ? '暂无状态' : undefined)
+    return { ID:worker?.ID || session?.AgyChild || String(session?.ID), session, lead, title,
+      identity:name && name !== lead ? (name.startsWith(prefix) ? name : prefix + name) : lead, ...childStatus(session,status) }
+  }
+  const childRows = computed(() => {
+    const linked = new Map(activeSubtasks.value.map(s => [s.AgyChild,s]))
+    const rows = nativeChildren.value.map(worker => childRow(linked.get(worker.ID), worker))
+    const known = new Set(rows.map(row => row.ID))
+    for (const session of activeSubtasks.value) {
+      if (!session.AgyChild || !known.has(session.AgyChild)) rows.push(childRow(session))
+    }
+    return rows
+  })
+  const openChildRow = computed(() => childRows.value.find(row => row.session?.ID === openSubtaskId.value))
+  function showChild(id:string) {
+    if (!id) return closeSubtaskDrawer()
+    const child = childRows.value.find(c => c.ID === id)?.session
+    if (child) return openSubtask(child.ID)
+    openSubtaskId.value = 0
+    childID.value = id
+    childRetry.value++
+  }
+  watch([childID,childRetry,activeSubtasks], ([id], old) => {
+    if (!id || !active.value) return
+    const c = activeSubtasks.value.find(s => s.AgyChild === id)
+    if (c) {
+      if (openSubtaskId.value !== c.ID) openSubtask(c.ID)
+      return
+    }
+    if (id === old[0] && childRetry.value === old[1]) return
+    const parent = active.value.ID
+    void window.workbenchCommand({Action:'openAgyChild',ID:parent,Text:id}).catch(err => {
+      if (childID.value === id) childError.value = String(err)
+    })
+  })
+  watch([childID,childRetry], ([id], _, cleanup) => {
+    if (!id) return
+    const timer = window.setTimeout(() => {
+      if (!activeSubtask.value && !childError.value) childError.value = '子代理会话未能打开'
+    }, 6000)
+    cleanup(() => window.clearTimeout(timer))
+  })
+  watch(() => active.value?.ID, () => {
+    childID.value = ''
+    nativeChildren.value = []
+  }, {flush:'sync'})
+  watch([() => active.value?.ID, () => active.value?.Lead, () => active.value?.Native,
+    () => !!active.value && busy(active.value), childID, pageHidden, servicesOpen, childRetry],
+    ([id, lead, native, running, child, hidden, inactive], _, cleanup) => {
+      if (hidden || inactive || !id) return
+      childError.value = ''
+      if (active.value?.ParentID || lead !== 'Antigravity' || (!native && !running && !child)) {
+        nativeChildren.value = []
+        if (child) childError.value = '当前对话没有关联此子代理'
+        return
+      }
+      const controller = new AbortController()
+      let timer:number | undefined
+      cleanup(() => { controller.abort(); window.clearTimeout(timer) })
+      async function refresh() {
+        try {
+          const url = '/api/agy-children?session=' + id + '&child=' + encodeURIComponent(child)
+          const response = await fetch(url, {signal:controller.signal})
+          if (!response.ok) throw Error()
+          const list: NativeChild[] = await response.json()
+          if (!Array.isArray(list)) throw Error()
+          if (controller.signal.aborted) return
+          nativeChildren.value = list
+          childError.value = child && !selectedChild.value ? '未找到此对话的子代理记录' :
+            selectedChild.value?.Unavailable ? '暂时无法读取子代理日志' : ''
+        } catch {
+          if (!controller.signal.aborted) childError.value = '子代理记录加载失败'
+        }
+        if (!controller.signal.aborted && (running || child || nativeChildren.value.some(c => c.Status === '进行中'))) timer = window.setTimeout(refresh, running ? 2000 : 5000)
+      }
+      void refresh()
+    }, {immediate:true})
   const paged=useHistoryPages(active,api,scroll,pageHidden,messageQuery)
   const {offset:messageOffset,error:historyError,fetching:fetchingHistory}=paged
   // 后端只下发选中会话的正文，切换期间的摘要不能当作空会话。
@@ -2297,8 +2263,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       write: false,
     }
     // 已有会话只在第一次建立草稿时恢复明确保存的权限，工作树保持原有隔离规则。
-    const mode=globalSettings.value.agent.permissions?.[s.Lead]
-    if(mode&&s.Lead!=='API'&&!s.WorktreeDir&&saved.value.some(row=>row.ID===s.ID)){
+    const mode=s.ParentID ? 'read' : globalSettings.value.agent.permissions?.[s.Lead]
+    if(mode&&s.Lead!=='API'&&(s.ParentID||!s.WorktreeDir)&&saved.value.some(row=>row.ID===s.ID)){
       const available=subtaskPermissionOptions(s).some(o=>o.id===mode&&!o.disabled)
       applyPermission(drafts.value[s.ID],s.Lead,available?mode:s.Lead==='Claude Code'?'read':'review')
     }
@@ -2538,7 +2504,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   // 判断当前原生会话是否可解除线程关联并切换到本地历史。
   function canSwitchLocalHistory(s?: Session | null): boolean {
-    return !!s && s.ID === current.value && providers.value.has(s.ID) && !busy(s) && !!s.Native && !s.Helper && !s.Detached && s.Status !== '已归档'
+    return !!s && !s.AgyChild && s.ID === current.value && providers.value.has(s.ID) && !busy(s) && !!s.Native && !s.Helper && !s.Detached && s.Status !== '已归档'
   }
 
   // 汇总底栏上下文胶囊提示，展示精确 Token 占用与当前是否可直接压缩。
@@ -2872,9 +2838,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     for (const key of Object.keys(drafts.value)) if (!valid.has(Number(key))) {
       delete drafts.value[Number(key)]
-    }
-    for (const key of Object.keys(subtaskDrafts.value)) if (!valid.has(Number(key))) {
-      delete subtaskDrafts.value[Number(key)]
     }
     empty.value = empty.value.filter(s => ids.has(s.Project) && !Chats.some(c => c.ID === s.ID))
     for (const [id, request] of pending.value) {
@@ -3878,7 +3841,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const [, helper = '', second = ''] = team.value
     const profile = sw?.lead === 'Codex' && sw.profile ? sw.profile : s.Profile
     const claudeProfile = sw?.lead === 'Claude Code' && sw.claudeProfile ? sw.claudeProfile : s.ClaudeProfile
-    pending.value.set(s.ID, { seq, text: d.text, prompt, files: [...d.files], images: [...d.images] })
+    const prevMsgCount = s.ParentID ? sessions.value.find(row => row.ID === s.ID)?.Messages?.length || 0 : undefined
+    pending.value.set(s.ID, { seq, text: d.text, prompt, prevMsgCount, files: [...d.files], images: [...d.images] })
     d.text = ''
     const useFast = effectiveFast.value
     const sendModel = lead === 'API' ? '' : (d.model || (useFast || d.images.length > 0 ? effectiveModel('Codex') : ''))
@@ -4236,6 +4200,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         else if (servicesOpen.value && services.dockVisible.value) toggleDock()
         else if (servicesOpen.value && (services.serviceFilter.value !== 'all' || services.serviceGroup.value)) services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
+        else if (childID.value) closeSubtaskDrawer()
         else if (openSubtaskId.value) closeSubtaskDrawer()
         else if (services.workspaceView.value!=='chat') servicesOpen.value = false
       }
@@ -4801,7 +4766,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const forkTarget = ref(0)
   async function forkAt(index: number) {
     const s = active.value
-    if (!s || busy(s) || s.Detached || !s.Messages?.[index-messageOffset.value]?.Context) return
+    if (!s || s.ParentID || busy(s) || s.Detached || !s.Messages?.[index-messageOffset.value]?.Context) return
     const target = ++serial
     forkTarget.value = target
     try {
@@ -4846,6 +4811,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 处理消息内的预览、文件定位、复制、代码折叠和终端执行。
   function onHistoryClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null
+    const child = target?.closest?.<HTMLElement>('[data-conversation]')?.dataset.conversation
+    if (child) return showChild(child)
     const run = target?.closest?.('.codeRunBtn') as HTMLElement | null
     if (run) {
       if (!canRunCode.value || run.dataset.session !== String(current.value) || e.detail > 1) return
@@ -5001,16 +4968,18 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     void paged.open()
     prepare()
     watch([history,()=>active.value?.Partial,()=>active.value?.Messages?.length,()=>active.value?.ApprovalID],scroll,{immediate:true,flush:'post'})
-    const visibility=()=>{pageHidden.value=document.hidden}
-    document.addEventListener('visibilitychange',visibility)
-    window.addEventListener('resize',closePopovers)
-    onScopeDispose(()=>{
-      if(previewAttach.value===attachPreview)lightbox.value=''
-      document.removeEventListener('visibilitychange',visibility)
-      window.removeEventListener('resize',closePopovers)
-      window.clearTimeout(mentionTimer)
-      paged.cancelHover()
-    })
+    if (typeof document !== 'undefined') {
+      const visibility=()=>{pageHidden.value=document.hidden}
+      document.addEventListener('visibilitychange',visibility)
+      window.addEventListener('resize',closePopovers)
+      onScopeDispose(()=>{
+        if(previewAttach.value===attachPreview)lightbox.value=''
+        document.removeEventListener('visibilitychange',visibility)
+        window.removeEventListener('resize',closePopovers)
+        window.clearTimeout(mentionTimer)
+        paged.cancelHover()
+      })
+    }
   }else if (typeof document !== 'undefined') {
     let lastResumeAt = 0
     // 合并短时间内连续触发的 focus 与 visibilitychange，避免切回窗口时重复刷新。
@@ -5059,7 +5028,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
-    dismissCollaborator, childrenByParent, subtaskById, parentSubtaskStats, activeSubtasks, activeSubtaskStats, openSubtaskId, activeSubtask, activeSubtaskDraft, subtaskBodyEl, subtaskInputEl, syncingSubtaskId, subtaskHistoryLoading, subtaskHistoryError, subtaskCardsFor, subtaskDraft, subtaskPermissionOptions, subtaskMode, setSubtaskMode, openSubtask, closeSubtaskDrawer, toggleSubtaskDrawer, loadSubtaskHistory, subtaskOutgoing, subtaskPartialHTML, sendSubtask, subtaskKeydown, canSyncSubtask, syncSubtask, subtaskReplies, subtaskCheckedReplies, subtaskQuestions, subtaskFileApproval, subtaskAnswersComplete, answerSubtaskQuestions,
+    subtaskMessages, childRows, openChildRow, childPopover, childID, childError, childRetry, showChild,
+    dismissCollaborator, childrenByParent, subtaskById, activeSubtasks, openSubtaskId, activeSubtask, syncingSubtaskId, subtaskCardsFor, subtaskPermissionOptions, openSubtask, closeSubtaskDrawer, canSyncSubtask, syncSubtask,
     permissionPopoverRoot, canPickPermission, permissionSummary, permissionPopoverStyle, togglePermissionPopover, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,

@@ -59,15 +59,18 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    if(panes.value.includes(id))panes.value=panes.value.map(n=>n===id?old:n).filter(n=>!!find(n))
  })
  watch(saved,()=>{if(panes.value.some(n=>!find(n)))panes.value=panes.value.filter(n=>!!find(n))})
- function resize(e:PointerEvent){
+ const childWidth=ref(42), childOverlayWidth=ref(100)
+ function resize(e:PointerEvent,child=false){
    const handle=e.currentTarget as HTMLElement
    const sides=handle.parentElement!,stage=sides.parentElement!
    if(e.button!==0||!e.isPrimary||handle.onpointermove||!stage.clientWidth)return
    // 按实际显示宽度和鼠标位移计算，避免按下时跳到限宽位置。
    const initial=sides.getBoundingClientRect().width,total=stage.clientWidth
+   const overlay=child && getComputedStyle(sides).position==='absolute'
+   const targetWidth=child ? (overlay ? childOverlayWidth : childWidth) : width
    handle.setPointerCapture(e.pointerId)
    handle.onpointermove=ev=>{
-     if(ev.pointerId===e.pointerId)width.value=Math.min(65,Math.max(25,(initial+e.clientX-ev.clientX)*100/total))
+     if(ev.pointerId===e.pointerId)targetWidth.value=Math.min(overlay?100:65,Math.max(25,(initial+e.clientX-ev.clientX)*100/total))
    }
    handle.onlostpointercapture=ev=>{
      if(ev.pointerId===e.pointerId)handle.onpointermove=handle.onlostpointercapture=null
@@ -254,7 +257,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    }catch(e){error.value=String(e);showToast(error.value)}
    finally{saving.value=false}
  }
- return reactive({markup,mode,query,projectName,split,sides,panes,width,resize,remove,pin,
+ return reactive({markup,mode,query,projectName,split,sides,panes,width,childWidth,childOverlayWidth,resize,remove,pin,
  dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
  target,candidates,edited,quoteError,messages,cache,errors,load,excerpt,extract,open,drop,quote,actions,entries,saving,error,stash})
 }

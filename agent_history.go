@@ -82,6 +82,8 @@ type turnFinish struct {
 }
 
 type chatSession struct {
+	AgyChild                                      string `json:",omitempty"`
+	agySession                                    string // 原生子代理日志关联，仅用于运行中和工作台快照。
 	suggestion                                    string
 	Suggestion                                    string `json:",omitempty"` // 仅在界面快照填充，不写入历史。
 	ParentID                                      int    `json:",omitempty"`
@@ -428,6 +430,9 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		item.stream = nil
 		item.Dir = ""
 		item.Native = s.Thread != ""
+		if item.Lead == "Antigravity" && item.agySession == "" {
+			item.agySession = s.Thread
+		}
 		item.Thread = ""
 		item.ProfileKey, item.ClaudeKey = "", ""
 		if !visible {
@@ -470,6 +475,11 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if job := store.jobs[e.ID]; job != nil && job.stopping && e.Approval != "" {
 		return
+	}
+	if e.Done {
+		s.agySession = ""
+	} else if e.agySession != "" && s.Lead == "Antigravity" {
+		s.agySession = e.agySession
 	}
 	if e.agyProfile != "" {
 		s.AgyProfile, s.saved = e.agyProfile, false
@@ -831,6 +841,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 				return fmt.Errorf("子线程不支持应用工作树，请在主会话操作")
 			}
 			return store.applyParallel(s, dirs, cmd.ApprovalID, nil, cmd.Resolution)
+		}
+		if cmd.Action == "openAgyChild" {
+			return store.openAgyChild(s, cmd.Text, dirs)
 		}
 		if cmd.Action == "syncSubtask" {
 			return store.syncSubtask(cmd, dirs)
@@ -1277,6 +1290,12 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		target, err := store.selectNative(s, q, sw)
 		if err != nil {
 			return err
+		}
+		if s.AgyChild != "" {
+			if target.Thread != s.AgyChild || sw.switched() || q.Lead != "Antigravity" {
+				return fmt.Errorf("无法恢复原子代理，已取消发送")
+			}
+			q.requireOriginal = true
 		}
 		store.prepareNativePrompt(s, &q, sw, target)
 		if sw.switched() || target.Thread != s.Thread {

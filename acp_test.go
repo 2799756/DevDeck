@@ -166,6 +166,7 @@ func TestACPResumeRecovery(t *testing.T) {
 		creates, prompts int
 		success          bool
 	}{
+		{"nativeChild", []string{acpInit, failure, fresh, acpMessage, end}, 0, 0, false},
 		{"resume", []string{acpInit, failure, fresh, acpMessage, end}, 1, 1, true},
 		{"load", []string{load, failure, fresh, acpMessage, end}, 1, 1, true},
 		{"auth", []string{acpInit, strings.Replace(failure, "-32603", "-32000", 1)}, 0, 0, false},
@@ -183,7 +184,7 @@ func TestACPResumeRecovery(t *testing.T) {
 			}
 			p := liveAgent{acp: c}
 			h := &handoffHistory{Prior: 1, Messages: []string{"旧设计", "增量"}}
-			q := agentRequest{ID: 1, Lead: "Antigravity", Thread: "old", history: h}
+			q := agentRequest{ID: 1, Lead: "Antigravity", Thread: "old", history: h, requireOriginal: tc.name == "nativeChild"}
 			stat := callStat{Agent: q.Lead, resumed: true}
 			s := &chatSession{ID: q.ID, Lead: q.Lead, Thread: q.Thread}
 			store := chatStore{items: []*chatSession{s}}

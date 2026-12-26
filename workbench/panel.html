@@ -355,19 +355,6 @@
               </Transition>
             </div>
 
-            <button v-if="activeSubtasks.length" type="button" class="topBtn subtaskTopBtn"
-                    :class="{ active: !!activeSubtask, waiting: !!activeSubtaskStats?.waitingCount }"
-                    :title="activeSubtask ? '收起子线程面板' : '查看 ' + activeSubtasks.length + ' 个子线程'"
-                    :aria-expanded="!!activeSubtask"
-                    @click="toggleSubtaskDrawer()">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle class="duotoneFill" cx="6" cy="6" r="2.5"/><circle class="duotoneFill" cx="18" cy="18" r="2.5"/><circle class="duotoneFill" cx="18" cy="6" r="2.5"/>
-                <path d="M8.5 6h7M6 8.5V14a4 4 0 0 0 4 4h5.5"/>
-              </svg>
-              <span>子线程 ({{ activeSubtasks.length }})</span>
-              <i v-if="activeSubtaskStats?.waitingCount" class="badgeDot waiting" aria-hidden="true"></i>
-              <i v-else-if="activeSubtaskStats?.activeCount" class="badgeDot running" aria-hidden="true"></i>
-            </button>
             <button v-if="project" class="topBtn" :class="{active:fileDrawerOpen}" @click="toggleFileDrawer()" :title="'项目文件 · ' + globalSettings.shortcuts.bindings.files" aria-label="项目文件">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 10h18"/></svg>
             </button>
@@ -411,7 +398,7 @@
           {{historyError || '正在加载历史消息…'}}
           <button v-if="historyDelayed || historyError" class="subtleBtn" @click="select(active)">重新加载</button>
         </div>
-        <div v-else-if="!active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
+        <div v-else-if="!active.ParentID && !active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
           <div class="heroBlock chatWelcome">
             <div class="startSymbol"><!-- include:brand.html --></div>
             <h1 class="heroTitle">今天想做什么？</h1>
@@ -509,6 +496,7 @@
                   </button>
                 </div>
                 <div v-if="m.User && (m.Body?.trim() || files || isSteer(m))" class="userBubble">
+                  <span v-if="active.ParentID && (m.Role==='assignment' || m.Label==='委派任务')" class="subtaskOriginBadge">主代理派发</span>
                   <div v-if="files" class="sentFiles">
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6"/></svg>
                     <span>{{ files }}</span>
@@ -569,7 +557,7 @@
                     <button class="iconBtn xs" title="复制" aria-label="复制" @click="copyPlainText(m.Body, m.User ? '已复制' : '已复制回复', !active.Detached)">
                       <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg>
                     </button>
-                    <button v-if="m.Context && !active.Detached && !busy(active)" class="iconBtn xs" title="从此处分支" aria-label="从此处分支" @click="forkAt(i)">
+                    <button v-if="m.Context && !active.ParentID && !active.Detached && !busy(active)" class="iconBtn xs" title="从此处分支" aria-label="从此处分支" @click="forkAt(i)">
                       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="4" r="2"/><path d="M5 6v8m10-8c0 7-10 2-10 8"/></svg>
                     </button>
                   </div>
@@ -705,6 +693,19 @@
         </template>
         </div>
         <!-- include:subtask_drawer.html -->
+        <aside v-if="!activeSubtask && (childRows.length || childID)" ref="childPopover" class="childPopover" aria-label="子代理列表">
+          <div v-if="!childID" class="subtaskDrawerBody childList">
+            <button v-for="row in childRows" :key="row.ID" class="childRow" @click="showChild(row.ID)">
+              <!-- include:child_identity.html -->
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 3 5 5-5 5"/></svg>
+            </button>
+          </div>
+          <div v-else class="subtaskEmptyState">
+            {{ childError || '正在打开子代理对话…' }}
+            <button v-if="childError" class="subtleBtn" @click="childRetry++">重试</button>
+            <button class="subtleBtn" @click="closeSubtaskDrawer()">返回列表</button>
+          </div>
+        </aside>
         </div>
         <!-- chat-body-end -->
       </main>

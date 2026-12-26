@@ -188,7 +188,7 @@ func (c *acpClient) openSession(dir string, q agentRequest) (acpSession, error) 
 	}
 	recovering := false
 	if err := c.request(method, params, &s); err != nil {
-		if method == "session/new" || q.Compact || q.onMissingThread == nil ||
+		if method == "session/new" || q.requireOriginal || q.Compact || q.onMissingThread == nil ||
 			(err != errAgySessionMissing && !errors.Is(err, errAgyResumeInternal)) {
 			return s, err
 		}

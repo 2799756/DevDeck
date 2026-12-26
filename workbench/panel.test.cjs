@@ -27,6 +27,14 @@ function panel(fetch, windowExtra, initialWorkspace) {
   const sandbox = {
     window, fetch, module: { exports: {} },
     render() {},
+    renderPane(...args) {
+      if (!paneRender) {
+        const expand = require('./template.cjs')
+        const body = expand().split('<!-- chat-body-start -->')[1].split('<!-- chat-body-end -->')[0]
+        paneRender = vue.compile('<div class="chatMain deskBody">'+body+expand('desk_dialog.html')+'</div>')
+      }
+      return paneRender.apply(this,args)
+    },
     require(name) {
       assert.equal(name, 'vue')
       return runtime
@@ -2789,7 +2797,7 @@ test('压缩节省受筛选影响，全局预警不受影响，缺少官方重�
 })
 
 // 按需编译生产模板，渲染函数和静态节点随每次 SSR 独立创建。
-let templateScript
+let templateScript, paneRender
 async function renderPanel(vm){
   if (!templateScript) {
     const template = require('./template.cjs')()
@@ -9368,7 +9376,7 @@ test('自然语言委派意图与 @Agent 识别：中英文多句式、@agy、�
   assert.deepEqual([...vm.team], ['Codex', 'Claude Code'])
 })
 
-test('侧栏过滤子线程、父会话徽标与顶栏一键直达右侧子线程抽屉', async () => {
+test('侧栏隐藏子线程和徽标，右侧直接悬浮显示子代理列表', async () => {
   const { vm, window } = panel()
   const parent = {
     ID: 700, Project: 'p', Title: '主对话 · 重构调度器', Lead: 'Codex', Profile: 'Codex',
@@ -9407,26 +9415,18 @@ test('侧栏过滤子线程、父会话徽标与顶栏一键直达右侧子线�
   assert.equal(vm.archiveCount, 0)
   assert.deepEqual(Array.from(vm.hits, h => h.id), [700])
 
-  // 2. 父会话侧栏显示独立子线程徽标（不占用 sessionSubTag），顶栏展示子线程切换入口。
-  const stats = vm.parentSubtaskStats(700)
-  assert.equal(stats.count, 3)
-  assert.equal(stats.activeCount, 2)
-  assert.equal(stats.waitingCount, 1)
-  const html = await renderPanel(vm)
-  assert.match(html, /class="sessionSubtasksBadge live waiting" aria-label="3 个子线程（1 个待确认）" title="3 个子线程（1 个待确认）"[\s\S]*<span>3<\/span>/)
-  assert.doesNotMatch(html, /class="sessionSubtasksBadge[^"]*"[^>]*>[\s\S]*?3 个子线程<\/span>/)
-  assert.match(html, /class="topBtn subtaskTopBtn waiting"[\s\S]*子线程 \(3\)/)
-  assert.doesNotMatch(html, /class="sessionTitle"[^>]*>审查后端锁逻辑/)
-
-  // 3. 顶栏一键展开右侧子线程抽屉优先定位待确认子线程 702，并支持直接切换至其他子线程。
-  vm.toggleSubtaskDrawer()
+  const list = await renderPanel(vm)
+  assert.doesNotMatch(list, /sessionSubtasksBadge|sessionSubtasksIcon|subtaskTopBtn/)
+  assert.doesNotMatch(list, /class="sessionTitle"[^>]*>审查后端锁逻辑/)
+  assert.match(list,/class="childRow"[\s\S]*data-agent="Claude Code"[\s\S]*审查后端锁逻辑[\s\S]*执行中[\s\S]*data-agent="Antigravity"[\s\S]*检查前端交互[\s\S]*待确认/)
+  vm.showChild('702')
   assert.equal(vm.active.ID, 700)
   assert.equal(vm.openSubtaskId, 702)
   assert.equal(vm.activeSubtask.ID, 702)
   vm.openSubtask(701)
   assert.equal(vm.openSubtaskId, 701)
   assert.equal(vm.activeSubtask.ID, 701)
-  vm.toggleSubtaskDrawer()
+  vm.closeSubtaskDrawer()
   assert.equal(vm.openSubtaskId, 0)
   assert.equal(vm.activeSubtask, undefined)
 })
@@ -9481,7 +9481,7 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.equal(vm.activeSubtask.ID, 802)
   assert.equal(vm.canSyncSubtask(vm.activeSubtask), true)
   const drawerHtml = await renderPanel(vm)
-  assert.match(drawerHtml, /class="subtaskDrawer"[\s\S]*class="subtaskTabBar"[\s\S]*class="subtaskHeadRow"[\s\S]*class="subtaskHeadAgent">Antigravity<\/strong><span class="subtaskStatusBadge done"[\s\S]*class="subtaskHeadActions"[\s\S]*同步回主对话[\s\S]*class="subtaskHeadSub"[\s\S]*验证前端布局[\s\S]*宽屏分栏与窄屏滑覆正常/)
+  assert.match(drawerHtml, /class="subtaskDrawer"[\s\S]*class="subtaskHeadRow"[\s\S]*data-agent="Antigravity"[\s\S]*验证前端布局[\s\S]*Antigravity · Gemini Pro[\s\S]*class="subtaskStatusBadge done"[\s\S]*已完成[\s\S]*同步回主对话[\s\S]*宽屏分栏与窄屏滑覆正常/)
 
   // 2. 子线程权限列表按目标 Agent 能力收窄（Claude Code 不含 review，Antigravity 含 accept-edits/auto）。
   assert.equal(vm.subtaskPermissionOptions(vm.saved.find(s => s.ID === 801)).some(o => o.id === 'review'), false)
@@ -9489,27 +9489,30 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
 
   // 3. 在右侧抽屉直接向子线程 802 发送续聊（Action: 'send', ID: 802），严格隔离主对话草稿；拒绝恢复原文，接受后保持清空。
   vm.draft.text = '主对话草稿保持原样'
-  vm.activeSubtaskDraft.text = '请补充 980px 断点验证'
-  vm.setSubtaskMode(vm.activeSubtask, 'auto')
-  vm.sendSubtask()
+  const scope = vue.effectScope()
+  const pane = scope.run(()=>vue.proxyRefs(vm.ChatPane.setup({sessionId:802})))
+  pane.draft.text = '请补充 980px 断点验证'
+  pane.chooseMode('auto')
+  pane.send(pane.active)
   const childSend = actions.at(-1)
   assert.equal(childSend.Action, 'send')
   assert.equal(childSend.ID, 802)
+  assert.equal(childSend.KeepSelection,true)
   assert.equal(childSend.Request.Lead, 'Antigravity')
   assert.equal(childSend.Request.Prompt, '请补充 980px 断点验证')
   assert.equal(childSend.Request.Write, true)
   assert.equal(childSend.Request.Permission, 'auto')
   assert.equal(childSend.Request.Helper, '')
   assert.equal(vm.draft.text, '主对话草稿保持原样')
-  assert.equal(vm.activeSubtaskDraft.text, '')
-  assert.equal(vm.subtaskDraft(802).text, '')
+  assert.equal(pane.draft.text, '')
+  assert.equal(vm.drafts[802].text, '')
   // 模拟拒绝（例如并发写入拦截）：自动恢复子线程原文。
   window.receiveWorkspace({ ...basePacket, ProcessedSend: childSend.SendID })
-  assert.equal(vm.activeSubtaskDraft.text, '请补充 980px 断点验证')
+  assert.equal(pane.draft.text, '请补充 980px 断点验证')
   // 重新发送并收到后端接受回执（含 SendID 匹配）：子线程输入框与响应式草稿彻底清空。
-  vm.sendSubtask()
+  pane.send(pane.active)
   const okChildSend = actions.at(-1)
-  assert.equal(vm.activeSubtaskDraft.text, '')
+  assert.equal(pane.draft.text, '')
   window.receiveWorkspace({
     ...basePacket,
     ProcessedSend: okChildSend.SendID,
@@ -9528,13 +9531,13 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
       },
     ],
   })
-  assert.equal(vm.activeSubtaskDraft.text, '')
-  assert.equal(vm.subtaskDraft(802).text, '')
+  assert.equal(pane.draft.text, '')
+  assert.equal(vm.drafts[802].text, '')
   const afterSendHtml = await renderPanel(vm)
-  assert.match(afterSendHtml, /class="subtaskComposerInput"[^>]*><\/textarea>/)
+  assert.match(afterSendHtml, /class="subtaskDrawer"[\s\S]*class="composerInput[^"]*"[^>]*><\/textarea>/)
   // 即使预览/兼容快照未同步回写 child.SendID、但已落盘该用户消息，也不误触发 rejectSend 恢复旧文本。
-  vm.activeSubtaskDraft.text = '二次追问'
-  vm.sendSubtask()
+  pane.draft.text = '二次追问'
+  pane.send(pane.active)
   const compatSend = actions.at(-1)
   window.receiveWorkspace({
     ...basePacket,
@@ -9555,12 +9558,13 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
       },
     ],
   })
-  assert.equal(vm.activeSubtaskDraft.text, '')
+  assert.equal(pane.draft.text, '')
 
+  scope.stop()
   // 4. 切换到子线程 801 展示独立审批卡，并可直接触发 accept/decline。
   vm.openSubtask(801)
   const apHtml = await renderPanel(vm)
-  assert.match(apHtml, /class="approvalCard subtaskApprovalCard"[\s\S]*允许执行 go test/)
+  assert.match(apHtml, /class="approvalCard[\s\S]*允许执行 go test/)
 
   // 5. 切回已完成子线程 802 一键「同步回主对话」，下发 Action: 'syncSubtask'；主对话时间线渲染 Role: 'subtask-sync' 卡片。
   vm.openSubtask(802)
@@ -9587,7 +9591,7 @@ test('内联子线程卡片、右侧分栏抽屉直接续聊与审批、Esc 关�
   assert.ok(syncRow)
   assert.equal(syncRow.time, '')
   assert.equal(vm.replyRows.at(-1).showHead, true)
-  const syncedHtml = await renderPanel(vm)
+  const syncedHtml = (await renderPanel(vm)).replace(/<span class="mdGap"> +<\/span>/g, ' ')
   assert.match(syncedHtml, /class="subtaskSyncCard"[\s\S]*子线程同步 · Antigravity[\s\S]*查看子线程[\s\S]*已确认 980px 窄屏滑覆无遮挡/)
 
   // 6. 进行中的多模型协作主对话通过 ActiveSubtasks 渲染实时脉冲子线程卡片；Esc 关闭子线程抽屉。

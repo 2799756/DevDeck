@@ -1,0 +1,9 @@
+<span class="agentIcon sm" :data-agent="row.lead" :title="row.lead" v-html="agentIconSvg(row.lead)"></span>
+<span class="childIdentity">
+  <strong class="subtaskHeadAgent" :title="row.title">{{ row.title }}</strong>
+  <span class="subtaskHeadSub" :title="row.identity">{{ row.identity }}</span>
+</span>
+<span class="subtaskStatusBadge" :class="row.statusKey">
+  <i v-if="row.statusKey==='running' || row.statusKey==='waiting'" class="subtaskLiveDot" aria-hidden="true"></i>
+  {{ row.statusLabel }}
+</span>

@@ -1,5 +1,5 @@
 import { isSteer, standaloneChat } from './types'
-import { createStaticVNode, defineComponent, h, type PropType } from 'vue'
+import { createStaticVNode, defineComponent, h, type Component, type PropType } from 'vue'
 import { confirmOpen, showNoticeDialog } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
@@ -14,7 +14,7 @@ import { createGit } from './git'
 import { createApi } from './api'
 import { createBrowser } from './browser'
 import { computed, nextTick, onScopeDispose, ref, watch, shallowReactive, shallowRef } from 'vue'
-import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, SubtaskDraft, ChatActions, ContextMenuItem, GitHistoryCommit, Packet, WorkbenchCmd } from './types'
+import type { Message, Activity, Status, OpenerInfo, Project, Model, Session, Draft, ChatActions, ContextMenuItem, GitHistoryCommit, Packet, WorkbenchCmd } from './types'
 import { renderMarkdown, agentIconSvg, agentMeta, formatEffortLabel, formatEffortShort, stripAnsiText } from './format'
 import { formatModelName } from './modelNames'
 import { agentBadge, formatDuration } from './api'
@@ -48,7 +48,6 @@ function createChannel(){
   const saved = ref<Session[]>([])
   const empty = ref<Session[]>([])
   const drafts = ref<Record<number, Draft>>({})
-  const subtaskDrafts = ref<Record<number, SubtaskDraft>>({})
   const pending = ref(new Map<number, { seq: number; text: string; prompt?: string; files?: Draft['files']; images?: string[]; prevMsgCount?: number }>())
   const cliDefaults = ref<Record<string, { Model?: string; Effort?: string; Fast?: boolean }>>({})
   const agyCatalog = ref<Packet['AgyCatalog']>()
@@ -64,12 +63,12 @@ function createChannel(){
   const packet=shallowRef<Packet>()
   const submitting=shallowReactive(new Map<number,{id:number;text:string;images:string[];files:Draft['files'];steer:boolean;promoteTurn?:number;queued?:boolean}>())
   const previewAttach=shallowRef<(image:HTMLImageElement)=>Promise<void>>()
-  return {previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,subtaskDrafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
+  return {previewAttach,previewImages:ref<string[]>([]),previewIndex:ref(0),isBrowser,mockHost,packet,submitting,projects,saved,empty,drafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}
 }
 
 // 分屏共享会话、草稿和回执，选中项、滚动位置、菜单和 DOM 引用各自独立。
-function createState(channel=createChannel(),paneID=0) {
-  const {isBrowser,mockHost,projects,saved,empty,drafts,subtaskDrafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}=channel
+function createState(channel=createChannel(),paneID=0, displayMessages?:()=>Message[] | undefined) {
+  const {isBrowser,mockHost,projects,saved,empty,drafts,pending,cliDefaults,agyCatalog,agyError,stars,limit,connectionState,darkTheme,hasFork,openers,sidebarOpen,pinned}=channel
   const agentPopover = ref(false)
   const permissionPopoverOpen = ref(false)
 
@@ -77,7 +76,11 @@ function createState(channel=createChannel(),paneID=0) {
 
   const current = ref(paneID)
   const filter = ref<Status | '全部' | '任务' | '草稿'>('全部')
-  const active = computed(() => sessions.value.find(s => s.ID === current.value))
+  const active = computed(() => {
+    const session = sessions.value.find(s => s.ID === current.value)
+    const messages = displayMessages?.()
+    return session && messages ? {...session, Messages:messages} : session
+  })
   // 主动关闭最后一份草稿后，项目仍可选中，无需创建占位会话。
   const idleProjectID = ref('')
   const project = computed(() => projects.value.find(p => p.ID === (active.value?.Project ?? idleProjectID.value)))
@@ -111,8 +114,6 @@ function createState(channel=createChannel(),paneID=0) {
     const request = pending.value.get(id)
     const d = drafts.value[id]
     if (request?.text && d && !d.text) d.text = request.text
-    const sd = subtaskDrafts.value[id]
-    if (request?.text && sd && !sd.text) sd.text = request.text
     pending.value.delete(id)
   }
   // 自动应用期间也锁定会话，避免向即将清理的工作树发送任务。
@@ -143,7 +144,7 @@ function createState(channel=createChannel(),paneID=0) {
   return {
     channel, paneID, isBrowser, mockHost, connectionState, darkTheme, sidebarOpen, pinned,
     hasFork, openers, agentPopover, permissionPopoverOpen, projects, saved, empty,
-    sessions, drafts, subtaskDrafts, current, filter, active,
+    sessions, drafts, current, filter, active,
     project, idleProjectID, draft, models, efforts, history, editor,
     notice, modelError, pending, outgoing, rejectSend, deleting, limit, targetProject,
     query, shortcuts, stars, cliDefaults,
@@ -437,16 +438,6 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     try{await window.workbenchCommand({Action:'answer',ID:s.ID,ApprovalID:s.ApprovalID,Answers:replyValues.value})}
     catch(err){state.notice.value=String(err)}
   }
-  // 为子线程抽屉过滤正在运行的默认推理阶段并复用统一执行步骤分组。
-  function liveWorkGroups(s?: Session) {
-    if (!s?.Activities?.length) return []
-    const note = s.Activities.find(a => a.Kind === 'commentary' && a.Status === 'running')
-    return workGroups(
-      s.Activities
-        .filter(a => !(a.Kind === 'stage' && a.Title === '模型推理处理' && a.Status === 'running'))
-        .map(a => a === note ? { ...a, Detail: s.Partial || '' } : a),
-    )
-  }
   const expandedPrompts = ref(new Set<number>())
   const expandedProcesses = ref(new Set<number>())
   watch(state.current, () => expandedProcesses.value.clear(), {flush:'sync'})
@@ -489,7 +480,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
   })
   return {
-    replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
   }
@@ -689,10 +680,10 @@ function setup() {
     },
   }
   // 每个副屏使用与主屏相同的模板和命令处理，后台连接只由主工作台持有。
-  const ChatPane=defineComponent({
-    props:{sessionId:{type:Number,required:true}},
+  const ChatPane: Component = defineComponent({
+    props:{sessionId:{type:Number,required:true},displayMessages:Array as PropType<Message[]>},
     setup(props){
-      const local=createState(state.channel,props.sessionId)
+      const local=createState(state.channel,props.sessionId,()=>props.displayMessages)
       const {modelInfo,modelGroups,choices,effortOptions,contextMeter,composerUsage,lastCall,compactions,projectDefaultModel,projectDefaultEffort}=createUsage(local,api,settings,usage.snapshot)
       const paneUsage={...usage,modelInfo,modelGroups,choices,effortOptions,contextMeter,composerUsage,lastCall,compactions,projectDefaultModel,projectDefaultEffort}
       // 保险箱是窗口级原生对话框，先核对并选中发起授权的会话。
@@ -705,6 +696,9 @@ function setup() {
       }
       const pane=createChat(local,api,git,paneUsage,services,settings,ready,()=>tools.open('quote'),openPaneSecrets)
       const tools=createDesk(local,api,pane,services)
+      if (local.active.value?.ParentID) {
+        onMounted(() => nextTick(() => local.editor.value?.focus({preventScroll:true})))
+      }
       const {controls,...actions}=pane
       const dismiss=(event:PointerEvent)=>{
         if(!(event.target as Element)?.closest('[data-pane="'+props.sessionId+'"]')){
@@ -712,11 +706,11 @@ function setup() {
         }
         else controls.dismissComposerMenus(event)
       }
-      window.addEventListener('pointerdown',dismiss,true)
-      onScopeDispose(()=>window.removeEventListener('pointerdown',dismiss,true))
+      window.addEventListener?.('pointerdown',dismiss,true)
+      onScopeDispose(()=>window.removeEventListener?.('pointerdown',dismiss,true))
       return {...bindings,...local,...paneUsage,...controls,...actions,...createChatView(local,pane),
         openMessageContextMenu:(e:MouseEvent,m?:Message,i?:number)=>services.openMessageContextMenu(e,m,i,{session:local.active.value,find:()=>controls.toggleFind(true),compact:()=>pane.compact(local.active.value!),canCompact:pane.canCompact}),
-        desk:tools,mark:tools.markup,chatToast:false,dropSession:desk.dropSplit}
+        desk:tools,mark:tools.markup,chatToast:false,dropSession:desk.dropSplit,ChatPane}
     },
     render:typeof renderPane==='function'?renderPane:undefined
   })

@@ -55,7 +55,8 @@ func (q agentRequest) images() []string {
 }
 
 type agentRequest struct {
-	secretAPI bool // 仅当前 API 消息显式请求时声明代调工具。
+	requireOriginal bool
+	secretAPI       bool // 仅当前 API 消息显式请求时声明代调工具。
 	// 分派使用本地历史，只有最终汇总可续接主线程。
 	summaryThread, summaryPrompt  string
 	history                       *handoffHistory
@@ -139,6 +140,7 @@ func turnStarted(id int, agent string) agentEvent {
 }
 
 type agentEvent struct {
+	agySession                             string
 	predict                                bool
 	nativeTitle                            string
 	workStart                              time.Time
