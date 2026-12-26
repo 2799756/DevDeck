@@ -86,7 +86,8 @@ type chatSession struct {
 	agySession                                    string // 原生子代理日志关联，仅用于运行中和工作台快照。
 	deskObserved                                  bool   // 桌面分屏正在查看的会话，不包含远程订阅。
 	remoteRoundID                                 string
-	remoteWrite                                   bool // 只信任本进程中明确经远程沙箱发起的写入轮次。
+	RemoteWritable                                bool `json:",omitempty"` // 仅允许手机接续受限写入轮次，旧历史无法确认权限时保持只读。
+	remoteTurn                                    bool // 标记本进程内从手机发起的轮次。
 	remoteMixedHistory                            bool // 工作区快照会清空停泊线程和待汇总记录。
 	suggestion                                    string
 	Suggestion                                    string `json:",omitempty"` // 仅在界面快照填充，不写入历史。
@@ -1394,7 +1395,9 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	}
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
-	s.remoteWrite = q.remote && q.Write
+	s.remoteTurn = q.remote
+	s.RemoteWritable = q.Write && !s.fullAccess && !q.Plan && !q.Review
+
 	s.suggestion = ""
 	s.SendID = cmd.SendID
 	s.SharedFile = ""

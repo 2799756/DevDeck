@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"orvix/internal/mobilemodel"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,22 +23,23 @@ type remoteMessage struct {
 }
 
 type remoteSession struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	Project    string          `json:"project"`
-	Status     string          `json:"status"`
-	Summary    string          `json:"summary"`
-	Time       string          `json:"time"`
-	Messages   []remoteMessage `json:"messages"`
-	Version    string          `json:"version"`
-	CanControl bool            `json:"canControl"`
-	Writes     bool            `json:"writes"`
-	ApprovalID string          `json:"approvalId"`
-	Approval   string          `json:"approval"`
-	Questions  []string        `json:"questions"`
-	HasChanges bool            `json:"hasChanges"`
-	Before     int             `json:"before"`
-	HistoryKey string          `json:"historyKey"`
+	Selection  *mobilemodel.Selection `json:"selection,omitempty"`
+	ID         string                 `json:"id"`
+	Title      string                 `json:"title"`
+	Project    string                 `json:"project"`
+	Status     string                 `json:"status"`
+	Summary    string                 `json:"summary"`
+	Time       string                 `json:"time"`
+	Messages   []remoteMessage        `json:"messages"`
+	Version    string                 `json:"version"`
+	CanControl bool                   `json:"canControl"`
+	Writes     bool                   `json:"writes"`
+	ApprovalID string                 `json:"approvalId"`
+	Approval   string                 `json:"approval"`
+	Questions  []string               `json:"questions"`
+	HasChanges bool                   `json:"hasChanges"`
+	Before     int                    `json:"before"`
+	HistoryKey string                 `json:"historyKey"`
 }
 
 type remoteHistoryPage struct {
@@ -116,7 +118,13 @@ func (d *dashboard) remoteSessionViews(project, selected string) []remoteSession
 			v.Summary = s.Status
 		}
 		if v.ID == selected {
-			if remoteQuestion(&s) {
+			if v.CanControl {
+				pick := remotePick(&s)
+				v.Selection = &pick
+			}
+			if remoteApproval(&s) {
+				v.ApprovalID, v.Approval = s.ApprovalID, s.Approval
+			} else if remoteQuestion(&s) {
 				v.ApprovalID, v.Approval = s.ApprovalID, "等待回答"
 				for _, q := range s.Interaction.Questions {
 					v.Questions = append(v.Questions, truncateRunes(remoteText(q.Question), 2048))

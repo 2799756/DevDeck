@@ -188,11 +188,64 @@ func TestRemoteOriginAndRouteIsolation(t *testing.T) {
 func TestRemoteInvitationExpiresAndRateLimits(t *testing.T) {
 	s, e := testRemoteEndpoint(t)
 	invite := remoteManageTest(t, s, e, "invite", "")["invite"].(string)
-	e.until = time.Now().Add(-time.Second)
+	e.pendingUntil = time.Now().Add(-time.Second)
 	for i := 0; i < 11; i++ {
 		w := remoteCallTest(e, "POST", "pair", fmt.Sprintf("{\"invite\":%q}", invite), nil, "")
 		if i < 10 && w.Code != 401 || i == 10 && w.Code != 429 {
 			t.Fatalf("第 %d 次兑换结果 %d", i+1, w.Code)
 		}
 	}
+}
+
+func TestRemoteHomeScreenPairing(t *testing.T) {
+	s, e := testRemoteEndpoint(t)
+	first := remoteManageTest(t, s, e, "invite", "")
+	pair := func(token string) *httptest.ResponseRecorder {
+		return remoteCallTest(e, "POST", "pair", fmt.Sprintf(`{"invite":%q}`, token), nil, "")
+	}
+	original := pair(first["invite"].(string)).Result().Cookies()[0]
+	remoteManageTest(t, s, e, "approve", e.code)
+	check := func(c *http.Cookie, want int) {
+		t.Helper()
+		if got := remoteCallTest(e, "GET", "bootstrap", "", c, "").Code; got != want {
+			t.Fatalf("访问状态 %d，预期 %d", got, want)
+		}
+	}
+	check(original, 200)
+	check(nil, 401)
+	issue := func() string {
+		pin, _ := remoteManageTest(t, s, e, "transfer", "")["pin"].(string)
+		if len(pin) != 8 {
+			t.Fatal("缺少主屏幕配对码")
+		}
+		return pin
+	}
+	pin := issue()
+	if pair("wrong").Code != 401 {
+		t.Fatal("错误号码可用")
+	}
+	pending := pair(pin).Result().Cookies()[0]
+	check(original, 200)
+	check(pending, 401)
+	if pair(pin).Code != 401 {
+		t.Fatal("配对码被重复使用")
+	}
+	remoteManageTest(t, s, e, "cancel", "")
+	check(original, 200)
+	pin = issue()
+	e.pendingUntil = time.Now().Add(-time.Second)
+	if pair(pin).Code != 401 {
+		t.Fatal("过期号码可用")
+	}
+	check(original, 200)
+	home := pair(issue()).Result().Cookies()[0]
+	check(home, 401)
+	old := e.access
+	remoteManageTest(t, s, e, "approve", e.code)
+	if old.Err() == nil {
+		t.Fatal("原连接未断开")
+	}
+	check(home, 200)
+	check(original, 401)
+	check(pending, 401)
 }

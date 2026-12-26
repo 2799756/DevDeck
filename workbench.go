@@ -131,6 +131,7 @@ func (p *workspacePacket) checkAgentAccounts(q agentRequest, session *chatSessio
 
 // workspacePacket 包含项目摘要和当前选中的会话，不传递运行环境。
 type workspacePacket struct {
+	remoteAgy                   map[string]*agyCatalog
 	TreeFailed                  int              `json:",omitempty"`
 	TreeSetup                   *treeSetupStatus `json:",omitempty"`
 	SecretHosts                 map[string]string
@@ -2045,6 +2046,10 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		packet.Health = maps.Clone(health)
 		packet.CLIDefaults = maps.Clone(cliDefaults)
 		packet.Catalogs = maps.Clone(catalogs)
+		packet.remoteAgy = make(map[string]*agyCatalog)
+		for _, account := range packet.AgyAccounts {
+			packet.remoteAgy[account.ID] = cache.Entries[account.ID].Google
+		}
 		packet.AgyPreview = packet.AgyCurrent == "" && packet.AgyCatalog != nil
 
 		packet.Chats, err = store.workspaceList(packet.State.dirs, packet.Selected, true)

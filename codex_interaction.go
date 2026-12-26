@@ -17,6 +17,7 @@ type inputQuestion struct {
 	Options              []inputOption
 }
 type codexInteraction struct {
+	singleCommand  bool   // 只允许完整、单次的命令请求进入手机审批。
 	Agent          string `json:",omitempty"`
 	Questions      []inputQuestion
 	TurnPermission bool
@@ -175,6 +176,7 @@ func (c *codexRPC) interact(ctx context.Context, f codexFrame, q agentRequest, o
 		if !q.Write {
 			return c.reject(f.ID)
 		}
+		ui.singleCommand = f.Method == "item/commandExecution/requestApproval" && strings.TrimSpace(info.Command) != "" && info.GrantRoot == ""
 		detail = strings.TrimSpace(strings.Join([]string{info.Command, info.Cwd, info.GrantRoot, info.Reason}, "\n"))
 		if f.Method == "item/fileChange/requestApproval" {
 			action = "修改文件"

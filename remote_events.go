@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"net/http"
 	"strconv"
 	"time"
@@ -66,7 +65,7 @@ func (store *chatStore) watchRemote(w *remoteWatch, dirs map[string]string) {
 	*w.registered = true
 }
 
-func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project, dir string, grants remoteGrants) {
+func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project, dir string, grants remoteGrants, syncer *remoteSync) {
 	selected := r.URL.Query().Get("session")
 	if selected != "" {
 		id, err := strconv.Atoi(selected)
@@ -100,30 +99,37 @@ func (d *dashboard) remoteEvents(w http.ResponseWriter, r *http.Request, project
 	d.mu.Unlock()
 	defer func() { d.mu.Lock(); delete(d.remoteChanges, changes); d.mu.Unlock() }()
 	send := eventSender(w)
-	var last []byte
+	cursor := r.Header.Get("Last-Event-ID")
+	if cursor == "" {
+		cursor = r.URL.Query().Get("cursor")
+	}
+	initial := true
 	snapshot := func() bool {
 		if current, _ := remoteProject(d, project); current != dir || r.Context().Err() != nil {
 			return false
 		}
 		rows := d.remoteSessionViews(project, selected)
 		for i := range rows {
+			if !grants.Execute {
+				rows[i].Selection = nil
+			}
 			if !grants.Changes {
 				rows[i].HasChanges = false
 			}
-			if !grants.Respond {
+			if len(rows[i].Questions) > 0 && !grants.Respond || len(rows[i].Questions) == 0 && !grants.Approve {
 				rows[i].ApprovalID = ""
 				rows[i].Approval = ""
 				rows[i].Questions = nil
 			}
 		}
-		frame := eventBytes("snapshot", rows)
+		next, frame := syncer.frame(project, selected, cursor, rows, initial)
 		if current, _ := remoteProject(d, project); current != dir || r.Context().Err() != nil {
 			return false
 		}
-		if bytes.Equal(last, frame) {
+		if len(frame) == 0 {
 			return true
 		}
-		last = frame
+		cursor, initial = next, false
 		return send(frame)
 	}
 	if !snapshot() {

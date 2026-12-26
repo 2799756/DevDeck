@@ -91,7 +91,10 @@ func startDashboard() (func(), error) {
 		defer close(win.done)
 		for p := range win.packets {
 			d.publish(p)
-			once.Do(func() { close(ready) })
+			once.Do(func() {
+				close(ready)
+				go d.remote.restoreOnStartup(d)
+			})
 		}
 	}()
 	srv := &http.Server{Handler: d, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}

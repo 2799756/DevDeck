@@ -22,7 +22,7 @@ func remoteFailure(w http.ResponseWriter, status int, reason string) {
 	_ = json.NewEncoder(w).Encode(object{"error": reason})
 }
 
-func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ctx context.Context, device [32]byte) {
+func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ctx context.Context, device [32]byte, scope remoteScope, grants remoteGrants) {
 	if ctx.Err() != nil {
 		w.WriteHeader(401)
 		return
@@ -44,41 +44,44 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 		allowed := false
 		switch q.Action {
 		case "new", "send", "stop":
-			allowed = e.grants.Execute
+			allowed = grants.Execute
+		case "approve", "reject":
+			allowed = grants.Approve
+			q.AllowApprove = allowed
 		case "answer", "deny":
-			allowed = e.grants.Respond
+			allowed = grants.Respond
 		case "start", "restart", "stopService":
 			service = true
-			allowed = len(e.grants.Services) > 0
+			allowed = len(grants.Services) > 0
 		}
 		if !allowed {
 			remoteFailure(w, 403, "该操作未获主机授权")
 			return
 		}
-		q.AllowWrite = e.grants.Write
-		e.operation(w, ctx, device, q.RequestID, &q, service)
+		q.AllowWrite = grants.Write
+		e.operation(w, ctx, device, q.RequestID, &q, service, scope, grants)
 		return
 	case "/remote/v1/changes":
-		if !e.grants.Changes {
+		if !grants.Changes {
 			w.WriteHeader(403)
 			return
 		}
-		result, err = e.d.remoteChangesView(ctx, e.project, e.dir, qid, params.Get("version"))
+		result, err = e.d.remoteChangesView(ctx, scope.ID, scope.Dir, qid, params.Get("version"))
 	case "/remote/v1/history":
 		before, _ := strconv.Atoi(params.Get("before"))
-		result, err = e.d.remoteHistory(ctx, e.project, e.dir, qid, params.Get("key"), before)
+		result, err = e.d.remoteHistory(ctx, scope.ID, scope.Dir, qid, params.Get("key"), before)
 	case "/remote/v1/service-log":
-		if !e.grants.Logs || len(e.grants.Services) == 0 {
+		if !grants.Logs || len(grants.Services) == 0 {
 			w.WriteHeader(403)
 			return
 		}
-		result, err = e.d.remoteServiceLog(e.project, e.dir, e.grants.Services, qid)
+		result, err = e.d.remoteServiceLog(scope.ID, scope.Dir, grants.Services, qid)
 	case "/remote/v1/services":
-		if len(e.grants.Services) == 0 {
+		if len(grants.Services) == 0 {
 			w.WriteHeader(403)
 			return
 		}
-		result, err = e.d.remoteServices(e.project, e.dir, e.grants.Services)
+		result, err = e.d.remoteServices(scope.ID, scope.Dir, grants.Services)
 	case "/remote/v1/push", "/remote/v1/unsubscribe":
 		e.mu.Lock()
 		if e.access != ctx || ctx.Err() != nil {
@@ -93,14 +96,11 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 			err = e.push.subscribe(ctx, r)
 			if err == nil {
-				if e.stopPush != nil {
-					e.stopPush()
-				}
-				var watch context.Context
-				watch, e.stopPush = context.WithCancel(ctx)
-				go e.watchNotifications(watch)
-				e.pushEnabled = true
+				e.watchPushLocked(ctx)
 			}
+		}
+		if err == nil {
+			err = e.saveLocked()
 		}
 		e.mu.Unlock()
 		result = object{"ok": err == nil}
@@ -110,7 +110,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 			w.WriteHeader(404)
 			return
 		}
-		e.operation(w, ctx, device, key, nil, false)
+		e.operation(w, ctx, device, key, nil, false, scope, grants)
 		return
 	}
 	if ctx.Err() != nil {
@@ -125,7 +125,7 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 }
 
 // 先持久化请求编号再交付工作区。崩溃或结果落盘失败时保留 pending，禁止自动重放。
-func (e *remoteEndpoint) operation(w http.ResponseWriter, ctx context.Context, device [32]byte, key string, q *remoteCommandRequest, service bool) {
+func (e *remoteEndpoint) operation(w http.ResponseWriter, ctx context.Context, device [32]byte, key string, q *remoteCommandRequest, service bool, scope remoteScope, grants remoteGrants) {
 	e.d.mu.Lock()
 	db := e.d.history
 	e.d.mu.Unlock()
@@ -145,12 +145,12 @@ func (e *remoteEndpoint) operation(w http.ResponseWriter, ctx context.Context, d
 		raw, _ := json.Marshal(q)
 		digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 		now := time.Now().Unix()
-		_, err = db.ExecContext(ctx, "DELETE FROM remote_operations WHERE created<?", now-7*86400)
+		_, err = db.ExecContext(ctx, "DELETE FROM remote_operations WHERE created<?", now-int64(remoteSessionTTL/time.Second))
 		if err != nil {
 			fail()
 			return
 		}
-		insert, err := db.ExecContext(ctx, "INSERT OR IGNORE INTO remote_operations VALUES (?,?,?,?,?,?,?,202,'')", key, owner, e.project, q.Action, fmt.Sprintf("%x", sha256.Sum256([]byte(q.ID))), digest, now)
+		insert, err := db.ExecContext(ctx, "INSERT OR IGNORE INTO remote_operations VALUES (?,?,?,?,?,?,?,202,'')", key, owner, scope.ID, q.Action, fmt.Sprintf("%x", sha256.Sum256([]byte(q.ID))), digest, now)
 		if err != nil {
 			fail()
 			return
@@ -165,9 +165,9 @@ func (e *remoteEndpoint) operation(w http.ResponseWriter, ctx context.Context, d
 					action = "stop"
 				}
 				id = q.ID
-				err = e.d.remoteServiceAction(runCtx, e.project, e.dir, e.grants.Services, id, action)
+				err = e.d.remoteServiceAction(runCtx, scope.ID, scope.Dir, grants.Services, id, action)
 			} else {
-				id, err = e.d.runRemoteCommand(runCtx, e.project, e.dir, *q)
+				id, err = e.d.runRemoteCommand(runCtx, scope.ID, scope.Dir, *q)
 			}
 			status := 200
 			if err != nil {
@@ -190,7 +190,7 @@ func (e *remoteEndpoint) operation(w http.ResponseWriter, ctx context.Context, d
 	}
 	var status int
 	var existing, id string
-	err = db.QueryRowContext(ctx, "SELECT status,digest,result FROM remote_operations WHERE request=? AND owner=? AND project=?", key, owner, e.project).Scan(&status, &existing, &id)
+	err = db.QueryRowContext(ctx, "SELECT status,digest,result FROM remote_operations WHERE request=? AND owner=? AND project=?", key, owner, scope.ID).Scan(&status, &existing, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		remoteFailure(w, 404, "未找到该设备的操作记录")
 		return
@@ -231,10 +231,13 @@ func (e *remoteEndpoint) watchNotifications(ctx context.Context) {
 	d.mu.Unlock()
 	defer func() { d.mu.Lock(); delete(d.remoteChanges, ch); d.mu.Unlock() }()
 	for {
-		if dir, _ := remoteProject(d, e.project); dir != e.dir {
+		if !e.validProjects() {
 			return
 		}
-		rows := d.remoteSessionViews(e.project, "")
+		var rows []remoteSession
+		for _, p := range e.scopes() {
+			rows = append(rows, d.remoteSessionViews(p.ID, "")...)
+		}
 		e.mu.Lock()
 		if !e.pushEnabled || ctx.Err() != nil {
 			e.mu.Unlock()

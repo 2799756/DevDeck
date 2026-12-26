@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"orvix/internal/mobilemodel"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,9 +13,11 @@ import (
 )
 
 type remoteCommandRequest struct {
-	RequestID                             string `json:"requestId"`
+	Selection                             *mobilemodel.Selection `json:"selection,omitempty"`
+	RequestID                             string                 `json:"requestId"`
 	Action, ID, Version, Text, ApprovalID string
 	Answers                               []string
+	AllowApprove                          bool `json:"-"`
 	AllowWrite                            bool `json:"-"`
 }
 
@@ -59,13 +62,21 @@ func remoteVersion(s *chatSession) string {
 }
 
 func remoteSafeSession(s *chatSession) bool {
-	return s != nil && s.Lead == "Codex" && s.Project != standaloneChat && s.Status != "已归档" && !s.Detached &&
+	return s != nil && (s.Lead == "Codex" || s.Lead == "Claude Code" || s.Lead == "Antigravity") && s.Project != standaloneChat && s.Status != "已归档" && !s.Detached &&
 		s.ParentID == 0 && s.ForkOf == 0 && s.Parallel == nil && s.WorktreeDir == "" && !s.TreeApplying && !s.TreeWaiting &&
 		s.Helper == "" && s.Second == "" && len(s.ActiveSubtasks) == 0 && len(s.Follows) == 0 &&
-		!s.remoteMixedHistory && len(s.Parked) == 0 && s.PendingSummary == "" && !s.fullAccess && (!s.Write || s.remoteWrite)
+		(s.remoteTurn || !s.remoteMixedHistory && len(s.Parked) == 0 && s.PendingSummary == "") && !s.fullAccess && (!s.Write || s.RemoteWritable)
 }
 
-// 只接受可直接填写的普通问题。命令、文件操作、密钥和临时授权一律由主机处理。
+// 手机只能确认可完整展示的单次命令。敏感命令、密钥、文件与本轮授权留在主机。
+func remoteApproval(s *chatSession) bool {
+	if !remoteSafeSession(s) || !s.Write || s.Status != "待确认" || s.ApprovalID == "" || !strings.HasPrefix(s.Approval, "运行命令\n") || len(s.Approval) > 8192 || redactExcerpt(s.Approval) != s.Approval {
+		return false
+	}
+	i := s.Interaction
+	return i != nil && i.Agent == "Codex" && i.singleCommand && !i.TurnPermission && i.FileChange == nil && len(i.Questions) == 0
+}
+
 func remoteQuestion(s *chatSession) bool {
 	if !remoteSafeSession(s) || s.Status != "待确认" || s.ApprovalID == "" || s.Approval == "" {
 		return false
@@ -105,7 +116,9 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 			return "", errors.New("会话编号无效")
 		}
 		s = store.find(id)
-		if !remoteSafeSession(s) || s.Project != c.project || !s.belongsTo(dirs) || s.Write && !q.AllowWrite {
+		// 单次审批与发起写入任务分别授权，审批设备不能借此发送或停止任务。
+		decision := q.AllowApprove && (q.Action == "approve" || q.Action == "reject")
+		if !remoteSafeSession(s) || s.Project != c.project || !s.belongsTo(dirs) || s.Write && !q.AllowWrite && !decision {
 			return "", errors.New("此会话仅支持在主机操作")
 		}
 		if q.Version != remoteVersion(s) {
@@ -115,8 +128,8 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 	}
 	switch q.Action {
 	case "new", "send":
-		if p.CLIBusy != "" || slices.Contains(p.MissingCLI, "Codex") || !validDir(c.dir) {
-			return "", errors.New("主机 Codex 或项目目录暂不可用")
+		if p.CLIBusy != "" || !validDir(c.dir) {
+			return "", errors.New("主机 CLI 或项目目录暂不可用")
 		}
 		if q.ApprovalID != "" || len(q.Answers) != 0 {
 			return "", errors.New("发送参数无效")
@@ -127,41 +140,20 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 		}
 		cmd.Action = "send"
 		cmd.SendID = time.Now().UnixMilli()
-		req := agentRequest{Project: c.project, Lead: "Codex", Prompt: prompt, remote: true}
+		req := agentRequest{Project: c.project, Prompt: prompt, remote: true}
 		if s == nil {
 			if q.ID != "" || q.Version != "" {
 				return "", errors.New("新建任务不能指定会话或轮次")
 			}
 			cmd.ID = store.nextSubtaskID()
-			req.Write = q.AllowWrite
-			defaults := currentSettings().Agent
-			req.Model, req.Effort = defaults.DefaultModels["Codex"], defaults.DefaultEfforts["Codex"]
-			for _, profile := range p.Configs {
-				if !profile.Claude && !profile.Disabled {
-					if profile.Model != "" {
-						req.Model, req.Effort = profile.Model, profile.Effort
-					}
-					break
-				}
-			}
-			for _, project := range p.State.Projects {
-				if project.ID == c.project && project.DefaultModels["Codex"] != "" {
-					req.Model, req.Effort = project.DefaultModels["Codex"], project.DefaultEfforts["Codex"]
-					break
-				}
-			}
 		} else {
 			if s.interrupted() || store.jobs[s.ID] != nil {
 				return "", errors.New("会话正在运行，请等待本轮完成")
 			}
-			req.Write, req.Model, req.Effort = s.Write, s.Model, s.Effort
 			cmd.SendID = max(cmd.SendID, s.SendID+1)
 		}
-		if req.Write {
-			req.Permission = "auto"
-		}
-		if err := p.checkAgentAccounts(req, s); err != nil {
-			return "", errors.New("请在主机核对 Codex 账号和模型")
+		if err := p.applyRemotePick(store, &req, s, q); err != nil {
+			return "", err
 		}
 		cmd.Request = req
 	case "stop":
@@ -171,6 +163,15 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 			return "", errors.New("目标轮次已结束或正在停止")
 		}
 		cmd.Action, cmd.SendID = "stop", s.SendID
+	case "approve", "reject":
+		job := store.jobs[s.ID]
+		if !q.AllowApprove || !remoteApproval(s) || s.ApprovalID != q.ApprovalID || job == nil || job.stopping || job.project != c.project || job.dir != c.dir || job.secret != nil {
+			return "", errors.New("审批已失效或需在主机处理")
+		}
+		cmd.Action, cmd.ApprovalID = "decline", q.ApprovalID
+		if q.Action == "approve" {
+			cmd.Action = "accept"
+		}
 	case "answer", "deny":
 		job := store.jobs[s.ID]
 		if !remoteQuestion(s) || s.ApprovalID != q.ApprovalID || job == nil || job.stopping || job.project != c.project || job.dir != c.dir || job.secret != nil {
