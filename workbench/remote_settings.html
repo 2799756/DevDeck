@@ -1,0 +1,57 @@
+<section class="settingGroupCard remoteAccess" v-if="visibleSettings.has('remoteAccess')" aria-label="远程访问">
+  <div class="settingRow">
+    <div class="settingLabel"><strong>手机远程访问</strong>
+      <small>{{ remote.enabled ? (remote.paired ? '已配对一台设备，授权最长 7 天' : '等待设备配对') : '仅本次运行有效。将私网 HTTPS 地址代理至下方本机端口，并保留原始 Host。' }}</small>
+    </div>
+    <button v-if="remote.enabled" type="button" class="ghostBtn sm" :disabled="remoteBusy" @click="remoteAction('stop')">关闭远程访问</button>
+  </div>
+  <div class="settingRow">
+    <label class="settingLabel" for="remoteOrigin">HTTPS 地址</label>
+    <input id="remoteOrigin" type="url" class="textField" placeholder="https://pc.example.ts.net" v-model.trim="remote.origin" :disabled="remote.enabled || remoteBusy">
+  </div>
+  <div class="settingRow">
+    <label class="settingLabel" for="remoteProject">授权项目</label>
+    <select id="remoteProject" class="textField" v-model="remote.project" :disabled="remote.enabled || remoteBusy">
+      <option value="" disabled>选择一个项目</option>
+      <option v-for="p in projects" :key="p.ID" :value="p.ID">{{p.Name}}</option>
+    </select>
+  </div>
+  <div class="settingRow">
+    <label class="settingLabel" for="remotePort">本机端口 · 127.0.0.1</label>
+    <input id="remotePort" class="textField xs" type="number" min="1" max="65535" v-model.number="remote.port" :disabled="remote.enabled || remoteBusy">
+  </div>
+  <div class="settingRow">
+    <div class="settingLabel"><strong>设备权限</strong><small>默认仅查看。执行可消耗模型额度，写入可修改项目文件。</small></div>
+    <fieldset class="remoteGrants" :disabled="remote.enabled || remoteBusy">
+      <label><input type="checkbox" v-model="remote.grants.execute">执行 Codex 任务</label>
+      <label v-if="remote.grants.execute"><input type="checkbox" v-model="remote.grants.write">允许项目写入</label>
+      <label><input type="checkbox" v-model="remote.grants.respond">回答普通问题</label>
+      <label><input type="checkbox" v-model="remote.grants.changes">查看代码差异</label>
+    </fieldset>
+  </div>
+  <div class="settingRow" v-if="remoteServices.length">
+    <div class="settingLabel"><strong>允许启停的服务</strong><small>仅选择可信项目的脚本</small></div>
+    <fieldset class="remoteGrants" :disabled="remote.enabled || remoteBusy">
+      <label v-if="remote.grants.services.length"><input type="checkbox" v-model="remote.grants.logs">查看所选服务的近期日志</label>
+      <label v-for="item in remoteServices" :key="item.id"><input type="checkbox" :value="item.id" v-model="remote.grants.services">{{item.name}}</label>
+    </fieldset>
+  </div>
+  <div class="settingRow" v-if="remoteLink">
+    <img v-if="remoteQR" :src="remoteQR" width="172" height="172" alt="手机扫码配对">
+    <input class="textField" aria-label="一次性邀请链接" readonly :value="remoteLink" @focus="$event.target.select()">
+    <button type="button" class="ghostBtn sm" @click="copyRemoteLink()">复制链接 · 2 分钟有效</button>
+  </div>
+  <div class="settingRow" :inert="remoteBusy">
+    <button v-if="!remote.enabled" class="ghostBtn sm" type="button" :disabled="!remote.project || !remote.origin || !remote.port" @click="remoteAction('start')">开启远程访问</button>
+    <template v-else>
+      <template v-if="remote.code">
+        <strong>请核对手机校验码 {{remote.code}}</strong>
+        <button type="button" class="ghostBtn sm" @click="remoteAction('approve')">核对一致，授权</button>
+      </template>
+      <button v-else-if="!remote.paired" type="button" class="ghostBtn sm" @click="remoteAction('invite')">{{remoteLink ? '重新生成邀请' : '生成邀请链接'}}</button>
+      <button type="button" class="ghostBtn sm" v-if="remote.code || remote.paired || remoteLink" @click="remoteAction('revoke')">{{remote.paired ? '撤销授权' : '取消配对'}}</button>
+      <button type="button" class="ghostBtn sm" @click="remoteAction('status')">刷新状态</button>
+    </template>
+  </div>
+  <div v-if="remoteError" role="alert" class="settingRow">{{remoteError}}</div>
+</section>

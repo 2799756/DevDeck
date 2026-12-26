@@ -1,3 +1,4 @@
+import { remoteSettings } from './remoteSettings'
 import { confirmAction } from './confirm'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { GlobalSettings, OpenerInfo, ProjectSort, ShellOption } from './types'
@@ -106,6 +107,7 @@ const settingsTabSpecs: TabSpec[] = [
   {
     key: 'system', label: '数据与系统',
     fields: [
+      { id:'remoteAccess', keywords:'手机 远程访问 配对 授权 邀请 HTTPS' },
       { id:'maxSessions', section:'privacy', keywords:'活跃会话上限 数量 归档 隐私' },
       { id:'pollIntervalMs', section:'advanced', keywords:'前台采样间隔 性能 轮询 ms' },
       { id:'openDataDir', keywords:'配置数据目录 本地配置 文件夹 打开目录' },
@@ -559,7 +561,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
+  return { ...remoteSettings(api,globalSettingsOpen,globalTab), resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, waitForSettings, projectSort, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

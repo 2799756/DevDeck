@@ -48,6 +48,13 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         {At:'2026-12-26T10:59:54Z',Title:'发送消息',Detail:'已检查工作区根目录，未发现文件或子目录。'},
       ]:null},{ID:'second',Role:'复核巡检结果',Model:'gemini-helium',Status:idleChildren?'已完成':'进行中',Steps:[]}
     ]))
+    if(url==='/api/remote'){
+      const {action}=JSON.parse(opt.body)
+      const enabled=action!=='stop'
+      if(action==='services')return new Response(JSON.stringify([{id:'svc',name:'预览服务'}]))
+      const qr=location.hash==='#remoteSettingsQR'
+      return new Response(JSON.stringify({enabled,port:17836,project:'p',origin:'https://pc.example.ts.net',code:enabled&&!qr?'192837':'',paired:false,invite:action==='invite'?'demo-test-invitation':''}))
+    }
     if(url==='/api/automations'){
       if(opt.body){
         const {Op,Task}=JSON.parse(opt.body)
@@ -234,6 +241,23 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     if(location.hash==='#chat')return
+    if(location.hash.startsWith('#remoteSettings')){
+      await click('设置')
+      await click('数据与系统')
+      await wait()
+      const card=reachable('.remoteAccess')
+      if(location.hash==='#remoteSettingsQR'){
+        await click('生成邀请链接')
+        await wait()
+        const qr=card.querySelector('img')
+        await qr.decode()
+        qr.scrollIntoView({block:'center'})
+        if(!qr.naturalWidth||card.scrollWidth>card.clientWidth+1||!card.querySelector('input[readonly]').value.endsWith('#invite=demo-test-invitation'))throw Error('配对二维码或邀请链接异常')
+        return
+      }
+      if(!card.textContent.includes('192837')||card.scrollWidth>card.clientWidth+1)throw Error('远程授权信息异常或横向溢出')
+      return
+    }
     if(location.hash.startsWith('#settings')){
       await click('设置')
       await find()
@@ -674,7 +698,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
-    ['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
+    ['remoteSettingsQR','560,610'],['remoteSettings','900,720'],['remoteSettingsSmall','560,610'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
     ['automation','1110,740'],['automationSmall','540,650'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],

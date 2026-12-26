@@ -315,3 +315,11 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
 @media (max-width: 920px) {
   .fileDrawer { width: var(--file-width, 220px); }
 }
+
+.remoteAccess .settingRow { flex-wrap: wrap; gap: 8px 12px; }
+.remoteAccess .settingLabel { min-width: 0; }
+.remoteAccess input[type=url], .remoteAccess input[readonly] { flex: 1 1 225px; min-width: 0; }
+
+.remoteGrants { display:flex; flex-wrap:wrap; gap:10px 16px; margin:0; border:0; padding:0; min-width:0; }
+.remoteGrants label { display:flex; align-items:center; gap:6px; font-size:13px; overflow-wrap:anywhere; }
+.remoteGrants input { flex:none; }

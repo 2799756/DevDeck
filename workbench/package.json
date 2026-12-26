@@ -8,6 +8,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "6.0.0",
     "heic-to": "1.6.7",
+    "qrcode-generator": "2.0.4",
     "vue": "3.5.47"
   },
   "devDependencies": {

@@ -348,6 +348,7 @@
 
         <!-- 6. 数据与系统 -->
         <div class="formStack" v-if="globalTab === 'system'">
+          <!-- include:remote_settings.html -->
           <section v-if="hasVisibleSettings('maxSessions','pollIntervalMs')" class="settingGroupCard">
             <div v-if="visibleSettings.has('maxSessions')" class="settingRow">
               <div class="settingLabel">
