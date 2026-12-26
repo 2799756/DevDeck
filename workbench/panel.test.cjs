@@ -10534,3 +10534,124 @@ test('宿主提示通过统一玻璃弹框排队展示并支持快捷跳转设�
   assert.match(glassCSS, /\.confirmDialog \.modalFoot button\[hidden\]\s*\{\s*display:\s*none;\s*\}/)
   assert.match(chatTS, /addEventListener\('host-notice'/)
 })
+
+test('手机控制支持侧边栏进入、自动识别网络、多项目勾选、一键开启二维码与重启恢复', async () => {
+  const requests = []
+  let remoteState = {
+    enabled: false, paired: false, mode: 'lan', origin: '', port: 17836,
+    project: '', projects: [], remember: false, fingerprint: '', code: '', invite: '',
+  }
+  const { vm, window } = panel(async (url, opts) => {
+    if (url !== '/api/remote') return { ok: true, status: 200, text: async () => '{}' }
+    const body = JSON.parse(opts.body)
+    requests.push(body)
+    if (body.action === 'discover') {
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          routes: [
+            { mode: 'tailscale', origin: 'https://pc.tail.ts.net', label: 'Tailscale' },
+            { mode: 'lan', origin: `https://192.168.1.10:${body.port}`, label: 'WLAN · 192.168.1.10' },
+          ],
+        }),
+      }
+    }
+    if (body.action === 'services') {
+      const list = body.project === 'p1'
+        ? [{ id: 'web', name: '前端服务' }]
+        : [{ id: 'api', name: '后端接口' }]
+      return { ok: true, status: 200, text: async () => JSON.stringify(list) }
+    }
+    if (body.action === 'start') {
+      remoteState = {
+        enabled: true, paired: false, mode: body.mode, origin: body.origin, port: body.port,
+        project: body.project, projects: body.projects, remember: body.remember,
+        fingerprint: body.mode === 'lan' ? 'AA:BB:CC:DD:EE:FF' : '',
+        grants: body.grants, code: '', invite: 'start-invite-token',
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify(remoteState) }
+    }
+    if (body.action === 'stop') {
+      remoteState = { ...remoteState, enabled: false, paired: false, fingerprint: '', code: '', invite: '' }
+      return { ok: true, status: 200, text: async () => JSON.stringify(remoteState) }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ...remoteState, invite: '' }) }
+  })
+  window.receiveWorkspace({
+    Chats: [], ProcessedSend: 0,
+    State: { Projects: [{ ID: 'p1', Name: '主项目' }, { ID: 'p2', Name: '副项目' }], Select: 'p1' },
+    Models: [], Notice: '', ModelError: '', Selected: 0,
+  })
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)) }
+
+  vm.openRemote()
+  await flush()
+  assert.equal(vm.workspaceView, 'remote')
+  assert.equal(vm.remoteVisible, true)
+  // 自动识别路线并默认勾选首选项目及对应服务列表。
+  assert.equal(vm.remoteRoutes.length, 2)
+  assert.equal(vm.remote.mode, 'tailscale')
+  assert.equal(vm.remote.origin, 'https://pc.tail.ts.net')
+  assert.deepEqual([...vm.remote.projects], ['p1'])
+  assert.equal(vm.remote.project, 'p1')
+  assert.equal(vm.remoteServices[0]?.id, 'web')
+
+  // 勾选多项目并切换首选项目后，服务列表仅跟随首选项目刷新且首选始终在 projects 内。
+  vm.toggleRemoteProject('p2')
+  assert.deepEqual([...vm.remote.projects], ['p1', 'p2'])
+  vm.remote.grants.services = ['web']
+  vm.setPrimaryRemoteProject('p2')
+  await flush()
+  assert.equal(vm.remote.project, 'p2')
+  assert.deepEqual([...vm.remote.projects], ['p2', 'p1'])
+  assert.deepEqual([...vm.remote.grants.services], [])
+  assert.equal(vm.remoteServices[0]?.id, 'api')
+
+  // 切换到局域网路线、开启执行审批与记住设备，一键开启直接返回邀请二维码和指纹。
+  vm.selectRemoteRoute(vm.remoteRoutes[1])
+  vm.remote.grants.execute = true
+  vm.remote.grants.approve = true
+  vm.remote.remember = true
+  await vm.remoteAction('start')
+  const startReq = requests.find(r => r.action === 'start')
+  assert.equal(startReq.mode, 'lan')
+  assert.equal(startReq.origin, 'https://192.168.1.10:17836')
+  assert.equal(startReq.project, 'p2')
+  assert.deepEqual(startReq.projects, ['p2', 'p1'])
+  assert.equal(startReq.remember, true)
+  assert.equal(startReq.grants.approve, true)
+  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token')
+  assert.ok(vm.remoteQR.startsWith('data:image/'))
+  assert.equal(vm.remote.fingerprint, 'AA:BB:CC:DD:EE:FF')
+
+  const html = await renderPanel(vm)
+  assert.match(html, /手机控制/)
+  assert.match(html, /AA:BB:CC:DD:EE:FF/)
+  assert.match(html, /授权最长 30 天/)
+
+  // 离开再返回页面时保留 2 分钟内有效的二维码，不丢失状态。
+  vm.workspaceView = 'chat'
+  await flush()
+  vm.openRemote()
+  await flush()
+  assert.equal(vm.remoteLink, 'https://192.168.1.10:17836/#invite=start-invite-token')
+
+  // 关闭服务后重新发现，手动地址模式不被发现覆盖。
+  await vm.remoteAction('stop')
+  await flush()
+  assert.equal(vm.remote.enabled, false)
+  assert.equal(vm.remoteLink, '')
+  vm.selectManualRoute()
+  vm.onManualOriginInput('https://custom.example.com')
+  await vm.discoverRoutes()
+  assert.equal(vm.remote.mode, 'manual')
+  assert.equal(vm.remote.origin, 'https://custom.example.com')
+
+  // 从全局设置跳转手机控制。
+  vm.workspaceView = 'chat'
+  vm.openGlobalSettings('system')
+  assert.match(await renderPanel(vm), /前往手机控制/)
+  await vm.openRemoteFromSettings()
+  assert.equal(vm.globalSettingsOpen, false)
+  assert.equal(vm.workspaceView, 'remote')
+})

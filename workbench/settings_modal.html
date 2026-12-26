@@ -149,7 +149,7 @@
             </div>
             <div v-if="visibleSettings.has('steerByDefault')" class="settingRow">
               <div class="settingLabel">
-                <strong>运行中点击发送</strong>
+                <strong>运行中默认追加方式</strong>
               </div>
               <div class="segTabs">
                 <button type="button" :aria-pressed="!globalDraft.agent.steerByDefault" @click="globalDraft.agent.steerByDefault = false">排队</button>
@@ -348,7 +348,15 @@
 
         <!-- 6. 数据与系统 -->
         <div class="formStack" v-if="globalTab === 'system'">
-          <!-- include:remote_settings.html -->
+          <section v-if="visibleSettings.has('remoteAccess')" class="settingGroupCard">
+            <div class="settingRow">
+              <div class="settingLabel">
+                <strong>手机控制</strong>
+                <small>{{ remote.enabled ? (remote.code ? '等待核对校验码 ' + remote.code : remote.paired ? '已开启并配对设备，授权最长 30 天' : '已开启，等待手机扫码配对') : '在侧边栏「手机控制」自动识别网络、勾选项目并一键扫码配对' }}</small>
+              </div>
+              <button type="button" class="ghostBtn sm" @click="openRemoteFromSettings()">前往手机控制</button>
+            </div>
+          </section>
           <section v-if="hasVisibleSettings('maxSessions','pollIntervalMs')" class="settingGroupCard">
             <div v-if="visibleSettings.has('maxSessions')" class="settingRow">
               <div class="settingLabel">

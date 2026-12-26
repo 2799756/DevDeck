@@ -185,7 +185,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   if (isBrowser) {
     window.addEventListener('resize', () => { wideWorkspace.value = window.innerWidth >= 1080 })
   }
-  const workspaceView = ref<'chat' | 'services' | 'workflow' | 'automation'>('chat')
+  const workspaceView = ref<'chat' | 'services' | 'workflow' | 'automation' | 'remote'>('chat')
   const servicesOpen = computed({
     get: () => workspaceView.value === 'services',
     set: open => { workspaceView.value = open ? 'services' : 'chat' },

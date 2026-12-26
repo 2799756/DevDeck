@@ -142,6 +142,12 @@
           <span v-if="totalIssueCount" class="navIssueBadge" :title="totalIssueCount + ' 项异常'">{{ totalIssueCount }}</span>
           <small v-if="live.length">{{ live.length }} 运行中</small>
         </button>
+        <button class="navItem" :class="{ active: remoteVisible }" aria-label="手机控制" @click="openRemote()" title="手机远程控制、扫码配对与项目授权">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5.5" y="2.5" width="9" height="15" rx="2"/><path d="M8.8 14.8h2.4"/></svg>
+          <span class="flex1 textLeft">手机控制</span>
+          <span v-if="remote.enabled && remote.code" class="navIssueBadge" title="等待核对手机校验码">1</span>
+          <small v-else-if="remote.enabled">{{ remote.paired ? '已连接' : '待配对' }}</small>
+        </button>
       </div>
 
       <nav class="projectTree">
@@ -272,6 +278,7 @@
       <!-- include:service_overview.html -->
       <!-- include:workflow.html -->
       <!-- include:automation.html -->
+      <!-- include:remote_settings.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
       <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">

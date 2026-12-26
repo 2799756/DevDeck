@@ -49,11 +49,43 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       ]:null},{ID:'second',Role:'复核巡检结果',Model:'gemini-helium',Status:idleChildren?'已完成':'进行中',Steps:[]}
     ]))
     if(url==='/api/remote'){
-      const {action}=JSON.parse(opt.body)
-      const enabled=action!=='stop'
+      const body=JSON.parse(opt.body)
+      const {action}=body
+      if(action==='discover'){
+        const port=body.port||17836
+        return new Response(JSON.stringify({routes:[
+          {mode:'lan',origin:'https://192.168.1.24:'+port,label:'WLAN · 192.168.1.24'},
+          {mode:'tailscale',origin:'https://pc.example.ts.net',label:'Tailscale · MagicDNS'}
+        ]}))
+      }
       if(action==='services')return new Response(JSON.stringify([{id:'svc',name:'预览服务'}]))
-      const qr=location.hash==='#remoteSettingsQR'
-      return new Response(JSON.stringify({enabled,port:17836,project:'p',origin:'https://pc.example.ts.net',code:enabled&&!qr?'192837':'',paired:false,invite:action==='invite'?'demo-test-invitation':''}))
+      const qr=location.hash==='#remoteSettingsQR'||location.hash==='#remoteSettingsDark'
+      if(!window.__remoteMock){
+        window.__remoteMock=qr
+          ? {enabled:false,paired:false,mode:'lan',origin:'',port:17836,project:'p',projects:['p'],remember:true,fingerprint:'',code:'',invite:''}
+          : {enabled:true,paired:false,mode:'tailscale',origin:'https://pc.example.ts.net',port:17836,project:'p',projects:['p','q'],remember:true,fingerprint:'',code:'192837',invite:''}
+      }
+      if(action==='start'){
+        window.__remoteMock={
+          enabled:true,paired:false,mode:body.mode,origin:body.origin,port:body.port,
+          project:body.project,projects:body.projects,remember:body.remember,grants:body.grants,
+          fingerprint:body.mode==='lan'?'3A:91:F0:88:2C:7E:11:4D:B9:0A:55:E2:44:7C:81:99':'',
+          code:'',pin:'12345678',invite:'demo-test-invitation'
+        }
+        return new Response(JSON.stringify(window.__remoteMock))
+      }
+      if(action==='transfer')window.__remoteMock={...window.__remoteMock,pin:'12345678'}
+      if(action==='cancel')window.__remoteMock={...window.__remoteMock,pin:'',code:''}
+      if(action==='approve'){
+        window.__remoteMock={...window.__remoteMock,code:'',paired:true}
+      }
+      if(action==='stop'){
+        window.__remoteMock={...window.__remoteMock,enabled:false,paired:false,code:'',fingerprint:'',invite:''}
+      }
+      if(action==='revoke'){
+        window.__remoteMock={...window.__remoteMock,paired:false,code:'',invite:''}
+      }
+      return new Response(JSON.stringify({...window.__remoteMock,invite:action==='invite'?'demo-test-invitation':''}))
     }
     if(url==='/api/automations'){
       if(opt.body){
@@ -246,20 +278,33 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(location.hash==='#chat')return
     if(location.hash.startsWith('#remoteSettings')){
-      await click('设置')
-      await click('数据与系统')
+      await click('手机控制')
       await wait()
-      const card=reachable('.remoteAccess')
-      if(location.hash==='#remoteSettingsQR'){
-        await click('生成邀请链接')
+      const board=reachable('.remoteBoard')
+      if(location.hash==='#remoteSettingsQR'||location.hash==='#remoteSettingsDark'){
+        if(board.querySelectorAll('.remoteRouteCard').length<3)throw Error('未展示局域网、Tailscale 与手动地址选项')
+        await click('开启并生成二维码')
         await wait()
-        const qr=card.querySelector('img')
+        const qr=board.querySelector('.remoteQrFrame img')
+        if(!qr)throw Error('一键开启未直接生成二维码')
         await qr.decode()
         qr.scrollIntoView({block:'center'})
-        if(!qr.naturalWidth||card.scrollWidth>card.clientWidth+1||!card.querySelector('input[readonly]').value.endsWith('#invite=demo-test-invitation'))throw Error('配对二维码或邀请链接异常')
+        const link=board.querySelector('input[readonly]')
+        if(link.offsetHeight>48||link.offsetWidth<150)throw Error('邀请链接输入框尺寸异常 '+link.offsetWidth+'×'+link.offsetHeight)
+        if(!qr.naturalWidth||board.scrollWidth>board.clientWidth+1||!link.value.endsWith('#invite=demo-test-invitation'))throw Error('配对二维码或邀请链接异常')
+        if(!board.textContent.includes('3A:91:F0:88'))throw Error('局域网自签证书指纹未展示')
         return
       }
-      if(!card.textContent.includes('192837')||card.scrollWidth>card.clientWidth+1)throw Error('远程授权信息异常或横向溢出')
+      if(location.hash==='#remoteSettingsTransfer'){
+        await click('核对一致，授权')
+        await click('主屏幕配对')
+        if(!board.textContent.includes('12345678')||board.scrollWidth>board.clientWidth+1)throw Error('切换配对码显示异常')
+        await click('取消配对')
+        if(!board.textContent.includes('已配对一台手机设备'))throw Error('取消后丢失原授权')
+        await click('主屏幕配对')
+        return
+      }
+      if(!board.textContent.includes('192837')||board.scrollWidth>board.clientWidth+1)throw Error('远程授权信息异常或横向溢出')
       return
     }
     if(location.hash.startsWith('#settings')){
@@ -729,7 +774,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
-    ['remoteSettingsQR','560,610'],['remoteSettings','900,720'],['remoteSettingsSmall','560,610'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
+    ['remoteSettingsTransfer','900,720'],['remoteSettingsQR','900,720'],['remoteSettingsDark','560,640'],['remoteSettings','900,720'],['remoteSettingsSmall','560,640'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
     ['automation','1110,740'],['automationSmall','540,650'],
     ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
@@ -741,7 +786,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
-    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
+    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall','remoteSettingsDark'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
     child.stdio[4].setEncoding('utf8').on('data',data=>{

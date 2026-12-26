@@ -1,4 +1,3 @@
-import { remoteSettings } from './remoteSettings'
 import { confirmAction } from './confirm'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { GlobalSettings, OpenerInfo, ProjectSort, ShellOption } from './types'
@@ -68,7 +67,7 @@ const settingsTabSpecs: TabSpec[] = [
     fields: [
       { id:'sendKey', section:'agent', keywords:'发送快捷键 Enter Ctrl+Enter 换行 发送' },
       { id:'promptSuggestions', section:'agent', keywords:'下一句建议 预测 对话 补全 Tab Codex Claude Code' },
-      { id:'steerByDefault', section:'agent', keywords:'运行中点击发送 排队 立即补充' },
+      { id:'steerByDefault', section:'agent', keywords:'运行中默认追加方式 追加 排队 立即补充' },
       { id:'parallelLimit', section:'agent', keywords:'并行任务上限 并发' },
       { id:'customPrompts', section:'agent', keywords:'常用提示词 快捷 模板' },
     ],
@@ -107,7 +106,7 @@ const settingsTabSpecs: TabSpec[] = [
   {
     key: 'system', label: '数据与系统',
     fields: [
-      { id:'remoteAccess', keywords:'手机 远程访问 配对 授权 邀请 HTTPS' },
+      { id:'remoteAccess', keywords:'手机 手机控制 远程访问 配对 授权 邀请 HTTPS Tailscale 局域网' },
       { id:'maxSessions', section:'privacy', keywords:'活跃会话上限 数量 归档 隐私' },
       { id:'pollIntervalMs', section:'advanced', keywords:'前台采样间隔 性能 轮询 ms' },
       { id:'openDataDir', keywords:'配置数据目录 本地配置 文件夹 打开目录' },
@@ -561,7 +560,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   function addFavoriteCommand(){ globalDraft.value.terminal.favoriteCommands.push({id:newID(),label:'',command:'',project:''}) }
   // 移除收藏命令草稿。
   function removeFavoriteCommand(i:number){ globalDraft.value.terminal.favoriteCommands.splice(i,1) }
-  return { ...remoteSettings(api,globalSettingsOpen,globalTab), resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
+  return { resetWorkbenchLayout, browseWorktreeDir, browsingWorktreeDir, openDataDir, settingsIssue, locateSettingsIssue, visibleSettings, hasVisibleSettings, modifiedOnly, clearSettingsSearch, restoreSettings, requestCloseSettings, settingsKey, fontFields, customFont, selectFont, resizeSidebar, switchTheme, globalSettings, globalDraft, globalSettingsOpen, globalTab, globalSaving, settingsDirty, settingsCategories:matchingTabs, settingsPage, settingsQuery, changedTabs,
     shortcutDefs, capturingShortcut, diagExportBusy, autostartSupported, shells, fileDrawerOpen, applyAppearance,
     refreshAppearance, initSettings, persistSettings, waitForSettings, projectSort, openGlobalSettings, closeGlobalSettings, saveGlobalSettings,
     resetGlobalSettingsToDefault, startShortcutCapture, recordShortcutKey, resetShortcutBindings, matchesShortcut,

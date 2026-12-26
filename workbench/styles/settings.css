@@ -316,10 +316,118 @@ details.reviewSection[open] > summary::after { transform: rotate(90deg); }
   .fileDrawer { width: var(--file-width, 220px); }
 }
 
-.remoteAccess .settingRow { flex-wrap: wrap; gap: 8px 12px; }
-.remoteAccess .settingLabel { min-width: 0; }
-.remoteAccess input[type=url], .remoteAccess input[readonly] { flex: 1 1 225px; min-width: 0; }
+.remoteContent { display: flex; flex-direction: column; gap: 14px; }
+.remoteHeaderActions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.remoteBoard .planSecondary.remoteDangerBtn { color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line-strong)); }
+.remoteBoard .planSecondary.remoteDangerBtn:enabled:hover { background: var(--red-soft); color: var(--red); border-color: color-mix(in srgb, var(--red) 46%, transparent); }
 
-.remoteGrants { display:flex; flex-wrap:wrap; gap:10px 16px; margin:0; border:0; padding:0; min-width:0; }
-.remoteGrants label { display:flex; align-items:center; gap:6px; font-size:13px; overflow-wrap:anywhere; }
-.remoteGrants input { flex:none; }
+.remoteAccess .settingRow { flex-wrap: wrap; gap: 8px 12px; }
+.remoteAccess .settingLabel { min-width: 0; flex: 1 1 200px; }
+.remoteAccess input[type=url], .remoteInvite { flex: 1 1 240px; min-width: 0; }
+.remoteInvite { display: grid; gap: 10px; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+.remoteInvite input { width: 100%; min-width: 0; }
+.remoteInlineActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.remoteQrBox { display: flex; align-items: flex-start; gap: 18px; flex-wrap: wrap; }
+.remoteQrFrame {
+  flex: none; padding: 6px; border-radius: 12px; background: #ffffff;
+  border: 1px solid var(--line-strong); box-shadow: var(--shadow-sm); line-height: 0;
+}
+.remoteQrFrame img { display: block; width: 172px; height: 172px; image-rendering: pixelated; }
+
+.remoteVerifyBox {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.remoteVerifyMeta { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 1 1 220px; min-width: 0; }
+.remoteVerifyMeta strong { font-size: var(--fs-base); color: var(--ink); }
+.remoteVerifyMeta small { font-size: var(--fs-sm); color: var(--muted); }
+.remoteVerifyCode {
+  font-family: var(--font-mono); font-size: 24px; font-weight: var(--fw-semibold);
+  letter-spacing: .16em; font-variant-numeric: tabular-nums;
+  padding: 8px 14px; border-radius: var(--radius-md);
+  background: var(--amber-soft); color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, transparent);
+  user-select: text;
+}
+
+.remotePairedRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.remoteFingerprintBox {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 11px 13px; border-radius: var(--radius-md);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.remoteFingerprintValue {
+  display: block; max-width: 100%; margin-top: 2px;
+  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5;
+  color: var(--ink); word-break: break-all; overflow-wrap: anywhere; user-select: text;
+  background: transparent !important; border: 0 !important; padding: 0 !important;
+}
+
+.remoteActiveRoute {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.remoteBoard .remoteRoutes {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 9px;
+}
+.remoteRouteCard {
+  display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
+  border-radius: var(--radius-md); border: 1px solid var(--line-strong);
+  background: var(--bg-subtle); cursor: pointer; min-width: 0;
+  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+}
+.remoteRouteCard:hover { border-color: var(--line-bright); background: var(--surface-hover); }
+.remoteRouteCard.selected {
+  background: var(--selected);
+  border-color: color-mix(in srgb, var(--blue) 42%, var(--line-strong));
+  box-shadow: var(--shadow-sm);
+}
+.remoteRouteCard input[type="radio"] { margin-top: 3px; flex: none; accent-color: var(--blue); }
+.remoteRouteMain { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.remoteRouteTop { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.remoteRouteTop strong { font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink); overflow-wrap: anywhere; }
+.remoteRouteOrigin {
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
+  overflow-wrap: anywhere; word-break: break-all;
+}
+.remoteRouteEmpty { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+
+.remoteBoard .remoteProjectList {
+  display: flex; flex-direction: column; gap: 6px;
+}
+.remoteProjectRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 11px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--bg-subtle);
+}
+.remoteProjectRow.checked { background: var(--surface); border-color: var(--line-strong); }
+.remoteProjectRow.primary { border-color: color-mix(in srgb, var(--blue) 36%, var(--line-strong)); }
+.remoteProjectCheck {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 0; cursor: pointer;
+}
+.remoteProjectCheck input { flex: none; accent-color: var(--blue); }
+.remoteProjectName { font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--ink); overflow-wrap: anywhere; }
+.remoteBoard .remotePrimaryBtn { height: 24px; padding: 0 8px; font-size: var(--fs-xs); color: var(--blue); }
+.remoteEmptyInline { margin: 0; padding: 18px 14px; }
+
+.remoteBoard .remoteGrants,
+.remoteGrants { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 0; border: 0; padding: 0; min-width: 0; }
+.remoteGrants label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-body); overflow-wrap: anywhere; cursor: pointer; }
+.remoteGrants input { flex: none; accent-color: var(--blue); }
+.remoteRoutes:disabled .remoteRouteCard,
+.remoteProjectList:disabled .remoteProjectRow { opacity: .76; cursor: default; }
+.remoteRoutes:disabled .remoteRouteCard:hover { background: var(--bg-subtle); border-color: var(--line-strong); }
+.remoteRoutes:disabled .remoteRouteCard.selected:hover { background: var(--selected); border-color: color-mix(in srgb, var(--blue) 42%, var(--line-strong)); }
+
+@container workspaceStage (max-width: 590px) {
+  .remoteHeaderActions { width: 100%; margin-left: 0; }
+  .remoteActiveRoute {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--bg-subtle); border: 1px solid var(--line);
+}
+.remoteBoard .remoteRoutes { grid-template-columns: minmax(0, 1fr); }
+  .remoteQrFrame img { width: 156px; height: 156px; }
+}
