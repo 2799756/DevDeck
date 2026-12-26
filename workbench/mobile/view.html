@@ -1,0 +1,137 @@
+<div class="shell">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 40 40" stroke-width="4.5"><ellipse cx="20" cy="20" rx="16" ry="10" transform="rotate(-48 20 20)"/><ellipse cx="20" cy="20" rx="16" ry="10" transform="rotate(48 20 20)"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-.8 6M20 4v6h-6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="computer" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="waiting" viewBox="0 0 24 24"><path d="M7 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-6 4zM8 10h8m-8 4h4"/></symbol>
+    <symbol id="running" viewBox="0 0 24 24"><path d="M3 11v2m4.5-6v10M12 3v18m4.5-14v10M21 10v4" stroke-width="2.3"/></symbol>
+    <symbol id="done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7" stroke-width="2.4"/></symbol>
+    <symbol id="failed" viewBox="0 0 24 24"><path d="M12 7v6m0 4h.01" stroke-width="2.4"/><circle cx="12" cy="12" r="9.5"/></symbol>
+    <symbol id="stopped" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+
+  <div v-if="pending" class="notice">结果待核对<button @click="checkResult">查询</button><button @click="dismissPending">清除</button></div>
+  <div v-if="notice" class="notice" role="status">{{ notice }}<button aria-label="关闭提示" @click="notice=''"><svg><use href="#close"/></svg></button></div>
+  <template v-if="page==='list'">
+    <header class="headline">
+      <button v-if="!searching" class="m-host-trigger" aria-label="主机与连接" @click="go('host')">
+        <svg><use href="#mark"/></svg><b>{{host}}</b><i :class="{online}"></i><small v-if="demo">演示</small>
+      </button>
+      <label v-else class="find"><svg><use href="#search"/></svg><input ref="searchInput" v-model="query" type="search" aria-label="搜索任务" placeholder="搜索任务和项目" @keydown.esc="toggleSearch"></label>
+      <button class="search" :aria-label="searching?'关闭搜索':'搜索任务'" @click="toggleSearch"><svg><use :href="searching?'#close':'#search'"/></svg></button>
+      <div class="m-title-row" v-if="!searching && canWrite"><button class="add" aria-label="新建任务" @click="go('new')"><svg><use href="#plus"/></svg></button></div>
+      <button v-else-if="!searching" class="refresh" aria-label="刷新任务" @click="refresh"><svg><use href="#refresh"/></svg></button>
+    </header>
+    <nav v-if="searching || filter!=='全部'" aria-label="任务状态">
+      <button v-for="tab in tabs" :key="tab" class="m-filter-chip" :aria-pressed="filter===tab" @click="setFilter(tab)">{{tab}}</button>
+    </nav>
+    <main class="scroll feed" ref="feed">
+      <button v-for="s in sessions" :key="s.id" class="m-session-card" :class="tone(s.status)" @click="openSession(s.id)">
+        <svg aria-hidden="true"><use :href="'#'+tone(s.status)"/></svg>
+        <strong>{{s.title||'未命名任务'}}</strong>
+        <span class="state">{{s.status}}</span>
+        <time>{{displayTime(s.time)}}</time>
+      </button>
+      <div v-if="!sessions.length" class="m-empty">
+        <svg><use :href="query?'#search':'#folder'"/></svg>
+        <h2>{{query||filter!=='全部'?'没有匹配的任务':online?'暂无任务':'正在连接主机'}}</h2>
+        <button v-if="query||filter!=='全部'" @click="query='';setFilter('全部')">清除筛选</button>
+        <button v-else-if="!online" @click="refresh">重新连接</button>
+      </div>
+    </main>
+  </template>
+
+  <template v-else>
+    <header class="bar">
+      <button v-if="paired" class="m-back-btn" aria-label="返回任务列表" @click="go('list')"><svg><use href="#back"/></svg></button>
+      <div class="bar-title">
+        <strong>{{page==='detail'?active?.title||'任务详情':page==='new'?'新建任务':'主机与连接'}}</strong>
+        <span v-if="page==='detail'">{{active?.project}} · {{host}}</span>
+      </div>
+      <small v-if="demo">演示</small>
+      <button v-if="page==='detail'" aria-label="刷新会话" @click="refresh"><svg><use href="#refresh"/></svg></button>
+    </header>
+
+    <template v-if="page==='detail' && active">
+      <div class="statusline" :class="tone(active.status)">
+        <svg><use :href="'#'+tone(active.status)"/></svg>{{active.status}}
+        <button v-if="active.status==='运行中' && canWrite && controllable" :disabled="!online||busy||!!pending" class="m-stop-pill" @click="stop"><svg><use href="#stopped"/></svg>停止</button>
+        <button class="changes-link" v-if="caps.changes && active.hasChanges" @click="showChanges" :disabled="loading">{{changes?'返回会话':'最近变更'}}</button>
+      </div>
+      <main v-if="changes" class="scroll patches">
+        <p v-if="!changes.length">暂无可预览的文本变更</p>
+        <details v-for="file in changes" :key="file.path"><summary>{{file.path}}</summary><pre>{{file.patch}}</pre></details>
+      </main>
+      <main v-else class="scroll conversation" id="messages">
+        <p v-if="active.status==='失败' && active.summary && active.summary!=='失败'" class="failure">{{active.summary}}</p>
+        <button v-if="before" :disabled="loading" class="earlier" @click="historyPage">{{loading?'加载中…':'更早的消息'}}</button>
+        <div class="m-empty" v-if="!active.messages.length">{{active.summary==='历史暂不可用'?active.summary:'暂无消息'}}</div>
+        <article v-for="(msg,index) in [...older,...active.messages]" :key="index" :class="msg.role">
+          <div class="byline"><svg v-if="msg.role==='assistant'"><use href="#mark"/></svg>{{msg.role==='assistant'?'Orvix':'我'}}<time>{{msg.time}}</time></div>
+          <div class="body">{{msg.text}}</div>
+        </article>
+        <div class="live" v-if="active.status==='运行中'"><i></i><i></i><i></i>{{demo?'模拟执行中':online?'正在接收输出':'等待主机连接'}}</div>
+        <div v-if="mayAnswer" class="questions">
+          <label v-for="(q,i) in active.questions" :key="i">{{q}}<textarea v-model="answers[i]" rows="2" placeholder="填写答复"></textarea></label>
+          <button :disabled="busy||!!pending||!online" @click="respond('deny')">拒绝</button>
+          <button :disabled="busy||!!pending||!online||active.questions.some((q,i)=>!answers[i]?.trim())" @click="respond('answer')">提交答复</button>
+        </div>
+      </main>
+      <footer v-if="maySend && !changes" class="reply">
+        <textarea v-model="draft" rows="1" :placeholder="active.status==='运行中'?'先写下下一条追问…':'回复 Orvix…'" aria-label="回复任务" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
+        <button class="m-composer-btn" aria-label="发送消息" :disabled="busy || !!pending || !online || !draft.trim() || active.status==='运行中'" @click="send"><svg><use href="#send"/></svg></button>
+      </footer>
+      <footer v-else-if="!changes && !mayAnswer" class="readonly">{{active.status==='待回复'?'请在主机上处理此请求':'仅查看'}}</footer>
+    </template>
+
+    <template v-else-if="page==='new'">
+      <main class="scroll compose">
+        <label class="project"><svg><use href="#folder"/></svg><select aria-label="选择项目" v-model="project"><option v-for="p in projects" :key="p">{{p}}</option></select><svg><use href="#down"/></svg></label>
+        <label class="prompt">这次要做什么？<textarea v-model="draft" aria-label="任务内容" placeholder="描述要修改的内容和期望的结果…" autofocus></textarea></label>
+        <div class="destination"><svg><use href="#computer"/></svg><b>{{host}}</b><time>{{draft.length}} 字</time></div>
+      </main>
+      <footer class="m-form-footer"><p v-if="!demo">{{caps.allowWrite?'允许项目写入':'只读沙箱'}} · 使用主机模型额度</p><button class="primary" :disabled="busy||!!pending||!online||!project||!draft.trim()" @click="send">发起任务<svg><use href="#arrow"/></svg></button></footer>
+    </template>
+
+    <main v-else-if="page==='host'" class="scroll connect">
+      <div class="landscape"><svg><use href="#computer"/></svg><h2>{{host||'Orvix'}}</h2><span><i :class="{online}"></i>{{paired?(online?'已连接':'正在重连'):'等待配对'}}</span></div>
+      <template v-if="paired">
+        <dl><dt>设备权限</dt><dd>{{canWrite?'查看与执行':'仅查看'}}</dd><dt>授权项目</dt><dd>{{projects.join('、')}}</dd></dl>
+        <details v-if="caps.services" @toggle="$event.target.open && listServices()"><summary>项目服务</summary>
+          <button @click="listServices" :disabled="loading">刷新状态</button>
+          <template v-for="item in services" :key="item.id"><div class="service">
+            <b>{{item.name}}</b><span>{{item.status}}</span>
+            <button v-if="caps.logs" :disabled="loading" @click="showLog(item.id)">日志</button>
+            <button :disabled="busy||!!pending||!online" @click="control(item,item.running?'stopService':'start')">{{item.running?'停止':'启动'}}</button>
+            <button v-if="item.running" :disabled="busy||!!pending||!online" @click="control(item,'restart')">重启</button>
+          </div>
+          <pre class="log" v-if="serviceLog?.id===item.id">{{serviceLog.text}}</pre>
+          </template>
+        </details>
+        <button v-if="pushAvailable" class="action" :disabled="busy" @click="togglePush">{{caps.subscribed?'关闭任务通知':'开启任务通知'}}</button>
+        <button class="action" @click="refresh"><svg><use href="#refresh"/></svg>刷新连接</button>
+        <button class="action m-btn-danger-ghost" @click="logout">退出配对</button>
+      </template>
+      <template v-else>
+        <h2>连接这台主机</h2>
+        <p v-if="demo">输入任意文字体验配对流程。</p>
+        <p v-else>在电脑端「全局设置 → 数据与系统 → 手机远程访问」生成邀请链接。</p>
+        <input id="m-pair-invite" type="text" v-model="invite" aria-label="一次性邀请" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴邀请链接或邀请码" @keydown.enter.prevent="pair">
+        <button class="primary m-btn-block" :disabled="!invite.trim()" @click="pair">开始配对<svg><use href="#arrow"/></svg></button>
+      </template>
+      <details v-if="!demo"><summary>其他主机</summary>
+        <div class="service" v-for="url in hosts" :key="url"><a :href="url" rel="noreferrer">{{url}}</a><button @click="saveHost(url,true)">移除</button></div>
+        <input type="url" v-model="address" placeholder="https://…" aria-label="主机地址">
+        <button class="action" :disabled="!address.trim()" @click="saveHost(address)">保存主机地址</button>
+      </details>
+    </main>
+  </template>
+</div>

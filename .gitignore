@@ -4,6 +4,12 @@ workbench/node_modules/
 workbench/assets/ui.js
 workbench/assets/heic.js
 workbench/assets/ui.css
+workbench/assets/mobile.js
+workbench/assets/mobile.css
+workbench/assets/mobile.html
+workbench/assets/mobile-sw.js
+workbench/assets/mobile-icon.png
+workbench/assets/manifest.webmanifest
 build/
 *.exe
 *.dll

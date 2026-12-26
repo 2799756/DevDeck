@@ -3,5 +3,5 @@
     "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
     "strict": true, "noUnusedLocals": true, "noUnusedParameters": true, "skipLibCheck": true
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "mobile/*.ts"]
 }

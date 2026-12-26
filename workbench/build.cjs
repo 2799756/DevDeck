@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const { buildSync } = require('esbuild')
 const { compile } = require('@vue/compiler-dom')
 const expand = require('./template.cjs')
+require('./mobile/build.cjs')
 const template = expand()
 // 主屏和副屏共用同一份消息流与输入栏模板，分别绑定各自的 Vue 实例。
 const body=template.split('<!-- chat-body-start -->')[1].split('<!-- chat-body-end -->')[0]
