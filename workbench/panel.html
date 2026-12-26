@@ -6,7 +6,7 @@
     </header>
     <p id="confirmMessage"></p>
     <form method="dialog" class="modalFoot">
-      <button class="ghostBtn" value="cancel" autofocus>取消</button>
+      <button id="confirmCancel" class="ghostBtn" value="cancel" autofocus>取消</button>
       <button id="confirmAccept" value="accept">确认</button>
     </form>
   </dialog>
@@ -128,13 +128,13 @@
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5M8 12l.5-3 7-7a1.8 1.8 0 0 1 2.5 2.5l-7 7z"/></svg>
           <span class="flex1 textLeft">新建对话</span><small v-if="!project && globalSettings.shortcuts.enabled">{{ globalSettings.shortcuts.bindings.newSession }}</small>
         </button>
-        <button class="navItem" :class="{active:workspaceView==='inbox'}" @click="expanded=false;workspaceView='inbox'" aria-label="Agent 收件箱">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="duotoneFill" d="M2.5 11.2 5.2 4.5h9.6l2.7 6.7v4.3a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-4.3Z"/><path d="M2.5 11.2H7l1.2 2h3.6l1.2-2h4.5"/></svg>
-          <span class="flex1 textLeft">Agent 收件箱</span><small v-if="desk.count">{{desk.count}}</small>
-        </button>
         <button class="navItem" :class="{active:workflow.visible}" @click="workflow.open()" title="记录需求、启动开发和管理项目偏好">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="3" y="3" width="14" height="14" rx="3"/><path d="m6.2 8.2 1.3 1.3L10.2 6.8M12 8.2h2M6.2 13h7.6"/></svg>
           <span>需求管理</span>
+        </button>
+        <button class="navItem" :class="{active:automation.visible}" @click="automation.open()">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="duotoneFill" cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>
+          <span>自动化任务</span>
         </button>
         <button class="navItem" :class="{ active: servicesOpen }" @click="servicesOpen = !servicesOpen" :title="'服务总览 · ' + projects.length + ' 项目 · ' + live.length + ' 运行中' + (totalIssueCount ? ' · ' + totalIssueCount + ' 异常' : '')">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="2.5" y="3" width="15" height="5.5" rx="1.6"/><rect class="duotoneFill" x="2.5" y="11.5" width="15" height="5.5" rx="1.6"/><path d="M6 5.75h.6M6 14.25h.6"/></svg>
@@ -240,8 +240,8 @@
             <button class="textBtn" @click="servicesOpen=true">全部</button>
           </div>
         </div>
-        <button v-for="item in liveTaskCards.slice(0,4)" :key="item.projectID+':'+item.task.ID" class="liveTask" :title="item.projectName+' · '+item.task.Name+' · 查看日志'" @click="inspectProject(item.projectID,item.task.ID)">
-          <i class="connDot"></i><span>{{item.projectName}} / {{item.task.Name}}</span>
+        <button v-for="item in liveTaskCards.slice(0,4)" :key="item.projectID+':'+item.task.ID" class="liveTask" :title="item.projectName+' · '+item.task.Name+(item.task.Info.healthStatus==='unhealthy'?' · 健康异常':'')+' · 查看日志'" @click="inspectProject(item.projectID,item.task.ID)">
+          <i class="connDot" :data-health="item.task.Info.healthStatus"></i><span>{{item.projectName}} / {{item.task.Name}}</span>
           <small>{{item.task.Info.ports?.length?':'+item.task.Info.ports[0]:Math.round(item.task.Info.memory||0)+' MB'}}</small>
         </button>
       </div>
@@ -271,7 +271,7 @@
 
       <!-- include:service_overview.html -->
       <!-- include:workflow.html -->
-      <!-- include:inbox.html -->
+      <!-- include:automation.html -->
 
       <!-- 模式 B：主 Agent 对话工作台 -->
       <main v-else-if="active && draft" v-show="!expanded" class="chatMain" @click.capture="markSessionViewed(active)">
@@ -281,7 +281,7 @@
             <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen = true" title="展开侧边栏" aria-label="展开侧边栏">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
             </button>
-            <div class="workspaceSwitch" role="tablist" aria-label="工作面切换">
+            <div v-if="!sidebarOpen" class="workspaceSwitch" role="tablist" aria-label="工作面切换">
               <button role="tab" :aria-selected="!servicesOpen" class="active" @click="servicesOpen = false">对话工作台</button>
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>
@@ -376,13 +376,9 @@
               <i v-if="browserErrorTotal > 0" class="browserBtnBadge err" aria-hidden="true"></i>
               <i v-else-if="browserState.agentBusy" class="browserBtnBadge" aria-hidden="true"></i>
             </button>
-            <button v-if="project" class="topBtn" :class="{ active: dock && !consoleOpen }" @click="togglePanel(false)" :title="projectErrorCount(project.ID) ? '运行日志 · ' + projectErrorCount(project.ID) + ' 项错误' : '运行日志'" aria-label="运行日志">
+            <button v-if="project" class="topBtn" :class="{ active: dockVisible }" @click="toggleDock()" :title="(projectErrorCount(project.ID) ? '日志与终端 · ' + projectErrorCount(project.ID) + ' 项错误' : (dockVisible ? '隐藏日志与终端' : '打开日志与终端')) + (globalSettings.shortcuts.bindings.dock ? ' · ' + globalSettings.shortcuts.bindings.dock : '')" aria-label="切换输出面板">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></svg>
-              <i v-if="projectErrorCount(project.ID) && (!dock || consoleOpen)" class="errDot"></i>
-            </button>
-
-            <button v-if="project" class="topBtn terminalToggle" :class="{ active: dock && consoleOpen }" @click="togglePanel(true)" title="项目终端" aria-label="项目终端">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="duotoneFill" x="3" y="4" width="18" height="16" rx="2"/><path d="m7 8 4 4-4 4m6 0h4"/></svg>
+              <i v-if="projectErrorCount(project.ID) && (!dockVisible || consoleOpen)" class="errDot"></i>
             </button>
             <button v-if="project && !active.Detached" class="topBtn gitToggle" @click="openChanges(gitEntry.mode)" :title="gitEntry.title" :aria-label="gitEntry.title">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10m12-10c0 9-12 2-12 10"/></svg>
@@ -416,7 +412,7 @@
           <button v-if="historyDelayed || historyError" class="subtleBtn" @click="select(active)">重新加载</button>
         </div>
         <div v-else-if="!active.Messages?.length && !busy(active) && !active.Detached && active.Status !== '已归档'" class="emptyCenterStage" @contextmenu.prevent.stop="openMessageContextMenu($event)">
-          <div class="heroBlock">
+          <div class="heroBlock chatWelcome">
             <div class="startSymbol"><!-- include:brand.html --></div>
             <h1 class="heroTitle">今天想做什么？</h1>
           </div>
@@ -435,12 +431,12 @@
           <div class="chatSearchBar" v-if="findOpen">
                 <svg class="searchSm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
                 <input ref="findField" type="search" v-model="messageQuery" @keydown.enter.prevent="jumpMessage($event.shiftKey?-1:1)" placeholder="查找本会话消息…" aria-label="查找本会话消息">
-                <span v-if="messageQuery" class="chatSearchCount">{{ matchingMessages.length ? matchIndex+1 : 0 }} / {{ matchingMessages.length }}</span>
-                <template v-if="messageQuery">
-                  <button class="textBtn" @click="jumpMessage(-1)">上一条</button>
-                  <button class="textBtn" @click="jumpMessage(1)">下一条</button>
+                <span v-if="messageQuery.trim()" class="chatSearchCount" role="status">{{ matchingMessages.length ? matchIndex+1 : 0 }} / {{ matchingMessages.length }}</span>
+                <div v-if="messageQuery.trim()" class="chatFindControls">
+                  <button class="textBtn" :disabled="!matchingMessages.length" @click="jumpMessage(-1)" title="上一条 (Shift+Enter)">上一条</button>
+                  <button class="textBtn" :disabled="!matchingMessages.length" @click="jumpMessage(1)" title="下一条 (Enter)">下一条</button>
                   <label><input type="checkbox" v-model="onlyMatches">仅看匹配</label>
-                </template>
+                </div>
                 <button class="iconBtn xs" title="关闭查找 (Esc)" aria-label="关闭查找" @click="toggleFind(false)">
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                 </button>
@@ -507,12 +503,12 @@
               </article>
               <article v-else :data-message="i" class="msgItem" :class="[m.User ? 'isUser' : 'isAgent',{highlightJump:highlightJump===i}]" @contextmenu.prevent.stop="openMessageContextMenu($event, m, i)">
 
-                <div v-if="m.User" class="userBubble">
-                  <div v-if="m.ImageIDs?.length" class="attachStrip">
-                    <button v-for="(id,index) in m.ImageIDs" :key="index" class="attachThumb" type="button" @click="openHistoryImages(m.ImageIDs,index)">
-                      <img v-if="!active.HistoryKey || selectedSnapshot===active.ID" :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
-                    </button>
-                  </div>
+                <div v-if="m.User && m.ImageIDs?.length" class="sentImages">
+                  <button v-for="(id,index) in m.ImageIDs" :key="index" class="attachThumb" type="button" @click="openHistoryImages(m.ImageIDs,index)">
+                    <img v-if="!active.HistoryKey || selectedSnapshot===active.ID" :src="'/api/chat-image?id='+id" loading="lazy" :alt="'查看附图 '+(index+1)">
+                  </button>
+                </div>
+                <div v-if="m.User && (m.Body?.trim() || files || isSteer(m))" class="userBubble">
                   <div v-if="files" class="sentFiles">
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9l-7 7a5 5 0 0 1-7-7l7-7a3.5 3.5 0 0 1 5 5l-7 7a2 2 0 0 1-3-3l6-6"/></svg>
                     <span>{{ files }}</span>
@@ -528,17 +524,18 @@
                   <small v-if="m.Fallback" class="accountFallback" :title="m.Fallback">本轮使用备用账号 · {{m.Fallback}}</small>
                   <small v-if="time" class="replyTime" :title="'工作耗时' + (m.At ? ' · ' + new Date(m.At).toLocaleString() : '') + (m.LocalMillis ? ' · 本地收尾 ' + replyDuration(m.LocalMillis) : '')">{{ time }}</small>
                   <button v-if="hasProcess" type="button" class="iconBtn xs replyToggle"
-                    :aria-expanded="!collapsedProcesses.has(i)" :aria-label="collapsedProcesses.has(i) ? '展开执行过程' : '收起执行过程'"
+                    :aria-expanded="expandedProcesses.has(i)" :aria-label="!expandedProcesses.has(i) ? '展开执行过程' : '收起执行过程'"
                     @click="toggleProcess(i)">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
                   </button>
-                  <button v-if="approvals && !collapsedProcesses.has(i)" type="button" class="textBtn"
+                  <button v-if="approvals && (!hasProcess || expandedProcesses.has(i))" type="button" class="textBtn"
                     :aria-expanded="expandedReplies.has(i)" :aria-label="expandedReplies.has(i) ? '收起审批记录' : '展开审批记录'"
                     @click="toggleReplyDetails(i)">
                     审批记录
                   </button>
+                  <time v-if="time && hasProcess && m.At" class="replyClock" :title="new Date(m.At).toLocaleString()">{{ new Date(m.At).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false}) }}</time>
                 </div>
-                <div v-if="!m.User && !collapsedProcesses.has(i) && (groups.length || (approvals && expandedReplies.has(i)))" class="workProcess">
+                <div v-if="!m.User && (!hasProcess || expandedProcesses.has(i)) && (groups.length || (approvals && expandedReplies.has(i)))" class="workProcess">
                   <template v-if="expandedReplies.has(i)">
                     <!-- include:approval_history.html -->
                   </template>
@@ -591,12 +588,12 @@
               <button v-if="newerCount" class="textBtn" @click="loadNewer">查看更新消息（还有 {{ newerCount }} 条）</button>
               <!-- 流式生成态 -->
               <article v-if="outgoing" class="msgItem isUser">
-                <div class="userBubble">
-                  <div v-if="outgoing.images?.length" class="attachStrip">
-                    <span v-for="(url,index) in outgoing.images" :key="index" class="attachThumb">
-                      <img :src="url" :alt="'附图 '+(index+1)">
-                    </span>
-                  </div>
+                <div v-if="outgoing.images?.length" class="sentImages">
+                  <span v-for="(url,index) in outgoing.images" :key="index" class="attachThumb">
+                    <img :src="url" :alt="'附图 '+(index+1)">
+                  </span>
+                </div>
+                <div v-if="outgoing.text?.trim() || outgoing.files" class="userBubble">
                   <div v-if="outgoing.files" class="sentFiles">{{ outgoing.files }}</div>
                   <div class="userText">{{ outgoing.text }}</div>
                 </div>
@@ -719,7 +716,7 @@
             <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen = true" title="展开侧边栏" aria-label="展开侧边栏">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
             </button>
-            <div class="workspaceSwitch" role="tablist" aria-label="工作面切换">
+            <div v-if="!sidebarOpen" class="workspaceSwitch" role="tablist" aria-label="工作面切换">
               <button role="tab" :aria-selected="!servicesOpen" class="active" @click="servicesOpen = false">对话工作台</button>
               <button role="tab" :aria-selected="servicesOpen" @click="servicesOpen = true">服务总览<span v-if="live.length" class="wsBadge">{{ live.length }}</span><span v-if="totalIssueCount" class="wsErrDot" aria-hidden="true"></span></button>
             </div>

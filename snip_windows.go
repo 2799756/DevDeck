@@ -98,7 +98,7 @@ func syncSnipKeys() {
 		}
 	}
 	if len(failed) > 0 {
-		warn(fmt.Errorf("截图快捷键 %s 注册失败，请在全局设置中更换组合键", strings.Join(failed, "、")))
+		warnNotice("快捷键冲突", fmt.Sprintf("截图快捷键 %s 注册失败，请在全局设置中更换组合键", strings.Join(failed, "、")), "shortcuts")
 	}
 }
 
@@ -235,6 +235,7 @@ type snipOverlay struct {
 	bufDC           w.HDC
 	bufBitmap       w.HBITMAP
 	bufOld          w.HGDIOBJ
+	firstFrameReady bool
 	font            w.HGDIOBJ
 	fontDPI         int32
 	pixels          unsafe.Pointer
@@ -397,14 +398,23 @@ func startSnip(fresh bool) {
 		warn(fmt.Errorf("无法打开截图窗口"))
 		return
 	}
+	// 避免全屏浮层淡入淡出时露出桌面，显示前先合成首帧。
+	if procDwmSetWindowAttr.Find() == nil {
+		disabled := int32(1)
+		procDwmSetWindowAttr.Call(uintptr(o.hwnd), 3, uintptr(unsafe.Pointer(&disabled)), 4) // DWMWA_TRANSITIONS_FORCEDISABLED
+	}
+	if o.bufDC != 0 && o.bufOld != 0 {
+		o.renderFrame(o.hwnd, o.bufDC)
+		o.firstFrameReady = true
+	}
 	w.ShowWindow(o.hwnd, w.SW_SHOW)
+	w.UpdateWindow(o.hwnd)
 	w.SetForegroundWindow(o.hwnd)
 	if w.GetForegroundWindow() != o.hwnd {
 		w.DestroyWindow(o.hwnd)
 		warn(fmt.Errorf("未能激活截图窗口，请重试"))
 		return
 	}
-	w.UpdateWindow(o.hwnd)
 }
 
 func (o *snipOverlay) bounds() image.Rectangle {
@@ -549,6 +559,19 @@ func (o *snipOverlay) paint(h w.HWND) {
 	var ps w.PAINTSTRUCT
 	dc := w.BeginPaint(h, &ps)
 	defer w.EndPaint(h, &ps)
+	if o.bufDC != 0 && o.bufOld != 0 {
+		if !o.firstFrameReady {
+			o.renderFrame(h, o.bufDC)
+		}
+		o.firstFrameReady = false
+		w.BitBlt(dc, 0, 0, o.width, o.height, o.bufDC, 0, 0, w.SRCCOPY)
+		return
+	}
+	o.renderFrame(h, dc)
+}
+
+// 按当前鼠标所在显示器的工作区域和缩放比例绘制浮层。
+func (o *snipOverlay) renderFrame(h w.HWND, dc w.HDC) {
 	var screenPt w.POINT
 	if !o.hasCursor {
 		w.GetCursorPos(&screenPt)
@@ -565,11 +588,6 @@ func (o *snipOverlay) paint(h w.HWND) {
 	}
 	dpi := snipDPIForPoint(h, screenPt)
 	area := snipMonitorBounds(screenPt, o.originX, o.originY, o.width, o.height)
-	if o.bufDC != 0 && o.bufOld != 0 {
-		o.renderTo(o.bufDC, dpi, area)
-		w.BitBlt(dc, 0, 0, o.width, o.height, o.bufDC, 0, 0, w.SRCCOPY)
-		return
-	}
 	o.renderTo(dc, dpi, area)
 }
 

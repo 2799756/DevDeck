@@ -69,7 +69,7 @@
         </h2>
         <div v-if="hubViewProvider !== 'API' && hubView.kind !== 'setup' && hubCard && hubCard.installed !== false"
              class="cliVersionBar" role="group" :aria-label="hubProvider + ' 版本与更新'">
-          <span v-if="hubCard.version" class="cliVersion">v{{ hubCard.version }}</span>
+          <span v-if="hubCard.version || cliUpdateVersion" class="cliVersion">{{ hubCard.version ? 'v' + hubCard.version : '' }}{{ cliUpdateVersion ? (hubCard.version ? ' → ' : '') + 'v' + cliUpdateVersion : '' }}</span>
           <button v-if="cliAgent === hubProvider && cliBusy === 'updateCLI'" type="button" class="textBtn cliUpdateBtn" disabled aria-busy="true">
             正在更新…
           </button>

@@ -185,7 +185,7 @@ func TestShellWndProcFrameless(t *testing.T) {
 		t.Fatal("CreateWindowEx owned popup failed")
 	}
 	defer w.DestroyWindow(owned)
-	shellWndProc(hwnd, w.WM_ACTIVATE, 0, unsafe.Pointer(owned))
+	syscall.SyscallN(syscall.NewCallback(shellWndProc), uintptr(hwnd), w.WM_ACTIVATE, 0, uintptr(owned))
 	if currentShell.inactive {
 		t.Fatal("WM_ACTIVATE(WA_INACTIVE, ownedPopup) should keep shell active")
 	}
@@ -214,4 +214,27 @@ func TestInitShellVtbls(t *testing.T) {
 	onInitScriptCompleted(nil, 0, nil)
 	s := &uiShell{navigated: true}
 	onInitScriptCompleted(&shellHandler{shell: s}, 0, nil)
+}
+
+// 拖动期间合并高频位置通知，松手后立即同步最终坐标。
+func TestShellMoveNotifications(t *testing.T) {
+	prev := currentShell
+	defer func() { currentShell = prev }()
+	calls := 0
+	table := &[128]uintptr{}
+	table[23] = syscall.NewCallback(func(_ uintptr) uintptr { calls++; return 0 })
+	currentShell = &uiShell{controller: &shellComObj{vtbl: table}}
+	shellWndProc(0, w.WM_ENTERSIZEMOVE, 0, nil)
+	for i := 0; i < 100; i++ {
+		shellWndProc(0, w.WM_MOVE, 0, nil)
+	}
+	if calls == 0 || calls >= 100 {
+		t.Fatalf("100 次连续移动触发 %d 次通知", calls)
+	}
+	before := calls
+	shellWndProc(0, w.WM_EXITSIZEMOVE, 0, nil)
+	shellWndProc(0, w.WM_MOVE, 0, nil)
+	if calls != before+2 {
+		t.Fatal("拖动结束或普通移动未同步")
+	}
 }

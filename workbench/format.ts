@@ -42,6 +42,12 @@ function localFilePath(value: string): string {
   }
 }
 
+// 预览只定位到首行，行列后缀不参与路径解析和复制。
+function fileLineAttribute(location: string): string {
+  const line = Number(location.match(/^(?:#L|:)(\d+)/i)?.[1])
+  return Number.isSafeInteger(line) && line > 0 ? ` data-file-line="${line}"` : ''
+}
+
 // 输入已转义，只将完整的盘符文件路径缩写为文件名，保留原路径供打开与复制。
 function localFileButton(value: string, label = '', location = ''): string {
   const path = value.replace(/\\/g, '/')
@@ -50,7 +56,7 @@ function localFileButton(value: string, label = '', location = ''): string {
   if (parts.some(part => !part || /[ .]$/.test(part))) return ''
   const name = parts[parts.length - 1]
   if (!label && !/\.[\p{L}\d_-]+$/u.test(name)) return ''
-  return `<button type="button" class="projectLink" data-local-file="${path}" title="${path.replace(/\//g, '\\')}">${label || name + location}</button>`
+  return `<button type="button" class="projectLink" data-local-file="${path}"${fileLineAttribute(location)} title="${path.replace(/\//g, '\\')}">${label || name + location}</button>`
 }
 
 // 仅识别常见文件扩展名，避免将版本号、网址和普通代码变成项目链接。
@@ -73,7 +79,12 @@ function chatFileButton(value: string): string {
   const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
   if (!/^[\p{L}\d_.-]+(?:\/[\p{L}\d_.-]+)*$/u.test(path) || path.split('/').some(part => /[.]$/.test(part))) return ''
   if (!previewableChatFile(path) && !/\.(exe|pdf|png|jpe?g|gif|webp)$/i.test(path)) return ''
-  return `<button type="button" class="projectLink" data-project-file="${path}" title="${path}">${value}</button>`
+  return `<button type="button" class="projectLink" data-project-file="${path}"${fileLineAttribute(location)} title="${path}">${value}</button>`
+}
+
+// 路径筛选兼容从 Windows 复制的相对路径，文件请求仍使用清单原值。
+export function pathSearchTerm(query: string) {
+  return query.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
 }
 
 // 让完整统计与紧凑的增删行数共用数字格式和颜色。
@@ -192,11 +203,23 @@ function inlineValue(value: string): string {
   }
   if (/^\d+(?:\.\d+)?(?:px|rem|em|vh|vw|ms|s|%|MiB|MB|GB)(?:\s*[-–—~至]\s*\d+(?:\.\d+)?(?:px|rem|em|vh|vw|ms|s|%|MiB|MB|GB))?$/.test(value)
       || /^\d+\s*\/\s*\d+$/.test(value)) return `<span class="mdMeasure">${value}</span>`
-  if (/^[\p{Script=Han} ✓✔]+$/u.test(value) || (value.includes(' / ') && value.split(' / ').every(part => /^[\p{L}\d✓✔ ]+$/u.test(part)))) {
+  if (/^[\p{Script=Han} ✓✔]+$/u.test(value) || (value.includes(' / ') && value.split(' / ').every(part => /^[\p{L}✓✔ ]+$/u.test(part)))) {
     return `<span class="mdLabel">${value}</span>`
   }
   const kind = value.length > 24 || /^\.[\w-]+(?:::[\w-]+)?$/.test(value) ? 'mdSnippet' : 'inlineCode'
   return `<code class="${kind}">${value}</code>`
+}
+
+// 仅处理正文与强调标签的边界。保留已有空格供复制，缺失时用空元素留白。
+function spaceMixedText(text: string): string {
+  if (!/\p{Script=Han}/u.test(text)) return text
+  return text.replace(/([\p{Script=Han}a-zA-Z0-9])((?:<\/(?:strong|em|del)>)*)( *)(?=((?:<(?:strong|em|del)>)*)([\p{Script=Han}a-zA-Z0-9]))/gu,
+    (match, left, close, spaces, open, right) => {
+      const han = /\p{Script=Han}/u
+      if (han.test(left) !== han.test(right)) return left + close + `<span class="mdGap">${spaces}</span>`
+      if (spaces && (close || open) && han.test(left)) return left + close + `<span class="mdJoin">${spaces}</span>`
+      return match
+    })
 }
 
 // 将行内 Markdown（代码、粗体、斜体、删除线、安全链接）转换为受控 HTML。
@@ -234,7 +257,7 @@ function inlineMarkdown(raw: string, session: number): string {
       return stash(`<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="/api/chat-preview?session=${session}&amp;path=${encoded}" alt="${caption}"><span>${caption}</span></button>`)
     }
     if (/^[a-z]:\//i.test(path)) return stash(localFileButton(path, label, location) || original)
-    return stash(`<button type="button" class="projectLink" data-project-file="${path}" title="${path}">${caption}</button>`)
+    return stash(`<button type="button" class="projectLink" data-project-file="${path}"${fileLineAttribute(location)} title="${path}">${caption}</button>`)
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
@@ -264,9 +287,11 @@ function inlineMarkdown(raw: string, session: number): string {
       return button ? prefix + stash(button) : all
     })
   text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+  // 双下划线仅在词边界强调，避免改写标识符。
+  text = text.replace(/(?<![\p{L}\p{N}_])__(?!\s)([^_\n]+)(?<!\s)__(?![\p{L}\p{N}_])/gu, '<strong>$1</strong>')
   text = text.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
   text = text.replace(/(^|[^\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
-  return text.replace(/\x00T(\d+)\x00/g, (_, i: string) => tokens[Number(i)] ?? '')
+  return spaceMixedText(text).replace(/\x00T(\d+)\x00/g, (_, i: string) => tokens[Number(i)] ?? '')
 }
 
 function isTableRow(line: string): boolean {
@@ -456,6 +481,18 @@ function worktreeDisclosure(raw: string, html: string): string {
 // 只提交完整块，保留列表内部的空行以便后续说明和代码块继续归属当前项。
 function markdownBlocks(source: string, session: number, boundary?: {chars:number; blocks:number}, allowRun = false, depth = 0): string[] {
   const renderInline = (raw: string) => inlineMarkdown(raw, session)
+  // 普通段落按 Markdown 合并软换行，显式换行和独立图片保留行界。
+  function renderLines(lines: string[]) {
+    let previousBreak = false
+    return lines.map((line, index) => {
+      const hard = index < lines.length - 1 && (line.endsWith('  ') || /(?:^|[^\\])(?:\\\\)*\\$/.test(line))
+      const text = renderInline(hard ? line.replace(/ {2,}$|\\$/, '') : line)
+      const separate = !line || text.includes('class="chatPreview"')
+      const separator = previousBreak || separate ? '<br>' : ' '
+      previousBreak = hard || separate
+      return index ? separator + text : text
+    }).join('')
+  }
   if (!source) return []
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
@@ -509,8 +546,8 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       continue
     }
 
-    // 标题 h1-h4。
-    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    // 标题 h1-h6。
+    const heading = trimmed.match(/^(#{1,6})\s+(.+)$/)
     if (heading) {
       const level = heading[1].length
       out.push(`<h${level} class="mdH${level}">${renderInline(heading[2])}</h${level}>`)
@@ -528,15 +565,17 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     // 表格。
     if (i + 1 < lines.length && isTableRow(line) && isTableSep(lines[i + 1])) {
       const headers = splitTableCells(line)
+      const alignment = splitTableCells(lines[i + 1]).map(cell =>
+        !cell.endsWith(':') ? '' : cell.startsWith(':') ? ' class="mdCenter"' : ' class="mdRight"')
       i += 2
       const rows: string[][] = []
       while (i < lines.length && lines[i].trim() && isTableRow(lines[i])) {
         rows.push(splitTableCells(lines[i]))
         i++
       }
-      const thead = `<thead><tr>${headers.map(h => `<th>${renderInline(h)}</th>`).join('')}</tr></thead>`
+      const thead = `<thead><tr>${headers.map((h, idx) => `<th${alignment[idx] || ''}>${renderInline(h)}</th>`).join('')}</tr></thead>`
       const tbody = `<tbody>${rows
-        .map(r => `<tr>${headers.map((_, idx) => `<td>${renderInline(r[idx] ?? '')}</td>`).join('')}</tr>`)
+        .map(r => `<tr>${headers.map((_, idx) => `<td${alignment[idx] || ''}>${renderInline(r[idx] ?? '')}</td>`).join('')}</tr>`)
         .join('')}</tbody>`
       const copyBtn = '<button type="button" class="tableCopyBtn iconBtn xs" title="复制表格" aria-label="复制表格"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg></button>'
       out.push(`<div class="mdTableBlock"><div class="mdTableWrap"><table class="mdTable">${thead}${tbody}</table></div>${copyBtn}</div>`)
@@ -550,7 +589,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
         quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
         i++
       }
-      out.push(`<blockquote class="mdQuote">${quoteLines.map(renderInline).join('<br>')}</blockquote>`)
+      out.push(`<blockquote class="mdQuote">${renderLines(quoteLines)}</blockquote>`)
       continue
     }
 
@@ -599,7 +638,10 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
           items.push(`<li>${fileDisclosure(html) || worktreeDisclosure(content, html) || html}${nested}</li>`)
         }
       }
-      out.push(`<${tag} class="mdList"${attr}>${items.join('')}</${tag}>`)
+      // 按最后一个编号预留标记宽度，跨越 9、99 等边界时仍对齐。
+      const last = start + items.length - 1
+      const gutter = Number.isSafeInteger(last) && last >= 10 ? ` style="--marker-width:${String(last).length + 1.5}ch"` : ''
+      out.push(`<${tag} class="mdList"${attr}${gutter}>${items.join('')}</${tag}>`)
       continue
     }
 
@@ -609,7 +651,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
       i < lines.length &&
       lines[i].trim() &&
       !/^(`{3,}|~{3,})/.test(lines[i].trim()) &&
-      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^#{1,6}\s+/.test(lines[i].trim()) &&
       !/^>\s?/.test(lines[i].trim()) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+[.)]\s+/.test(lines[i]) &&
@@ -622,7 +664,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     // 不完整或不支持的围栏标记按普通文本消费，防止流式解析停在同一行。
     if (!para.length) para.push(lines[i++])
     // 连续预览并排显示，窄窗口自动换行。
-    const body = para.map(renderInline).join('<br>').replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
+    const body = renderLines(para).replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
     // 纯图片段落使用等宽网格，混排段落保留正文的行内布局。
     const gallery = body.startsWith('<button type="button" class="chatPreview"') &&
       /<\/button>\s*<button/.test(body) &&

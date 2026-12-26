@@ -6,10 +6,18 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^(project|scripts|process)\.go$/,['RestartConfigChange','Lifecycle','ScriptSyncRelease','ConfigAndScriptSync'],''],
+  [/^history_(db|page)\.go$|^workbench\/(historyPages\.ts|styles\/chat-tools\.css)$/,['HistoryPage.*'],'历史分页|长对话|搜索循环跳转'],
+  [/^workbench\/composer\.html$/,[],'供应商首次使用'],
+  [/^workbench\/(serviceOverview\.ts|service_overview\.html|styles\/services\.css)$/,[],'服务总览|服务卡片|细粒度操作锁'],
+  [/^workbench\/terminalHistory\.ts$/,[],'终端历史'],
+  [/^automation|^workbench\/automation\./,['Automation.*'],'自动化任务'],
+  [/^checkpoint|^(review_controller|git_review)\.go$|^workbench\/(git|review_overlay)\./,['Checkpoint.*','MultiRoundCheckpoints','RoundReversal','ReviewSymlink','ReviewPrivacy','MixedEditsPreventUndo','TrimReviewPatch','CloseReviewDuringWrite','ReviewWorkspaceUpdate'],'检查点'],
+  [/^workbench\/(styles\/)?desk\./,['ObserveSubtask','SplitObserve'],'分屏与标注'],
   [/^project\.go$/,['ProjectOrderAndDetect','ProjectManagementStage1','DesktopIsolation'],''],
   [/^(desktop|metrics)\.go$/,['DesktopIsolation','WaitReady.*'],'服务快照|空闲态停止桌面轮询'],
   [/^workbench\/(services|types)\.ts$/,[],'服务快照|服务总览|服务卡片|细粒度操作锁|空闲态停止桌面轮询|SSE 日志流|统一观测区|项目终端|双栏日志'],
-  [/^workflow|^workbench\/(styles\/)?workflow/,['WorkflowPlan','WorkflowApply','ReplyGuidance'],'需求管理|项目偏好只记录|并行开发随首次发送'],
+  [/^workflow|^workbench\/(styles\/)?workflow/,['Workflow.*','ReplyGuidance'],'需求管理|项目偏好只记录|并行开发随首次发送'],
   [/^(agents|agent_history|chat_title|codex_verification|codex_server)\.go$/,['ReplyGuidance','AgentValidation','CodexVerification.*'],'Codex 测试失败|侧栏收尾'],
   [/^parallel_/,['Parallel.*'],'工作树准备|工作树直接应用|工作树冲突|并行开发随首次发送'],
   [/^workbench\/(chat|panel|composer|types|session_list|services|verification)\./,[],'需求管理|并行开发随首次发送|Codex 测试失败|新会话优先采用项目模型'],

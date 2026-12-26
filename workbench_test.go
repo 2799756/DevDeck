@@ -13,6 +13,47 @@ import (
 	"time"
 )
 
+// 工作树中的引用候选应来自当前工作树，不能丢弃结果或返回主目录的同名路径。
+func TestWorkspaceWorktreeMentions(t *testing.T) {
+	main := worktreeFixture(t)
+	tree := filepath.Join(t.TempDir(), "中文 tree")
+	if _, err := createGitWorktree(t.Context(), main, tree, "test-mentions", true); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, tree, "src/分支.go", "package main")
+	writePreviewFixture(t, main, "src/主目录.go", "package main")
+	store := &chatStore{file: filepath.Join(t.TempDir(), "history.json"), items: []*chatSession{
+		{ID: 7, Project: "p", ProjectRoot: main, Dir: tree, WorktreeDir: tree, Status: "已完成"},
+	}}
+	win := &workbenchWindow{make(chan chatCommand, 3), make(chan workspacePacket, 1), make(chan struct{})}
+	updates := make(chan workspaceState, 1)
+	updates <- workspaceState{Activate: true, dirs: map[string]string{"p": main}, Projects: []workspaceProject{{ID: "p"}}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runWorkspaceLoop(store, nil, updates, func() (*workbenchWindow, error) { return win, nil },
+			func(context.Context) ([]codexModel, error) { return nil, nil })
+	}()
+	defer func() { close(updates); <-done }()
+	win.commands <- chatCommand{Action: "select", ID: 7}
+	win.commands <- chatCommand{Action: "mentions", ID: 7, Request: agentRequest{Project: "p", Prompt: "src"}}
+	timeout := time.After(6 * time.Second)
+	for {
+		select {
+		case packet := <-win.packets:
+			if packet.MentionProject != "p" || packet.MentionQuery != "src" {
+				continue
+			}
+			if !slices.Contains(packet.MentionFiles, "src/分支.go") || slices.Contains(packet.MentionFiles, "src/主目录.go") {
+				t.Fatal("引用目录错误", packet.MentionFiles)
+			}
+			return
+		case <-timeout:
+			t.Fatal("未收到工作树文件候选")
+		}
+	}
+}
+
 // TestWorkspaceModelCache 验证首包读取缓存、自动查询去重及手动刷新失败保留目录。
 func TestWorkspaceModelCache(t *testing.T) {
 	dir := t.TempDir()

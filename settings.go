@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -237,7 +238,7 @@ func normalizeSettings(s globalSettings) (globalSettings, error) {
 	for agent, path := range s.Agent.CLIPaths {
 		args := agentArgs(agent)
 		if len(args) == 0 || !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 || !strings.EqualFold(filepath.Base(path), args[0]) || strings.ContainsAny(path, "\x00\r\n") {
-			return s, fmt.Errorf("请选择对应 CLI 的本地可执行文件")
+			return d, fmt.Errorf("请选择对应 CLI 的本地可执行文件")
 		}
 	}
 	if s.Agent.DefaultLead == "" {
@@ -426,18 +427,23 @@ func normalizeSettingsShortcut(key string) string {
 
 // loadGlobalSettings 在默认配置上解析旧文件，读取失败时保留原文件。
 func loadGlobalSettings(path string) (globalSettings, error) {
-	s := defaultGlobalSettings()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+		return defaultGlobalSettings(), nil
 	}
 	if err != nil {
-		return s, fmt.Errorf("读取全局设置: %w", err)
+		return defaultGlobalSettings(), fmt.Errorf("读取全局设置: %w", err)
 	}
+	return decodeGlobalSettings(data)
+}
+
+func decodeGlobalSettings(data []byte) (globalSettings, error) {
+	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
+	s := defaultGlobalSettings()
 	// 先区分旧文件里未配置的截图键，避免默认组合与已有自定义键冲突。
 	defaults := s.Shortcuts.Bindings
 	s.Shortcuts.Bindings = map[string]string{}
-	if err = json.Unmarshal(data, &s); err != nil {
+	if err := json.Unmarshal(data, &s); err != nil {
 		return defaultGlobalSettings(), fmt.Errorf("解析全局设置: %w", err)
 	}
 	if strings.TrimSpace(string(data)) == "null" {
@@ -468,17 +474,26 @@ func loadGlobalSettings(path string) (globalSettings, error) {
 	return normalizeSettings(s)
 }
 
-// saveGlobalSettings 校验通过后原子替换设置文件。
+// 配置加载失败后仍可用默认值启动。首次有效保存前保留旧文件，避免布局自动保存覆盖原始内容。
 func saveGlobalSettings(path string, s globalSettings) (globalSettings, error) {
 	s, err := normalizeSettings(s)
 	if err != nil {
 		return s, err
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
-	if err == nil {
-		err = atomicWrite(path, data)
-	}
 	if err != nil {
+		return s, fmt.Errorf("编码全局设置: %w", err)
+	}
+	if old, readErr := os.ReadFile(path); readErr == nil {
+		if _, decodeErr := decodeGlobalSettings(old); decodeErr != nil {
+			if err := atomicWrite(path+".invalid-"+id()+".bak", old); err != nil {
+				return s, fmt.Errorf("无法备份损坏的全局设置，原文件已保留: %w", err)
+			}
+		}
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return s, fmt.Errorf("无法读取原全局设置: %w", readErr)
+	}
+	if err = atomicWrite(path, data); err != nil {
 		return s, fmt.Errorf("保存全局设置: %w", err)
 	}
 	return s, nil

@@ -16,6 +16,27 @@ import (
 	"unicode/utf8"
 )
 
+func TestDesktopStopExactGroup(t *testing.T) {
+	for _, target := range []string{"api", "API", "未分组", ""} {
+		t.Run("group_"+target, func(t *testing.T) {
+			a := &App{runs: map[string]*run{}}
+			for i, group := range []string{"api", "API", "未分组", ""} {
+				id := fmt.Sprint(i)
+				a.projects = append(a.projects, Project{ID: id, Group: group, Tasks: []Task{{ID: id, Service: true}}})
+				a.runs[id] = &run{Info: Info{Phase: "restarting"}}
+			}
+			if err := a.desktopAction(desktopRequest{Op: "stopGroup", Group: target}); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range a.projects {
+				if a.runs[p.ID].stop != (p.Group == target) {
+					t.Errorf("目标分组 %q，分组 %q 停止状态错误", target, p.Group)
+				}
+			}
+		})
+	}
+}
+
 // TestOutputSnapshot 验证完整行、超长中文行、版本复用及清空标志。
 func TestOutputSnapshot(t *testing.T) {
 	r := &run{}
@@ -420,7 +441,7 @@ func TestAppExtrasNoResurrectionAndTaskPrune(t *testing.T) {
 	}
 	_, _, _, _ = tmp.LogEntriesSnapshot([]string{"t1"}, false, 0, true)
 	if lookupAppExtras(tmp) != nil {
-		t.Fatal("只读/通知调用不应向全局 appExtrasMap 插入临时 App")
+		t.Fatal("只读和通知不应创建日志状态")
 	}
 
 	dir := t.TempDir()
@@ -457,13 +478,13 @@ func TestAppExtrasNoResurrectionAndTaskPrune(t *testing.T) {
 		t.Fatalf("删除任务后扩展状态清理不完整：dropPrev=%v dropLock=%v keepLock=%v", hasDropPrev, hasDropLock, hasKeepLock)
 	}
 
-	// releaseAppExtras 后再触发通知也不得重新插入 map。
+	// 释放后再触发通知也不得重建日志状态。
 	releaseAppExtras(a)
 	a.notifyDirty()
 	a.notifyLogAppend("keep")
 	a.notifyLogReset("keep")
 	if lookupAppExtras(a) != nil {
-		t.Fatal("releaseAppExtras 后发生了 appExtrasMap 死灰复燃泄漏")
+		t.Fatal("释放后重新创建了日志状态")
 	}
 }
 
@@ -619,5 +640,31 @@ func TestManualHealthCheckVerifiesTargetRun(t *testing.T) {
 	_ = a.snapshot(desktopRequest{Op: "health", Project: "p1", Task: "t1"})
 	if active.HealthStatus != "healthy" || active.Phase != "running" || active.HealthAt == 0 {
 		t.Fatalf("活跃实例未正确回写健康状态：%+v", active.Info)
+	}
+}
+
+func TestLogSnapshotBoundaries(t *testing.T) {
+	r := &run{taskID: "a"}
+	a := &App{runs: map[string]*run{"a": r}}
+	defer releaseAppExtras(a)
+	r.Write([]byte("first\nold\rnew\n中文\n"))
+	_, text, cut := a.logSnapshot("a", 0, 8)
+	if !cut || *text != "中文\n" {
+		t.Fatal(cut, *text)
+	}
+	a.archiveRun("a", r)
+	for _, prev := range []bool{false, true} {
+		rows, _, _, last := a.LogEntriesSnapshot([]string{"a"}, false, 0, prev)
+		if len(rows) != 3 {
+			t.Fatal(rows)
+		}
+		rows[2].Raw = "other"
+		tail, _, _, cursor := a.LogEntriesSnapshot([]string{"a"}, false, rows[1].ID, prev)
+		if len(tail) != 1 || tail[0].Raw != "中文" || cursor != last {
+			t.Fatal(tail, cursor)
+		}
+		if rest, _, _, cursor := a.LogEntriesSnapshot([]string{"a"}, false, ^uint64(0), prev); len(rest) != 0 || cursor != ^uint64(0) {
+			t.Fatal(rest, cursor)
+		}
 	}
 }

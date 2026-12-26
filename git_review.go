@@ -12,15 +12,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
 type reviewFile struct {
+	Blocked                 string `json:",omitempty"`
 	Path, Kind              string
 	Added, Removed          int
 	Counted, Undone, Binary bool
 }
 type reviewView struct {
+	CompareID                                  string `json:",omitempty"`
+	ForkPath                                   string `json:",omitempty"`
+	ForkBranch                                 string `json:",omitempty"`
 	detail                                     string
 	cache                                      *gitPreviewCache
 	RoundID                                    string              `json:",omitempty"`
@@ -35,6 +41,8 @@ type reviewView struct {
 	Busy                                       bool
 }
 type reviewRequest struct {
+	CompareID                  string
+	Paths                      []string
 	Detail                     string
 	paths                      []string
 	base                       []reviewFile
@@ -54,14 +62,41 @@ func runGitInput(ctx context.Context, dir, index string, input []byte, args ...s
 	return runGitWithEnv(ctx, dir, index, input, nil, args...)
 }
 
+var gitPathCache struct {
+	sync.Mutex
+	path, ext, exe string
+	until          time.Time
+}
+
+// 同一批 Git 查询复用已解析的绝对路径，环境变化或文件消失时立即重新查找。
+func gitExecutable() string {
+	path, ext := os.Getenv("PATH"), os.Getenv("PATHEXT")
+	c := &gitPathCache
+	c.Lock()
+	defer c.Unlock()
+	if c.path == path && c.ext == ext && time.Now().Before(c.until) {
+		if info, err := os.Stat(c.exe); err == nil && info.Mode().IsRegular() {
+			return c.exe
+		}
+	}
+	exe, err := exec.LookPath("git")
+	if err != nil || !filepath.IsAbs(exe) {
+		return "git"
+	}
+	c.path, c.ext, c.exe, c.until = path, ext, exe, time.Now().Add(5*time.Second)
+	return exe
+}
+
 // gitCommand 统一普通读取和流式补丁的环境与参数。
 func gitCommand(ctx context.Context, dir, index string, env []string, args ...string) *exec.Cmd {
 	flags := []string{"--no-pager", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-c", "core.quotePath=false"}
-	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
+	cmd := exec.CommandContext(ctx, gitExecutable(), append(flags, args...)...)
 	cmd.Dir = dir
 	hideGit(cmd)
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(v), "GIT_") {
+	envVars := os.Environ()
+	cmd.Env = envVars[:0]
+	for _, v := range envVars {
+		if len(v) < 4 || !strings.EqualFold(v[:4], "GIT_") {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}

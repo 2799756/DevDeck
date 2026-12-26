@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,7 +49,8 @@ type Project struct {
 	Tasks          []Task            `json:"tasks"`
 }
 type App struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	extras atomic.Pointer[appLogExtras]
 
 	stateRevision uint64
 	projects      []Project
@@ -344,6 +347,23 @@ func taskExecChanged(oldTask, newTask Task) bool {
 		oldTask.FollowTree != newTask.FollowTree
 }
 
+// 配置落盘后再撤销旧任务的重启，避免启动刚修改的命令，也不影响仅改名的任务。
+func (a *App) reconcileRestartsLocked(old Project, next *Project) {
+	for _, task := range old.Tasks {
+		r := a.runs[task.ID]
+		if r == nil || r.Phase != "restarting" {
+			continue
+		}
+		if next != nil && old.Dir == next.Dir && old.Env == next.Env && old.Runtime == next.Runtime &&
+			slices.ContainsFunc(next.Tasks, func(t Task) bool {
+				return t.ID == task.ID && t.AutoRestart && r.RestartCount < restartLimit(t) && !taskExecChanged(task, t)
+			}) {
+			continue
+		}
+		r.cancelRestart()
+	}
+}
+
 // change 校验任务归属、仅拦截受影响的运行中任务、原位更新项目并原子替换配置文件。
 func (a *App) change(k string, p *Project) error {
 	a.mu.Lock()
@@ -411,6 +431,9 @@ func (a *App) change(k string, p *Project) error {
 	}
 	if e := persistProjects(a.file, list); e != nil {
 		return e
+	}
+	if insertAt >= 0 {
+		a.reconcileRestartsLocked(a.projects[insertAt], p)
 	}
 	a.projects = list
 	a.cancelPersistProjects()
@@ -492,15 +515,15 @@ func (a *App) PersistProjectsSnapshot() error {
 	return nil
 }
 
-// OpenDir 使用资源管理器打开项目目录。
+// OpenDir 使用资源管理器置前打开项目目录。
 func (a *App) OpenDir(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
 	}
-	return openExplorer(filepath.Clean(dir))
+	return openDirInExplorer(filepath.Clean(dir))
 }
 
-// OpenTerminal 在项目目录中打开本地终端窗口。
+// OpenTerminal 在项目目录中打开本地终端窗口，先移交前台焦点避免窗口被遮挡。
 func (a *App) OpenTerminal(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("路径无效")
@@ -518,6 +541,7 @@ func (a *App) OpenTerminal(dir string) error {
 		c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 		c.Dir = clean
 	}
+	allowShellForeground()
 	if e := c.Start(); e != nil {
 		return e
 	}

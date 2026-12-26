@@ -1,5 +1,5 @@
 .planBoard { display:flex; flex:1; flex-direction:column; min-height:0; color:var(--ink); background:var(--bg) }
-.planBoard :is(header,nav,footer,.planTools,.planInfo) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.planBoard :is(header,nav,footer,.planTools) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .planBoard .planHeader {
   height:auto; min-height:46px; flex:none; justify-content:flex-start;
   padding:6px 18px; border-bottom:1px solid var(--line);
@@ -77,26 +77,20 @@
   background:color-mix(in srgb,var(--blue) 18%,transparent); color:var(--blue);
   border-color:color-mix(in srgb,var(--blue) 32%,transparent);
 }
-.planBoard .planDanger {
-  height:28px; padding:0 10px; font-size:var(--fs-sm); color:var(--red);
-}
-.planBoard .planDanger:enabled:hover {
-  background:var(--red-soft); color:var(--red);
-  border-color:color-mix(in srgb,var(--red) 24%,transparent);
-}
-.planBoard nav:not(.deskFilters) {
+
+.planBoard nav {
   gap:18px; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none;
   border-bottom:1px solid var(--line); margin-bottom:20px;
 }
-.planBoard nav:not(.deskFilters)::-webkit-scrollbar { display:none }
-.planBoard nav:not(.deskFilters) button {
+.planBoard nav::-webkit-scrollbar { display:none }
+.planBoard nav button {
   height:auto; flex:none; border-radius:0; padding:8px 2px 11px;
   border:0; border-bottom:2px solid transparent;
   font-size:var(--fs-base); color:var(--muted);
 }
-.planBoard nav:not(.deskFilters) button:active:not(:disabled) { transform:none }
-.planBoard nav:not(.deskFilters) button:enabled:hover { background:transparent; color:var(--ink) }
-.planBoard nav:not(.deskFilters) button[aria-pressed=true] {
+.planBoard nav button:active:not(:disabled) { transform:none }
+.planBoard nav button:enabled:hover { background:transparent; color:var(--ink) }
+.planBoard nav button[aria-pressed=true] {
   background:transparent; color:var(--blue); border-color:var(--blue); font-weight:var(--fw-medium);
 }
 .planBoard fieldset { margin:0; padding:0; min-width:0; border:0; display:grid; gap:10px }
@@ -130,17 +124,31 @@
 .planBoard .planStages.segTabs button[aria-pressed=true] { color:var(--ink); font-weight:var(--fw-medium) }
 .planStages span { font-size:var(--fs-xs); font-variant-numeric:tabular-nums; color:var(--muted) }
 .planStages [aria-pressed=true] span { color:var(--ink-2) }
-.planTools input[type="search"] { margin-left:auto; width:200px }
+.planTools input[type="search"] { margin-left:auto; width:150px }
 .planRows { border-top:1px solid var(--line) }
-.planRows fieldset { padding:15px 6px; border-bottom:1px solid var(--line) }
-.planRows footer button:not(.planLink):not(.planDanger) {
+.planRows fieldset { padding:9px 0; grid-template-columns:minmax(0,1fr); border-bottom:1px solid var(--line) }
+.planRows footer button:not(.planLink) {
   height:28px; padding:0 9px; font-size:var(--fs-sm); color:var(--ink-2);
 }
-.planRows footer button:not(.planLink):not(.planDanger):enabled:hover {
+.planRows footer button:not(.planLink):enabled:hover {
   background:var(--surface-hover); color:var(--ink); border-color:var(--line);
 }
-.planRows fieldset:disabled button { opacity:.56 }
-.planBoard .planInfo { align-items:baseline; gap:12px; user-select:text }
+.planRows fieldset:disabled button:not(.planInfo) { opacity:.56 }
+.planRows .planInfo:disabled { opacity:1; color:var(--ink-2) }
+.planRowHeader { display:flex; align-items:center; gap:8px; min-width:0 }
+.planBoard .planInfo {
+  display:flex; flex:1; min-width:0; height:auto; min-height:34px; padding:4px;
+  gap:9px; font-weight:400; text-align:left; color:var(--ink); font-size:var(--fs-base);
+}
+.planInfo svg { flex:none; color:var(--muted) }
+.planInfo[aria-expanded=true] svg { transform:rotate(90deg) }
+.planTitle { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.6 }
+.planInfo[aria-expanded=true] .planTitle { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text }
+.planDetails footer:empty { display:none }
+.planSolution { white-space:pre-wrap; user-select:text; color:var(--ink-2) }
+.planRows .planDetails { padding:4px 8px 6px 28px }
+
+.planTools select { border-color:transparent; background:transparent; box-shadow:none; color:var(--muted) }
 .planStatus {
   flex:none; padding:2px 8px; border-radius:var(--radius-pill);
   font-size:var(--fs-xs); font-weight:var(--fw-medium); line-height:1.45; white-space:nowrap;
@@ -162,7 +170,6 @@
   color:var(--red); background:var(--red-soft);
   border-color:color-mix(in srgb,var(--red) 26%,transparent);
 }
-.planInfo div { flex:1; min-width:120px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; font-size:var(--fs-base) }
 .planEmpty {
   margin:14px 0; padding:34px 18px; text-align:center;
   color:var(--muted); font-size:var(--fs-control);
@@ -185,14 +192,57 @@
 .planUndo button:enabled:hover {
   background:color-mix(in srgb,var(--blue) 18%,transparent); color:var(--blue);
 }
-@container workspaceStage (min-width:1040px) {
-  .planRows fieldset { grid-template-columns:minmax(0,1fr) auto; align-items:center }
-}
 @container workspaceStage (max-width:590px) {
   .planBoard .planHeader { padding-block:8px; padding-left:12px; gap:6px }
   .planHeader select { max-width:100% }
-  .planBoard nav:not(.deskFilters) { gap:12px }
-  .planTools input[type="search"] { margin:2px 0 0; width:100% }
+  .planBoard nav { gap:12px }
+  .planTools input[type="search"] { flex:1; min-width:100px }
+  .planBoard .planInfo { gap:5px; flex-wrap:wrap }
+  .planInfo .planTitle { flex-basis:50% }
+  .planRows .planDetails { padding-inline:6px }
+  .planEditor footer button { padding-inline:7px }
   .planBoard .planEditor { padding:12px }
   .planEditor footer { gap:6px }
+}
+
+.planRows .planUrgent { color:var(--amber) }
+.planRows .planInfo strong { font-size:var(--fs-xs) }
+.planDetails {
+  grid-column:1/-1; display:grid; gap:8px; min-width:0; line-height:1.55;
+  font-size:var(--fs-sm); overflow-wrap:anywhere;
+}
+.planDetails .planTask, .planCheck { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.planCheck { flex-wrap:nowrap }
+.planCheck input { accent-color:var(--blue); flex:none }
+.planTask > :is(div,textarea) { flex:1 1 150px; min-width:0 }
+.planRows .planConfig { padding:12px; background:var(--surface-2); border-radius:var(--radius-md) }
+.planConfig textarea {
+  display:block; border:1px solid var(--line); border-radius:var(--radius-sm);
+  padding:6px 10px; background:var(--input-bg); font-size:var(--fs-control);
+}
+.planConfig textarea:focus { box-shadow:var(--focus-ring) }
+
+.automationBoard .autoFields { display:flex; gap:12px; flex-wrap:wrap }
+.autoFields label { display:grid; gap:4px; flex:1 1 128px; min-width:0 }
+.autoFields label:first-child { flex-grow:2 }
+.autoFields :is(input,select) { min-width:0; width:100% }
+.autoFields input { background:var(--input-bg); color:var(--ink); height:30px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); padding:0 9px; font-size:var(--fs-control) }
+.automationBoard textarea { padding:9px 10px; background:var(--input-bg); border:1px solid var(--line); border-radius:var(--radius-sm) }
+.automationBoard :is(textarea,input[type="text"],input[type="time"]):focus { border-color:var(--blue); box-shadow:var(--focus-ring) }
+.autoLimit { color:var(--red); font-size:var(--fs-sm) }
+.autoWrite { color:var(--amber) }
+.autoTitle { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.autoTitle strong { min-width:0; font-size:var(--fs-base); font-weight:var(--fw-semibold) }
+.autoRow:first-of-type { border-top:1px solid var(--line) }
+.autoRow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:16px 0; border-bottom:1px solid var(--line); font-size:var(--fs-control) }
+.autoRow>div { min-width:0; flex:1 1 280px; overflow-wrap:anywhere }
+.autoRow p { color:var(--muted); margin:5px 0 }
+.autoRow [role=alert] { color:var(--red) }
+.autoRow fieldset { display:flex; gap:4px; flex-wrap:wrap; min-width:0; border:0; margin:0; padding:0 }
+.autoRow .autoLink { color:var(--blue); font-size:var(--fs-xs); height:24px }
+@container workspaceStage (max-width: 520px) {
+  .autoRow fieldset { width:100%; justify-content:flex-end }
+  .automationBoard .planTools input[type="search"] { flex-basis:135px }
+  .autoFields label:first-child { flex-basis:100% }
+  .automationBoard .planEditor footer small { flex-basis:100% }
 }

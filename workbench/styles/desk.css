@@ -80,61 +80,16 @@
 }
 .deskList { overflow:auto; min-height:0; display:flex; flex-direction:column; gap:2px }
 .deskLine { gap:6px; padding-right:2px }
-.deskRow,.planBoard button.deskRow {
+.deskRow {
   display:flex; align-items:center; justify-content:flex-start; text-align:left;
   width:100%; height:auto; gap:12px; border:0; border-bottom:1px solid var(--line);
   background:transparent; padding:12px 10px; border-radius:var(--radius-sm);
   color:var(--ink); white-space:normal;
 }
-.deskRow:active:not(:disabled),.planBoard button.deskRow:active:not(:disabled) { transform:none }
-.deskRow:hover,.planBoard button.deskRow:hover { background:var(--surface-hover) }
-.deskRow>span:not(.deskBadge):not(.deskUnread) { flex:1; min-width:0; overflow-wrap:anywhere }
+.deskRow:active:not(:disabled) { transform:none }
+.deskRow:hover { background:var(--surface-hover) }
+.deskRow>span { flex:1; min-width:0; overflow-wrap:anywhere }
 .deskRow small { display:block; margin-top:4px }
-.deskBadge {
-  padding:3px 9px; font-size:var(--fs-xs); font-weight:var(--fw-medium); line-height:1.4;
-  border-radius:var(--radius-pill); border:1px solid transparent; flex:none; white-space:nowrap;
-  color:var(--ink-2); background:var(--surface-2); border-color:var(--line);
-}
-.deskBadge[data-tone="brand"] {
-  color:var(--blue); background:var(--blue-soft);
-  border-color:color-mix(in srgb,var(--blue) 26%,transparent);
-}
-.deskBadge[data-tone="warn"] {
-  color:var(--amber); background:var(--amber-soft);
-  border-color:color-mix(in srgb,var(--amber) 26%,transparent);
-}
-.deskBadge[data-tone="done"] {
-  color:var(--green); background:var(--green-soft);
-  border-color:color-mix(in srgb,var(--green) 24%,transparent);
-}
-.deskBadge[data-tone="danger"], .deskBadge.urgent {
-  color:var(--red); background:var(--red-soft);
-  border-color:color-mix(in srgb,var(--red) 26%,transparent);
-}
-.deskUnread {
-  display:inline-flex; align-items:center; gap:5px; flex:none;
-  padding:2px 8px; border-radius:var(--radius-pill);
-  background:var(--blue-soft); border:1px solid color-mix(in srgb,var(--blue) 26%,transparent);
-  color:var(--blue); font-size:var(--fs-xs); font-weight:var(--fw-medium); white-space:nowrap;
-}
-.deskUnread::before {
-  content:""; width:6px; height:6px; border-radius:50%; background:var(--action-fill);
-}
-.deskInbox .deskFilters {
-  gap:6px; flex-wrap:wrap; border-bottom:0; margin-bottom:16px;
-}
-.deskInbox .deskFilters button {
-  height:30px; padding:0 12px; border-radius:var(--radius-pill);
-  font-size:var(--fs-control); font-weight:var(--fw-medium);
-  color:var(--ink-2); background:var(--bg-subtle); border:1px solid var(--line);
-}
-.deskInbox .deskFilters button:enabled:hover {
-  color:var(--ink); background:var(--surface-hover); border-color:var(--line-strong);
-}
-.deskInbox .deskFilters button[aria-pressed=true] {
-  color:var(--blue); background:var(--selected); border-color:var(--accent-border);
-}
-.deskInboxList { display:flex; flex-direction:column; border-top:1px solid var(--line) }
 .deskEmpty {
   margin:8px 0 0; padding:34px 18px; text-align:center;
   color:var(--muted); font-size:var(--fs-control); overflow-wrap:anywhere;

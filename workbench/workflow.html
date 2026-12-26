@@ -16,23 +16,27 @@
     <div class="planContent">
     <p v-if="!projects.length" class="planEmpty">请先添加项目，再记录需求。</p>
     <p v-else-if="!workflow.ready && !workflow.error" class="planEmpty">正在读取需求…</p>
-    <p v-if="workflow.error" class="planAlert" role="alert">{{workflow.error}}</p>
+    <p v-if="workflow.error && !workflow.editor && !workflow.feedback" class="planAlert" role="alert">{{workflow.error}} <button v-if="!workflow.ready && workflow.project" :disabled="workflow.busy" @click="workflow.load(workflow.project)">重试</button></p>
     <template v-if="workflow.ready">
       <nav aria-label="需求分类">
         <button v-for="name in ['需求','稍后','归档','项目偏好']" :key="name" :aria-pressed="workflow.tab===name" :disabled="workflow.busy || workflow.dirty" @click="workflow.tab=name;workflow.search=''">{{name}}</button>
       </nav>
-      <fieldset v-if="workflow.tab==='项目偏好'" class="planEditor" :disabled="workflow.busy">
+      <fieldset v-if="workflow.tab==='项目偏好'" class="planEditor" :disabled="workflow.busy || !!workflow.editor || !!workflow.feedback">
         <label for="planPrefs">项目对话首行写「记住：…」或选中文字右键「记为项目偏好」，下次对话自动沿用。这里可以批量编辑或删除。</label>
         <textarea id="planPrefs" rows="10" v-model="workflow.prefs" placeholder="每行一条，应用于本项目后续的 CLI 对话"></textarea>
-        <footer><small>{{workflow.prefs.length}} / 1200</small><button class="planPrimary" :disabled="!workflow.dirty" @click="workflow.remember()">保存偏好</button></footer>
+        <footer>
+          <small>{{workflow.prefs.length}} / 1200</small>
+          <button v-if="workflow.dirty" @click="workflow.discardPreferences()">取消</button>
+          <button class="planPrimary" :disabled="!workflow.dirty" @click="workflow.remember()">保存偏好</button>
+        </footer>
       </fieldset>
       <template v-else>
-        <fieldset v-if="workflow.tab==='需求'" class="planEditor" :disabled="workflow.busy">
-          <textarea v-model="workflow.text" :rows="workflow.editing?5:3" maxlength="3600" aria-label="需求描述" placeholder="写下需求，直接开发、探索方案，或按 Ctrl + Enter 留到以后" @keydown.ctrl.enter.prevent="workflow.record()"></textarea>
+        <fieldset v-if="workflow.tab==='需求'" class="planEditor" :disabled="workflow.busy || !!workflow.editor || !!workflow.feedback">
+          <textarea v-model="workflow.text" :rows="workflow.editing?5:2" maxlength="3600" aria-label="需求描述" placeholder="有什么新想法？" @keydown.ctrl.enter.prevent="workflow.record()"></textarea>
           <footer>
             <select v-model="workflow.lead" aria-label="执行助手"><option v-for="l in workflow.leads" :key="l">{{l}}</option></select>
             <button v-if="workflow.editing || workflow.text" class="planGhost" @click="workflow.edit()">取消</button>
-            <button :class="workflow.editing ? 'planPrimary' : 'planSecondary'" :disabled="!workflow.text.trim()" @click="workflow.record()">{{workflow.editing?'保存修改':'记录需求'}}</button>
+            <button :class="workflow.editing ? 'planPrimary' : 'planSecondary'" :disabled="!workflow.text.trim()" title="Ctrl + Enter" @click="workflow.record()">{{workflow.editing?'保存修改':'记录需求'}}</button>
             <template v-if="!workflow.editing">
               <button class="planSecondary" :disabled="!workflow.text.trim()" title="只读分析，不修改代码" @click="workflow.start(true)">探索方案</button>
               <button class="planPrimary" :disabled="!workflow.text.trim()" title="在新对话和独立工作树中开发" @click="workflow.start()">开始开发</button>
@@ -41,33 +45,95 @@
         </fieldset>
         <div class="planTools">
           <div v-if="workflow.tab==='需求'" class="segTabs planStages" role="group" aria-label="按阶段筛选">
-            <button v-for="s in workflow.stages" :key="s.name" :aria-pressed="workflow.stage===s.name" @click="workflow.stage=s.name">{{s.name}} <span>{{s.count}}</span></button>
+            <button v-for="s in workflow.stages" :key="s.name" :aria-pressed="workflow.stage===s.name" :disabled="workflow.dirty" @click="workflow.stage=s.name">{{s.name}} <span>{{s.count}}</span></button>
           </div>
-          <input type="search" v-model="workflow.search" placeholder="搜索需求" aria-label="搜索需求">
+          <select aria-label="按优先级筛选" :disabled="workflow.dirty" v-model="workflow.priorityFilter"><option value="">全部优先级</option><option>P0</option><option>P1</option></select>
+          <input type="search" :disabled="workflow.dirty" v-model="workflow.search" placeholder="搜索需求" aria-label="搜索需求">
         </div>
         <section class="planRows">
-          <p v-if="!workflow.rows.length" class="planEmpty">{{workflow.search?'没有匹配的需求':workflow.tab==='需求' && workflow.stage==='全部'?'在上方记录第一条需求，保存和排期不会调用 AI。':'这里还没有需求'}}</p>
-        <fieldset v-for="i in workflow.rows" :key="i.ID" :disabled="workflow.busy || workflow.dirty">
-          <div class="planInfo"><span class="planStatus" :data-tone="workflow.tone(i)">{{workflow.status(i)}}</span><div>{{i.Text}}</div></div>
-          <footer>
-            <button v-if="workflow.session(i.Exploration)" @click="workflow.jump(i.Exploration)">查看探索</button>
-            <button v-if="workflow.session(i.Session)" class="planLink" @click="workflow.jump(i.Session)">{{workflow.status(i)==='待验收'?'查看结果':'打开开发对话'}}</button>
-            <template v-if="workflow.tab==='需求'">
-              <template v-if="!i.Session">
-                <button @click="workflow.edit(i)">补充描述</button>
-                <button @click="workflow.update(i,{State:'稍后'})">移到稍后</button>
-                <button v-if="i.State!=='待执行'" @click="workflow.update(i,{State:'待执行'})">列为待执行</button>
-                <button v-if="!workflow.session(i.Exploration)" title="在新对话中只读分析，不改代码" @click="workflow.launch(i,true)">探索方案</button>
-                <button class="planLink" title="新建独立工作树，按需求原文发送，手动验收合并" @click="workflow.launch(i)">开始开发</button>
-              </template>
-              <button v-else-if="!workflow.session(i.Session)" @click="workflow.update(i,{Session:0})">解除失效关联</button>
-              <button v-else-if="workflow.status(i)==='待验收' || workflow.status(i)==='已归档'" title="仅归档需求，代码在开发对话中单独合并" @click="workflow.update(i,{State:'已完成'})">标记完成</button>
+          <p v-if="!workflow.rows.length" class="planEmpty">{{workflow.search||workflow.priorityFilter?'没有匹配的需求':workflow.tab==='需求' && workflow.stage==='全部'?'在上方记录第一条需求，记录不会调用 AI。':'这里还没有需求'}}</p>
+        <fieldset v-for="i in workflow.rows" :key="i.ID" :disabled="workflow.busy || workflow.dirty && workflow.editor!==i.ID && !workflow.returning(i)">
+          <div class="planRowHeader" @contextmenu.prevent.stop="workflow.menu($event,i)">
+            <button class="planInfo" :disabled="!!workflow.editor || !!workflow.feedback" :aria-expanded="workflow.expanded===i.ID" @click="workflow.expanded=workflow.expanded===i.ID?'':i.ID">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+              <strong v-if="i.Priority" :class="{planUrgent:i.Priority==='P0'}">{{i.Priority}}</strong>
+              <span class="planTitle">{{workflow.expanded===i.ID?i.Text:workflow.title(i)}}</span>
+              <small v-if="workflow.progressLabel(i)" aria-label="验收进度">{{workflow.progressLabel(i)}}</small>
+              <span v-if="!['待处理','稍后'].includes(workflow.status(i))" class="planStatus" :data-tone="workflow.tone(i)">{{workflow.status(i)}}</span>
+            </button>
+            <template v-if="workflow.editor!==i.ID && !workflow.returning(i)">
+              <button v-if="workflow.tab!=='需求' && workflow.status(i)!=='已合并'" class="planLink" @click="workflow.update(i,{State:'待处理'})">恢复</button>
+              <button v-else-if="i.Tasks?.length" class="planLink" @click="workflow.expanded=workflow.expanded===i.ID?'':i.ID">{{workflow.expanded===i.ID?'收起任务':'查看任务'}}</button>
+              <button v-else-if="workflow.session(i.Session)" class="planLink" @click="workflow.jump(i.Session)">{{['待验收','已归档','已合并'].includes(workflow.status(i))?'查看结果':'查看进度'}}</button>
+              <button v-else-if="i.Session && !i.Applied" @click="workflow.update(i,{Session:0})">解除失效关联</button>
+              <button v-else-if="workflow.session(i.Exploration) && !i.Solution" class="planLink" @click="workflow.jump(i.Exploration)">查看探索</button>
+              <button v-else-if="workflow.tab==='需求' && !workflow.started(i)" class="planLink" @click="workflow.launch(i)">开始开发</button>
             </template>
-            <button v-else-if="workflow.status(i)!=='已合并'" @click="workflow.update(i,{State:'待处理'})">恢复</button>
-            <button v-if="workflow.tab!=='归档' && !i.Session" class="planDanger" @click="workflow.update(i,{State:'已放弃'})">放弃</button>
-          </footer>
+          </div>
+          <div v-if="workflow.editor===i.ID" class="planDetails planConfig">
+            <p v-if="workflow.error" class="planAlert" role="alert">{{workflow.error}}</p>
+            <label>开发方案
+              <textarea v-model="workflow.solution" rows="5" maxlength="4000" placeholder="填写已选的方案与约束"></textarea>
+            </label>
+            <label>验收清单
+              <textarea v-model="workflow.checks" rows="3" placeholder="每行一项，可留空"></textarea>
+            </label>
+            <div class="planTask" v-for="(t,k) in workflow.tasks" :key="k">
+              <span>{{k+1}}.</span>
+              <textarea v-model="t.Text" rows="2" maxlength="1000" :aria-label="'子任务 '+(k+1)" placeholder="在独立工作树中交付的内容"></textarea>
+              <select v-if="k" v-model="t.After" aria-label="前置任务">
+                <option :value="0">可并行</option>
+                <option v-for="n in k" :key="n" :value="n">任务 {{n}} 合并后</option>
+              </select>
+              <button @click="workflow.removeTask(k)">移除</button>
+            </div>
+            <footer>
+              <button v-if="workflow.tasks.length<16" @click="workflow.tasks.push({Text:'',After:0,Session:0})">添加子任务</button>
+              <select v-model="workflow.priority" aria-label="需求优先级"><option value="">无优先级</option><option>P0</option><option>P1</option></select>
+              <button @click="workflow.editor='';workflow.error=''">取消</button>
+              <button class="planLink" @click="workflow.confirmPlan(i)">确认方案</button>
+            </footer>
+          </div>
+          <div v-else-if="workflow.returning(i)" class="planDetails planConfig">
+            <p v-if="workflow.error || !workflow.canReturn(workflow.feedback)" class="planAlert" role="alert">{{workflow.error || '会话状态已改变，请取消后查看任务。'}}</p>
+            <textarea v-model="workflow.reason" maxlength="3600" rows="3" aria-label="验收反馈" placeholder="说明需要修正的地方"></textarea>
+            <footer>
+              <button @click="workflow.feedback=0;workflow.reason='';workflow.error=''">取消</button>
+              <button class="planLink" :disabled="!workflow.reason.trim() || !workflow.canReturn(workflow.feedback)" @click="workflow.sendBack(i)">发回原会话</button>
+            </footer>
+          </div>
+          <div v-else-if="workflow.expanded===i.ID" class="planDetails">
+            <div v-if="i.Solution" class="planSolution">{{i.Solution}}</div>
+              <div class="planTask" v-for="(t,k) in i.Tasks" :key="k">
+                <span>{{k+1}}.</span><div>{{t.Text}} <small v-if="t.After">依赖任务 {{t.After}}</small></div>
+                <small>{{workflow.taskStatus(i,t)}}</small>
+                <button v-if="workflow.session(t.Session)" class="planLink" @click="workflow.jump(t.Session)">查看任务</button>
+                <template v-if="workflow.tab==='需求' && !workflow.applied(t)">
+                  <button v-if="!t.Session && !workflow.blocked(i,t)" class="planLink" @click="workflow.launch(i,false,false,k)">启动任务</button>
+                  <button v-else-if="t.Session && !workflow.session(t.Session)" @click="workflow.unlinkTask(i,k)">解除失效关联</button>
+                  <button v-else-if="t.Session && workflow.canReturn(t.Session)" @click="workflow.feedback=t.Session">打回修改</button>
+                </template>
+              </div>
+              <label v-for="(c,k) in i.Checks" :key="k" class="planCheck">
+                <input type="checkbox" :checked="c.Done" :disabled="workflow.tab!=='需求' || !workflow.started(i)" @click.prevent="workflow.toggleCheck(i,k)">{{c.Text}}
+              </label>
+              <small v-if="workflow.usage(i)">{{workflow.usage(i)}}</small>
+            <footer>
+              <button v-if="workflow.session(i.Exploration) && (i.Solution || i.Tasks?.length || i.Session || workflow.tab!=='需求')" @click="workflow.jump(i.Exploration)">查看探索</button>
+              <button v-if="workflow.tab!=='需求' && workflow.status(i)!=='已合并' && workflow.session(i.Session)" @click="workflow.jump(i.Session)">查看结果</button>
+              <template v-if="workflow.tab==='需求'">
+                <template v-if="!workflow.started(i)">
+                  <button v-if="!workflow.session(i.Exploration) && !i.Tasks?.length" title="只读分析，不修改代码" @click="workflow.launch(i,true)">探索方案</button>
+                  <button v-if="['已完成','已归档'].includes(workflow.session(i.Exploration)?.Status)" @click="workflow.configure(i,true)">采纳探索</button>
+                  <button @click="workflow.configure(i)">编辑方案</button>
+                  <button v-if="workflow.session(i.Exploration) && !i.Solution && !i.Tasks?.length" @click="workflow.launch(i)">仅按原需求开发</button>
+                </template>
+                <button v-if="i.Session && !i.Applied && workflow.canReturn(i.Session)" @click="workflow.feedback=i.Session">打回修改</button>
+                <button v-if="i.Session && !workflow.merged(i) && ['待验收','已归档'].includes(workflow.status(i))" :disabled="!workflow.accepted(i)" title="仅归档需求，代码在开发对话中单独合并" @click="workflow.update(i,{State:'已完成'})">标记完成</button>
+              </template>
+            </footer>
+          </div>
         </fieldset>
-
         </section>
       </template>
     </template>

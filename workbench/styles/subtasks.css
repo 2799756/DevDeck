@@ -135,8 +135,7 @@
 }
 .subtaskSyncJump { margin-left: auto; flex: none; font-size: var(--fs-xs); padding: 2px 7px; }
 .subtaskSyncBody {
-  padding: 0 14px 12px; border-top: 1px solid color-mix(in srgb, var(--blue) 16%, var(--line));
-  margin-left: 0; font-size: var(--fs-label);
+  padding: 9px 14px 12px; border-top: 1px solid color-mix(in srgb, var(--blue) 16%, var(--line));
 }
 .subtaskSyncItem.highlightJump .subtaskSyncCard {
   border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft);
@@ -223,9 +222,6 @@
   border: 1px solid color-mix(in srgb, var(--blue) 26%, transparent);
   vertical-align: 1px;
 }
-.subtaskWork .workNote,
-.subtaskWork .workSteps { margin-left: 0; }
-.subtaskMdBody { margin-left: 0; font-size: var(--fs-label); }
 .subtaskApprovalCard { padding: 12px 14px; }
 
 /* 抽屉底部专属输入区 */

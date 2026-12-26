@@ -1,0 +1,67 @@
+<main v-else-if="automation.visible" class="planBoard automationBoard" aria-label="自动化任务">
+  <header class="mainTop planHeader">
+    <button v-if="!sidebarOpen" class="iconBtn sm" @click.stop="sidebarOpen=true" title="展开侧边栏" aria-label="展开侧栏">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+    </button>
+    <button class="planBack" @click="workspaceView='chat'" title="切换到对话工作台">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 3.5-4.5 4.5 4.5 4.5"/></svg>
+      返回对话
+    </button>
+    <h2>自动化任务</h2>
+    <button v-if="projects.length && automation.ready && !automation.draft" class="planPrimary" @click="automation.edit()">新建任务</button>
+  </header>
+  <div class="planBody"><div class="planContent">
+    <p v-if="automation.readError" class="planAlert" role="alert">{{automation.readError}} <button :disabled="automation.busy" @click="automation.request()">重试</button></p>
+    <p v-if="automation.error" class="planAlert" role="alert">{{automation.error}}</p>
+    <p v-if="!automation.ready && !automation.readError" class="planEmpty">正在读取任务…</p>
+    <p v-else-if="automation.ready && !projects.length" class="planEmpty">请先添加项目。</p>
+    <template v-if="automation.draft" v-for="d in [automation.draft]">
+      <form @submit.prevent="automation.request('save',d)">
+        <fieldset class="planEditor" :disabled="automation.busy">
+          <div class="autoFields">
+            <label>任务名称<input type="text" required maxlength="80" v-model="d.Name" placeholder="例如，每日代码巡检"></label>
+            <label>项目<select required v-model="d.Project"><option v-for="p in projects" :value="p.ID">{{p.Name}}</option></select></label>
+            <label>Agent<select v-model="d.Lead"><option v-for="lead in automation.leads">{{lead}}</option></select></label>
+          </div>
+          <textarea rows="5" aria-label="提示词" required :aria-invalid="automation.promptBytes>16000" v-model="d.Prompt" placeholder="输入每次运行时交给 AI 的提示词"></textarea>
+          <span v-if="automation.promptBytes>16000" role="alert" class="autoLimit">提示词超出 {{automation.promptBytes-16000}} 字节，请精简后保存。</span>
+          <div class="autoFields">
+            <label>重复<select v-model="d.Frequency"><option v-for="(label,key) in automation.periods" :value="key">{{label}}</option></select></label>
+            <label v-if="d.Frequency==='weekly'">星期<select v-model.number="d.Weekday"><option v-for="(day,i) in automation.days" :value="i">{{day}}</option></select></label>
+            <label v-if="d.Frequency==='hourly'">执行分钟<select :value="d.Clock.slice(3)" @change="d.Clock='00:'+$event.target.value"><option v-for="n in 60" :value="String(n-1).padStart(2,'0')">{{n-1}} 分</option></select></label>
+            <label v-else>本地时间<input type="time" required v-model="d.Clock"></label>
+            <label>项目权限<select v-model="d.Write"><option :value="false">只读</option><option :value="true">允许写入</option></select></label>
+          </div>
+          <footer>
+            <small>{{d.Write?'允许 AI 直接修改项目文件。':''}}每次运行新建对话，使用模型额度。</small>
+            <button type="button" @click="automation.draft=undefined;automation.error=''">取消</button>
+            <button class="planPrimary" :disabled="!d.Name.trim() || !d.Prompt.trim() || automation.promptBytes>16000 || !automation.projects.has(d.Project)">{{d.ID?'保存修改':'创建任务'}}</button>
+          </footer>
+        </fieldset>
+      </form>
+    </template>
+    <small v-if="automation.ready && projects.length && (automation.draft || !automation.tasks.length)">按本机时间执行，Orvix 在托盘时仍会运行。退出期间错过的任务不会补跑。</small>
+    <p v-if="automation.ready && projects.length && !automation.tasks.length && !automation.draft" class="planEmpty">还没有自动化任务。新建任务，为项目安排定时检查或报告。</p>
+    <div v-if="automation.tasks.length && !automation.draft" class="planTools">
+      <div class="segTabs planStages" role="group" aria-label="按任务状态筛选">
+        <button v-for="s in automation.stages" :key="s.name" :aria-pressed="automation.stage===s.name" @click="automation.stage=s.name">{{s.name}} <span>{{s.count}}</span></button>
+      </div>
+      <input type="search" v-model="automation.search" placeholder="搜索任务或项目" aria-label="搜索自动化任务">
+    </div>
+    <p v-if="automation.tasks.length && !automation.rows.length && !automation.draft" class="planEmpty">没有匹配的任务 <button class="planLink" @click="automation.search='';automation.stage='全部'">查看全部</button></p>
+    <article class="autoRow" v-for="t in automation.rows" :key="t.ID" @contextmenu.prevent.stop="automation.menu($event,t)">
+      <div>
+        <div class="autoTitle"><strong>{{t.Name}}</strong><span class="planStatus" :data-tone="t.Paused?'muted':'brand'">{{t.Paused?'已暂停':automation.schedule(t)}}</span></div>
+        <p>{{automation.projects.get(t.Project)||'项目已移除'}} · {{t.Lead}} · <span :class="{autoWrite:t.Write}">{{t.Write?'允许写入':'只读'}}</span></p>
+        <small>{{t.Paused?automation.schedule(t):'下次 '+automation.time(t.Next)}}</small>
+        <button class="autoLink" v-if="automation.session(t)" @click="automation.jump(t)">上次 {{automation.time(t.Last)}} · {{automation.session(t).Status}} ↗</button>
+        <p v-if="t.Error" role="alert">{{t.Error}}</p>
+      </div>
+      <fieldset :disabled="automation.busy || !!automation.draft">
+        <button class="planSecondary" @click="automation.request('run',t)" :disabled="!automation.projects.has(t.Project) || ['进行中','等待中','待确认'].includes(automation.session(t)?.Status)">立即运行</button>
+        <button @click="automation.request(t.Paused?'resume':'pause',t)">{{t.Paused?'恢复':'暂停'}}</button>
+        <button @click="automation.edit(t)">编辑</button>
+      </fieldset>
+    </article>
+  </div></div>
+</main>

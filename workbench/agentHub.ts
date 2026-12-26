@@ -75,6 +75,8 @@ type CatalogModelRow = {
 }
 type CodexProviderPresetID = 'openai' | 'openrouter' | 'custom'
 type CodexProviderDraft = {
+  Independent: boolean
+  ResourceHome: string
   Profile: string
   Label: string
   BaseURL: string
@@ -190,7 +192,7 @@ export function createAgentHub(
 
   // 标题栏新版本提示解析。
   const cliUpdateVersion = computed(() => {
-    if (!chat.cliUpdate.value || chat.cliAgent.value !== hubProvider.value) return ''
+    if (!chat.cliUpdate.value || chat.cliAgent.value !== hubProvider.value || hubCard.value?.customPath) return ''
     const parts = chat.cliMessage.value.split('→')
     return parts.length > 1 ? parts[1].trim() : ''
   })
@@ -874,6 +876,7 @@ export function createAgentHub(
     return [instances.feedback, instances.groupError, instances.codexProviderNotice, activeAccountModelError.value]
   })
   const hubCliMessage = computed(() => chat.cliAgent.value === hubProvider.value &&
+    !cliUpdateVersion.value &&
     !hubDetailMessages.value.includes(chat.cliMessage.value) ? chat.cliMessage.value : '')
   // 更新和切号进度由对应按钮显示。
   const showHubCli = computed(() => chat.cliAgent.value === hubProvider.value && (chat.cliBusy.value
@@ -1652,6 +1655,8 @@ export function createAgentHub(
     const preset = codexProviderPresets.find(p => p.id === presetId) || codexProviderPresets[0]
     codexProviderPreset.value = preset.id
     const draft: CodexProviderDraft = {
+      Independent: false,
+      ResourceHome: '',
       Profile: '',
       Label: preset.defaultLabel,
       BaseURL: preset.base,
@@ -1754,6 +1759,8 @@ export function createAgentHub(
     const profileId = f.Profile || instances.nextAccountId(false)
     const payload: CodexProviderInput = {
       Profile: profileId,
+      Independent: f.Independent,
+      ResourceHome: f.Independent ? '' : f.ResourceHome.trim(),
       Label: f.Label.trim() || preset?.defaultLabel || '',
       Color: '#365bce',
       BaseURL: base,
@@ -1786,6 +1793,13 @@ export function createAgentHub(
     if (hubView.value.kind === 'add' && hubView.value.provider === 'Codex') {
       hubView.value = { kind: 'add', provider: 'Codex', mode: 'choose' }
     }
+  }
+
+  async function pickCodexResourceFolder() {
+    const draft = codexProviderForm.value
+    if (!draft || draft.Independent || hubBusy.value) return
+    const res = await requestInstanceDialog({ Kind: 'folder' })
+    if (res?.Folder && draft === codexProviderForm.value) draft.ResourceHome = res.Folder
   }
 
   // 调用后端原生对话框接口，统一处理取消和错误反馈。
@@ -1943,12 +1957,6 @@ export function createAgentHub(
     await relay.submit('deleteRelay', savedApi)
   }
 
-  // 从全局设置跳转至 Agent 管理前先安全关闭设置中心。
-  async function openAgentHubFromSettings() {
-    await settings.requestCloseSettings()
-    if (!settings.globalSettingsOpen.value) usage.openAgentHub()
-  }
-
   // 从输入框账户浮层快捷跳转至 Agent 管理（自动定位当前会话账户并收起全部输入栏浮层）。
   function openAgentHubFromPicker() {
     chat.closePopovers()
@@ -2076,7 +2084,7 @@ export function createAgentHub(
     // 添加账号（Codex API/中转站、导入已有目录）
     codexProviderPresets, codexProviderForm, codexProviderKey, codexProviderPreset, codexProviderDirty,
     codexProviderBaseChanged, codexProviderNeedKey, codexProviderFilteredModels, codexProviderNoticeOk, codexModelMenuOpen,
-    openCodexProviderForm, applyCodexPreset, onCodexBaseInput, onCodexProviderModelInput, pickCodexProviderModel,
+    openCodexProviderForm, pickCodexResourceFolder, applyCodexPreset, onCodexBaseInput, onCodexProviderModelInput, pickCodexProviderModel,
     probeCodexProviderForm, probeCodexAccountRow, submitCodexProviderForm, closeCodexProviderForm,
     mountOpen, mountForm, openMountForm, pickMountFolder, closeMountForm, submitMountForm,
 
@@ -2091,6 +2099,6 @@ export function createAgentHub(
     toggleModelFavorite, refreshActiveAccountModels,
 
     // 外部快捷入口
-    openAgentHubFromSettings, openAgentHubFromPicker, openUsageQuotaFromHub,
+    openAgentHubFromPicker, openUsageQuotaFromHub,
   }
 }

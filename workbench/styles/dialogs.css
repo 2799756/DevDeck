@@ -32,16 +32,17 @@ dialog.modalCard {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* Agent 管理、全局设置、项目设置与用量中心统一为舒展双栏大窗尺寸，切换分页不改变弹窗大小。 */
+/* 双栏弹窗切换内容时保持尺寸稳定。 */
+.modalCard.agentPage { max-width: 860px; --dialog-height: 400px; }
 .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 16px; }
 .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
   width: min(1160px, calc(100vw - 32px));
-  height: min(840px, calc(100vh - 32px));
+  height: min(var(--dialog-height, 840px), calc(100vh - 32px));
   max-height: calc(100vh - 32px);
 }
 .framed .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 48px 16px 16px; }
 .framed .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
-  height: min(840px, calc(100vh - 64px));
+  height: min(var(--dialog-height, 840px), calc(100vh - 64px));
   max-height: calc(100vh - 64px);
 }
 
@@ -120,15 +121,13 @@ dialog.modalCard {
   font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--ink);
   display: flex; align-items: center; gap: 9px; min-height: 34px; white-space: nowrap;
 }
-.settingsTabBtn svg { width: 16px; height: 16px; flex: none; color: var(--side-icon); transition: color .14s ease; }
+.settingsTabBtn svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: color .14s ease; }
 .settingsTabBtn:active:not(:disabled) { transform: none; }
 .settingsTabBtn:not([aria-current=page]):hover { background: var(--surface-hover); color: var(--ink); }
 .settingsTabBtn:not([aria-current=page]):hover svg { color: var(--side-icon-hover); }
 .settingsTabBtn[aria-current=page] {
   background: var(--side-active-bg);
-  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
-  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
-  color: light-dark(#005ec4, #ffffff);
+  color: var(--side-active-fg);
   font-weight: var(--fw-medium);
 }
 .settingsTabBtn[aria-current=page] svg { color: light-dark(#007aff, #74beff); }
@@ -529,6 +528,20 @@ textarea.textField { line-height: 1.58; resize: vertical; }
   .reviewSide { border-right: 0; border-bottom: 1px solid var(--line); }
 }
 .reviewSide { border-right: 1px solid var(--line); background: var(--side); display: flex; flex-direction: column; padding: 10px; gap: 8px; min-height: 0; overflow-y: auto; }
+.plainReviewFile { display: contents; }
+.checkpointBar { max-height: 28vh; }
+.checkpointBar label, .checkpointPick label, .checkpointFile, .checkpointActions {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.checkpointBar label { white-space: nowrap; }
+.checkpointBar select.textField { width: auto; min-width: 0; max-width: 230px; }
+.checkpointActions { margin-left: auto; flex-wrap: wrap; }
+.checkpointPick { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-sm); }
+.checkpointPick span, .checkpointProtected { color: var(--amber); }
+.checkpointProtected { flex: none; font-size: var(--fs-xs); }
+.checkpointFile { flex: none; }
+.reviewFiles .checkpointFile .fileRow { min-width: 0; flex: 1; }
+.checkpointPick input, .checkpointFile input { margin: 0 0 0 3px; flex: none; accent-color: var(--blue); }
 .reviewSide > :not(.reviewFiles) { flex: none; }
 .reviewFiles { flex: 1; min-height: 108px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; contain: layout paint; scrollbar-gutter: stable; }
 .fileRow { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: var(--radius-sm); text-align: left; font-size: var(--fs-sm); color: var(--ink-body); }
@@ -724,17 +737,18 @@ dialog.mergeEditor { width: min(96vw, 1540px); height: 82vh; color: var(--ink); 
 .mergeColumns button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 720px) {
+  .modalCard.agentPage { --dialog-height: 620px; }
   .modalVeil,
   .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 10px; }
   .framed .modalVeil,
   .framed .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 48px 10px 10px; }
   .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
     width: min(1160px, calc(100vw - 20px));
-    height: min(840px, calc(100vh - 20px));
+    height: min(var(--dialog-height, 840px), calc(100vh - 20px));
     max-height: calc(100vh - 20px);
   }
   .framed .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
-    height: min(840px, calc(100vh - 58px));
+    height: min(var(--dialog-height, 840px), calc(100vh - 58px));
     max-height: calc(100vh - 58px);
   }
   .modalFoot, .modalFoot > .rowGap, .mergeEditor .modalHead { flex-wrap: wrap; }

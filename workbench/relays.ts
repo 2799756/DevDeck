@@ -40,7 +40,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
   const key = ref('')
   const extraKeys = ref<string[]>([])
   const replaceKeys = ref(false)
-  const advancedOpen = ref(false)
   const notice = ref('')
   const noticeTone = ref<'' | 'ok' | 'warn' | 'err'>('')
   const error = ref('')
@@ -202,7 +201,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
     original = preset.value = key.value = formTitle.value = ''
     extraKeys.value = []
     replaceKeys.value = false
-    advancedOpen.value = false
     models.value = []
     modelsFetched.value = false
     modelMenuOpen.value = false
@@ -368,12 +366,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
       }
       formTitle.value = seedBase ? '同站新增 API 账号' : '添加 API 账号'
     }
-    advancedOpen.value = !!(
-      form.value.Effort ||
-      form.value.FallbackID ||
-      form.value.Rotate ||
-      (form.value.KeyCount || 1) > 1
-    )
     original = JSON.stringify(form.value)
   }
 
@@ -423,7 +415,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
       Rotate: false,
     }
     formTitle.value = '复制配置（不含密钥）'
-    advancedOpen.value = !!(form.value.Effort || form.value.FallbackID)
     original = JSON.stringify(form.value)
     notice.value = '已复制配置（不含密钥），请填写 API 密钥后保存'
     noticeTone.value = ''
@@ -508,15 +499,15 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
     return accounts.value.filter(a => a.ID !== id)
   }
 
-  // 为高级设置折叠头生成简短摘要。
-  function advancedSummary(a: Relay) {
-    const parts: string[] = []
-    if (a.Effort && a.Protocol !== 'messages') parts.push('推理 ' + a.Effort)
-    if (a.FallbackID) parts.push('备用 ' + (accountName(a.FallbackID) || '已选'))
-    const count = effectiveKeyCount(a)
-    if (a.Rotate && count > 1) parts.push(`轮询 ${count} 密钥`)
-    else if (count > 1) parts.push(`${count} 密钥`)
-    return parts.join(' · ')
+  // 第三方 /models 只提供 ID，目录外的模型保留手动选择。
+  function effortLevelsFor(a: Relay): readonly string[] {
+    if (a.Protocol === 'messages' || !a.Model.trim()) return []
+    const info = state.models.value.find(m => m.Model === a.Model.trim())
+    return info?.SupportedReasoningEfforts?.map(e => e.ReasoningEffort) ?? effortLevels
+  }
+
+  function effectiveEffort(a: Relay) {
+    return a.Effort && effortLevelsFor(a).includes(a.Effort) ? a.Effort : ''
   }
 
   // 可搜索模型选择列表：输入时按空格分词过滤，首次展开显示全部已拉取模型。
@@ -669,7 +660,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
       RelayPayload = { ID: a.ID }
     } else if (Action === 'saveRelay') {
       const draft = { ...form.value! }
-      if (draft.Protocol === 'messages' && draft.Effort) draft.Effort = ''
       const saved = draft.ID ? accounts.value.find(x => x.ID === draft.ID) : undefined
       modelChanged = !!saved && saved.Model !== draft.Model
       const hasSavedExtras = (draft.KeyCount || 1) > 1
@@ -692,6 +682,7 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
       RelayPayload = { ...draftFor(a), Key: key.value }
     }
 
+    if (RelayPayload.Effort) RelayPayload.Effort = effectiveEffort(draftFor(a))
     pending.value = ++seq
     pendingAction = Action
     pendingTargetId = a.ID || '__new__'
@@ -792,7 +783,8 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
     preset,
     protocols,
     protocolShort,
-    effortLevels,
+    effortLevelsFor,
+    effectiveEffort,
     clearModels,
     models,
     modelsFetched,
@@ -831,8 +823,6 @@ export function createRelays(state: PanelState, hub: Ref<boolean>, create: (proj
     removeExtraKey,
     effectiveKeyCount,
     fallbackOptions,
-    advancedOpen,
-    advancedSummary,
     notice,
     noticeTone,
     error,

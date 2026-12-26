@@ -1,5 +1,5 @@
 import { confirmAction } from './confirm'
-import { createServiceOverview } from './serviceOverview'
+import { createServiceOverview, hasServiceIssue } from './serviceOverview'
 import { maxAttachments, standaloneChat } from './types'
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, toRefs, watch } from 'vue'
 import type { ServiceTask, DesktopSnapshot, Project, Message, Session, RuntimeInstall, RuntimeCatalog, RuntimePlan, ProjectDetail, ProjectSettingsPayload, EnvRow, ContextMenuItem, ContextMenuState, WorkbenchCmd, ChatActions, DockPlacement, DockMode, LogTab, LogTabItem, ServiceAction, DesktopExtra, ShellSlotMeta, LogSnapshotEvent, LogAppendEvent, LogResetEvent, ProjectEnvFile, ServiceOverviewExtras } from './types'
@@ -185,7 +185,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   if (isBrowser) {
     window.addEventListener('resize', () => { wideWorkspace.value = window.innerWidth >= 1080 })
   }
-  const workspaceView = ref<'chat' | 'services' | 'workflow' | 'inbox'>('chat')
+  const workspaceView = ref<'chat' | 'services' | 'workflow' | 'automation'>('chat')
   const servicesOpen = computed({
     get: () => workspaceView.value === 'services',
     set: open => { workspaceView.value = open ? 'services' : 'chat' },
@@ -208,6 +208,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 统一跨视图观测区：保留当前项目、多标签、双栏与日志/终端并排状态。
   const dockProjectID = ref('')
   const dockMode = ref<DockMode>('log')
+  try {
+    const savedMode = localStorage.getItem('orvix.dockMode')
+    if (savedMode === 'log' || savedMode === 'terminal' || savedMode === 'split-term') dockMode.value = savedMode
+  } catch {}
+  watch(dockMode, mode => { try { localStorage.setItem('orvix.dockMode', mode) } catch {} })
   const consoleOpen = computed({
     get: () => dockMode.value === 'terminal',
     set: value => { dockMode.value = value ? 'terminal' : 'log' },
@@ -263,9 +268,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   function projectErrorCount(id: string): number {
     let count = 0
     for (const t of taskMap.value[id] || []) {
-      const info = t.Info
       if (t.ErrorCount && t.ErrorCount > 0) count += t.ErrorCount
-      else if (t.HasError || info.status === 'failed' || info.phase === 'failed' || !!info.portConflict || !!info.error) count++
+      else if (hasServiceIssue(t)) count++
     }
     return count
   }
@@ -273,8 +277,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     let count = 0
     for (const tasks of Object.values(taskMap.value)) {
       for (const t of tasks || []) {
-        const info = t.Info
-        if (t.HasError || (t.ErrorCount ?? 0) > 0 || info.status === 'failed' || info.phase === 'failed' || !!info.portConflict || !!info.error) count++
+        if (hasServiceIssue(t)) count++
       }
     }
     return count
@@ -310,7 +313,9 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
 
   // 在项目与服务视图聚焦滚动并高亮目标项目，不强制跳回对话页。
   function focusOverviewProject(id: string) {
-    if (!id) return
+    if (!id || !projects.value.some(p => p.ID === id)) return
+    expanded.value = false
+    overview.revealProject(id)
     focusedProjectID.value = id
     touchProject(id)
     if (isBrowser) {
@@ -439,13 +444,14 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   const isGlobalPending = computed(() => pendingTasks.value.has('global'))
   const pendingService = computed(() => pendingTasks.value.size > 0)
   function isTaskPending(taskID: string, projectID?: string): boolean {
-    if (pendingTasks.value.has('global')) return true
     if (taskID && pendingTasks.value.has('task:' + taskID)) return true
-    if (projectID && pendingTasks.value.has('project:' + projectID)) return true
-    return false
+    return isProjectPending(projectID || '')
   }
   function isProjectPending(projectID: string): boolean {
-    return pendingTasks.value.has('global') || (!!projectID && pendingTasks.value.has('project:' + projectID))
+    if (pendingTasks.value.has('global') || pendingTasks.value.has('project:' + projectID)) return true
+    if (!projectID || !pendingTasks.value.size) return false
+    const group = projectMeta.value?.[projectID]?.Group ?? projects.value.find(p => p.ID === projectID)?.Group
+    return !!group && pendingTasks.value.has('group:' + group.trim())
   }
   function isGroupPending(group: string): boolean {
     return pendingTasks.value.has('global') || (!!group && pendingTasks.value.has('group:' + group))
@@ -1529,6 +1535,8 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     } else if (!providers.value.has(s.ID)) {
       items.push({ label: '关闭草稿', run: () => closeDraft(s) })
     } else {
+      if (s.HasReview && !s.Detached && s.Project !== standaloneChat)
+        items.push({label:'修改检查点',run:()=>actions.openCheckpoint(s)})
       if (s.Status === '已归档') {
         if (!s.Detached) items.push({ label: '恢复会话', run: () => void command('restore', s.ID) })
       } else {
@@ -1587,7 +1595,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     }
     return {
       open: async () => {
-        if (id && previewableChatFile(path)) return openFilePreview(path, 0, id, tree)
+        if (id && previewableChatFile(path)) return openFilePreview(path, Number(data?.fileLine) || 0, id, tree)
         try { await apiRequest('/api/chat/open-local', 'POST', {path:await absolutePath()}) }
         catch (err) { showToast(fileActionError(err)) }
       },
@@ -2009,6 +2017,17 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         { divider: true },
       )
     }
+    if (settings.globalSettingsOpen.value && target?.closest?.('.globalSettingsModal')) {
+      if (!settings.modifiedOnly.value) {
+        items.push({ label: '仅看非默认', run: () => { settings.modifiedOnly.value = true } })
+      }
+      if (!settings.globalSaving.value) {
+        if (settings.settingsPage.value) items.push({ label: '本页恢复默认', run: () => settings.restoreSettings(false) })
+        items.push({ label: '全部恢复默认', run: () => settings.resetGlobalSettingsToDefault() })
+      }
+      if (items.length) showContextMenu(e.clientX, e.clientY, items)
+      return
+    }
     const p = project.value
     if (!servicesOpen.value && p && !active.value?.Detached) {
       const task = chatProjectTask.value
@@ -2156,6 +2175,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
         }
       }
       dock.value = true
+      if (consoleOpen.value) focusShell()
     } else {
       dock.value = false
     }
@@ -3090,7 +3110,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   // 用户确认且设置写入完成后再通知主进程更新并退出。
   async function restartForUpdate() {
     if (await confirmAction('重启并更新', '将应用本地编译版本，停止当前 Agent、终端和受管服务。请先保存工作。', true)) {
-      await settings.waitForSettings()
+      if (!await settings.waitForSettings() && !await settings.persistSettings()) {
+        showToast('设置未能保存，已取消重启。请检查后重试。')
+        return
+      }
       frameAction('localUpdate')
     }
   }

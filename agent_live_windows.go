@@ -70,8 +70,15 @@ func liveKey(dir string, q agentRequest, args []string) ([32]byte, error) {
 	switch q.Lead {
 	case "Codex":
 		_ = enc.Encode([]any{q.Profile, q.codex, q.Model})
-		shared := codexResourceHome(q.codex.Home)
+		shared, err := codexSharedHome(q.codex.Home)
+		if err != nil {
+			return [32]byte{}, err
+		}
+		_ = enc.Encode(shared)
 		files = []string{filepath.Join(q.codex.Home, "auth.json"), filepath.Join(shared, "config.toml"), filepath.Join(shared, "AGENTS.md")}
+		if shared != codexResourceHome(q.codex.Home) {
+			files = append(files, filepath.Join(q.codex.Home, "config.toml"))
+		}
 	case "Antigravity":
 		// 显式选择可在原会话更新，切回默认值时重建以免沿用旧配置。
 		_ = enc.Encode([]any{q.agyProfile, q.agyHome, q.AgyModel != "", q.AgyEffort != ""})

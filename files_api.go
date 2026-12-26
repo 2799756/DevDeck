@@ -68,6 +68,30 @@ func listProjectDir(dir, rel string) ([]projectFileEntry, error) {
 func markProjectFileStatus(ctx context.Context, dir string, rows []projectFileEntry) {
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
+	// Windows 命令行最多 32767 个 UTF-16 单元。按文件名的 UTF-8 字节数保守分批，
+	// 预留 Git 路径、固定选项和引号，所有批次共享同一个超时。
+	const budget = 24 << 10
+	size, start := 0, 0
+	for i := range rows {
+		if rows[i].IsDir {
+			continue
+		}
+		cost := len(rows[i].Name) + 3
+		if size > 0 && size+cost > budget {
+			markFileStatusBatch(ctx, dir, rows[start:i])
+			if ctx.Err() != nil {
+				return
+			}
+			start, size = i, 0
+		}
+		size += cost
+	}
+	if size > 0 {
+		markFileStatusBatch(ctx, dir, rows[start:])
+	}
+}
+
+func markFileStatusBatch(ctx context.Context, dir string, rows []projectFileEntry) {
 	args := []string{"status", "--porcelain=v1", "-z", "--no-renames", "--ignored=traditional", "--untracked-files=all", "--"}
 	files := make(map[string]*projectFileEntry)
 	for i := range rows {
@@ -75,9 +99,6 @@ func markProjectFileStatus(ctx context.Context, dir string, rows []projectFileEn
 			files[rows[i].Name] = &rows[i]
 			args = append(args, rows[i].Name)
 		}
-	}
-	if len(files) == 0 {
-		return
 	}
 	data, err := runGit(ctx, dir, args...)
 	if err != nil {
@@ -199,7 +220,7 @@ func listProjectMentionCandidates(ctx context.Context, dir, needle string, limit
 	defer root.Close()
 	var files, dirs []string
 	seen := map[string]bool{}
-	needle = strings.ToLower(needle)
+	needle = strings.TrimPrefix(strings.ToLower(filepath.ToSlash(needle)), "./")
 	dirLimit := min(24, limit)
 	add := func(p string, isDir bool) {
 		if seen[p] || !strings.Contains(strings.ToLower(p), needle) {

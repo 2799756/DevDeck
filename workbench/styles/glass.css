@@ -18,7 +18,7 @@
     .composerCard:not(.fullscreen) {
       position: relative;
       background: transparent;
-      border-color: var(--glass-border);
+      border-color: var(--line-strong);
       box-shadow: var(--shadow-composer);
     }
     .composerCard:not(.fullscreen)::before {
@@ -32,7 +32,7 @@
     }
     .composerCard:not(.fullscreen):focus-within {
       border-color: color-mix(in srgb, var(--action-fill) 48%, var(--glass-border));
-      box-shadow: var(--focus-ring), var(--shadow-composer);
+      box-shadow: var(--composer-ring), var(--shadow-composer);
     }
 
     /* 小面积内容卡片与独立按钮保留轻玻璃镜面描边与微抬升，排除已嵌入顶栏大胶囊内的运行按钮。 */
@@ -153,3 +153,4 @@ dialog.modalCard::backdrop { background: var(--scrim); }
   padding: 0 20px 16px;
 }
 .confirmDialog .modalFoot button { min-width: 78px; height: 32px; }
+.confirmDialog .modalFoot button[hidden] { display: none; }

@@ -27,6 +27,8 @@ const (
 
 // codexProviderInput 承载单次 Codex API 密钥或中转站配置与测通请求，密钥仅在原生进程内存使用，绝不进入快照或日志。
 type codexProviderInput struct {
+	Independent  bool
+	ResourceHome string
 	Profile      string
 	Label        string
 	Color        string
@@ -664,6 +666,15 @@ func (s *chatStore) addCodexProvider(input codexProviderInput) (agentProfile, er
 	if color == "" {
 		color = "#365bce"
 	}
+	resource := strings.TrimSpace(input.ResourceHome)
+	if input.Independent {
+		resource = "independent"
+	} else if resource != "" {
+		if err := validateCodexResourceDir(resource); err != nil {
+			return agentProfile{}, err
+		}
+		resource = filepath.Clean(resource)
+	}
 	parent := filepath.Join(filepath.Dir(s.file), "agent-homes")
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return agentProfile{}, fmt.Errorf("创建账号目录失败：%w", err)
@@ -673,9 +684,16 @@ func (s *chatStore) addCodexProvider(input codexProviderInput) (agentProfile, er
 		return agentProfile{}, fmt.Errorf("分配独立目录失败：%w", err)
 	}
 	cleanup := func() {
+		_ = os.Remove(filepath.Join(home, codexResourceFile))
 		_ = os.Remove(filepath.Join(home, "config.toml"))
 		_ = os.Remove(filepath.Join(home, "auth.json"))
 		_ = os.Remove(home)
+	}
+	if resource != "" {
+		if err := atomicWrite(filepath.Join(home, codexResourceFile), []byte(resource)); err != nil {
+			cleanup()
+			return agentProfile{}, fmt.Errorf("保存资源目录失败：%w", err)
+		}
 	}
 	tomlData := renderCodexConfigTOML(baseURL, official, providerName, model, effort)
 	if err := atomicWrite(filepath.Join(home, "config.toml"), tomlData); err != nil {
@@ -771,6 +789,8 @@ func (s *chatStore) saveCodexProvider(input codexProviderInput) (agentProfile, e
 	if err := next.validate(); err != nil {
 		return agentProfile{}, err
 	}
+	codexShareMu.Lock()
+	defer codexShareMu.Unlock()
 	configPath := filepath.Join(existing.Home, "config.toml")
 	authPath := filepath.Join(existing.Home, "auth.json")
 	prevConfig, prevConfigErr := os.ReadFile(configPath)

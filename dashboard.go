@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -39,6 +40,7 @@ type dashboard struct {
 	ready              <-chan struct{}
 	history            *sql.DB
 	clients            map[chan []byte]bool
+	pendingNotices     []hostNotice
 	dirtyPending       atomic.Bool
 	browser            *browserBridge
 	browserMCP         *browserMCPServer
@@ -62,6 +64,7 @@ func startDashboard() (func(), error) {
 	d.browser = newBrowserBridge("http://"+ln.Addr().String()+"/", d.broadcastEvent)
 	d.browserMCP = newBrowserMCPServer(d.browser, mcpToken)
 	registerBrowserRuntime(d.browser, "http://"+ln.Addr().String()+"/api/browser-mcp", mcpToken, d.app)
+	registerHostNoticeSink(d.publishHostNotice)
 	d.app.SetDirtyCallback(d.notifyDirty)
 	dashboardURL = "http://" + ln.Addr().String() + "/?token=" + d.sessionToken
 	updates := make(chan workspaceState, 1)
@@ -96,6 +99,7 @@ func startDashboard() (func(), error) {
 		}
 	}()
 	return func() {
+		registerHostNoticeSink(nil)
 		unregisterBrowserRuntime(d.browser)
 		srv.Close()
 		closeShellWindow()
@@ -117,8 +121,16 @@ func startDashboard() (func(), error) {
 
 // eventBytes 将单行 JSON 编码为 SSE 帧。
 func eventBytes(name string, v any) []byte {
-	raw, _ := json.Marshal(v)
-	return fmt.Appendf(nil, "event: %s\ndata: %s\n\n", name, raw)
+	var buf bytes.Buffer
+	if delta, ok := v.(chatDelta); ok {
+		buf.Grow(len(delta.Delta) + 64)
+	}
+	buf.WriteString("event: " + name + "\ndata: ")
+	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+		buf.WriteByte('\n')
+	}
+	buf.WriteByte('\n')
+	return buf.Bytes()
 }
 
 // broadcastLocked 慢客户端断线重连后从最新完整状态恢复。
@@ -144,6 +156,29 @@ func (d *dashboard) broadcastEvent(name string, v any) {
 	d.mu.Unlock()
 }
 
+// publishHostNotice 推送宿主提示到工作台；尚无在线客户端时暂存，供首次连接立即展示。
+func (d *dashboard) publishHostNotice(n hostNotice) bool {
+	if strings.TrimSpace(n.Message) == "" {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.clients) > 0 {
+		d.broadcastLocked("host-notice", n)
+		return true
+	}
+	for _, existing := range d.pendingNotices {
+		if existing == n {
+			return true
+		}
+	}
+	if len(d.pendingNotices) >= 8 {
+		d.pendingNotices = d.pendingNotices[1:]
+	}
+	d.pendingNotices = append(d.pendingNotices, n)
+	return true
+}
+
 // notifyDirty 合并短时间内的进程状态变动，通过 /events 推送轻量 desktop-dirty 信号。
 func (d *dashboard) notifyDirty() {
 	if !d.dirtyPending.CompareAndSwap(false, true) {
@@ -157,20 +192,42 @@ func (d *dashboard) notifyDirty() {
 	})
 }
 
+type chatDelta struct {
+	Delta string `json:"delta"`
+	ID    int    `json:"id"`
+}
+
+func (d *dashboard) publishDeltaLocked(id int, delta string) {
+	d.latest.appendDelta(id, delta)
+	d.broadcastLocked("delta", chatDelta{Delta: delta, ID: id})
+}
+
 // publish 合并增量供重连读取，在线客户端仅接收本次变化。
 func (d *dashboard) publish(p workspacePacket) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if p.Delta != "" {
-		d.latest.appendDelta(p.Selected, p.Delta)
-		d.broadcastLocked("delta", object{"id": p.Selected, "delta": p.Delta})
+		d.publishDeltaLocked(p.Selected, p.Delta)
 		for id, delta := range p.otherDeltas {
-			d.latest.appendDelta(id, delta)
-			d.broadcastLocked("delta", object{"id": id, "delta": delta})
+			d.publishDeltaLocked(id, delta)
 		}
 	} else {
 		d.latest = p
 		d.broadcastLocked("workspace", p)
+	}
+}
+
+func eventSender(out http.ResponseWriter) func([]byte) bool {
+	h := out.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	ctrl := http.NewResponseController(out)
+	return func(b []byte) bool {
+		_ = ctrl.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, err := out.Write(b)
+		return err == nil && ctrl.Flush() == nil
 	}
 }
 
@@ -184,28 +241,36 @@ func (d *dashboard) events(out http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h := out.Header()
-	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("Connection", "keep-alive")
-	h.Set("X-Accel-Buffering", "no")
+	send := eventSender(out)
 	ch := make(chan []byte, 32)
 	d.mu.Lock()
 	d.clients[ch] = true
 	initial := eventBytes("workspace", d.latest)
+	pending := d.pendingNotices
+	d.pendingNotices = nil
 	d.mu.Unlock()
 	defer func() { d.mu.Lock(); delete(d.clients, ch); d.mu.Unlock() }()
-	ctrl := http.NewResponseController(out)
-	send := func(b []byte) bool {
-		_ = ctrl.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		_, err := out.Write(b)
-		return err == nil && ctrl.Flush() == nil
+	restorePending := func(from int) {
+		if from >= len(pending) {
+			return
+		}
+		d.mu.Lock()
+		d.pendingNotices = append(append([]hostNotice(nil), pending[from:]...), d.pendingNotices...)
+		d.mu.Unlock()
 	}
 	if !send(initial) || !send(eventBytes("desktop", d.app.snapshot(desktopRequest{}))) {
+		restorePending(0)
 		return
 	}
 	if d.browser != nil && !send(eventBytes("browser", d.browser.state())) {
+		restorePending(0)
 		return
+	}
+	for i, n := range pending {
+		if !send(eventBytes("host-notice", n)) {
+			restorePending(i)
+			return
+		}
 	}
 	tick := time.NewTicker(25 * time.Second)
 	defer tick.Stop()
@@ -250,18 +315,7 @@ func (d *dashboard) serveLogStream(out http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseUint(strings.TrimSpace(q.Get("since")), 10, 64)
 	prev := q.Get("prev") == "1" || strings.EqualFold(q.Get("prev"), "true")
 
-	h := out.Header()
-	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("Connection", "keep-alive")
-	h.Set("X-Accel-Buffering", "no")
-
-	ctrl := http.NewResponseController(out)
-	send := func(b []byte) bool {
-		_ = ctrl.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		_, err := out.Write(b)
-		return err == nil && ctrl.Flush() == nil
-	}
+	send := eventSender(out)
 
 	var sub *logSubscriber
 	if !prev {
@@ -297,21 +351,11 @@ func (d *dashboard) serveLogStream(out http.ResponseWriter, r *http.Request) {
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
 
-	// 历史运行快照保持连接空闲心跳，避免浏览器 EventSource 断线后高频重连。
-	if prev {
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-ping.C:
-				if !send([]byte(": ping\n\n")) {
-					return
-				}
-			}
-		}
+	// 历史快照只保留心跳，nil 通道不会唤醒订阅循环。
+	var subCh <-chan struct{}
+	if sub != nil {
+		subCh = sub.ch
 	}
-
-	subCh := sub.ch
 	var flushTimer *time.Timer
 	var flushCh <-chan time.Time
 	armFlush := func() {
@@ -327,7 +371,7 @@ func (d *dashboard) serveLogStream(out http.ResponseWriter, r *http.Request) {
 			flushTimer.Stop()
 		}
 	}()
-	if hasMore {
+	if sub != nil && hasMore {
 		armFlush()
 	}
 
@@ -666,6 +710,9 @@ func (d *dashboard) handleDesktop(r *http.Request) (any, error) {
 
 // api 将会话命令、细粒度桌面操作与配置写操作分离，避免全局锁互相阻塞。
 func (d *dashboard) api(r *http.Request) (any, error) {
+	if r.URL.Path == "/api/automations" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		return d.automations(r)
+	}
 	if r.URL.Path == "/api/prompts" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
 		return d.promptStash(r)
 	}
@@ -732,7 +779,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 			}
 			return ok, revealLocalFile(path)
 		}
-		return ok, openChatLocalFile(q.Path)
+		return ok, openChatLocalFile(r.Context(), q.Path)
 	case "/api/command", "/api/privacy/cleanup":
 		var q chatCommand
 		if r.URL.Path == "/api/privacy/cleanup" {
@@ -813,22 +860,11 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 				return nil, fmt.Errorf("实例已被移除")
 			}
 		}
-		res := make(chan profilePath, 1)
-		select {
-		case profileDialogs <- profileDialogRequest{q.Kind, res}:
-			w.PostMessage(wnd, profileDialogMsg, 0, 0)
-		default:
-			return nil, fmt.Errorf("选择器繁忙")
+		path, err := requestAgentDialog(r.Context(), q.Kind)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case reply := <-res:
-			if reply.err != nil {
-				return nil, reply.err
-			}
-			return finishDialog(q.Kind, reply.path, chosen, q.WithRole), nil
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		}
+		return finishDialog(q.Kind, path, chosen, q.WithRole), nil
 	case "/api/settings/open-data-dir":
 		dir, err := filepath.Abs(filepath.Dir(d.app.file))
 		if err != nil {
@@ -837,7 +873,7 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, fmt.Errorf("准备配置目录失败：%w", err)
 		}
-		return ok, openExplorer(dir)
+		return ok, openDirInExplorer(dir)
 	case "/api/dialog/folders":
 		var q struct {
 			Title string
@@ -846,19 +882,11 @@ func (d *dashboard) api(r *http.Request) (any, error) {
 		if err := decodeBody(r, &q); err != nil {
 			return nil, err
 		}
-		res := make(chan []string, 1)
-		select {
-		case folders <- folderRequest{q.Title, q.Multi, res}:
-			w.PostMessage(wnd, folderMsg, 0, 0)
-		default:
-			return nil, fmt.Errorf("目录选择器繁忙")
+		dirs, err := requestFolders(r.Context(), q.Title, q.Multi)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case dirs := <-res:
-			return object{"dirs": append([]string{}, dirs...)}, nil
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		}
+		return object{"dirs": append([]string{}, dirs...)}, nil
 	}
 	d.cfgMu.Lock()
 	defer d.cfgMu.Unlock()

@@ -29,6 +29,24 @@ type planItem struct {
 	State       string
 	Session     int
 	Exploration int
+	Priority    string      `json:",omitempty"`
+	Solution    string      `json:",omitempty"`
+	Checks      []planCheck `json:",omitempty"`
+	Tasks       []planTask  `json:",omitempty"`
+	Applied     bool        `json:",omitempty"`
+}
+
+type planCheck struct {
+	Text string
+	Done bool
+}
+
+// After 表示前置任务序号，0 表示独立任务。
+type planTask struct {
+	Text    string
+	After   int
+	Session int
+	Applied bool
 }
 
 // planPath 与项目清单和会话库同目录，项目标识不直接参与路径拼接。
@@ -49,17 +67,53 @@ func readPlan(file, project string) (projectPlan, error) {
 	if err = json.Unmarshal(raw, &plan); err != nil {
 		return plan, fmt.Errorf("解析需求失败：%w", err)
 	}
+	plan.normalizeStates()
 	return plan, plan.validate()
+}
+
+// 兼容旧版需求文件和仍在运行的旧窗口。
+func (p projectPlan) normalizeStates() {
+	for j := range p.Items {
+		if p.Items[j].State == "待执行" {
+			p.Items[j].State = "待处理"
+		}
+	}
 }
 
 // validate 限制长期上下文大小并拒绝重复、无效的任务标识。
 func (p projectPlan) validate() error {
 	seen := map[string]bool{}
+	linked := map[int]bool{}
 	for _, item := range p.Items {
-		if item.ID == "" || len(item.ID) > 100 || seen[item.ID] || strings.TrimSpace(item.Text) == "" || utf8.RuneCountInString(item.Text) > 3600 || item.Session < 0 || item.Exploration < 0 || !slices.Contains([]string{"待处理", "待执行", "稍后", "已完成", "已放弃", "已合并"}, item.State) {
+		if item.ID == "" || len(item.ID) > 100 || seen[item.ID] || strings.TrimSpace(item.Text) == "" || utf8.RuneCountInString(item.Text) > 3600 || item.Session < 0 || item.Exploration < 0 || !slices.Contains([]string{"待处理", "稍后", "已完成", "已放弃", "已合并"}, item.State) {
 			return fmt.Errorf("需求内容或状态无效")
 		}
 		seen[item.ID] = true
+		if !slices.Contains([]string{"", "P0", "P1"}, item.Priority) || utf8.RuneCountInString(item.Solution) > 4000 || len(item.Checks) > 40 || len(item.Tasks) > 16 || (len(item.Tasks) > 0 && item.Session != 0) || item.Applied && item.Session <= 0 {
+			return fmt.Errorf("优先级、方案长度或任务数量无效")
+		}
+		for _, check := range item.Checks {
+			if strings.TrimSpace(check.Text) == "" || utf8.RuneCountInString(check.Text) > 500 {
+				return fmt.Errorf("验收项应为 1 至 500 字")
+			}
+		}
+		if item.Session > 0 {
+			if linked[item.Session] {
+				return fmt.Errorf("开发会话重复关联")
+			}
+			linked[item.Session] = true
+		}
+		for j, task := range item.Tasks {
+			if task.Session > 0 {
+				if linked[task.Session] {
+					return fmt.Errorf("开发会话重复关联")
+				}
+				linked[task.Session] = true
+			}
+			if strings.TrimSpace(task.Text) == "" || utf8.RuneCountInString(task.Text) > 1000 || task.After < 0 || task.After > j || task.Session < 0 || task.Applied && task.Session == 0 {
+				return fmt.Errorf("子任务内容、前置任务或关联会话无效")
+			}
+		}
 	}
 	if utf8.RuneCountInString(strings.Join(p.Preferences, "\n")) > 1200 {
 		return fmt.Errorf("项目偏好合计不能超过 1200 字")
@@ -80,6 +134,7 @@ func (d *dashboard) projectPlan(r *http.Request) (any, error) {
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			return nil, fmt.Errorf("读取需求内容失败：%w", err)
 		}
+		next.normalizeStates()
 		if err := next.validate(); err != nil {
 			return nil, err
 		}
@@ -124,12 +179,28 @@ func (store *chatStore) archiveAppliedPlan(s *chatSession) {
 	defer planMu.Unlock()
 	p, err := readPlan(store.file, s.Project)
 	if err == nil {
-		for i, item := range p.Items {
-			if item.Session == s.ID && item.State != "已合并" {
-				p.Items[i].State = "已合并"
-				_, err = writePlan(store.file, s.Project, p)
-				break
+		for i := range p.Items {
+			item := &p.Items[i]
+			matched := false
+			if item.Session == s.ID {
+				item.Applied = true
+				matched = true
 			}
+			for j := range item.Tasks {
+				if item.Tasks[j].Session == s.ID {
+					item.Tasks[j].Applied = true
+					matched = true
+				}
+			}
+			if !matched {
+				continue
+			}
+			// 保留未完成的人工验收。
+			if (item.Applied || len(item.Tasks) > 0 && !slices.ContainsFunc(item.Tasks, func(t planTask) bool { return !t.Applied })) && !slices.ContainsFunc(item.Checks, func(c planCheck) bool { return !c.Done }) {
+				item.State = "已合并"
+			}
+			_, err = writePlan(store.file, s.Project, p)
+			break
 		}
 	}
 	if err != nil {

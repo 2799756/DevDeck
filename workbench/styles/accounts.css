@@ -2,15 +2,16 @@
 
 /* ============ Master-Detail 主布局（大窗尺寸与无边框净空在 dialogs.css 统一维护） ============ */
 .modalCard.agentPage .hubLayout {
-  --page-inset: 28px;
-  grid-template-columns: 248px minmax(0, 1fr);
+  --page-inset: 20px;
+  --page-head: 52px;
+  grid-template-columns: 216px minmax(0, 1fr);
 }
 .agentPage :is(button, summary, .modelCatalogRow):focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }
 
-/* ============ 左侧 Master 分组导航树（248px） ============ */
+/* ============ 左侧 Master 分组导航树 ============ */
 .modalSide.hubMaster {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
@@ -41,11 +42,11 @@
 
 .hubMaster .providerRail {
   flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; gap: 10px;
+  display: flex; flex-direction: column; gap: 6px;
   padding: 2px 10px 14px;
 }
 .railGroup { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.railGroup + .railGroup { padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
+.railGroup + .railGroup { padding-top: 4px; }
 
 .railGroupHead {
   display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 4px 7px;
@@ -90,8 +91,8 @@
 .railAccountList { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 /* Agent 管理左侧账号导航与主侧栏统一高可读墨色与苹果蓝玻璃选中胶囊。 */
 .railAccountItem {
-  width: 100%; min-width: 0; min-height: 40px;
-  display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px;
+  width: 100%; min-width: 0; min-height: 34px;
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px;
   border-radius: var(--radius-row); border: 1px solid transparent;
   text-align: left; color: var(--ink-body);
 }
@@ -99,9 +100,7 @@
 .railAccountItem:not([aria-pressed=true], .active):hover:enabled { background: var(--surface-hover); color: var(--ink); }
 .railAccountItem:is([aria-pressed=true], .active) {
   background: var(--side-active-bg);
-  background-image: linear-gradient(180deg, light-dark(rgb(255 255 255 / 26%), rgb(255 255 255 / 9%)), transparent);
-  box-shadow: inset 0 1px 0 var(--side-active-sheen), inset 0 0 0 0.5px var(--side-active-rim);
-  color: light-dark(#005ec4, #ffffff);
+  color: var(--side-active-fg);
   border-color: transparent;
 }
 .railAccountItem:is([aria-pressed=true], .active) .railAccountName { font-weight: var(--fw-medium); color: inherit; }
@@ -124,12 +123,13 @@
 .providerRail .badgeDot.err { box-shadow: 0 0 0 2px var(--red-soft); }
 .providerRail .badgeDot.idle { box-shadow: 0 0 0 2px var(--surface-2); }
 
-.railAccountText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.railAccountText { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .railAccountName {
   font-size: var(--fs-label); font-weight: 500; line-height: 1.3; color: inherit;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .railAccountSub {
+  margin-left: auto; max-width: 48%; flex: none;
   font-size: var(--fs-2xs); line-height: 1.3; color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -178,9 +178,10 @@
 
 .providerBody {
   overflow: auto; overscroll-behavior: contain; min-width: 0; min-height: 0;
-  padding: 18px var(--page-inset) var(--page-inset); container-type: inline-size;
+  padding: 12px var(--page-inset) var(--page-inset); container-type: inline-size;
 }
 .hubDetailBody { display: flex; flex-direction: column; gap: 16px; }
+.hubDetailBody > * { flex-shrink: 0; }
 .hubDetailBody > :is(.hubNotice, .diagNotice, .cliInfo) { margin-bottom: 0; }
 
 /* 未安装或无账号引导态统一采用轻抬升卡片与图标徽章 */
@@ -373,6 +374,9 @@
   border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
   display: flex; flex-direction: column; gap: 14px;
   min-width: 0; overflow-wrap: anywhere;
+}
+.instancePane.directory > .detailHeroCard {
+  padding: 0; gap: 6px; background: none; border: 0; box-shadow: none;
 }
 .detailHeroCard.disabled .detailIdentity,
 .detailHeroCard.disabled .detailStatusRow { color: var(--muted); }
@@ -571,13 +575,12 @@
 
 /* ============ 概览卡只读配置目录、自动换号条与托管接口配置卡 ============ */
 .detailHomeLine {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0;
-  padding-top: 10px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 8px; min-width: 0;
   font-size: var(--fs-xs); color: var(--muted);
 }
 .detailHomeLabel { flex: none; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .detailHomePath {
-  flex: 1 1 180px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
   user-select: text;
 }
@@ -946,7 +949,7 @@
   border-color: color-mix(in srgb, var(--blue) 22%, transparent);
 }
 
-.relayForm .fields { min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px 16px; }
+.relayForm .fields { align-items: start; min-width: 0; border: 0; padding: 0; margin: 0; gap: 14px 16px; }
 .relayForm .fields label { min-width: 0; }
 .relayForm .fields .accountOption { display: flex; margin-top: 0; font-weight: var(--fw-normal); }
 .relayForm .fields input:not([type=checkbox]), .relayForm .fields select { width: 100%; min-width: 0; }
@@ -1000,50 +1003,8 @@
 .relayTestHint, .relayFieldHint { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.45; }
 .relayModelField > .relayFieldHint { color: var(--amber); }
 
-.relayAdvanced {
-  border: 1px solid var(--line-strong); border-radius: var(--radius-row);
-  background: var(--surface); background-image: var(--sheen); box-shadow: var(--shadow-sm);
-  overflow: hidden;
-}
-.relayAdvanced > summary {
-  display: flex; align-items: center; gap: 8px; padding: 9px 13px;
-  cursor: pointer; list-style: none; font-size: var(--fs-control); font-weight: var(--fw-medium);
-  color: var(--ink-2); user-select: none;
-}
-.relayAdvanced > summary::-webkit-details-marker { display: none; }
-.relayAdvanced > summary:hover { background: var(--surface-hover); color: var(--ink); }
-.relayAdvanced > summary small {
-  margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.relayAdvanced > summary::after {
-  content: ""; width: 13px; height: 13px; flex: none;
-  background: currentColor; opacity: .65;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4l4 4-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform .14s ease;
-}
-.relayAdvanced[open] > summary::after { transform: rotate(90deg); }
-.relayAdvancedBody {
-  padding: 13px 14px; border-top: 1px solid var(--line); background: var(--bg-subtle);
-  display: flex; flex-direction: column; gap: 12px;
-}
-.relayAdvancedGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.relayAdvancedGrid label {
-  display: flex; flex-direction: column; gap: 5px; min-width: 0;
-  font-size: var(--fs-sm); font-weight: 500; color: var(--ink-2);
-}
-
 .relayKeysSection {
-  padding: 11px 13px; border-radius: var(--radius-sm);
-  background: var(--surface); border: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 8px;
-}
-.relayKeysHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.relayKeysHead strong { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
-.relayKeyCount {
-  font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--muted);
-  padding: 1px 7px; border-radius: var(--radius-pill);
-  background: var(--bg-subtle); border: 1px solid var(--line);
+  min-width: 0; display: flex; flex-direction: column; gap: 8px;
 }
 .relayExtraKeys { display: flex; flex-direction: column; gap: 6px; }
 .relayExtraKeyRow { display: flex; align-items: center; gap: 6px; }
@@ -1066,10 +1027,8 @@
 
 /* ============ 新版「可用模型与收藏」卡片（统一 14px 圆角、柔和模型胶囊行与去噪计数标） ============ */
 .modelCatalogCard {
-  padding: 18px 20px; border-radius: 14px;
-  background: var(--surface); background-image: var(--sheen);
-  border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm);
-  display: flex; flex-direction: column; gap: 14px; min-width: 0;
+  padding-top: 12px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .modelCatalogHead {
   display: flex; align-items: center; justify-content: space-between;
@@ -1104,7 +1063,7 @@
 .modelFavFilterBtn[aria-pressed=true] svg { color: var(--star); fill: currentColor; }
 
 .modelCatalogGrid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 216px), 1fr));
   gap: 8px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain; padding: 1px;
 }
 .modelCatalogRow {
@@ -1120,14 +1079,7 @@
   background: light-dark(#eef0f4, rgb(255 255 255 / 7.5%));
   border-color: var(--line-strong);
 }
-.modelCatalogRow.starred {
-  background: color-mix(in srgb, var(--star) 10%, var(--surface));
-  border-color: color-mix(in srgb, var(--star) 28%, transparent);
-}
-.modelCatalogRow.starred:hover {
-  background: color-mix(in srgb, var(--star) 14%, var(--surface));
-  border-color: color-mix(in srgb, var(--star) 42%, transparent);
-}
+
 
 .modelStarBtn {
   width: 26px; height: 26px; flex: none;
@@ -1173,12 +1125,11 @@
 }
 
 :root[data-density=compact] .detailHeroCard,
-:root[data-density=compact] .detailSectionCard,
-:root[data-density=compact] .modelCatalogCard { padding: 14px 16px; gap: 11px; }
+:root[data-density=compact] .detailSectionCard { padding: 14px 16px; gap: 11px; }
 :root[data-density=compact] .providerBody .instanceBlank.agyBlankCard { padding: 22px 16px; }
 :root[data-density=compact] .detailAlertBanner:is(.agyVaultAlert, .agyNoSnapshotBanner, .agyBusyBanner) { padding: 9px 12px; gap: 8px 10px; }
 :root[data-density=compact] .agyRestoreRow { padding: 8px 10px; }
-:root[data-density=compact] .railAccountItem { min-height: 36px; padding: 5px 8px; }
+:root[data-density=compact] .railAccountItem { min-height: 30px; padding: 4px 8px; }
 :root[data-density=compact] .modelCatalogRow { min-height: 34px; padding: 4px 10px 4px 5px; }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1192,11 +1143,11 @@
 /* ============ 容器响应式断点 ============ */
 @container (max-width: 680px) {
   .addModeGrid.threeCol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .detailHeroCard, .detailSectionCard, .modelCatalogCard { padding: 15px 16px; }
+  .detailHeroCard, .detailSectionCard { padding: 15px 16px; }
 }
 @container (max-width: 560px) {
-  .accountConfigGrid, .inlineActionGrid, .relayForm .fields, .relayAdvancedGrid,
-  .addModeGrid, .addModeGrid.threeCol, .modelCatalogGrid {
+  .accountConfigGrid, .inlineActionGrid, .relayForm .fields,
+  .addModeGrid, .addModeGrid.threeCol {
     grid-template-columns: minmax(0, 1fr);
   }
   .accountQuotaRow { flex-wrap: wrap; row-gap: 6px; }
@@ -1206,6 +1157,7 @@
   .relayActions > span:not(:empty), .relayFormStatus:not(:empty) { order: -1; flex-basis: 100%; }
 }
 @container (max-width: 440px) {
+  .detailIdentity { flex-basis: auto; }
   .detailHeroTop { flex-direction: column; align-items: stretch; gap: 8px; }
   .detailAlertBanner { flex-direction: column; align-items: stretch; }
   .detailAlertActions { justify-content: flex-start; }
@@ -1219,9 +1171,6 @@
   .hubLayout .modalPageHead > .iconBtn { grid-area: 1 / 2; }
   .hubLayout .modalPageActions { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
   .hubLayout .modalPageHead:has(.cliVersionBar) .modalPageActions:has(> button:nth-of-type(2)) { justify-content: flex-start; }
-}
-@container settingsDialog (max-width: 850px) {
-  .modalCard.agentPage .hubLayout { --page-inset: 20px; grid-template-columns: 220px minmax(0, 1fr); }
 }
 @container settingsDialog (max-width: 760px) {
   .modalCard.agentPage .hubLayout { --page-inset: 16px; grid-template-columns: 196px minmax(0, 1fr); }

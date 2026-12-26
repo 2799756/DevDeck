@@ -96,6 +96,22 @@ func TestGitPreviewCache(t *testing.T) {
 	}
 }
 
+// 刷新清单后再次命中未跟踪文件的缓存，增删行数不能回到未知。
+func TestGitPreviewUntrackedRefresh(t *testing.T) {
+	dir := worktreeFixture(t)
+	writePreviewFixture(t, dir, "新文件.go", "package main\n// 说明\n")
+	req := reviewRequest{Project: "p", Mode: "work", Path: "新文件.go"}
+	first := previewGit(t.Context(), dir, req, 1, nil)
+	if len(first.Files) != 1 || !first.Files[0].Counted || first.Files[0].Added != 2 {
+		t.Fatal(first.Files, first.Message)
+	}
+	req.base = first.Files
+	next := previewGit(t.Context(), dir, req, 1, &first)
+	if len(next.Files) != 1 || next.Files[0] != first.Files[0] || next.Patch != first.Patch {
+		t.Fatal(next.Files, next.Message)
+	}
+}
+
 // TestReviewWorkspaceUpdate 验证设置刷新不会打断读取，项目迁移时仍取消预览。
 func TestReviewWorkspaceUpdate(t *testing.T) {
 	state := workspaceState{dirs: map[string]string{"p": t.TempDir()}}

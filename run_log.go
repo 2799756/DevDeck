@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,14 +33,15 @@ var (
 	bracketLevelRe = regexp.MustCompile(`(?i)^\s*(?:\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s*)?[\[\(<]?\s*(FATAL|CRIT(?:ICAL)?|SEVERE|ERROR|ERR!|WARN(?:ING)?|INFO|DEBUG|TRACE)\s*[\]\)>:]?(?:\s|$)`)
 	tsPrefixRe     = regexp.MustCompile(`^\s*\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?\s+`)
 
-	benignZeroRe    = regexp.MustCompile(`(?i)\b(?:0\s+(?:errors?|err|warnings?|warns?|failed|failures?|exceptions?)|(?:errors?|err|warnings?|failed|failures?|(?:error|err|fail(?:ure)?|warn(?:ing)?)_(?:count|num|total))\s*[:=]\s*0|no\s+(?:errors?|warnings?|failures?|exceptions?)|(?:without|zero)\s+(?:errors?|warnings?))\b`)
-	benignSymbolRe  = regexp.MustCompile(`\b[A-Za-z0-9_]*Error(?:Boundary|Handler|Fallback|Page|View|Modal|Toast|Icon|Codes?|Types?|Message|Schema|Config)\b`)
-	benignCodeRe    = regexp.MustCompile(`(?i)\bif\s+err\s*!=\s*nil\b`)
-	benignHTTP2xxRe = regexp.MustCompile(`(?i)\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/\S*error\S*\s+(?:HTTP/\S+\s+)?[23]\d\d\b`)
-	fatalOverrideRe = regexp.MustCompile(`(?i)panic:|build failure|caused by:|traceback \(most recent call last\)|\b[A-Za-z0-9_.]*Exception\s*:`)
-	heuristicErrRe  = regexp.MustCompile(`(?i)\b(?:fatal|severe|panic|critical)\b|\bERROR\b|\bERR!\b|\b(?:[a-z0-9_.]*Exception|SyntaxError|TypeError|ReferenceError|RangeError|URIError|EvalError|AggregateError|AssertionError|RuntimeError|ValueError|KeyError|ImportError|ModuleNotFoundError|AttributeError|OSError|IOError|FileNotFoundError)\b|build failure|caused by:|traceback \(most recent call last\)|\berror\s*[:\[]|\berror\b|\bfailed\b|失败|错误|异常`)
-	heuristicWarnRe = regexp.MustCompile(`(?i)\bwarn(?:ing)?\b|警告`)
-	continuationRe  = regexp.MustCompile(`^(?:Caused by:|Suppressed:|\.\.\.\s+\d+\s+(?:more|common frames omitted)|During handling of the above exception|The above exception was the direct cause|goroutine\s+\d+\s+\[|created by\s+|at\s+[A-Za-z0-9_$.<>]+\()`)
+	benignCandidateRe = regexp.MustCompile(`(?i)err|warn|fail|exception`)
+	benignZeroRe      = regexp.MustCompile(`(?i)\b(?:0\s+(?:errors?|err|warnings?|warns?|failed|failures?|exceptions?)|(?:errors?|err|warnings?|failed|failures?|(?:error|err|fail(?:ure)?|warn(?:ing)?)_(?:count|num|total))\s*[:=]\s*0|no\s+(?:errors?|warnings?|failures?|exceptions?)|(?:without|zero)\s+(?:errors?|warnings?))\b`)
+	benignSymbolRe    = regexp.MustCompile(`\b[A-Za-z0-9_]*Error(?:Boundary|Handler|Fallback|Page|View|Modal|Toast|Icon|Codes?|Types?|Message|Schema|Config)\b`)
+	benignCodeRe      = regexp.MustCompile(`(?i)\bif\s+err\s*!=\s*nil\b`)
+	benignHTTP2xxRe   = regexp.MustCompile(`(?i)\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/\S*error\S*\s+(?:HTTP/\S+\s+)?[23]\d\d\b`)
+	fatalOverrideRe   = regexp.MustCompile(`(?i)panic:|build failure|caused by:|traceback \(most recent call last\)|Exception\s*:`)
+	heuristicErrRe    = regexp.MustCompile(`(?i)Exception\b|\b(?:fatal|severe|panic|critical|error|err!|failed|SyntaxError|TypeError|ReferenceError|RangeError|URIError|EvalError|AggregateError|AssertionError|RuntimeError|ValueError|KeyError|ImportError|ModuleNotFoundError|AttributeError|OSError|IOError|FileNotFoundError)\b|build failure|caused by:|traceback \(most recent call last\)|失败|错误|异常`)
+	heuristicWarnRe   = regexp.MustCompile(`(?i)\bwarn(?:ing)?\b|警告`)
+	continuationRe    = regexp.MustCompile(`^(?:Caused by:|Suppressed:|\.\.\.\s+\d+\s+(?:more|common frames omitted)|During handling of the above exception|The above exception was the direct cause|goroutine\s+\d+\s+\[|created by\s+|at\s+[A-Za-z0-9_$.<>]+\()`)
 )
 
 // LogEntry 表示带时间戳、流来源与精准级别的结构化日志行。
@@ -104,16 +107,9 @@ func (s *logSubscriber) markReset(taskID string, seq uint64) {
 	s.signal()
 }
 
-// discardResetsUpTo 丢弃序号不超过 maxSeq 的重置记录，避免首帧快照已被涵盖的重启/清空误清画布。
-func (s *logSubscriber) discardResetsUpTo(maxSeq uint64) {
-	s.mu.Lock()
-	for id, seq := range s.resets {
-		if seq <= maxSeq {
-			delete(s.resets, id)
-		}
-	}
-	s.mu.Unlock()
-}
+func (s *logSubscriber) discardResetsUpTo(maxSeq uint64) { s.takeResetsUpTo(maxSeq) }
+
+func (s *logSubscriber) takeResets() []string { return s.takeResetsUpTo(^uint64(0)) }
 
 // takeResetsUpTo 取出并删除序号不超过 maxSeq 的重置任务列表，用于续传首帧前对齐状态。
 func (s *logSubscriber) takeResetsUpTo(maxSeq uint64) []string {
@@ -129,22 +125,6 @@ func (s *logSubscriber) takeResetsUpTo(maxSeq uint64) []string {
 			delete(s.resets, id)
 		}
 	}
-	slices.Sort(out)
-	return out
-}
-
-// takeResets 取出并清空待发送的重置任务列表。
-func (s *logSubscriber) takeResets() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.resets) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(s.resets))
-	for id := range s.resets {
-		out = append(out, id)
-	}
-	clear(s.resets)
 	slices.Sort(out)
 	return out
 }
@@ -202,7 +182,7 @@ func (h *logHub) notifyReset(taskID string, seq uint64) {
 	}
 }
 
-// appLogExtras 保存挂载在 App 之外的日志扩展状态，避免修改共享结构体定义。
+// 日志归档、订阅和任务锁随所属 App 一起回收。
 type appLogExtras struct {
 	mu          sync.Mutex
 	prevRuns    map[string]*runLogArchive
@@ -215,37 +195,28 @@ type appLogExtras struct {
 	waitSeq     uint64
 }
 
-var (
-	appExtrasMu  sync.Mutex
-	appExtrasMap = map[*App]*appLogExtras{}
-)
-
-// lookupAppExtras 只读查询 App 对应的扩展状态，不存在时返回 nil 且不写入全局 map。
 func lookupAppExtras(a *App) *appLogExtras {
 	if a == nil {
 		return nil
 	}
-	appExtrasMu.Lock()
-	ex := appExtrasMap[a]
-	appExtrasMu.Unlock()
-	return ex
+	return a.extras.Load()
 }
 
-// appExtras 惰性获取或创建 App 对应的日志与并发扩展状态。
 func appExtras(a *App) *appLogExtras {
-	appExtrasMu.Lock()
-	defer appExtrasMu.Unlock()
-	ex := appExtrasMap[a]
-	if ex == nil {
-		ex = &appLogExtras{
+	for {
+		if ex := a.extras.Load(); ex != nil {
+			return ex
+		}
+		ex := &appLogExtras{
 			prevRuns:    map[string]*runLogArchive{},
 			hub:         &logHub{},
 			taskLocks:   map[string]*sync.Mutex{},
 			waitCancels: map[string]map[uint64]context.CancelFunc{},
 		}
-		appExtrasMap[a] = ex
+		if a.extras.CompareAndSwap(nil, ex) {
+			return ex
+		}
 	}
-	return ex
 }
 
 // releaseAppExtras 回收已关闭临时终端 App 对应的扩展状态，防止内存泄漏。
@@ -253,11 +224,7 @@ func releaseAppExtras(a *App) {
 	if a == nil {
 		return
 	}
-	appExtrasMu.Lock()
-	ex := appExtrasMap[a]
-	delete(appExtrasMap, a)
-	appExtrasMu.Unlock()
-	if ex != nil {
+	if ex := a.extras.Swap(nil); ex != nil {
 		var cancels []context.CancelFunc
 		ex.mu.Lock()
 		if ex.touchTimer != nil {
@@ -482,31 +449,29 @@ func classifyLogLevel(clean, stream string) (string, bool) {
 		}
 		return "info", true
 	}
-	if m := jsonLevelRe.FindStringSubmatch(trimmed); m != nil {
-		lvl := normalizeLevelToken(m[1])
+	var match []string
+	if strings.Contains(trimmed, "\"") {
+		match = jsonLevelRe.FindStringSubmatch(trimmed)
+	}
+	if match == nil && strings.Contains(trimmed, "=") {
+		match = kvLevelRe.FindStringSubmatch(trimmed)
+	}
+	if match == nil {
+		match = bracketLevelRe.FindStringSubmatch(trimmed)
+	}
+	if match != nil {
+		lvl := normalizeLevelToken(match[1])
 		if lvl == "info" && fatalOverrideRe.MatchString(trimmed) {
 			return "error", true
 		}
 		return lvl, true
 	}
-	if m := kvLevelRe.FindStringSubmatch(trimmed); m != nil {
-		lvl := normalizeLevelToken(m[1])
-		if lvl == "info" && fatalOverrideRe.MatchString(trimmed) {
-			return "error", true
+	scrubbed := trimmed
+	if benignCandidateRe.MatchString(trimmed) {
+		for _, re := range []*regexp.Regexp{benignZeroRe, benignSymbolRe, benignCodeRe, benignHTTP2xxRe} {
+			scrubbed = re.ReplaceAllString(scrubbed, " ")
 		}
-		return lvl, true
 	}
-	if m := bracketLevelRe.FindStringSubmatch(trimmed); m != nil {
-		lvl := normalizeLevelToken(m[1])
-		if lvl == "info" && fatalOverrideRe.MatchString(trimmed) {
-			return "error", true
-		}
-		return lvl, true
-	}
-	scrubbed := benignZeroRe.ReplaceAllString(trimmed, " ")
-	scrubbed = benignSymbolRe.ReplaceAllString(scrubbed, " ")
-	scrubbed = benignCodeRe.ReplaceAllString(scrubbed, " ")
-	scrubbed = benignHTTP2xxRe.ReplaceAllString(scrubbed, " ")
 	if heuristicErrRe.MatchString(scrubbed) {
 		return "error", false
 	}
@@ -532,19 +497,7 @@ func isLogContinuation(clean string, explicit bool, prev *LogEntry) bool {
 
 // compactErrorSummary 压缩单行错误摘要，供任务状态卡与健康面板直接展示。
 func compactErrorSummary(clean string) string {
-	s := strings.Join(strings.Fields(clean), " ")
-	const maxRunes = 200
-	if utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	out := make([]rune, 0, maxRunes+1)
-	for _, ch := range s {
-		if len(out) >= maxRunes {
-			break
-		}
-		out = append(out, ch)
-	}
-	return string(out) + "…"
+	return truncateRunes(strings.Join(strings.Fields(clean), " "), 200)
 }
 
 // decodeRawLine 处理单行回车覆盖并按需用目标代码页转为 UTF-8。
@@ -759,7 +712,6 @@ func (r *run) writeStream(stream string, b []byte) (int, error) {
 		sp = &streamPartial{}
 		r.partials[stream] = sp
 	}
-	emitted := false
 	rem := b
 	for len(rem) > 0 {
 		idx := bytes.IndexByte(rem, '\n')
@@ -770,7 +722,6 @@ func (r *run) writeStream(stream string, b []byte) (int, error) {
 			if len(sp.buf) >= 32<<10 {
 				r.appendEntryLocked(stream, sp.buf, nowMs)
 				sp.buf = sp.buf[:0]
-				emitted = true
 			}
 			break
 		}
@@ -783,14 +734,13 @@ func (r *run) writeStream(stream string, b []byte) (int, error) {
 		}
 		r.appendEntryLocked(stream, line, nowMs)
 		sp.buf = sp.buf[:0]
-		emitted = true
 		rem = rem[idx+1:]
 	}
 	notify := r.onLog
 	taskID := r.taskID
 	r.mu.Unlock()
 
-	if (emitted || len(b) > 0) && notify != nil {
+	if notify != nil {
 		notify(taskID)
 	}
 	return len(b), nil
@@ -847,31 +797,37 @@ func (a *App) HasPrevLog(taskID string) bool {
 	return arch != nil && len(arch.Entries) > 0
 }
 
-// LogErrorCount 返回任务当前缓冲中精准识别的错误事件总数（不含续行堆栈）。
-func (a *App) LogErrorCount(taskID string) int {
-	a.mu.Lock()
-	r := a.runs[taskID]
-	a.mu.Unlock()
-	if r == nil {
-		return 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.errCount
+type logSummary struct {
+	seq              uint64
+	hasLog, hasError bool
+	errorCount       int
+	lastError        string
 }
 
-// LastErrorLine 返回任务最近一条根错误行的纯文本摘要。
-func (a *App) LastErrorLine(taskID string) string {
+// 服务卡片的各项日志指标取自同一次读取，避免重复加锁和跨版本拼接。
+func (a *App) logSummary(id string) logSummary {
 	a.mu.Lock()
-	r := a.runs[taskID]
+	r := a.runs[id]
+	failed := r != nil && r.Status == "failed"
 	a.mu.Unlock()
 	if r == nil {
-		return ""
+		return logSummary{}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.lastErrLine
+	hasEntries := len(r.activeEntriesLocked()) > 0
+	hasError := r.errCount > 0
+	if !hasEntries {
+		hasError = r.lastHint > 0
+	}
+	return logSummary{seq: r.seq, hasLog: hasEntries || len(r.log) > 0, hasError: failed || hasError, errorCount: r.errCount, lastError: r.lastErrLine}
 }
+
+func (a *App) LogErrorCount(id string) int    { return a.logSummary(id).errorCount }
+func (a *App) LastErrorLine(id string) string { return a.logSummary(id).lastError }
+func (a *App) LogSeq(id string) uint64        { return a.logSummary(id).seq }
+func (a *App) HasLog(id string) bool          { return a.logSummary(id).hasLog }
+func (a *App) HasLogError(id string) bool     { return a.logSummary(id).hasError }
 
 // SubscribeLogs 注册结构化日志实时订阅，支持多任务及 all 聚合流。
 func (a *App) SubscribeLogs(taskIDs []string, all bool) (*logSubscriber, func()) {
@@ -903,6 +859,13 @@ func (a *App) LogEntriesSnapshot(taskIDs []string, all bool, since uint64, prev 
 	return entries, hasPrev, truncated, lastID
 }
 
+func logsAfter(entries []LogEntry, since uint64) []LogEntry {
+	if since == 0 {
+		return entries
+	}
+	return entries[sort.Search(len(entries), func(i int) bool { return entries[i].ID > since }):]
+}
+
 // logEntriesSnapshotBounded 以统一 highWater 上界采集多任务一致快照，避免多任务交错写入导致丢行。
 func (a *App) logEntriesSnapshotBounded(taskIDs []string, all bool, since uint64, prev bool) (entries []LogEntry, hasPrev bool, truncated bool, lastID uint64, highWater uint64, hasMore bool) {
 	if prev && !all && len(taskIDs) == 1 {
@@ -919,53 +882,43 @@ func (a *App) logEntriesSnapshotBounded(taskIDs []string, all bool, since uint64
 		}
 		hasPrev = len(arch.Entries) > 0
 		truncated = arch.Truncated
+		entries = append(entries, logsAfter(arch.Entries, since)...)
 		lastID = since
-		for _, e := range arch.Entries {
-			if e.ID > since {
-				entries = append(entries, e)
-				if e.ID > lastID {
-					lastID = e.ID
-				}
-			}
+		if len(entries) > 0 {
+			lastID = entries[len(entries)-1].ID
 		}
 		return entries, hasPrev, truncated, lastID, lastID, false
 	}
 
-	type targetRun struct {
-		id string
-		r  *run
-	}
-	collectTargets := func() []targetRun {
-		var list []targetRun
+	collectTargets := func() []*run {
 		a.mu.Lock()
+		defer a.mu.Unlock()
+		var list []*run
 		if all {
-			for id, r := range a.runs {
+			list = make([]*run, 0, len(a.runs))
+			for _, r := range a.runs {
 				if r != nil {
-					list = append(list, targetRun{id: id, r: r})
+					list = append(list, r)
 				}
 			}
 		} else {
 			seen := map[string]bool{}
 			for _, id := range taskIDs {
-				if id == "" || seen[id] {
-					continue
-				}
-				seen[id] = true
-				if r := a.runs[id]; r != nil {
-					list = append(list, targetRun{id: id, r: r})
+				if r := a.runs[id]; id != "" && !seen[id] && r != nil {
+					list = append(list, r)
+					seen[id] = true
 				}
 			}
 		}
-		a.mu.Unlock()
 		return list
 	}
 
 	// 先短促刷出各目标停留超时的半行缓冲，再取全局 highWater 作为本帧一致 ID 上界。
 	now := time.Now()
-	for _, t := range collectTargets() {
-		t.r.mu.Lock()
-		t.r.flushIdlePartialsLocked(now, false)
-		t.r.mu.Unlock()
+	for _, r := range collectTargets() {
+		r.mu.Lock()
+		r.flushIdlePartialsLocked(now, false)
+		r.mu.Unlock()
 	}
 	highWater = logEntryCounter.Load()
 	targets := collectTargets()
@@ -974,59 +927,23 @@ func (a *App) logEntriesSnapshotBounded(taskIDs []string, all bool, since uint64
 		hasPrev = a.HasPrevLog(taskIDs[0])
 	}
 	lastID = since
-	for _, t := range targets {
-		t.r.mu.Lock()
-		if t.r.entriesDropped {
-			truncated = true
+	for _, r := range targets {
+		r.mu.Lock()
+		truncated = truncated || r.entriesDropped
+		batch := logsAfter(r.activeEntriesLocked(), since)
+		if n := len(batch); n > 0 && batch[n-1].ID > highWater {
+			hasMore = true
+			batch = batch[:sort.Search(n, func(i int) bool { return batch[i].ID > highWater })]
 		}
-		active := t.r.activeEntriesLocked()
-		if len(active) > 0 {
-			if active[len(active)-1].ID > highWater {
-				hasMore = true
-			}
-			// 大多数增量轮询仅追加尾部，直接用二分定位首个大于 since 的条目。
-			idx := 0
-			if since > 0 {
-				idx, _ = slices.BinarySearchFunc(active, since+1, func(e LogEntry, target uint64) int {
-					if e.ID < target {
-						return -1
-					}
-					if e.ID > target {
-						return 1
-					}
-					return 0
-				})
-			}
-			for _, e := range active[idx:] {
-				if e.ID > highWater {
-					hasMore = true
-					break
-				}
-				if e.ID > since {
-					entries = append(entries, e)
-					if e.ID > lastID {
-						lastID = e.ID
-					}
-				}
-			}
+		if n := len(batch); n > 0 {
+			entries = append(entries, batch...)
+			lastID = max(lastID, batch[n-1].ID)
 		}
-		t.r.mu.Unlock()
+		r.mu.Unlock()
 	}
-	if len(targets) > 1 && len(entries) > 1 {
+	if len(targets) > 1 {
 		slices.SortFunc(entries, func(a, b LogEntry) int {
-			if a.AtMs != b.AtMs {
-				if a.AtMs < b.AtMs {
-					return -1
-				}
-				return 1
-			}
-			if a.ID < b.ID {
-				return -1
-			}
-			if a.ID > b.ID {
-				return 1
-			}
-			return 0
+			return cmp.Or(cmp.Compare(a.AtMs, b.AtMs), cmp.Compare(a.ID, b.ID))
 		})
 	}
 	return entries, hasPrev, truncated, lastID, highWater, hasMore
@@ -1132,7 +1049,25 @@ func decodeLogBytes(raw []byte, codePage uint32) string {
 	return out.String()
 }
 
-// logSnapshot 在同一把锁下读取版本和正文，锁外解码并按完整行或 UTF-8 字符截取尾部。
+// 超出上限时优先保留完整行，单行过长则从 UTF-8 字符边界开始。
+func logTailStart(raw []byte, limit int) int {
+	if limit <= 0 || len(raw) <= limit {
+		return 0
+	}
+	start := len(raw) - limit
+	if raw[start-1] == '\n' {
+		return start
+	}
+	if i := bytes.IndexByte(raw[start:], '\n'); i >= 0 && start+i+1 < len(raw) {
+		return start + i + 1
+	}
+	for start < len(raw) && !utf8.RuneStart(raw[start]) {
+		start++
+	}
+	return start
+}
+
+// 普通 UTF-8 日志只复制可见尾部，回车覆盖和代码页转换仍在锁外完成。
 func (a *App) logSnapshot(k string, prev uint64, limit int) (uint64, *string, bool) {
 	a.mu.Lock()
 	r := a.runs[k]
@@ -1146,84 +1081,30 @@ func (a *App) logSnapshot(k string, prev uint64, limit int) (uint64, *string, bo
 		r.mu.Unlock()
 		return seq, nil, truncated
 	}
-	snap := bytes.Clone(r.log)
-	r.mu.Unlock()
-	// 单行超过内存上限时，缓冲区可能从多字节字符中间开始。
+	raw := r.log
 	if truncated {
-		for len(snap) > 0 && !utf8.RuneStart(snap[0]) {
-			snap = snap[1:]
+		for len(raw) > 0 && !utf8.RuneStart(raw[0]) {
+			raw = raw[1:]
 		}
 	}
-	var text string
-	if bytes.IndexByte(snap, '\r') < 0 && utf8.Valid(snap) {
-		text = string(snap)
-	} else {
-		text = decodeLogBytes(snap, r.logCodePage)
+	if bytes.IndexByte(raw, '\r') < 0 && utf8.Valid(raw) {
+		start := logTailStart(raw, limit)
+		text := string(raw[start:])
+		r.mu.Unlock()
+		return seq, &text, truncated || start > 0
 	}
-	if limit > 0 && len(text) > limit {
-		truncated = true
-		start := len(text) - limit
-		if text[start-1] != '\n' {
-			if i := strings.IndexByte(text[start:], '\n'); i >= 0 && start+i+1 < len(text) {
-				start += i + 1
-			} else {
-				for start < len(text) && !utf8.RuneStart(text[start]) {
-					start++
-				}
-			}
-		}
-		text = text[start:]
-	}
-	return seq, &text, truncated
+	snap := bytes.Clone(raw)
+	r.mu.Unlock()
+	text := decodeLogBytes(snap, r.logCodePage)
+	start := logTailStart([]byte(text), limit)
+	text = text[start:]
+	return seq, &text, truncated || start > 0
 }
 
 // Logs 读取完整内存日志并自动处理编码与回车覆盖。
 func (a *App) Logs(k string) string {
 	_, text, _ := a.logSnapshot(k, 0, 0)
 	return *text
-}
-
-// LogSeq 返回任务日志版本号，用于轻量级增量刷新判断。
-func (a *App) LogSeq(k string) uint64 {
-	a.mu.Lock()
-	r := a.runs[k]
-	a.mu.Unlock()
-	if r == nil {
-		return 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.seq
-}
-
-// HasLog 以 O(1) 开销判断任务是否存在非空日志输出，避免解码隐藏任务日志。
-func (a *App) HasLog(k string) bool {
-	a.mu.Lock()
-	r := a.runs[k]
-	a.mu.Unlock()
-	if r == nil {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.log) > 0 || len(r.activeEntriesLocked()) > 0
-}
-
-// HasLogError 以 O(1) 开销判断任务是否退出异常或当前日志包含真实错误（用于后台红点提醒）。
-func (a *App) HasLogError(k string) bool {
-	a.mu.Lock()
-	r := a.runs[k]
-	failed := r != nil && r.Status == "failed"
-	a.mu.Unlock()
-	if r == nil {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.activeEntriesLocked()) > 0 {
-		return r.errCount > 0 || failed
-	}
-	return r.lastHint > 0 || failed
 }
 
 // Clear 清空任务的当前运行日志并广播日志重置事件。

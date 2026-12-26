@@ -2,15 +2,15 @@
   color-scheme: light dark;
 
   /* 主区与侧栏采用 macOS Sequoia 纯净中性色（零彩色背景干扰），卡片/按钮/浮层叠加 Liquid Glass 镜面层次。 */
-  --bg: light-dark(#ffffff, #1c1c1e);
+  --bg: light-dark(#ffffff, #202125);
   --bg-subtle: light-dark(#f5f5f7, #242427);
-  --side: light-dark(#f5f5f7, #222225);
+  --side: light-dark(#f6f7f9, #191a1e);
   --surface: light-dark(#ffffff, #27272b);
   --surface-2: light-dark(#ececf0, #313137);
   --surface-hover: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6.5%));
   --selected: light-dark(rgb(0 122 255 / 13%), rgb(10 132 255 / 32%));
   --input-bg: light-dark(#ffffff, #1e1e22);
-  --bubble-bg: light-dark(#edf4ff, rgb(10 132 255 / 17%));
+  --bubble-bg: light-dark(#eff4fc, #29364a);
   --composer-bg: light-dark(#ffffff, #2a2a2f);
   --composer-sheen: linear-gradient(light-dark(rgb(255 255 255 / 78%), rgb(255 255 255 / 7%)), transparent 18px);
   --send-disabled-bg: light-dark(#e5e5ea, #3a3a40);
@@ -49,25 +49,24 @@
   --ink: light-dark(#1d1d1f, #f8f8fc);
   --ink-body: light-dark(#222226, rgb(255 255 255 / 92%));
   --ink-2: light-dark(#44444a, rgb(244 244 249 / 78%));
-  --muted: light-dark(#6b6b72, #a2a2ab);
-  --muted-soft: light-dark(#86868b, #82828c);
+  --muted: light-dark(#606671, #afb4bf);
+  --muted-soft: light-dark(#717680, #9a9faa);
   --brand: var(--blue);
   --brand-soft: var(--blue-soft);
 
-  /* 统一 Apple 系统蓝强调色体系：主操作、发送键、开关、侧栏通透蓝图标与亮蓝选中胶囊视觉一致。 */
+  /* 主操作使用白字深蓝底，链接与选中项独立适配主题。 */
   --accent-fg: #ffffff;
   --accent-border: light-dark(rgb(0 92 214 / 20%), rgb(120 190 255 / 26%));
-  --accent-grad: linear-gradient(180deg, light-dark(#248eff, #2a96ff), light-dark(#007aff, #0a84ff));
-  --accent-grad-hover: linear-gradient(180deg, light-dark(#1480f5, #3ea2ff), light-dark(#0068e0, #0077f5));
-  --action-fill: light-dark(#007aff, #0a84ff);
+  --accent-grad: linear-gradient(180deg, light-dark(#216be0, #2b70dd), var(--action-fill));
+  --accent-grad-hover: linear-gradient(180deg, #1b61cb, #1558bf);
+  --action-fill: light-dark(#1964d6, #286bd8);
   --action-fg: #ffffff;
-  --blue: light-dark(#0066cc, #4da8ff);
+  --blue: light-dark(#195ec6, #78b6ff);
   --blue-soft: light-dark(rgb(0 122 255 / 12%), rgb(10 132 255 / 22%));
   --side-icon: light-dark(#007aff, #3ca0ff);
   --side-icon-hover: light-dark(#0062d6, #69b9ff);
-  --side-active-bg: light-dark(rgb(0 122 255 / 13%), rgb(18 138 255 / 34%));
-  --side-active-sheen: light-dark(rgb(255 255 255 / 68%), rgb(255 255 255 / 16%));
-  --side-active-rim: light-dark(rgb(0 122 255 / 18%), rgb(118 192 255 / 32%));
+  --side-active-bg: light-dark(#e1ebfc, #243d60);
+  --side-active-fg: light-dark(#164fa7, #e6f1ff);
   --notice-bg: light-dark(#eff6ff, var(--blue-soft));
   --notice-fg: light-dark(#0066cc, var(--blue));
   --notice-border: color-mix(in srgb, var(--notice-fg) 22%, transparent);
@@ -111,7 +110,7 @@
   --radius-kbd: 6px;
   --radius-xs: 7px;
   --radius-sm: 9px;
-  --radius-row: 10px;
+  --radius-row: 8px;
   --radius-md: 13px;
   --radius-pop: 15px;
   --radius-lg: 20px;
@@ -120,14 +119,14 @@
   /* 柔和弥散阴影体系：主框架保持平静，小卡片与悬浮浮层自然拉开立体层次。 */
   --shadow-rim: inset 0 1px 0 var(--rim-light);
   --shadow-sm: 0 1px 2px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 24%)), inset 0 1px 0 var(--rim-light);
-  --shadow-primary: 0 2px 8px light-dark(rgb(0 122 255 / 26%), rgb(10 132 255 / 34%)), inset 0 1px 0 rgb(255 255 255 / 32%);
-  --shadow-primary-hover: 0 4px 14px light-dark(rgb(0 122 255 / 34%), rgb(10 132 255 / 44%)), inset 0 1px 0 rgb(255 255 255 / 40%);
+  --shadow-primary: 0 1px 3px rgb(15 60 130 / 16%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  --shadow-primary-hover: 0 2px 5px rgb(15 60 130 / 22%), inset 0 1px 0 rgb(255 255 255 / 16%);
   --shadow-danger: 0 2px 8px light-dark(rgb(224 49 49 / 22%), rgb(229 72 77 / 32%)), inset 0 1px 0 rgb(255 255 255 / 24%);
   --shadow-danger-hover: 0 4px 12px light-dark(rgb(224 49 49 / 30%), rgb(229 72 77 / 42%)), inset 0 1px 0 rgb(255 255 255 / 30%);
   --shadow-tool: 0 1px 4px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%)), inset 0 0 0 1px var(--line), inset 0 1px 0 var(--rim-light);
   --shadow-segment: 0 1px 3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 34%)), 0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 8%)), inset 0 1px 0 var(--rim-light);
   --shadow-card: 0 2px 8px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%)), 0 8px 22px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 20%)), inset 0 1px 0 var(--rim-light);
-  --shadow-composer: 0 10px 32px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 42%)), 0 2px 6px light-dark(rgb(0 0 0 / 4.5%), rgb(0 0 0 / 26%)), inset 0 1px 0 var(--glass-rim);
+  --shadow-composer: 0 4px 18px light-dark(rgb(20 40 75 / 6%), rgb(0 0 0 / 22%)), 0 1px 3px light-dark(rgb(20 40 75 / 5%), rgb(0 0 0 / 18%));
   --shadow-pop: 0 14px 38px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 52%)), 0 2px 6px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%)), inset 0 1px 0 var(--glass-rim);
   --shadow-modal: 0 24px 64px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 62%)), 0 4px 14px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 32%)), inset 0 1px 0 var(--glass-rim);
   --shadow-inset: inset 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 24%));
@@ -152,7 +151,6 @@
   --ls-display: -.022em;
   --ls-heading: -.014em;
   --ls-body: -.003em;
-  --ls-prose: .003em;
   --ls-caption: .012em;
   --fs-title: 16px;
   --fs-base: 14px;
@@ -164,8 +162,8 @@
   --fs-msg: 15px;
   --fs-code: 13px;
   --lh-heading: 1.36;
-  --lh-msg: 1.74;
-  --lh-code: 1.68;
+  --lh-msg: 1.625;
+  --lh-code: 1.375;
   --row-h: 31px;
   --pad-main: 22px;
   --gap-msg: 18px;
@@ -637,7 +635,6 @@ select option { background: var(--surface); color: var(--ink); }
   --side-icon: light-dark(color-mix(in srgb, #007aff 48%, #6b6b72), color-mix(in srgb, #3ca0ff 48%, #a2a2ab));
   --side-icon-hover: var(--side-icon);
   --side-active-bg: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 11%));
-  --side-active-rim: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 11%));
 }
 :root.windowInactive :is(.sideTop, .sideQuickNav, .projectTree, .sideFooter, .mainTop, .windowButtons, .appStatusBar) {
   opacity: .92;

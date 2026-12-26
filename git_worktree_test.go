@@ -25,6 +25,7 @@ func worktreeFixture(t *testing.T) string {
 
 // TestGitWorktree 检查新增、主树保护、脏目录保护及安全移除。
 func TestGitWorktree(t *testing.T) {
+	t.Parallel()
 	d := worktreeFixture(t)
 	ctx := t.Context()
 	target := filepath.Join(t.TempDir(), "中文 tree")
@@ -67,6 +68,7 @@ func TestGitWorktree(t *testing.T) {
 
 // TestGitQuickStatus 检查分支、重命名、冲突及未跟踪项。
 func TestGitQuickStatus(t *testing.T) {
+	t.Parallel()
 	s := parseGitQuickStatus("# branch.head main\x00# branch.upstream origin/main\x00# branch.ab +3 -2\x002 R. rest\x00? old\x00u UU N... 1 2 3 4 a b c 中文 路径\x00? new\x00")
 	if s.Branch != "main" || s.Upstream != "origin/main" || s.Ahead != 3 || s.Behind != 2 || s.Dirty != 2 || s.Staged != 1 || len(s.Conflicts) != 1 || s.Conflicts[0] != "中文 路径" {
 		t.Fatal(s)
@@ -81,6 +83,7 @@ func TestGitQuickStatus(t *testing.T) {
 
 // TestGitAutoFetch 验证后台获取更新落后数且不改变本地文件和 HEAD。
 func TestGitAutoFetch(t *testing.T) {
+	t.Parallel()
 	remote, local := worktreeFixture(t), t.TempDir()
 	ctx := t.Context()
 	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", filepath.ToSlash(remote)}, {"fetch", "origin"}, {"checkout", "-B", "main", "--track", "origin/main"}} {
@@ -104,6 +107,7 @@ func TestGitAutoFetch(t *testing.T) {
 
 // TestGitRemoteOrBatch 验证批量操作和冲突标记拦截。
 func TestGitRemoteOrBatch(t *testing.T) {
+	t.Parallel()
 	d := worktreeFixture(t)
 	ctx := t.Context()
 	p := "src/base.go"
@@ -142,6 +146,7 @@ func TestGitQuickStatusPR(t *testing.T) {
 
 // TestGitConflictEditor 在临时分叉上验证中止、过期保护和解决后暂存。
 func TestGitConflictEditor(t *testing.T) {
+	t.Parallel()
 	d := worktreeFixture(t)
 	ctx := t.Context()
 	path := "src/base.go"
@@ -195,4 +200,28 @@ func TestGitConflictEditor(t *testing.T) {
 	if len(s.Conflicts) != 0 || s.Staged != 1 {
 		t.Fatal(s)
 	}
+}
+
+func TestGitExecutableRefresh(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(filepath.Join(dir, "git.exe"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATHEXT", ".exe")
+	t.Setenv("PATH", first)
+	check := func(dir string) {
+		t.Helper()
+		if got := gitExecutable(); got != filepath.Join(dir, "git.exe") {
+			t.Fatalf("Git 路径未更新: %s", got)
+		}
+	}
+	check(first)
+	t.Setenv("PATH", second+";"+first)
+	check(second)
+	if err := os.Remove(filepath.Join(second, "git.exe")); err != nil {
+		t.Fatal(err)
+	}
+	check(first)
 }

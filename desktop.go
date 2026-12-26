@@ -72,14 +72,9 @@ type desktopSnapshot struct {
 	LogTruncated2   bool `json:",omitempty"`
 }
 
-// matchesProjectGroup 统一比较项目分组，支持空分组与“未分组”别名。
+// 分组批量操作与工作台逐字匹配，只有空字符串表示未设置分组。
 func matchesProjectGroup(p Project, group string) bool {
-	target := strings.TrimSpace(group)
-	current := strings.TrimSpace(p.Group)
-	if target == "" || target == "未分组" {
-		return current == ""
-	}
-	return strings.EqualFold(current, target)
+	return strings.TrimSpace(p.Group) == strings.TrimSpace(group)
 }
 
 // schedulePersistProjects 防抖持久化最近使用时间等项目元数据，避免频繁写盘并与配置修改串行化。
@@ -331,9 +326,13 @@ func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 			Opener:         p.Opener,
 			RuntimeSummary: projectRuntimeSummary(p),
 		}
+		if len(p.Tasks) > 0 {
+			s.Tasks[p.ID] = make([]desktopTask, 0, len(p.Tasks))
+		}
 		for _, t := range p.Tasks {
 			info := runs[t.ID]
-			info.LastErrorLine = a.LastErrorLine(t.ID)
+			logs := a.logSummary(t.ID)
+			info.LastErrorLine = logs.lastError
 			info.Phase = normalizeTaskPhase(info)
 
 			// 首次发现常驻服务监听端口时，推进阶段为 running 并异步探活一次。
@@ -402,10 +401,10 @@ func (a *App) snapshot(q desktopRequest) *desktopSnapshot {
 				Command:         redactExcerpt(t.Command),
 				ReadyTimeoutSec: t.ReadyTimeoutSec,
 				Info:            info,
-				HasLog:          a.HasLog(t.ID),
-				HasError:        a.HasLogError(t.ID),
+				HasLog:          logs.hasLog,
+				HasError:        logs.hasError,
 				HasPrevLog:      a.HasPrevLog(t.ID),
-				ErrorCount:      a.LogErrorCount(t.ID),
+				ErrorCount:      logs.errorCount,
 				DependsOn:       t.DependsOn,
 				HealthURL:       t.HealthURL,
 				AutoRestart:     t.AutoRestart,

@@ -39,7 +39,7 @@
   height: 46px; flex: none;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 0 14px 0 18px;
-  border-bottom: 1px solid transparent;
+  border-bottom: 1px solid var(--line);
 }
 .topCrumb { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
 .treeProgress {
@@ -195,6 +195,8 @@
 }
 .emptyCenterStage > * { flex-shrink: 0; }
 .heroBlock { text-align: center; margin-bottom: 24px; max-width: 460px; }
+.chatWelcome { display: flex; align-items: center; justify-content: center; gap: 14px; max-width: 100%; }
+.chatWelcome .heroTitle { margin: 0; }
 .heroBlock > :is(.primaryBtn, .subtleBtn) { margin-top: 18px; }
 .heroEmblem {
   width: 48px; height: 48px; margin: 0 auto 14px;

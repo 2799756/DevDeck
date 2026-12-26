@@ -172,11 +172,16 @@ func pickFoldersFallback(owner w.HWND, title string) []string {
 	return nil
 }
 
-// pickFolders 优先使用现代文件夹选择器，失败时回退传统选择器。
-func pickFolders(title string, multi bool) []string {
-	dirs, err := pickFoldersModern(0, title, multi)
+// pickFoldersWithOwner 使用指定宿主窗口作为父级打开现代文件夹选择器，失败时回退传统选择器。
+func pickFoldersWithOwner(owner w.HWND, title string, multi bool) []string {
+	dirs, err := pickFoldersModern(owner, title, multi)
 	if err != nil {
-		return pickFoldersFallback(0, title)
+		return pickFoldersFallback(owner, title)
 	}
 	return dirs
+}
+
+// pickFolders 在无独立壳窗口时回退到主进程窗口句柄打开目录选择器。
+func pickFolders(title string, multi bool) []string {
+	return pickFoldersWithOwner(wnd, title, multi)
 }

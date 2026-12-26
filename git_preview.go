@@ -10,8 +10,9 @@ import (
 )
 
 type cachedPatch struct {
-	path, patch string
-	digest      [32]byte
+	path, patch    string
+	digest         [32]byte
+	added, removed int
 }
 
 type gitPreviewCache struct {
@@ -112,33 +113,37 @@ func (c *gitPreviewCache) remember(entry cachedPatch) {
 
 // read 只缓存稳定且完整的差异，缓存命中时不启动 Git。
 func (c *gitPreviewCache) read(ctx context.Context, req reviewRequest, v reviewView) reviewView {
+	v.cache = c
+	pos := slices.IndexFunc(v.Files, func(f reviewFile) bool { return f.Path == req.Path })
+	if pos < 0 || v.Files[pos].Binary {
+		return readReviewFile(ctx, c.dir, req, nil, v)
+	}
 	digest, ok := c.digest(req)
 	if ok {
 		for _, entry := range c.entries {
 			if entry.path == req.Path && entry.digest == digest {
+				// 未跟踪文件没有 Git 行数统计，重建清单后仍需恢复预览时的计数。
+				if !v.Files[pos].Counted {
+					v.Files = slices.Clone(v.Files)
+					v.Files[pos].Added, v.Files[pos].Removed, v.Files[pos].Counted = entry.added, entry.removed, true
+				}
 				v.Path, v.Patch = req.Path, entry.patch
 				c.remember(entry)
-				v.cache = c
 				return v
 			}
 		}
 	}
 	if v.Git != nil {
 		v.Files = slices.Clone(v.Files)
-		for i, f := range v.Files {
-			if f.Path == req.Path {
-				v.Files[i] = reviewFile{Path: f.Path, Kind: f.Kind}
-				break
-			}
-		}
+		v.Files[pos] = reviewFile{Path: req.Path, Kind: v.Files[pos].Kind}
 	}
 	v = readReviewFile(ctx, c.dir, req, nil, v)
 	if ok && v.Message == "" && v.Patch != "" {
 		if after, stable := c.digest(req); stable && after == digest {
-			c.remember(cachedPatch{req.Path, v.Patch, digest})
+			f := v.Files[pos]
+			c.remember(cachedPatch{path: req.Path, patch: v.Patch, digest: digest, added: f.Added, removed: f.Removed})
 		}
 	}
-	v.cache = c
 	return v
 }
 

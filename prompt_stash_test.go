@@ -60,3 +60,18 @@ func TestSplitObserve(t *testing.T) {
 		t.Fatal("分屏可见性异常", len(rows))
 	}
 }
+
+func TestObserveSubtask(t *testing.T) {
+	store := chatStore{observed: []int{2}}
+	for i := 1; i <= 3; i++ {
+		store.items = append(store.items, &chatSession{ID: i, Project: "p", Dir: "dir", ParentID: 4, Status: "待确认", ApprovalID: "req", Approval: "审批内容"})
+	}
+	rows := store.sessionSummaries(map[string]string{"p": "dir"}, 5, true)
+	if len(rows) != 3 || rows[1].ApprovalID != "req" || rows[0].Approval != "" || rows[2].Approval != "" {
+		t.Fatal("只应推送正在查看的子线程审批")
+	}
+	store.observed = nil
+	if store.sessionSummaries(map[string]string{"p": "dir"}, 5, true)[1].Approval != "" {
+		t.Fatal("关闭预览后仍在推送子线程审批")
+	}
+}

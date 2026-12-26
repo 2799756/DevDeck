@@ -9,7 +9,7 @@ import (
 
 const historyPageSize = 60
 
-// refreshHistoryKey 以进程内版本标识一次已提交的会话，避免旧请求覆盖新消息。
+// refreshHistoryKey 为尚未带版本的旧记录生成进程内标识。
 func (s *chatSession) refreshHistoryKey() { s.historyKey = id() }
 
 type historyWindow struct {
@@ -48,11 +48,13 @@ func (d *dashboard) historyPage(r *http.Request) (historyWindow, error) {
 	rows, err := db.QueryContext(r.Context(), `SELECT m.seq,m.data FROM sessions s JOIN messages m ON m.session_id=s.id
  WHERE s.id=? AND s.project=? AND s.dir=? AND s.message_count=?
  AND coalesce(json_extract(s.header,'$.LastMessageAt'),0)=?
- AND m.seq>=? AND m.seq<? ORDER BY m.seq`, s.ID, s.Project, s.historyDir, s.HistoryCount, s.LastMessageAt, page.Start, end)
+ AND (json_extract(s.header,'$.HistoryKey') IS NULL OR json_extract(s.header,'$.HistoryKey')=?)
+ AND m.seq>=? AND m.seq<? ORDER BY m.seq`, s.ID, s.Project, s.historyDir, s.HistoryCount, s.LastMessageAt, s.HistoryKey, page.Start, end)
 	if err != nil {
 		return page, fmt.Errorf("读取历史消息失败：%w", err)
 	}
 	defer rows.Close()
+	page.Messages = make([]chatMessage, 0, end-page.Start)
 	for rows.Next() {
 		var seq int
 		var raw []byte

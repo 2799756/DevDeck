@@ -23,6 +23,7 @@ func commitParallelFixture(t *testing.T, dir string) {
 
 // TestParallelLifecycle 检查连续发起、持久化、目录隔离、预览过期与归档清理。
 func TestParallelLifecycle(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	dirs := map[string]string{"p": root}
 	store := &chatStore{jobs: agentSessions{}, file: filepath.Join(t.TempDir(), "agent-sessions.json")}
@@ -106,8 +107,10 @@ func TestParallelLifecycle(t *testing.T) {
 
 // TestParallelAutoFinish 验证缺少补丁记录仍可自动应用，轮次结束后的编辑仍会拦截。
 func TestParallelAutoFinish(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"empty", "verified", "unverified", "foreign", "edited", "manual", "failed", "conflict"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := worktreeFixture(t)
 			for _, kv := range []string{"user.name=Test", "user.email=test@example.invalid", "commit.gpgSign=false", "core.hooksPath=NUL"} {
 				key, value, _ := strings.Cut(kv, "=")
@@ -214,8 +217,10 @@ func TestParallelAutoFinish(t *testing.T) {
 
 // TestParallelContinuation 验证连续改同一文件可自动收尾，轮次间的外部修改仍会拦截。
 func TestParallelContinuation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"continued", "between", "unchanged"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := worktreeFixture(t)
 			tree, err := newParallelTree(root, 1)
 			if err != nil {
@@ -282,6 +287,7 @@ func TestParallelTestCommand(t *testing.T) {
 
 // TestParallelConflict 验证冲突不会污染主目录或清理源工作树。
 func TestParallelConflict(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	dirs := map[string]string{"p": root}
 	store := &chatStore{}
@@ -309,6 +315,7 @@ func TestParallelConflict(t *testing.T) {
 
 // TestParallelTerminal 验证同一项目槽位在不同工作树中启动独立终端。
 func TestParallelTerminal(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	tree, err := newParallelTree(root, 8)
 	if err != nil {
@@ -351,6 +358,7 @@ func TestParallelTerminal(t *testing.T) {
 
 // TestParallelIgnored 验证混合忽略项仅提示需保留的路径，清理前重新检查。
 func TestParallelIgnored(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	writePreviewFixture(t, root, ".gitignore", "private.tmp\n.env\nnode_modules/\n")
 	writePreviewFixture(t, root, "workbench/package.json", "{}")
@@ -376,6 +384,7 @@ func TestParallelIgnored(t *testing.T) {
 
 // TestParallelDependencies 验证依赖不进入补丁，预览后新增的配置仍会阻止清理。
 func TestParallelDependencies(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	writePreviewFixture(t, root, ".gitignore", "node_modules/\n.env\n")
@@ -415,6 +424,7 @@ func TestParallelDependencies(t *testing.T) {
 
 // TestParallelPatchCheck 验证新增路径被占用时整份补丁被拒绝，重试时同时应用新增与删除。
 func TestParallelPatchCheck(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	tree, err := newParallelTree(root, 42)
@@ -459,6 +469,7 @@ func TestParallelPatchCheck(t *testing.T) {
 
 // TestParallelDirtyApplication 验证两棵工作树顺序应用，主目录既有暂存内容、未跟踪文件和提交保持不变。
 func TestParallelDirtyApplication(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	git := func(args ...string) string {
 		t.Helper()
@@ -513,6 +524,7 @@ func TestParallelDirtyApplication(t *testing.T) {
 
 // TestParallelResolve 验证逐块解决、保留自动合并与暂存内容，拒绝过期结果。
 func TestParallelResolve(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	dirs := map[string]string{"p": root}
@@ -579,6 +591,7 @@ func TestParallelResolve(t *testing.T) {
 
 // TestParallelConflictBlocks 验证多处冲突之间的自动合并，以及删除冲突保护。
 func TestParallelConflictBlocks(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	const file = "src/多处 冲突.txt"
@@ -618,6 +631,7 @@ func TestParallelConflictBlocks(t *testing.T) {
 
 // TestParallelConflictBatch 覆盖同批多文件、中文路径、重复对象和二进制冲突。
 func TestParallelConflictBatch(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	tree, err := newParallelTree(root, 52)
 	if err != nil {
@@ -646,6 +660,7 @@ func TestParallelConflictBatch(t *testing.T) {
 
 // TestParallelOrvixBuild 验证仅本项目的已知产物可随工作树清理。
 func TestParallelOrvixBuild(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	ctx := t.Context()
 	writePreviewFixture(t, root, ".gitignore", "build/\nworkbench/assets/ui.css\nworkbench/assets/ui.js\n")
@@ -689,6 +704,7 @@ func TestParallelOrvixBuild(t *testing.T) {
 
 // TestParallelRetainAndRetry 验证忽略文件只阻止清理，重试不会覆盖主目录后续修改。
 func TestParallelRetainAndRetry(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	writePreviewFixture(t, root, ".gitignore", ".env\n")
 	commitParallelFixture(t, root)
@@ -748,6 +764,7 @@ func TestParallelRetainAndRetry(t *testing.T) {
 
 // TestParallelStageMatch 验证部分暂存受保护，其他路径未暂存不影响应用。
 func TestParallelStageMatch(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	tree, err := newParallelTree(root, 15)
 	if err != nil {
@@ -788,6 +805,7 @@ func TestParallelStageMatch(t *testing.T) {
 }
 
 func TestParallelSmartRouting(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	writePreviewFixture(t, root, "dirty.txt", "local")
 	store := &chatStore{jobs: agentSessions{}}
@@ -804,6 +822,7 @@ func TestParallelSmartRouting(t *testing.T) {
 
 // 在创建工作树前固定换行策略，避免 Windows 自动转换测试数据。
 func TestParallelLargePatch(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	writePreviewFixture(t, root, ".gitattributes", "*.txt -text\n")
 	commitParallelFixture(t, root)
@@ -838,6 +857,7 @@ func TestParallelLargePatch(t *testing.T) {
 }
 
 func TestParallelCancelAndFallback(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	cmd := chatCommand{ID: 17, SendID: 44, Action: "send", Request: agentRequest{Project: "p", Lead: "Codex", Prompt: "test", Write: true, DevelopmentMode: "parallel"}}
 	cmd.treeProgress = func(stage string) {
@@ -878,6 +898,7 @@ func TestParallelInterruptedRecovery(t *testing.T) {
 }
 
 func TestParallelPendingAttributes(t *testing.T) {
+	t.Parallel()
 	root := worktreeFixture(t)
 	writePreviewFixture(t, root, ".gitattributes", "*.txt -text\n")
 	writePreviewFixture(t, root, "pending.txt", "pending\n")

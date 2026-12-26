@@ -250,6 +250,9 @@ func (a *App) syncAndSaveScriptsWithSummary() (scriptSyncSummary, error) {
 	if err := persistProjects(a.file, list); err != nil {
 		return scriptSyncSummary{}, err
 	}
+	for i, old := range a.projects {
+		a.reconcileRestartsLocked(old, &list[i])
+	}
 	a.projects, a.runs = list, runs
 	a.cancelPersistProjects()
 	seen := map[string]bool{}

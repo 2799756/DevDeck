@@ -245,6 +245,50 @@ test('工作树推导、主树保护、移除及独立会话回调', async () =>
   }
 })
 
+test('检查点比较保留双侧轮次，历史对照只读', async () => {
+  const {g, commands} = await fixture()
+  g.review.value = {Project:'p',Session:'s',Mode:'checkpoint',RoundID:'before',CompareID:'after',Token:'t',Files:[{Path:'a'}]}
+  await g.openChanges('checkpoint','a','review','',true)
+  assert.deepEqual(commands.at(-1).Review,{Project:'p',Mode:'checkpoint',Path:'a',RoundID:'before',CompareID:'after',Token:''})
+  g.waiting.value=false
+  await g.checkpointAction('fork')
+  await g.compareCheckpoint('before','before')
+  assert.equal(commands.length,1)
+  await g.compareCheckpoint('before')
+  assert.equal(commands.at(-1).Review.CompareID,undefined)
+})
+
+test('检查点恢复排除外部改动，预览变化或取消时不写盘', async () => {
+  const {g, state, host, commands, prompts} = await fixture()
+  state.active.value.WorktreeDir='D:/sample'
+  g.review.value = {Project:'p',Session:'s',Mode:'checkpoint',RoundID:'r1',Token:'t',Path:'a',Checkpoints:[{ID:'r1',At:1000}],
+    Files:[{Path:'a'}, {Path:'b',Blocked:'外部修改'}]}
+  assert.deepEqual(g.restorable.value,['a'])
+  g.checkpointPaths.value=['b']
+  await g.checkpointAction('restore')
+  assert.equal(prompts.length,0)
+  g.checkpointPaths.value=['a']
+  g.review.value={...g.review.value,Path:'b'}
+  assert.deepEqual(g.checkpointPaths.value,['a'])
+  host.confirm=()=>false
+  await g.checkpointAction('restore')
+  host.confirm=()=>{g.review.value={...g.review.value,Token:'new'};return true}
+  await g.checkpointAction('restore')
+  assert.deepEqual(g.checkpointPaths.value,[])
+  assert.equal(commands.length,0)
+  g.checkpointPaths.value=['a']
+  host.confirm=()=>true
+  await g.checkpointAction('restore')
+  await g.checkpointAction('restore')
+  assert.equal(commands.length,1)
+  assert.deepEqual(commands[0],{Action:'checkpointAction',ID:'s',Request:{WorktreeDir:'D:/sample'},
+    Review:{Mode:'checkpoint',Project:'p',RoundID:'r1',Token:'new',Path:'b',Op:'restore',Paths:['a']}})
+  g.waiting.value=false
+  await g.checkpointAction('fork')
+  assert.equal(commands[1].Review.Op,'fork')
+  assert.equal(commands[1].Review.Paths,undefined)
+})
+
 test('切换、文件预览及撤销绑定同一检查点', async () => {
   const { g, commands } = await fixture()
   await g.selectCheckpoint('chosen')
@@ -292,6 +336,8 @@ test('目录折叠按路径隔离，筛选与平铺保留同名文件及原始�
   assert.deepEqual(g.reviewRows.value.filter(r => r.file).map(r => r.path), ['src/b.ts', 'test/ui/a.ts', 'a.ts'])
   g.findPath.value = 'UI/A'
   assert.deepEqual(g.reviewRows.value.map(r => r.path), ['src/ui/a.ts', 'test/ui/a.ts'])
+  g.findPath.value = ' .\\SRC\\ui\\a.ts '
+  assert.deepEqual(g.reviewRows.value.map(r => r.path), ['src/ui/a.ts'])
   g.findPath.value = ''
   assert.equal(g.reviewRows.value[1].folded, true)
   g.groupByDirectory.value = false

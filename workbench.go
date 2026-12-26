@@ -1051,7 +1051,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}
 		if e.changes != nil {
 			store.rounds = keepRound(store.rounds, e.changes)
-			if packet.Review != nil && packet.Review.Session == e.ID && packet.Review.Mode == "round" {
+			if packet.Review != nil && packet.Review.Session == e.ID && (packet.Review.Mode == "round" || packet.Review.Mode == "checkpoint") {
 				reviewer.close(&packet)
 			}
 		}
@@ -1167,11 +1167,30 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 		}()
 	}
 
+	book := loadAutomations(store.file, time.Now())
+	alarm := time.NewTimer(time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)))
+	defer alarm.Stop()
 	for {
 		saveAfterSchedule := false
+		runAutomation := func(a *automation) error {
+			if err := a.enqueue(time.Now(), store, &packet, writable); err != nil {
+				return err
+			}
+			saveAfterSchedule = true
+			return nil
+		}
 		var sendStart time.Time
 		var sendSession int
 		select {
+		case <-alarm.C:
+			now := time.Now()
+			alarm.Reset(time.Until(now.Truncate(time.Minute).Add(time.Minute)))
+			if e := book.tick(now, runAutomation); e != nil {
+				warn(e)
+			}
+			if !saveAfterSchedule {
+				continue
+			}
 		case state, ok := <-updates:
 			if !ok {
 				if win != nil {
@@ -1212,7 +1231,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 			if state.Activate && win == nil {
 				win, err = open()
 				if err != nil {
-					warn(fmt.Errorf("打开工作台失败：%w", err))
+					warnNative(fmt.Errorf("打开工作台失败：%w", err))
 					continue
 				}
 				commands, done = win.commands, win.done
@@ -1236,6 +1255,14 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			}
 		case cmd := <-commands:
+			if c := cmd.automation; c != nil {
+				e := book.change(c, time.Now(), packet.State.dirs, runAutomation)
+				c.reply <- automationResult{book.Tasks, e}
+				if !saveAfterSchedule {
+					continue
+				}
+				break
+			}
 			if cmd.Action == "openCLI" && cmd.Request.Lead == "Antigravity" {
 				cmd.Action = "addAgyAccount"
 			}
@@ -1500,7 +1527,11 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					})
 				})
 				continue
-			case "review", "undoFile", "closeReview", "gitAction":
+			case "review", "undoFile", "closeReview", "gitAction", "checkpointAction":
+				if cmd.Action == "checkpointAction" && !writable {
+					packet.Notice = "当前窗口只读"
+					break
+				}
 				reviewer.handle(&packet, store, cmd, dispatch)
 			case "saveAgyAccount":
 				packet.Changed = cmd.SendID
@@ -1714,18 +1745,23 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				diagnose(cmd.Action == "refreshCLI", cmd.Request.Profile)
 			case "mentions":
 				project := cmd.Request.Project
-				root := packet.State.dirs[project]
-				if item := store.find(cmd.ID); item != nil && item.Project == project && item.belongsTo(packet.State.dirs) {
-					cmd.Request.WorktreeDir = item.WorktreeDir
-				}
-				if cmd.Request.WorktreeDir != "" {
-					root, _ = registeredWorktree(root, cmd.Request.WorktreeDir)
-				}
-				if project == standaloneChat {
-					root = ""
-				}
-				if root == "" || cmd.ID != packet.Selected {
+				projectRoot := packet.State.dirs[project]
+				if projectRoot == "" || project == standaloneChat || cmd.ID != packet.Selected {
 					continue
+				}
+				tree := cmd.Request.WorktreeDir
+				if item := store.find(cmd.ID); item != nil {
+					if item.Project != project || !item.belongsTo(packet.State.dirs) {
+						continue
+					}
+					tree = item.WorktreeDir
+				}
+				root := projectRoot
+				if tree != "" {
+					root, _ = registeredWorktree(projectRoot, tree)
+					if root == "" {
+						continue
+					}
 				}
 				mentionSeq++
 				seq := mentionSeq
@@ -1739,16 +1775,17 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 					defer cancel()
 					paths, dirs := listProjectMentionCandidates(ctx, root, needle, 64)
 					dispatch(func() {
-						if seq != mentionSeq {
+						// 项目归属按主目录校验，候选来自会话实际使用的工作树。
+						item := store.find(cmd.ID)
+						if seq != mentionSeq || cmd.ID != packet.Selected || packet.State.dirs[project] != projectRoot ||
+							item != nil && (item.Project != project || item.WorktreeDir != tree || !item.belongsTo(packet.State.dirs)) {
 							skipSnapshot = true
 							return
 						}
-						if packet.State.dirs[project] == root {
-							packet.MentionQuery = needle
-							packet.MentionProject = project
-							packet.MentionFiles = paths
-							packet.MentionDirs = dirs
-						}
+						packet.MentionQuery = needle
+						packet.MentionProject = project
+						packet.MentionFiles = paths
+						packet.MentionDirs = dirs
 					})
 				}()
 			case "models":
@@ -2028,7 +2065,7 @@ func (p *workspacePacket) appendDelta(id int, delta string) {
 	}
 	for i := range p.Chats {
 		if p.Chats[i].ID == id {
-			p.Chats[i].Partial += delta
+			p.Chats[i].appendPartial(delta)
 			return
 		}
 	}

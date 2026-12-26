@@ -1,5 +1,5 @@
 import { confirmAction } from './confirm'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { GlobalSettings, OpenerInfo, ProjectSort, ShellOption } from './types'
 import type { createApi } from './api'
 import type { createServices } from './services'
@@ -161,6 +161,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   const { apiRequest, showToast, copyPlainText } = api
   const offline = state.mockHost || !state.isBrowser
   const globalSettings = ref(defaultGlobalSettings()), globalDraft = ref(defaultGlobalSettings())
+  const draftBase = shallowRef(defaultGlobalSettings())
   const globalSettingsOpen = ref(false), globalTab = ref<string>('general'), globalSaving = ref(false)
   const settingsQuery = ref('')
   const customFont = ref({fontSans:false, fontMono:false})
@@ -188,7 +189,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 按合并后的分类标出尚未保存的修改，恢复原值时自动清除。
   const changedTabs = computed(() => new Set<string>(settingsTabSpecs
-    .filter(tab => tab.fields.some(field => fieldDiffers(field, globalDraft.value, globalSettings.value)))
+    .filter(tab => tab.fields.some(field => fieldDiffers(field, globalDraft.value, draftBase.value)))
     .map(tab => tab.key)))
   const settingsDirty = computed(() => changedTabs.value.size > 0)
   const modifiedOnly = ref(false)
@@ -231,18 +232,23 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   }
   // 一键复位侧栏、文件树与底栏位置尺寸，不改动其他未保存草稿。
   async function resetWorkbenchLayout() {
+    if (globalSaving.value) return
     const def = defaultGlobalSettings().workbench
     const reset = {
       sidebarOpen: def.sidebarOpen, sidebarWidth: def.sidebarWidth,
       dockOpen: def.dockOpen, dockHeight: def.dockHeight, fileDrawerOpen: def.fileDrawerOpen,
     }
-    Object.assign(globalSettings.value.workbench, reset)
+    globalSaving.value=true
+    const resetLayout = (s:GlobalSettings) => Object.assign(s.workbench, reset)
+    const ok=await writeSettings(resetLayout, () => resetLayout(globalSettings.value))
+    globalSaving.value=false
+    if(!ok) return
     Object.assign(globalDraft.value.workbench, reset)
     services?.setDockPlacement?.('bottom')
     if (services?.dockRightSize) services.dockRightSize.value = 460
     if (services?.fileDrawerWidth) services.fileDrawerWidth.value = 0
     applySettings()
-    if (!offline) await persistSettings(globalSettings.value)
+    if(globalSettingsOpen.value) refreshAppearance()
     showToast('已恢复默认布局')
   }
   // 搜索自动定位到首个匹配分类，切换页面时结束快捷键录制。
@@ -307,7 +313,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     fileDrawerOpen.value=w.fileDrawerOpen
     applyAppearance(s)
   }
-  let loaded=offline
+  let loaded=offline, layoutTimer:number|undefined
   // 侧栏与服务总览共用排序偏好，不受窗口布局记忆开关影响。
   const projectSort = computed<ProjectSort>({
     get: () => globalSettings.value.workbench.projectSort ?? 'manual',
@@ -324,6 +330,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     if(!offline) {
       try {
         const r=await apiRequest<Response>('/api/settings')
+        if(!r?.settings) throw Error('未收到全局设置')
         globalSettings.value=r.settings
         shells.value=r.shells??[]
         autostartSupported.value=r.autostartSupported
@@ -340,34 +347,42 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     }
     applySettings()
     services.servicesOpen.value=globalSettings.value.general.startView==='services'
-    let timer=0
     watch([state.sidebarOpen,svc.dock,svc.dockSize,fileDrawerOpen],([sidebarOpen,dockOpen,dockHeight,drawer])=>{
       const w=globalSettings.value.workbench
       if(!w.rememberLayout || (sidebarOpen===w.sidebarOpen && dockOpen===w.dockOpen && dockHeight===w.dockHeight && drawer===w.fileDrawerOpen)) return
       Object.assign(w,{sidebarOpen,dockOpen,dockHeight,fileDrawerOpen:drawer})
       if(offline) return
-      window.clearTimeout(timer)
-      timer=window.setTimeout(()=>{ if(!globalSaving.value) void persistSettings() },400)
+      window.clearTimeout(layoutTimer)
+      layoutTimer=window.setTimeout(()=>{ layoutTimer=undefined; void persistSettings() },400)
     })
   }
   let queue=Promise.resolve(true)
-  // 重启前等待已提交的设置写入结束，不提交弹窗中的未保存修改。
-  function waitForSettings() { return queue }
-  // 串行写入快照，防止快速切换模型导致旧请求覆盖新配置。
-  function persistSettings(s=globalSettings.value) {
-    const snapshot=clone(s)
+  // 重启前先提交防抖中的布局，不提交弹窗中的未保存修改。
+  async function waitForSettings() {
+    await nextTick()
+    if(layoutTimer!==undefined){
+      window.clearTimeout(layoutTimer)
+      layoutTimer=undefined
+      return persistSettings()
+    }
+    return queue
+  }
+  // 排到队首时才读取最新配置，显式保存成功后只回写本次提交的字段。
+  function writeSettings(prepare?:(s:GlobalSettings)=>void, commit?:(saved:GlobalSettings)=>void) {
     queue=queue.then(async()=>{
       if(!loaded){ showToast('设置尚未加载，请重新打开工作台'); return false }
       try {
-        if(!offline) {
-          const r=await apiRequest<Response>('/api/settings','POST',snapshot)
-          if(s!==globalSettings.value) globalSettings.value=r.settings
-        } else if(s!==globalSettings.value) globalSettings.value=snapshot
+        const snapshot=clone(globalSettings.value)
+        prepare?.(snapshot)
+        const saved=offline?snapshot:(await apiRequest<Response>('/api/settings','POST',snapshot))?.settings
+        if(!saved) throw Error('未收到已保存的全局设置')
+        commit?.(saved)
         return true
       } catch(err) { showToast('保存设置失败：'+err); return false }
     })
     return queue
   }
+  function persistSettings() { return writeSettings() }
   // 切换并保存显式主题。
   function switchTheme(){
     globalSettings.value.appearance.theme=state.darkTheme.value?'light':'dark'
@@ -377,6 +392,7 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
   // 打开独立的全局设置草稿，自动兼容旧分类名。
   function openGlobalSettings(tab='general') {
     clearSettingsSearch()
+    draftBase.value=clone(globalSettings.value)
     globalDraft.value=clone(globalSettings.value)
     customFont.value={fontSans:false,fontMono:false}
     globalTab.value=tabAliases[tab] || 'general'
@@ -436,9 +452,19 @@ export function createSettings(state: PanelState, api: ReturnType<typeof createA
     if(globalSaving.value) return
     if(settingsIssue.value) return locateSettingsIssue()
     globalSaving.value=true
-    const ok=await persistSettings(globalDraft.value)
+    const draft=clone(globalDraft.value)
+    const fields=settingsTabSpecs.flatMap(tab=>tab.fields).filter(field=>fieldDiffers(field,draft,draftBase.value))
+    const copyChanges=(target:GlobalSettings,source:GlobalSettings)=>{
+      for(const field of fields) resetField(field,target,source)
+    }
+    const ok=await writeSettings(s=>copyChanges(s,draft),saved=>copyChanges(globalSettings.value,saved))
     globalSaving.value=false
-    if(ok){ closeGlobalSettings(); applySettings(); showToast('设置已保存') }
+    if(ok){
+      draftBase.value=draft
+      closeGlobalSettings()
+      applySettings()
+      showToast('设置已保存')
+    }
   }
   // 仅重置草稿，允许取消。
   function resetGlobalSettingsToDefault(){

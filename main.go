@@ -51,10 +51,10 @@ var folders = make(chan folderRequest, 1)
 // u 将 Go 字符串转为 Windows UTF-16 指针。
 func u(s string) *uint16 { v, _ := syscall.UTF16PtrFromString(s); return v }
 
-// warn 弹出简短错误提示。
+// warn 优先把运行时提示发送到工作台界面，无可用工作台时回退到现代系统对话框。
 func warn(e error) {
 	if e != nil {
-		w.MessageBox(wnd, u(e.Error()), u("Orvix"), w.MB_ICONWARNING)
+		warnNotice("提示", e.Error(), "")
 	}
 }
 
@@ -152,15 +152,16 @@ func stopAllManagedJobs() {
 
 // main 初始化单实例、后台服务及 STA 消息循环。
 func main() {
+	enableProcessDpiAwareness()
 	if len(os.Args) == 3 && os.Args[1] == localUpdateFlag {
 		if err := applyLocalUpdate(os.Args[2]); err != nil {
-			warn(fmt.Errorf("本地更新失败：%w", err))
+			warnNative(fmt.Errorf("本地更新失败：%w", err))
 		}
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == uiShellFlag {
 		if err := runUIShell(); err != nil {
-			warn(fmt.Errorf("工作台初始化失败：%w", err))
+			warnNative(fmt.Errorf("工作台初始化失败：%w", err))
 			os.Exit(1)
 		}
 		return
@@ -181,7 +182,7 @@ func main() {
 		return
 	}
 	if err != nil {
-		warn(err)
+		warnNative(err)
 		return
 	}
 	w.OleInitialize()
@@ -193,31 +194,28 @@ func main() {
 	}
 	dir, e := os.UserConfigDir()
 	if e != nil {
-		warn(e)
+		warnNative(e)
 		return
 	}
 	dir = filepath.Join(dir, "Orvix")
 	if e = os.MkdirAll(dir, 0700); e != nil {
-		warn(e)
+		warnNative(e)
 		return
 	}
 	// 编辑器探测可能遍历多个磁盘目录，后台预热供工作台复用。
 	go openers()
 	loadPrefs(filepath.Join(dir, "ui.json"))
 	settings, loadErr := loadGlobalSettings(filepath.Join(dir, "settings.json"))
-	if loadErr != nil {
-		warn(loadErr)
-	}
 	storeSettings(settings)
 
 	deck = &App{projects: []Project{}, runs: map[string]*run{}, file: filepath.Join(dir, "projects.json")}
 	if b, e := os.ReadFile(deck.file); e == nil {
 		if e = decodeProjects(b, &deck.projects); e != nil {
-			warn(e)
+			warnNative(e)
 			return
 		}
 	} else if !os.IsNotExist(e) {
-		warn(e)
+		warnNative(e)
 		return
 	}
 
@@ -241,28 +239,31 @@ func main() {
 	}
 	cls.CbSize = uint32(unsafe.Sizeof(cls))
 	if w.RegisterClassEx(&cls) == 0 {
-		warn(syscall.GetLastError())
+		warnNative(syscall.GetLastError())
 		return
 	}
 
 	wnd = w.CreateWindowEx(0, name, name, 0, 0, 0, 0, 0, 0, 0, inst, nil)
 	if wnd == 0 {
-		warn(syscall.GetLastError())
+		warnNative(syscall.GetLastError())
 		return
 	}
 	defer w.DestroyWindow(wnd)
 	stop, err := startDashboard()
 	if err != nil {
-		warn(err)
+		warnNative(err)
 		return
 	}
 	defer stop()
+	if loadErr != nil {
+		warnNotice("配置提示", loadErr.Error(), "")
+	}
 	ok, _, _ := procRegisterHotKey.Call(uintptr(wnd), 1, 0x4003, 68)
 	openDashboard()
 	syncSnipKeys()
 	defer unregisterSnipKeys()
 	if ok == 0 {
-		warn(fmt.Errorf("Ctrl+Alt+D 已被占用，仍可从任务栏打开窗口"))
+		warnNotice("快捷键提示", "Ctrl+Alt+D 已被占用，仍可从任务栏打开窗口", "")
 	} else {
 		defer user32.NewProc("UnregisterHotKey").Call(uintptr(wnd), 1)
 	}
@@ -301,7 +302,7 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 		}
 	case localUpdateMsg:
 		if err := startLocalUpdate(); err != nil {
-			warn(err)
+			warnNotice("无法重启并更新", err.Error(), "")
 			return 0
 		}
 		w.PostQuitMessage(0)
@@ -317,13 +318,13 @@ func proc(h w.HWND, m uint32, a, b uintptr) uintptr {
 func openDashboard() {
 	go func() {
 		if err := openShellWindow(); err != nil {
-			warn(err)
+			warnNative(err)
 			w.PostMessage(wnd, w.WM_CLOSE, 0, 0)
 		}
 	}()
 }
 
-// openURL 通过系统资源管理器交给默认浏览器。
+// openURL 通过系统资源管理器交给默认浏览器（startExternal 内部负责先移交前台焦点）。
 func openURL(url string) error {
 	root, err := windows.GetWindowsDirectory()
 	if err != nil {

@@ -39,7 +39,7 @@
     <div class="topRight">
       <div class="segTabs">
         <button v-for="t in tabs" :key="t[0]" :title="t[2]" type="button" :aria-pressed="review.Mode === t[0]" :disabled="waiting || review.Busy" @click="gitPanel = ''; openChanges(t[0])">
-          {{ t[1] }}<span v-if="gitQuickStatus?.IsRepo && t[0] !== 'round'"> {{ t[0] === 'work' ? gitQuickStatus.Dirty : gitQuickStatus.Staged }}</span>
+          {{ t[1] }}<span v-if="gitQuickStatus?.IsRepo && ['work','index'].includes(t[0])"> {{ t[0] === 'work' ? gitQuickStatus.Dirty : gitQuickStatus.Staged }}</span>
         </button>
       </div>
       <div class="gitOpsRow" v-if="review.Mode !== 'round' && review.Git">
@@ -69,7 +69,7 @@
     </button>
   </header>
 
-  <div class="reviewSubbar rowGap" v-if="review.Mode!=='round' && gitQuickStatus?.IsRepo && (gitQuickStatus.Merging || (gitQuickStatus.Ahead && gitQuickStatus.Behind))">
+  <div class="reviewSubbar rowGap" v-if="['work','index'].includes(review.Mode) && gitQuickStatus?.IsRepo && (gitQuickStatus.Merging || (gitQuickStatus.Ahead && gitQuickStatus.Behind))">
     <template v-if="gitQuickStatus.Merging">
       <span>{{gitQuickStatus.Conflicts?.length?'合并中，请逐个解决冲突':'冲突已清除，请检查暂存区并提交'}}</span>
       <button class="ghostBtn sm" v-if="!gitQuickStatus.Conflicts?.length" @click="openChanges('index')">检查暂存区</button>
@@ -80,9 +80,34 @@
       <button class="ghostBtn sm" :disabled="gitRemoteBusy || waiting || !!gitQuickStatus.Dirty || !!gitQuickStatus.Staged" @click="runGitRemoteOp('mergeUpstream')">合并上游</button>
     </template>
   </div>
-  <div class="reviewSubbar" v-if="review.Message || review.Mode === 'round'">
+  <div class="reviewSubbar checkpointBar" v-if="review.Mode === 'checkpoint'">
+    <template v-if="review.Checkpoints?.length">
+      <label>目标
+        <select class="textField xs" aria-label="目标检查点" :value="review.RoundID" :disabled="waiting || review.Busy" @change="compareCheckpoint($event.target.value,review.CompareID)">
+          <option v-for="(cp,index) in review.Checkpoints" :key="cp.ID" :value="cp.ID" :disabled="cp.ID===review.CompareID">{{ checkpointLabel(cp,index) }}</option>
+        </select>
+      </label>
+      <label>对照
+        <select class="textField xs" aria-label="对照版本" :value="review.CompareID || ''" :disabled="waiting || review.Busy" @change="compareCheckpoint(review.RoundID,$event.target.value)">
+          <option value="">当前文件</option>
+          <option v-for="(cp,index) in review.Checkpoints" :key="cp.ID" :value="cp.ID" :disabled="cp.ID===review.RoundID">{{ checkpointLabel(cp,index) }}</option>
+        </select>
+      </label>
+      <div class="checkpointActions">
+        <button v-if="review.CompareID" class="ghostBtn sm" :disabled="waiting || review.Busy" @click="compareCheckpoint(review.RoundID)">与当前文件对照</button>
+        <template v-else-if="fileList.length">
+          <button class="ghostBtn sm" :disabled="waiting || review.Busy || !review.Token" title="在独立分支恢复所有差异文件，保留原目录" @click="checkpointAction('fork')">新建分支工作树</button>
+          <button class="primaryBtn sm" :disabled="waiting || review.Busy || !review.Token || !checkpointPaths.length" @click="checkpointAction('restore')">恢复所选{{checkpointPaths.length ? ' · '+checkpointPaths.length : ''}}</button>
+        </template>
+      </div>
+    </template>
+    <span v-else-if="!review.Message">{{ waiting || review.Busy ? '读取检查点…' : '暂无可用检查点。这里保留本会话最近 8 轮可追踪的文件改动。' }}</span>
+  </div>
+  <div class="reviewSubbar" v-if="review.Message || review.Mode === 'round' || review.ForkPath">
     <span v-if="review.Mode === 'round'">会话快照{{ review.At ? ' · ' + new Date(review.At).toLocaleString() : '' }}</span>
+    <button v-if="review.Mode==='round' && review.RoundID" class="ghostBtn sm" :disabled="waiting || review.Busy" @click="compareCheckpoint(review.RoundID)">与当前文件对照</button>
     <span v-if="review.Message" style="color:var(--amber)">{{ review.Message }}</span>
+    <button v-if="review.ForkPath" class="ghostBtn sm" :disabled="waiting || review.Busy" :title="review.ForkPath" @click="createWorktreeSession({Path:review.ForkPath,Branch:review.ForkBranch})">在新工作树中继续开发</button>
   </div>
 
   <div class="gitSections" v-if="gitPanel && review.Git" :key="review.Mode"
@@ -255,7 +280,7 @@
       </details>
 
       <!-- 冲突处理区 -->
-      <div class="conflictBox" v-if="gitQuickStatus?.Conflicts?.length">
+      <div class="conflictBox" v-if="review.Mode!=='checkpoint' && gitQuickStatus?.Conflicts?.length">
         <div class="rowBetween">
           <strong style="color:var(--red)">合并冲突（{{ gitQuickStatus.Conflicts.length }}）</strong>
           <button class="tinyBtn" type="button" @click="sendConflictsToAgent()">交给 Agent 分析</button>
@@ -281,7 +306,12 @@
       </div>
 
       <!-- 文件列表 -->
-      <div class="reviewFiles" v-memo="[reviewRows, review.Mode, review.Path, waiting || review.Busy, groupByDirectory, findPath]">
+      <div v-if="review.Mode==='checkpoint' && !review.CompareID && fileList.length" class="checkpointPick">
+        <label><input type="checkbox" :checked="!!restorable.length && checkpointPaths.length===restorable.length" :indeterminate="checkpointPaths.length>0 && checkpointPaths.length<restorable.length"
+          :disabled="waiting || review.Busy || !review.Token || !restorable.length" @change="checkpointPaths=$event.target.checked ? [...restorable] : []">全选可恢复文件 ({{restorable.length}})</label>
+        <span v-if="restorable.length<fileList.length">{{fileList.length-restorable.length}} 项受保护</span>
+      </div>
+      <div class="reviewFiles" v-memo="[reviewRows, review.Mode, review.Path, waiting || review.Busy, groupByDirectory, findPath, checkpointPaths, review.CompareID, review.Token]">
         <template v-for="row in reviewRows" :key="row.path">
           <button v-if="'folded' in row" class="fileRow folderRow" type="button" :title="row.path"
             :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
@@ -289,9 +319,9 @@
             <svg viewBox="0 0 24 16" aria-hidden="true"><path :d="row.folded ? 'M1 5l3 3-3 3' : 'M0 7l3 3 3-3'"/><path d="M9 3h5l2 2h6v8H9z"/></svg>
             <span class="fileName">{{ row.name }}</span><span class="mutedText">{{ row.count }}</span>
           </button>
-          <button
-            class="fileRow"
-            v-else
+          <div v-else :class="review.Mode==='checkpoint' && !review.CompareID ? 'checkpointFile' : 'plainReviewFile'">
+          <input v-if="review.Mode==='checkpoint' && !review.CompareID" type="checkbox" v-model="checkpointPaths" :value="row.file.Path" :aria-label="'恢复 '+row.file.Path" :title="row.file.Blocked || '选择恢复此文件'" :disabled="!!row.file.Blocked || !review.Token || waiting || review.Busy">
+          <button class="fileRow"
             :style="{ paddingLeft: (7 + Math.min(row.depth, 5) * 12) + 'px' }"
             :title="row.file.Path + ' · ' + (changeNames[row.file.Kind] || row.file.Kind)"
             :disabled="waiting || review.Busy"
@@ -303,10 +333,12 @@
             <span class="fileKind" :class="'kind' + row.file.Kind">{{ row.file.Undone ? '撤' : row.file.Kind }}</span>
             <span class="fileName">{{ row.file.Path.slice(row.file.Path.lastIndexOf('/') + 1) }}</span>
             <span v-if="!groupByDirectory || findPath" class="fileDir">{{ row.file.Path.slice(0, row.file.Path.lastIndexOf('/') + 1) }}</span>
-            <span class="diffNums" v-if="row.file.Counted">
+            <span v-if="row.file.Blocked" class="checkpointProtected" :title="row.file.Blocked">受保护</span>
+            <span class="diffNums" v-else-if="row.file.Counted">
               <i class="numAdd">+{{ row.file.Added }}</i> <i class="numDel">-{{ row.file.Removed }}</i>
             </span>
           </button>
+          </div>
         </template>
         <div class="emptyBox" v-if="!visibleFiles.length" style="padding:16px">{{ findPath ? '没有匹配的文件' : '当前视图暂无变更文件' }}</div>
       </div>
@@ -367,10 +399,10 @@
             <button type="button" :aria-pressed="!splitDiff && diffLayout !== 'raw'" @click="diffLayout = 'inline'">单栏</button>
             <button type="button" :aria-pressed="diffLayout==='raw'" title="包括文件头、行号和增删标记" @click="diffLayout='raw'">差异原文</button>
           </div>
-          <div class="segTabs" v-if="review.Mode === 'round'">
+          <div class="segTabs" v-if="review.Mode === 'round' || review.Mode === 'checkpoint'">
             <button type="button" :aria-pressed="side === 'Patch'" @click="side = 'Patch'">差异</button>
-            <button type="button" v-if="review.Before != null" :aria-pressed="side === 'Before'" @click="side = 'Before'">修改前</button>
-            <button type="button" v-if="review.After != null" :aria-pressed="side === 'After'" @click="side = 'After'">修改后</button>
+            <button type="button" v-if="review.Before != null" :aria-pressed="side === 'Before'" @click="side = 'Before'">{{review.Mode==='checkpoint'?'目标':'修改前'}}</button>
+            <button type="button" v-if="review.After != null" :aria-pressed="side === 'After'" @click="side = 'After'">{{review.Mode==='checkpoint'?'对照':'修改后'}}</button>
           </div>
           <button class="ghostBtn sm" type="button" v-if="review.Mode === 'work' && review.Path && review.Git?.Stamp && !gitQuickStatus?.Conflicts?.includes(review.Path)" :disabled="waiting || review.Busy" @click="gitAction('stage')">暂存文件</button>
           <button class="ghostBtn sm" type="button" v-if="review.Mode === 'index' && review.Path && review.Git?.Stamp" :disabled="waiting || review.Busy" @click="gitAction('unstage')">取消暂存</button>
@@ -392,10 +424,11 @@
       </div>
 
       <div class="diffColumns" v-if="splitDiff">
-        <span>{{ review.Mode === 'work' ? '暂存区' : review.Mode === 'index' ? 'HEAD' : '修改前' }}</span>
-        <span>{{ review.Mode === 'work' ? '工作区' : review.Mode === 'index' ? '暂存区' : '修改后' }}</span>
+        <span>{{ review.Mode === 'work' ? '暂存区' : review.Mode === 'index' ? 'HEAD' : review.Mode === 'checkpoint' ? '目标检查点' : '修改前' }}</span>
+        <span>{{ review.Mode === 'work' ? '工作区' : review.Mode === 'index' ? '暂存区' : review.Mode === 'checkpoint' ? (review.CompareID ? '对照检查点' : '当前文件') : '修改后' }}</span>
       </div>
-      <div class="patchCanvas" :key="[review.Mode, review.RoundID, review.Path, side].join(':')">
+      <div v-if="selectedFile?.Blocked" class="reviewSubbar checkpointProtected">{{selectedFile.Blocked}}</div>
+      <div class="patchCanvas" :key="[review.Mode, review.RoundID, review.CompareID, review.Path, side].join(':')">
         <div class="patchInner" :class="{ splitDiff }" v-if="review.Path && diffRows.length">
           <div v-for="(row, ri) in diffRows" :key="ri" :class="{ diffPair: row.length === 2 }">
             <div v-for="(idx, col) in row" :key="col" :class="{ diffGap: idx < 0 }">

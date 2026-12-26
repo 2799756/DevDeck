@@ -447,7 +447,9 @@ func (a *App) startWithInput(p Project, t Task, workDir string, env []string, st
 				r.ConflictName = conflictName
 				r.ConflictTaskID = conflictTaskID
 
-				if t.AutoRestart && r.RestartCount < restartLimit(t) {
+				// 运行期间可能关闭了自动重启或调低了上限，以当前保存的设置为准。
+				_, current, lookupErr := a.taskLocked(p.ID, t.ID)
+				if lookupErr == nil && current.AutoRestart && r.RestartCount < restartLimit(current) {
 					delay := time.Second << (1 + min(2, r.RestartCount))
 					r.Phase = "restarting"
 					r.RestartAt = time.Now().Add(delay).UnixMilli()
@@ -517,27 +519,27 @@ func restartLimit(t Task) int {
 	return min(10, max(1, t.MaxRestarts))
 }
 
+// 在 App 锁内撤销倒计时。回调可能已在读取环境，stop 使启动前的复核失效。
+func (r *run) cancelRestart() bool {
+	r.stop = true
+	changed := r.restartTimer != nil || r.Phase == "restarting"
+	if r.restartTimer != nil {
+		r.restartTimer.Stop()
+		r.restartTimer = nil
+	}
+	if r.Phase == "restarting" {
+		r.Phase, r.Status, r.RestartAt = "stopped", "stopped", 0
+	}
+	return changed
+}
+
 // Stop 终止受管进程树、打断关联的就绪等待并取消退避倒计时中的自动重启任务。
 func (a *App) Stop(k string) error {
 	a.cancelTaskWaits(k)
 	a.mu.Lock()
 	r := a.runs[k]
 	if r == nil || !r.active() {
-		changed := false
-		if r != nil {
-			r.stop = true
-			if r.restartTimer != nil {
-				r.restartTimer.Stop()
-				r.restartTimer = nil
-				changed = true
-			}
-			if r.Phase == "restarting" {
-				r.Phase = "stopped"
-				r.Status = "stopped"
-				r.RestartAt = 0
-				changed = true
-			}
-		}
+		changed := r != nil && r.cancelRestart()
 		a.mu.Unlock()
 		if changed {
 			a.notifyDirty()

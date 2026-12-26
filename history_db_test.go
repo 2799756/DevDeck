@@ -246,3 +246,49 @@ func TestHistoryPage(t *testing.T) {
 		t.Fatal("未恢复实时正文", err)
 	}
 }
+
+// 同一轮次原位更新时，消息条数和末条时间可能不变，旧页面不能混入新版正文。
+func TestHistoryPageCommitVersion(t *testing.T) {
+	dir := t.TempDir()
+	dirs := map[string]string{"p": dir}
+	s := &chatSession{ID: 42, Project: "p", Dir: dir, Status: "已完成"}
+	s.append(chatMessage{Body: "原始记录", At: 1})
+	store := &chatStore{file: filepath.Join(dir, "agent-sessions.json"), items: []*chatSession{s}}
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟未带版本号的旧库，首次读取和首次改写都应正常。
+	if _, err := store.db.Exec("UPDATE sessions SET header=json_remove(header,'$.HistoryKey')"); err != nil {
+		t.Fatal(err)
+	}
+	store.db.Close()
+	store, err := loadChats(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+	s = store.find(42)
+	if err := store.ensureBody(s); err != nil {
+		t.Fatal(err)
+	}
+	d := &dashboard{history: store.db}
+	d.latest.Chats = store.sessionSummaries(dirs, 42, true)
+	read := func() (historyWindow, error) {
+		return d.historyPage(httptest.NewRequest("GET", "/api/chat/history?id=42&before=1&key="+d.latest.Chats[0].HistoryKey, nil))
+	}
+	if p, err := read(); err != nil || p.Messages[0].Body != "原始记录" {
+		t.Fatal("无法读取旧版正文", err)
+	}
+	s.Messages[0].Body = "更新记录"
+	s.saved = false
+	if err := store.save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(); err == nil {
+		t.Fatal("旧页面读到了新版本的正文")
+	}
+	d.latest.Chats = store.sessionSummaries(dirs, 42, true)
+	if p, err := read(); err != nil || p.Messages[0].Body != "更新记录" {
+		t.Fatal("刷新后未读到新版正文", err)
+	}
+}

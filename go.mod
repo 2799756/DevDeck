@@ -3,6 +3,7 @@ module orvix
 go 1.27.5
 
 require (
+	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0

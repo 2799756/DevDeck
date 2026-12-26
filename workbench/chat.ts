@@ -9,7 +9,7 @@ import { createInstances } from './instances'
 import type { createSettings } from './settings'
 import { computed, nextTick, reactive, ref, shallowReactive, watch, onScopeDispose } from 'vue'
 import type { AgyAccount, DialogResult, Draft, FollowItem, Health, PendingSwitch, Profile, Session, GitWorktree } from './types'
-import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode } from './format'
+import { agentIconSvg, createMarkdownStream, renderMarkdown, highlightCode, pathSearchTerm } from './format'
 import type { PanelState } from './panel'
 import type { createApi } from './api'
 import type { createGit } from './git'
@@ -385,7 +385,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     items: AccountSwitchItem[]
   }
   const permissionPopoverRoot = ref<HTMLElement>()
-  const permissionTrigger = ref<HTMLButtonElement>()
   const permissionPopoverStyle = ref<Record<string, string>>({})
 
   // 统一收起工作台浮层与输入栏账号/模型、权限切换选单。
@@ -782,9 +781,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       { id: 'read', label: '只读', disabled: false, hint: '仅查看和分析，不修改文件' },
       { id: 'review', label: '审核', disabled: false, hint: '修改文件或运行命令前询问' },
       { id: 'accept-edits', label: '自动编辑', disabled: !state.agyCatalog.value?.AcceptEdits, hint: '自动接受工作区内文件编辑' },
-      { id: 'auto', label: '自动', disabled: agyNoAuto, hint: agyNoAuto ? '当前 Antigravity 未提供自动模式' : '允许在工作区内修改文件' },
+      { id: 'auto', label: '自动', disabled: false, hint: '允许在工作区内修改文件' },
       { id: 'full', label: '完全访问', disabled: false, hint: '允许修改项目外文件和运行命令，无需审批' },
-    ].filter(item => item.id === 'accept-edits'
+    ].filter(item => item.id === 'auto' ? !agyNoAuto : item.id === 'accept-edits'
       ? lead === 'Antigravity' && !!state.agyCatalog.value?.AcceptEdits
       : item.id !== 'review' || lead === 'Codex' || lead === 'Antigravity')
   }
@@ -1488,7 +1487,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   function focusPermissionPopover() {
     nextTick(async () => {
       if (!permissionPopoverOpen.value) return
-      const rect = permissionTrigger.value?.getBoundingClientRect?.()
+      const rect = pickerTrigger.value?.getBoundingClientRect?.()
       if (rect && permissionPopoverRoot.value) {
         const above = rect.top > window.innerHeight - rect.bottom
         const space = above ? rect.top : window.innerHeight - rect.bottom
@@ -1530,7 +1529,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (event.key === 'Escape') {
       event.preventDefault()
       permissionPopoverOpen.value = false
-      permissionTrigger.value?.focus()
+      pickerTrigger.value?.focus()
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -1695,10 +1694,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         // 分屏主对话的按钮可能靠近顶栏，弹层与窗口三键横向重叠时为其留出高度。
         const buttons = pickerRoot.value.ownerDocument?.querySelector('.windowButtons')?.getBoundingClientRect()
         const inset = buttons && left + width > buttons.left ? buttons.bottom : 0
-        const room = Math.max(0, rect.top - 14 - inset)
+        const above = Math.max(0, rect.top - 14 - inset)
+        const below = window.innerHeight - rect.bottom - 14
+        const openBelow = above < 224 && below > above
+        const room = openBelow ? below : above
         pickerStyle.value = {
-          top: 'auto',
-          bottom: window.innerHeight - rect.top + 6 + 'px',
+          top: openBelow ? rect.bottom + 6 + 'px' : 'auto',
+          bottom: openBelow ? 'auto' : window.innerHeight - rect.top + 6 + 'px',
           left: left + 'px',
           minHeight: Math.min(224, room) + 'px',
           maxHeight: room + 'px',
@@ -2177,7 +2179,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // 编辑草稿时复用流式正文，窗口隐藏时暂停 Markdown 解析。
   const pageHidden = ref(typeof document !== 'undefined' && document.hidden)
-  const paged=useHistoryPages(active,api,scroll,pageHidden)
+  const paged=useHistoryPages(active,api,scroll,pageHidden,messageQuery)
   const {offset:messageOffset,error:historyError,fetching:fetchingHistory}=paged
   // 后端只下发选中会话的正文，切换期间的摘要不能当作空会话。
   const selectedSnapshot = ref(0)
@@ -2269,9 +2271,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.Project === standaloneChat && !services.isAllLogs.value) dock.value = false
     if (dock.value) desktop()
     ensureDraft(s)
-    void command('select', s.ID)
+    const selection=command('select', s.ID)
     prepare()
     scroll()
+    return selection
   }
 
   // 主对话和分屏共用同一份会话草稿，初始化时不切换选中项。
@@ -3345,7 +3348,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(findOpen.value && !target?.closest('.chatSearchBar')) toggleFind(false)
     if(filePicker.value && !target?.closest('.attachmentMenu')) filePicker.value=false
     if(agentPopover.value && !target?.closest('.modelPicker, .modelTrigger')) agentPopover.value=false
-    if(permissionPopoverOpen.value && !target?.closest('.permissionPopover, .permissionTrigger')) permissionPopoverOpen.value=false
+    if(permissionPopoverOpen.value && !target?.closest('.permissionPopover, .modelTrigger')) permissionPopoverOpen.value=false
   }
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
@@ -3487,11 +3490,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     return true
   })
-  watch(messageQuery,()=>{
-    highlightJump.value=-1
-    if(messageQuery.value.trim() && messageOffset.value && !fetchingHistory.value)void paged.earlier(true)
-  },{flush:'sync'})
+  watch(messageQuery,()=>{highlightJump.value=-1},{flush:'sync'})
   const matchIndex=computed(()=>matchingMessages.value.findIndex(row=>row.i===highlightJump.value))
+  // 等历史补页结束后定位首条命中，避免每到一页就滚动一次。
+  watch([findOpen,messageQuery,fetchingHistory,messageOffset,onlyMatches,()=>active.value?.HistoryKey],()=>{
+    if(!findOpen.value || !messageQuery.value.trim() || fetchingHistory.value || messageOffset.value)return
+    if(matchIndex.value<0)jumpMessage(1)
+    else if(onlyMatches.value)jumpMessage(0)
+  },{flush:'post'})
   // 循环定位匹配项并暂停流式跟随。
   function jumpMessage(direction:number){
     const rows=matchingMessages.value
@@ -3656,7 +3662,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const t = draft.value?.text || ''
     if(filePicker.value)return []
     if (suffix.value) {
-      const needle = suffix.value[1].toLowerCase()
+      const needle = pathSearchTerm(suffix.value[1])
       const common = [...agents, quoteOption]
       if(active.value?.Project === standaloneChat) return common.filter(a=>a.toLowerCase().includes(needle))
       return [...common,'git',...directories.value.filter(p=>p.toLowerCase().includes(needle)).slice(0,4),...(paths.value||[])].filter(p=>p.toLowerCase().includes(needle)).slice(0,14)
@@ -4186,15 +4192,20 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       if (e.key === 'Escape' && !e.isComposing) showUsage(false)
       return
     }
-    if(services.workspaceView.value==='workflow' && (e.ctrlKey||e.metaKey) && e.key?.toLowerCase()==='f' && !settingsOpen.value && !review.value && !dashboard.value && !palette.value){
-      const search=window.document.querySelector<HTMLInputElement>('.planTools input')
-      if(search){e.preventDefault();search.focus();search.select()}
-      return
-    }
-    if(e.key==='Escape'&&findOpen.value&&!servicesOpen.value){toggleFind(false);return}
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&active.value?.Messages?.length&&!servicesOpen.value&&!settingsOpen.value&&!review.value&&!dashboard.value&&!palette.value){
-      e.preventDefault()
-      toggleFind(true)
+    const view = services.workspaceView.value
+    if(e.key==='Escape' && findOpen.value && view==='chat'){toggleFind(false);return}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key?.toLowerCase()==='f'&&!settingsOpen.value&&!palette.value){
+      if(view==='services' && projects.value.length){
+        e.preventDefault()
+        services.expanded.value=false
+        services.findService()
+      }else if(view==='workflow'||view==='automation'){
+        const search=window.document.querySelector<HTMLInputElement>('.planTools input:enabled')
+        if(search){e.preventDefault();search.focus();search.select()}
+      }else if(view==='chat' && (active.value?.Messages?.length || active.value?.HistoryCount)){
+        e.preventDefault()
+        toggleFind(true)
+      }
       return
     }
     if(e.key==='Escape'&&filePicker.value){
@@ -4221,6 +4232,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         else if (services.dockVisible.value && services.outputPanes.value.some(p => p.searchOpen)) {
           for (const p of services.outputPanes.value) if (p.searchOpen) p.find(false)
         }
+        else if (servicesOpen.value && services.serviceFindOpen.value) { e.preventDefault(); services.findService(false) }
         else if (servicesOpen.value && services.dockVisible.value) toggleDock()
         else if (servicesOpen.value && (services.serviceFilter.value !== 'all' || services.serviceGroup.value)) services.resetServiceFilters()
         else if (settings.fileDrawerOpen.value) services.toggleFileDrawer(false)
@@ -4251,12 +4263,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
 
   const diagnosing = ref(false)
 
-  // 安装和更新须确认来源，独立回执编号用于首次连接后继续登录。
+  // 首次安装须确认来源，独立回执编号用于首次连接后继续登录。
   async function manageCLI(agent:string,action:string,request?:number){
     if(cliBusy.value || cliPicking.value)return false
-    if(['installCLI','updateCLI'].includes(action)){
-      const verb=action==='installCLI'?'安装':'更新'
-      if(!await confirmAction(verb+' '+agent,'Orvix 将通过 Windows 程序包管理器'+verb+' '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
+    if(action==='installCLI'){
+      if(!await confirmAction('安装 '+agent,'Orvix 将通过 Windows 程序包管理器安装 '+agent+' 官方组件。继续即表示接受该组件的许可协议。'+(request?'完成后会自动检查登录状态。':'')))return false
     }
     if(cliBusy.value || cliPicking.value)return false
     try {
@@ -4359,7 +4370,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
   // ACP 的自动模式由当前账号与 Windows 终端沙箱共同决定。
   const agyAutoUnavailable = computed(() => activeLead.value === 'Antigravity' && state.agyCatalog.value?.Auto === false)
-  const permissionOptions = computed(() => [
+  const permissionModes = computed(() => [
     {id:'read', label:'只读', hint:'仅查看和分析，不修改文件'},
     {id:'review', label:'审核', hint:'修改文件或运行不受信任的命令前询问'},
     {id:'accept-edits',label:'自动编辑',disabled:!state.agyCatalog.value?.AcceptEdits,
@@ -4370,7 +4381,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   ].filter(item => item.id==='accept-edits'
     ? activeLead.value==='Antigravity' && (state.agyCatalog.value?.AcceptEdits || permission.value===item.id)
     : item.id !== 'review' || activeLead.value === 'Codex' || activeLead.value === 'Antigravity'))
-  const selectedPermission = computed(() => permissionOptions.value.find(item => item.id === permission.value)!)
+  const canPickPermission = computed(() => activeLead.value !== 'API' && !draft.value?.plan)
+  const permissionSummary = computed(() => canPickPermission.value ? ' · 访问权限：' + selectedPermission.value.label : '')
+  const permissionOptions = computed(() => permissionModes.value.filter(item => !item.disabled))
+  const selectedPermission = computed(() => permissionModes.value.find(item => item.id === permission.value)!)
 
   // 侧栏优先展示最近上报的执行模型，缺失时明确标注会话配置。
   function sessionModelIcon(s: Session) {
@@ -4935,6 +4949,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         // 忽略格式异常帧
       }
     })
+    es.addEventListener('host-notice', (ev: MessageEvent) => {
+      try {
+        window.receiveHostNotice?.(JSON.parse(ev.data))
+      } catch {
+        // 忽略格式异常帧
+      }
+    })
     es.onerror = () => {
       if(sse!==es)return
       if (connectionState.value !== 'unauthorized') {
@@ -5039,7 +5060,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
     dismissCollaborator, childrenByParent, subtaskById, parentSubtaskStats, activeSubtasks, activeSubtaskStats, openSubtaskId, activeSubtask, activeSubtaskDraft, subtaskBodyEl, subtaskInputEl, syncingSubtaskId, subtaskHistoryLoading, subtaskHistoryError, subtaskCardsFor, subtaskDraft, subtaskPermissionOptions, subtaskMode, setSubtaskMode, openSubtask, closeSubtaskDrawer, toggleSubtaskDrawer, loadSubtaskHistory, subtaskOutgoing, subtaskPartialHTML, sendSubtask, subtaskKeydown, canSyncSubtask, syncSubtask, subtaskReplies, subtaskCheckedReplies, subtaskQuestions, subtaskFileApproval, subtaskAnswersComplete, answerSubtaskQuestions,
-    permissionPopoverRoot, permissionTrigger, permissionPopoverStyle, togglePermissionPopover, permissionKeysDown, pickPermission,
+    permissionPopoverRoot, canPickPermission, permissionSummary, permissionPopoverStyle, togglePermissionPopover, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,
@@ -5056,6 +5077,6 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     previewImages, previewIndex, stepPreview, previewContextMenu, previewImg, previewZoom, previewAdding, addPreview, openHistoryImages,
     treeIndex, treeError, treeSteps, treeStep, treeRemaining, selectTreeConflict, reviewTree,
     treeOpening, treeFilesVisible, treeRows, goTreeStep, nextTreePending, chooseTreeSide, treeMergeKey,
-    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
+    stepAt, onHistoryClick, onPreviewError, composerAction, runComposerAction, followKeys, followHint, queueMode, canSteer, defaultSteer, followBlock, steerBlock, treeChoices, treeLoading, treePicker, treeFinishing, treePreview, developmentChoice, developmentModes, developmentLabel, chooseDevelopment, bindTree, finishTree, chooseTree, chooseMode, permissionModes, permissionOptions, selectedPermission, follow, enqueueFollow, removeFollow, resumeFollow, diagnostics, diagnosing, diagnoseCLI, cliUpdate, cliBusy, cliAgent, cliMessage, cliPicking, manageCLI, pickAgentCLI, restoreAgent, logoutProfile,
   }
 }

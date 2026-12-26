@@ -248,7 +248,7 @@ func projectRuntime(p Project, c runtimeCatalog) runtimePlan {
 	first := func(files ...string) string {
 		for _, name := range files {
 			b, _ := os.ReadFile(filepath.Join(p.Dir, name))
-			if v := strings.TrimSpace(string(b)); v != "" {
+			if v := strings.TrimSpace(strings.TrimPrefix(string(b), "\uFEFF")); v != "" {
 				return v
 			}
 		}
@@ -286,7 +286,18 @@ func projectRuntime(p Project, c runtimeCatalog) runtimePlan {
 			_ = json.Unmarshal([]byte(rawPkg), &pkg)
 			plan.packageManager = pkg.PackageManager
 		}
-		spec := first(".nvmrc", ".node-version")
+		// nvm 允许空行、整行注释与版本后的行尾注释。
+		var versions []string
+		for line := range strings.SplitSeq(first(".nvmrc"), "\n") {
+			value, _, _ := strings.Cut(line, "#")
+			if value = strings.TrimSpace(value); value != "" {
+				versions = append(versions, value)
+			}
+		}
+		spec := strings.Join(versions, " ")
+		if spec == "" {
+			spec = first(".node-version")
+		}
 		if spec == "" {
 			spec = pkg.Volta.Node
 		}
@@ -455,17 +466,16 @@ func buildChildEnvironment(base []string, p Project, plan runtimePlan, extraEnv 
 			path = v
 		}
 	}
-	scanJavaHome := func(raw string) {
-		for line := range strings.SplitSeq(raw, "\n") {
+	// 与项目保存校验一致，兼容 CR、LF、CRLF 混用，避免后一项混入前一项的值。
+	blocks := append([]string{p.Env}, extraEnv...)
+	for i, raw := range blocks {
+		blocks[i] = strings.ReplaceAll(raw, "\r", "\n")
+		for line := range strings.SplitSeq(blocks[i], "\n") {
 			key, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 			if ok && strings.EqualFold(key, "JAVA_HOME") {
 				javaHome = v
 			}
 		}
-	}
-	scanJavaHome(p.Env)
-	for _, extra := range extraEnv {
-		scanJavaHome(extra)
 	}
 	if javaHome == "" && plan.javaSource == "未匹配" {
 		return nil, fmt.Errorf("未找到匹配的 JDK（%s），请安装或在项目设置中手动选择", plan.javaSpec)
@@ -511,16 +521,12 @@ func buildChildEnvironment(base []string, p Project, plan runtimePlan, extraEnv 
 		}
 		set("PATH=" + strings.Join(dirs, ";"))
 	}
-	applyBlock := func(raw string) {
+	for _, raw := range blocks {
 		for line := range strings.SplitSeq(raw, "\n") {
 			if trimmed := strings.TrimSpace(line); trimmed != "" {
 				set(trimmed)
 			}
 		}
-	}
-	applyBlock(p.Env)
-	for _, extra := range extraEnv {
-		applyBlock(extra)
 	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {

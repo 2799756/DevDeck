@@ -35,12 +35,23 @@
   color: var(--muted); cursor: pointer; white-space: nowrap; user-select: none;
 }
 .chatSearchBar label input { margin: 0; }
+.chatFindControls { display:flex; gap:8px; align-items:center; flex:none }
+@container workspaceStage (max-width: 500px) {
+  .chatSearchBar { gap:4px 8px; padding:4px 9px }
+  .chatSearchBar input[type="search"] { min-width:0 }
+  .chatFindControls { order:1; flex-basis:100%; justify-content:flex-end }
+  .chatFindControls label { order:-1; margin-right:auto }
+}
 .chatSearchCount { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msgItem.highlightJump .sentImages .attachThumb,
 .msgItem.highlightJump .userBubble,
 .msgItem.highlightJump .mdBody {
   box-shadow: 0 0 0 2px var(--amber); transition: box-shadow .25s ease;
 }
-.msgItem.highlightJump .mdBody { border-radius: var(--radius-md); }
+.msgItem.highlightJump .mdBody {
+  border-radius: var(--radius-xs); background:var(--amber-soft);
+  box-shadow: 0 0 0 5px var(--amber-soft), -8px 0 0 -2px var(--amber);
+}
 
 /* 对话区锚点与回到底部控制 */
 .chatScrollWrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

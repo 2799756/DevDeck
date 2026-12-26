@@ -1,11 +1,12 @@
 import { isSteer, standaloneChat } from './types'
 import { createStaticVNode, defineComponent, h, type PropType } from 'vue'
-import { confirmOpen } from './confirm'
+import { confirmOpen, showNoticeDialog } from './confirm'
 import { highlightCode } from './format'
 import { createSettings } from './settings'
 import { createChat } from './chat'
 import { createDesk } from './desk'
 import { createWorkflow } from './workflow'
+import { createAutomation } from './automation'
 import { createServices } from './services'
 import { createUsage, type QuotaAction } from './usage'
 import { createAgentHub } from './agentHub'
@@ -239,6 +240,15 @@ function toggleFileDiffs(event:MouseEvent){
   rows.forEach(row => row.open = open)
 }
 
+// ACP 的网页搜索标题可能是 JSON 字符串加工具后缀，原文保留在提示中。
+function workStepTitle(a:Activity) {
+  if (a.Kind !== 'search') return a.Title
+  const raw = a.Title === '搜索资料' && a.Detail ? a.Detail : a.Title
+  const match = /^(".*") on Web$/.exec(raw)
+  if (!match) return raw
+  try { return JSON.parse(match[1]) || raw } catch { return raw }
+}
+
 // 搜索和读取从第一条开始显示次数，标题始终位于明细上方。
 function workLabel(steps:Activity[]){
   if(steps[0].Files?.length) return steps[0].Detail || '已变更 '+steps[0].Files.length+' 个文件'
@@ -249,7 +259,8 @@ function workLabel(steps:Activity[]){
   if(steps[0].Kind!=='search' && steps[0].Kind!=='read') return steps[0].Title
   const searches=steps.filter(a=>a.Kind==='search').length
   const reads=steps.length-searches
-  return [searches && '搜索 '+searches+' 次', reads && '读取 '+reads+' 次'].filter(Boolean).join('，')
+  const done=steps.every(a=>a.Status==='done')
+  return [searches && (done?'已搜索 ':'搜索 ')+searches+' 次', reads && (done?'已读取 ':'读取 ')+reads+' 次'].filter(Boolean).join('，')
 }
 
 // 只显示工具类别，避免在计时栏重复命令、路径和执行参数。
@@ -354,6 +365,13 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600))
     return parts.map(n => String(n).padStart(2, '0')).join(':')
   }
+  // 完成后使用自然时长，进行中仍用固定宽度的时钟。
+  function elapsedLabel(millis:number) {
+    if (millis < 10000) return replyDuration(millis).replace('s',' 秒')
+    const total=Math.floor(millis/1000)
+    const hours=Math.floor(total/3600), minutes=Math.floor(total/60)%60
+    return [hours && hours+' 小时', minutes && minutes+' 分', total%60 && total%60+' 秒'].filter(Boolean).join(' ')
+  }
   // 引导截断上一段计时，审批记录不改变分段，切换与子线程同步标记不计耗时。普通回复沿用后端耗时。
   function segmentTime(m: Message, i: number) {
     if (m.Role === 'switch' || m.Role === 'subtask-sync' || (m.User && !isSteer(m))) return ''
@@ -366,14 +384,14 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     if ((m.User || continued) && m.At && prev?.User && prev.At && m.At >= prev.At) {
       millis = m.At - prev.At
     } else if (m.User || millis <= 0) return ''
-    return (continued ? '继续工作了 ' : '工作了 ') + replyDuration(millis)
+    return (continued ? '继续工作了 ' : '工作了 ') + elapsedLabel(millis)
   }
   // 引导后只展示最后一段，普通回答直接使用模型结束时的耗时。
   const finishedTime = computed(() => {
     const f = state.active.value?.Finish
     if (!f) return ''
     const {continued, started} = timeline.value
-    return replyDuration(continued && started ? Math.max(0,f.At-started) : f.Millis)
+    return elapsedLabel(continued && started ? Math.max(0,f.At-started) : f.Millis)
   })
   // 仅计时组件订阅时钟，避免每秒重绘整段对话。
   function RunTime({started}: {started:number}) {
@@ -429,11 +447,11 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     )
   }
   const expandedPrompts = ref(new Set<number>())
-  const collapsedProcesses = ref(new Set<number>())
-  watch(state.current, () => collapsedProcesses.value.clear(), {flush:'sync'})
-  // 按回复独立收起或恢复整轮过程，正文始终可见。
+  const expandedProcesses = ref(new Set<number>())
+  watch(state.current, () => expandedProcesses.value.clear(), {flush:'sync'})
+  // 完成后默认收起，按回复独立展开整轮过程，正文始终可见。
   function toggleProcess(i:number) {
-    if (!collapsedProcesses.value.delete(i)) collapsedProcesses.value.add(i)
+    if (!expandedProcesses.value.delete(i)) expandedProcesses.value.add(i)
   }
   watch(state.current, () => expandedPrompts.value.clear(), {flush:'sync'})
   // 按消息独立切换正文，保留原文供复制和重发。
@@ -459,7 +477,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
       let hasProcess = groups.length > 0
       segment?.before.forEach((items, i) => {
         if (workGroups(items).length) hasProcess = true
-        if (!collapsedProcesses.value.has(row.i)) before.set(i, items)
+        if (expandedProcesses.value.has(row.i)) before.set(i, items)
       })
       return {
         ...row, time:segmentTime(row.m, row.i), groups, hasProcess,
@@ -470,7 +488,7 @@ function createChatView(state:PanelState,chat:ReturnType<typeof createChat>){
     return replies.map(row => ({...row, prior:before.get(row.i) || (liveExpanded.value ? timeline.value.before.get(row.i) : undefined)}))
   })
   return {
-    replyRows, isSteer, expandedPrompts, togglePrompt, collapsedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
+    replyRows, isSteer, expandedPrompts, togglePrompt, expandedProcesses, toggleProcess, workGroups, liveWorkGroups, workLabel, workStepTitle, workIcons, timeline, liveGroups, liveNote, hasLiveProcess, liveExpanded, liveStatus, liveTrack, RunTime, replies, checkedReplies, questions, complete, answerQuestions,
     renderMarkdown, StreamBody, FileDiff, toggleFileDiffs, fileApproval, stripAnsiText, agentBadge, agentMeta, agentIconSvg, formatModelName,
     formatEffortLabel, formatEffortShort, formatDuration, replyDuration, finishedTime,
   }
@@ -490,6 +508,11 @@ function setup() {
     forkAt: i => chat.forkAt(i),
     togglePalette: () => chat.togglePalette(),
     openGit: () => void git.openChanges(git.gitEntry.value.mode),
+    openCheckpoint: async s => {
+      if (state.current.value !== s.ID) await chat.select(s)
+      if (state.current.value === s.ID && state.active.value?.Project === s.Project)
+        await git.openChanges('checkpoint')
+    },
     openSecrets: () => chat.openSecrets(),
     findMessages: () => chat.controls.toggleFind(true),
     rememberPreference: (id,text) => void workflow.capture(id,text),
@@ -523,7 +546,7 @@ function setup() {
     if(path!==r.Path)items.push({label:'查看差异',run:()=>git.openChanges(r.Mode,path,'review','',true)})
     if(local && file?.Kind!=='D')items.push({label:'在编辑器中打开',run:()=>services.openEditorFile(r.Project,path,0)})
     items.push({label:'复制相对路径',run:()=>api.copyPlainText(path)})
-    if(r.Mode!=='round' && r.Git && !git.gitRemoteBusy.value){
+    if(['work','index'].includes(r.Mode) && r.Git && !git.gitRemoteBusy.value){
       items.push({divider:true})
       if(conflict && local)items.push({label:'解决冲突…',run:()=>git.openMerge(path)})
       else if(!conflict){
@@ -542,12 +565,13 @@ function setup() {
   const chat = createChat(state, api, git, usage, services, settings, ready, () => desk.open('quote'))
   const desk = createDesk(state,api,chat,services)
   const workflow = createWorkflow(state,api,chat,settings,services)
+  const automation = createAutomation(state,api,chat,settings,services)
   chat.setPreferenceRecorder(workflow.capture)
   const hub = createAgentHub(state, chat, usage, settings, api)
   chat.setAgentHubCloser(() => { void hub.closeHub() })
   // 任意全屏弹层、模态确认框、菜单或图片灯箱打开时自动暂隐右侧原生 WebView2，避免原生子窗口穿透覆盖弹层。
   const browserObscured = computed(() =>
-    !!desk.mode || !!desk.markup.src || services.workspaceView.value==='inbox' || workflow.visible || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
+    !!desk.mode || !!desk.markup.src || workflow.visible || automation.visible || confirmOpen.value || chat.secretOpen.value || services.filePreviewOpen.value || settings.globalSettingsOpen.value || usage.agentHubOpen.value ||
     chat.palette.value || usage.dashboard.value || !!git.review.value || services.settingsOpen.value ||
     !!chat.controls.lightbox.value || chat.treePicker.value || !!chat.treePreview.value || services.ctxMenu.value.open ||
     services.svcPickerOpen.value || services.filterMenuOpen.value,
@@ -564,6 +588,17 @@ function setup() {
   if (typeof window !== 'undefined') {
     window.receiveBrowserState = browser.receiveBrowserState
     window.receiveBrowserPicked = browser.receiveBrowserPicked
+    window.receiveHostNotice = notice => {
+      const message = String(notice?.message || '').trim()
+      if (!message) return
+      const title = String(notice?.title || '').trim() || '提示'
+      const actionLabel = notice?.action === 'shortcuts' ? '前往设置' : ''
+      void showNoticeDialog(title, message, actionLabel).then(go => {
+        if (go && notice?.action === 'shortcuts') {
+          void settings.openGlobalSettings('shortcuts')
+        }
+      })
+    }
   }
   // 聚合各平台多账号额度、分平台刷新态与消耗节奏，供「用量中心 → 账号额度」展示。
   const quotaOverview = computed(() => usage.buildQuotaOverview({
@@ -643,7 +678,7 @@ function setup() {
   const bindings = {
     ...state, ...services, ...settings, ...usage, ...git, ...controls, ...chatBindings, ...browser,
     mountSelectLabel, revealModalTab, toast: api.toast, chatToast, showToast: api.showToast, copyPlainText: api.copyPlainText,
-    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, desk, mark:desk.markup,
+    openGitFileMenu, openGitCommitMenu, ...hub, standaloneChat, workflow, automation, desk, mark:desk.markup,
     quotaOverview, refreshQuotaAll, refreshQuotaAccount, runQuotaAction,
     ...createChatView(state,chat),
     groupedProjects: computed(() => services.groupProjects(chat.filteredProjects.value)),

@@ -13,29 +13,9 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  const {workspaceView}=services
  const {showToast,apiRequest}=api
  const markup=createMarkup(state,api,chat)
- const mode=ref<''|'stash'|'quote'>(''),query=ref(''),source=ref(0),filter=ref('全部')
+ const mode=ref<''|'stash'|'quote'>(''),query=ref(''),source=ref(0)
  const projectName=(s:Session)=>state.projects.value.find(p=>p.ID===s.Project)?.Name||'独立对话'
  const find=(id:number)=>state.sessions.value.find(s=>s.ID===id&&!s.Detached)
- const labels=['待回答','待审批','测试失败','执行异常','待合并','已完成']
- function category(s:Session){
-   if(s.Status==='待确认')return s.AwaitingInput?'待回答':'待审批'
-   if(chat.testsFailed(s))return '测试失败'
-   if(s.TreeIssue||s.Status==='失败'||s.Status==='超时')return '执行异常'
-   if(s.Status==='已完成'&&s.Parallel&&!s.TreeApplied&&!s.TreeWaiting&&!s.TreeApplying)return '待合并'
-   return s.Status==='已完成'?'已完成':''
- }
- // 映射收件箱状态语义色，区分异常阻断、待决策、待合并与已完成。
- function tone(label:string){
-   if(label==='测试失败'||label==='执行异常')return 'danger'
-   if(label==='待回答'||label==='待审批')return 'warn'
-   if(label==='待合并')return 'brand'
-   if(label==='已完成')return 'done'
-   return 'muted'
- }
- const inbox=computed(()=>saved.value.filter(s=>!s.Detached&&s.Status!=='已归档'&&category(s)).map(s=>({s,label:category(s),unread:s.Status==='已完成'&&chat.pendingView.has(s.ID)}))
- .sort((a,b)=>labels.indexOf(a.label)-labels.indexOf(b.label)||Number(b.unread)-Number(a.unread)||(b.s.LastMessageAt||b.s.ID)-(a.s.LastMessageAt||a.s.ID)))
- const count=computed(()=>inbox.value.filter(r=>r.unread||r.label!=='已完成').length)
- const shown=computed(()=>inbox.value.filter(r=>filter.value==='全部'||(filter.value==='未查看'?r.unread:filter.value===r.label)))
  function jump(s:Session){
    const parent=s.ParentID?find(s.ParentID):s
    if(!parent)return showToast('找不到所属会话')
@@ -69,10 +49,18 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  })
  watch(saved,()=>{if(panes.value.some(n=>!find(n)))panes.value=panes.value.filter(n=>!!find(n))})
  function resize(e:PointerEvent){
-   const handle=e.currentTarget as HTMLElement,rect=handle.parentElement!.getBoundingClientRect()
+   const handle=e.currentTarget as HTMLElement
+   const sides=handle.parentElement!,stage=sides.parentElement!
+   if(e.button!==0||!e.isPrimary||handle.onpointermove||!stage.clientWidth)return
+   // 按实际显示宽度和鼠标位移计算，避免按下时跳到限宽位置。
+   const initial=sides.getBoundingClientRect().width,total=stage.clientWidth
    handle.setPointerCapture(e.pointerId)
-   handle.onpointermove=ev=>{width.value=Math.min(65,Math.max(25,(rect.right-ev.clientX)*100/rect.width))}
-   handle.onlostpointercapture=()=>{handle.onpointermove=null}
+   handle.onpointermove=ev=>{
+     if(ev.pointerId===e.pointerId)width.value=Math.min(65,Math.max(25,(initial+e.clientX-ev.clientX)*100/total))
+   }
+   handle.onlostpointercapture=ev=>{
+     if(ev.pointerId===e.pointerId)handle.onpointermove=handle.onlostpointercapture=null
+   }
  }
  const target=computed(()=>mode.value==='quote'?find(source.value):undefined)
  const candidates=computed(()=>saved.value.filter(s=>!s.Detached&&!s.ParentID&&s.ID!==current.value&&
@@ -97,8 +85,9 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  watch(()=>subscribed.value.map(id=>id+':'+find(id)?.HistoryKey).join(','),()=>{
    for(const id of cache.keys())if(!subscribed.value.includes(id))cache.delete(id)
-   for(const id of target.value?[target.value.ID]:[]){
-     const s=find(id)
+   const s=target.value
+   if(s){
+     const id=s.ID
      if(s?.HistoryKey&&cache.get(id)?.Key!==s.HistoryKey)void load(s)
      if(!s?.HistoryKey){cache.delete(id);errors.delete(id)}
    }
@@ -133,13 +122,14 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
  }
  function sortOver(e:DragEvent,s:Session,pane:boolean){
    if(pane!==fromPane.value)return
-   dragging.value=before.value=after.value=0
-   if(!canSort(s,pane)||!e.dataTransfer)return
+   dragging.value=0
+   if(!canSort(s,pane)||!e.dataTransfer){before.value=after.value=0;return}
    e.preventDefault()
    e.dataTransfer.dropEffect='move'
    const rect=(e.currentTarget as HTMLElement).getBoundingClientRect()
-   if(e.clientY<rect.top+rect.height/2)before.value=s.ID
-   else after.value=s.ID
+   const above=e.clientY<rect.top+rect.height/2
+   before.value=above?s.ID:0
+   after.value=above?0:s.ID
  }
  function sortDrop(e:DragEvent,s:Session,pane:boolean){
    if(!canSort(s,pane)||Number(e.dataTransfer?.getData(sessionType))!==moving.value)return
@@ -226,7 +216,7 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    }catch(e){error.value=String(e);showToast(error.value)}
    finally{saving.value=false}
  }
- return reactive({markup,mode,query,filter,labels,tone,count,shown,jump,projectName,split,sides,panes,width,resize,remove,pin,
+ return reactive({markup,mode,query,projectName,split,sides,panes,width,resize,remove,pin,
  dragging,dragHint,dragTitle,sortOver,sortDrop,fromPane,before,after,expandedPane,selectPane,startDrag,endDrag,dragOver,dropSplit,
  target,candidates,edited,quoteError,messages,cache,errors,load,excerpt,extract,open,drop,quote,actions,entries,saving,error,stash})
 }

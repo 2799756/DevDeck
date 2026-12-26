@@ -195,6 +195,10 @@ func redactExcerpt(raw string) string {
 	if strings.Contains(strings.ToUpper(raw), "PRIVATE KEY") {
 		return "（选区含私钥标记，已隐藏全部内容）"
 	}
+	// URL、请求头和键值规则都要求冒号或等号，其余三类仍按原规则检查。
+	if !strings.ContainsAny(raw, ":=\r\n") && !redactBearerTok.MatchString(raw) && !redactSecretPref.MatchString(raw) && !redactCLIFlag.MatchString(raw) {
+		return strings.TrimSpace(raw)
+	}
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"), "\n")
 	for i, line := range lines {
 		line = redactURLCreds.ReplaceAllString(line, "${1}[已脱敏]@")

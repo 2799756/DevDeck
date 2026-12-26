@@ -13,6 +13,45 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestRestartConfigChange(t *testing.T) {
+	for _, mode := range []string{"command", "disabled", "remove", "rename", "saveFailure"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			task := Task{ID: "s", Name: "服务", Service: true, AutoRestart: true, Command: "echo old"}
+			p := Project{ID: "p", Name: "项目", Dir: dir, Tasks: []Task{task}}
+			r := &run{Info: Info{Phase: "restarting", Status: "failed", RestartAt: time.Now().Add(time.Hour).UnixMilli()}, restartTimer: time.AfterFunc(time.Hour, func() {})}
+			defer r.restartTimer.Stop()
+			a := &App{projects: []Project{p}, runs: map[string]*run{"s": r}, file: filepath.Join(dir, "projects.json")}
+			switch mode {
+			case "command":
+				task.Command = "echo changed"
+			case "disabled":
+				task.AutoRestart = false
+			case "rename":
+				task.Name = "显示名称"
+			case "saveFailure":
+				a.file = filepath.Join(dir, "missing", "projects.json")
+				task.AutoRestart = false
+			}
+			p.Tasks = []Task{task}
+			if mode == "remove" {
+				p.Tasks = nil
+			}
+			err := a.SaveProject(p)
+			if (err != nil) != (mode == "saveFailure") {
+				t.Fatal(err)
+			}
+			if mode == "rename" || mode == "saveFailure" {
+				if r.stop || r.restartTimer == nil || r.Phase != "restarting" {
+					t.Fatal("误取消重启")
+				}
+			} else if !r.stop || r.restartTimer != nil || r.RestartAt != 0 || r.Phase == "restarting" {
+				t.Fatal("旧配置仍会自动重启")
+			}
+		})
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	d := t.TempDir()
 	a := &App{runs: map[string]*run{}, file: filepath.Join(d, "projects.json")}

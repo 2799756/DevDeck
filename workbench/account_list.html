@@ -9,7 +9,8 @@
 
       <template v-if="instances.canAdd || instances.canMountExisting">
         <div class="addModeGrid" :class="{ threeCol: hubView.provider === 'Codex' }" role="group" :aria-label="hubView.provider + ' 添加方式'">
-          <button v-if="instances.canAdd" type="button" class="addModeCard primary"
+          <button v-if="instances.canAdd" type="button" class="addModeCard"
+                  :class="{ primary: !codexProviderForm && !mountOpen }"
                   :disabled="hubLocked || instances.addingBlocked || !!cliBusy"
                   @click="addHubAccount()">
             <strong>{{ hubView.provider === 'Codex' ? (instances.saving ? '正在连接…' : '登录官方账号') : (instances.saving ? '正在连接…' : '登录新账号') }}</strong>
@@ -73,7 +74,14 @@
             <input type="password" autocomplete="new-password" v-model="codexProviderKey"
                    placeholder="sk-…">
           </label>
-          <div class="configField wide">
+          <label class="configField">
+            <span>Codex 资源目录</span>
+            <select v-model="codexProviderForm.Independent" :disabled="hubBusy" aria-label="Codex 资源目录">
+              <option :value="false">复用已有目录的资源</option>
+              <option :value="true">新建独立目录</option>
+            </select>
+          </label>
+          <div class="configField">
             <span>初始模型 ID（可选）</span>
             <div class="codexModelCombo">
               <input type="text" maxlength="128" autocomplete="off" spellcheck="false"
@@ -87,6 +95,13 @@
                         :aria-selected="codexProviderForm.Model === m"
                         @mousedown.prevent @click="pickCodexProviderModel(m)">{{ m }}</button>
               </div>
+            </div>
+          </div>
+          <div v-if="!codexProviderForm.Independent" class="configField wide">
+            <span>资源来源（认证和接口配置独立）</span>
+            <div class="inlinePathRow">
+              <input type="text" v-model.trim="codexProviderForm.ResourceHome" :disabled="hubBusy" placeholder="默认使用用户主目录下的 .codex" aria-label="Codex 资源来源" spellcheck="false">
+              <button type="button" :disabled="hubBusy" @click="pickCodexResourceFolder()">选择文件夹…</button>
             </div>
           </div>
         </div>

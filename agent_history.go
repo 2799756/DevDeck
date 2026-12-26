@@ -98,6 +98,7 @@ type chatSession struct {
 	AwaitingInput                                 bool              `json:",omitempty"`
 	Interaction                                   *codexInteraction `json:",omitempty"`
 	InstanceTokens                                map[string]int64  `json:",omitempty"`
+	CallMillis                                    int64             `json:",omitempty"`
 	Profile, ProfileKey, ClaudeProfile, ClaudeKey string
 	Diagnosis, FailedAgent                        string
 	Started                                       int64
@@ -161,7 +162,10 @@ type chatSession struct {
 	LastMessageAt                       int64 `json:",omitempty"`
 }
 
+const maxChatPromptBytes = 16000
+
 type chatCommand struct {
+	automation                                  *automationCommand
 	treeProgress                                func(string)
 	KeepSelection                               bool `json:",omitempty"`
 	treeReply                                   chan treeApplyResult
@@ -194,7 +198,7 @@ type chatCommand struct {
 }
 
 type chatStore struct {
-	observed           []int // 分屏只订阅额外主会话，不改变编辑焦点。
+	observed           []int // 分屏和引用按 ID 订阅额外会话，不改变编辑焦点。
 	db                 *sql.DB
 	agyLabels          map[string]string
 	relays             []relayAccount
@@ -349,12 +353,12 @@ func (store *chatStore) snapshot(dirs map[string]string, selected int) []chatSes
 
 // sessionSummaries 已保存的空闲对话通过独立接口分页，当前主会话及其直属子线程推送完整状态。
 func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, paged bool) []chatSession {
-	list := []chatSession{}
+	list := make([]chatSession, 0, len(store.items))
 	for _, s := range store.items {
 		if !s.belongsTo(dirs) {
 			continue
 		}
-		visible := s.ID == selected || (selected > 0 && s.ParentID == selected) || (s.ParentID == 0 && slices.Contains(store.observed, s.ID))
+		visible := s.ID == selected || (selected > 0 && s.ParentID == selected) || slices.Contains(store.observed, s.ID)
 		separate := paged && s.canPageHistory() && s.ParentID == 0
 		if visible && !separate {
 			if store.ensureBody(s) != nil {
@@ -410,7 +414,9 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		}
 		if len(item.Stats) > 0 {
 			item.InstanceTokens = map[string]int64{}
+			item.CallMillis = 0
 			for _, stat := range item.Stats {
+				item.CallMillis += stat.Millis
 				if stat.Tokens != nil {
 					item.InstanceTokens[stat.Agent] += stat.Tokens.Total
 				}
@@ -433,6 +439,16 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		list = append(list, item)
 	}
 	return list
+}
+
+func (s *chatSession) appendPartial(delta string) {
+	if s.stream == nil {
+		s.stream = new(strings.Builder)
+		s.stream.Grow(len(s.Partial) + len(delta))
+		s.stream.WriteString(s.Partial)
+	}
+	s.stream.WriteString(delta)
+	s.Partial = s.stream.String()
 }
 
 // trimActivities 优先淘汰已结束的普通步骤，保留编辑和仍在运行的操作。
@@ -624,12 +640,7 @@ func (store *chatStore) update(e agentEvent) {
 	}
 	if e.Delta != "" {
 		if len(s.Partial)+len(e.Delta) <= maxLogBytes {
-			if s.stream == nil {
-				s.stream = new(strings.Builder)
-				s.stream.WriteString(s.Partial)
-			}
-			s.stream.WriteString(e.Delta)
-			s.Partial = s.stream.String()
+			s.appendPartial(e.Delta)
 		}
 		return
 	}
@@ -875,7 +886,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 				}
 			}
 			text := strings.TrimSpace(cmd.Request.Prompt)
-			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || text == "" || len(text) > 16000 || strings.HasPrefix(text, "/") {
+			if job == nil || job.stopping || job.steer == nil || !s.CanSteer || s.Status != "进行中" || s.steering != 0 || cmd.SendID != s.SendID || cmd.FollowID <= 0 || cmd.FollowID <= s.SteerID || !s.belongsTo(dirs) || cmd.Request.Project != s.Project || text == "" || len(text) > maxChatPromptBytes || strings.HasPrefix(text, "/") {
 				return fmt.Errorf("当前轮次无法引导，请检查会话状态和消息内容")
 			}
 			q := agentRequest{ID: s.ID, Project: s.Project, Lead: s.Lead, Helper: s.Helper, Prompt: text, ImageURLs: cmd.Request.images(), AttachedFiles: cmd.Request.AttachedFiles, UploadedFiles: cmd.Request.UploadedFiles}
@@ -919,7 +930,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			default:
 				return fmt.Errorf("未知追加任务权限")
 			}
-			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > 16000 || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
+			if !s.interrupted() || s.SendID != cmd.SendID || cmd.FollowID <= 0 || len(s.Follows) >= 3 || len(s.Follows) > 0 && s.Follows[0].Paused || q.Project != s.Project || q.Lead != "" && q.Lead != s.Lead || q.Compact || len(q.Prompt) > maxChatPromptBytes || strings.HasPrefix(strings.TrimSpace(q.Prompt), "/") {
 				return fmt.Errorf("追加任务已失效、队列已满或请求无效")
 			}
 			if s.ParentID > 0 && (q.Helper != "" || q.Second != "") {
@@ -1200,7 +1211,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 			if err := q.validate(dir); err != nil {
 				return err
 			}
-			if len(q.Prompt) > 16000 {
+			if len(q.Prompt) > maxChatPromptBytes {
 				return fmt.Errorf("消息过长")
 			}
 			tree, err := createSessionTree(dir, cmd)
@@ -1231,7 +1242,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 		return err
 	}
 
-	if len(q.Prompt) > 16000 {
+	if len(q.Prompt) > maxChatPromptBytes {
 		return fmt.Errorf("消息过长")
 	}
 	titlePrompt := q.Prompt

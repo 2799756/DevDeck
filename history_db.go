@@ -127,7 +127,11 @@ func (store *chatStore) loadIndex() error {
 		}
 		s.lazy, s.saved = true, true
 		s.historyCount = count
-		s.refreshHistoryKey()
+		// 旧库没有持久化版本号，首次改写前仍使用窗口内的随机标识。
+		s.historyKey, s.HistoryKey = s.HistoryKey, ""
+		if s.historyKey == "" {
+			s.refreshHistoryKey()
+		}
 		s.CanSteer = false
 		store.items = append(store.items, s)
 	}
@@ -249,15 +253,21 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 			return err
 		}
 	}
-	for _, s := range dirty {
+	// 版本与正文同一事务写入，提交失败时仍保留原来的可见版本。
+	type revision struct {
+		key   string
+		count int
+	}
+	revisions := make([]revision, len(dirty))
+	for i, s := range dirty {
 		lazy := s.lazy
 		if err := store.ensureBody(s); err != nil {
 			return err
 		}
-		if err := writeSession(tx, s); err != nil {
+		revisions[i] = revision{id(), len(s.Messages)}
+		if err := writeSession(tx, s, revisions[i].key); err != nil {
 			return fmt.Errorf("保存会话 %d：%w", s.ID, err)
 		}
-		s.historyCount = len(s.Messages)
 		if lazy {
 			s.Messages = nil
 			s.lazy = true
@@ -301,9 +311,9 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	for _, s := range dirty {
+	for i, s := range dirty {
 		s.saved = true
-		s.refreshHistoryKey()
+		s.historyKey, s.historyCount = revisions[i].key, revisions[i].count
 		for i := range s.Messages {
 			s.Messages[i].images = nil
 		}
@@ -317,8 +327,9 @@ func (store *chatStore) persist(db *sql.DB, initial bool) error {
 }
 
 // writeSession 摘要剔除临时交互和流式文本，正文按消息独立保存。
-func writeSession(tx *sql.Tx, s *chatSession) error {
+func writeSession(tx *sql.Tx, s *chatSession, key string) error {
 	meta := *s
+	meta.HistoryKey = key
 	meta.Messages = nil
 	meta.Interaction = nil
 	meta.CanSteer = false

@@ -80,6 +80,25 @@ func TestProjectFileStatus(t *testing.T) {
 	}
 }
 
+// 同一层的文件名总长度超过 Windows 命令行上限时，首尾文件均应有状态。
+func TestProjectFileStatusLongArguments(t *testing.T) {
+	dir := worktreeFixture(t)
+	for i := range 320 {
+		name := strconv.Itoa(i) + " " + strings.Repeat("a", 108) + ".go"
+		writePreviewFixture(t, dir, "src/"+name, "package main")
+	}
+	rows, err := listProjectDir(dir, "src")
+	if err != nil || len(rows) != 321 {
+		t.Fatal(err, len(rows))
+	}
+	markProjectFileStatus(t.Context(), filepath.Join(dir, "src"), rows)
+	for _, row := range rows {
+		if row.Name != "base.go" && row.GitStatus != "未跟踪" {
+			t.Fatal(row.Name, row.GitStatus)
+		}
+	}
+}
+
 // TestListProjectDir 检查分层、排序及敏感路径过滤。
 func TestListProjectDir(t *testing.T) {
 	d := t.TempDir()
@@ -146,6 +165,10 @@ func TestMentionCandidates(t *testing.T) {
 	files, dirs := listProjectMentionCandidates(t.Context(), d, "SRC", 64)
 	if !slices.Equal(files, []string{"Src/sub/a.go"}) || !slices.Contains(dirs, "Src/sub") {
 		t.Fatal(files, dirs)
+	}
+	files, _ = listProjectMentionCandidates(t.Context(), d, ".\\Src\\sub\\a", 64)
+	if !slices.Equal(files, []string{"Src/sub/a.go"}) {
+		t.Fatal("Windows 路径未命中", files)
 	}
 	d = worktreeFixture(t)
 	writePreviewFixture(t, d, "src/new.go", "x")

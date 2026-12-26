@@ -20,8 +20,9 @@
   border-radius: 22.4%;
   overflow: hidden;
   background: var(--surface);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-card);
 }
+.chatWelcome .startSymbol { width: 42px; height: 42px; flex: none; margin: 0; }
 
 /* 输入区工具保持轻量全胶囊秩序，悬停或展开时柔和凸显 Apple 浅蓝选中态。 */
 .composerLeft .chipBtn { gap: 5px; padding-inline: 10px; white-space: nowrap; border: 1px solid transparent; }

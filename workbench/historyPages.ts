@@ -5,7 +5,7 @@ import type { createApi } from './api'
 type Page = {Key:string; Start:number; Total:number; Messages:Message[]}
 
 // 最近十个会话仅在本窗口内缓存，按落盘版本隔离预读和翻页请求。
-export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<typeof createApi>, scroll:()=>void, hidden:Ref<boolean>){
+export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<typeof createApi>, scroll:()=>void, hidden:Ref<boolean>, query:Ref<string>){
   const recent=new Map<string,Message[]>()
   const requests=new Map<string,Promise<Page>>()
   const error=ref(''), fetching=ref(false)
@@ -88,8 +88,13 @@ export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<ty
     },120)
   }
 
-  // 每次上移一页，搜索和交接时才补齐更早的消息。
-  async function earlier(all=false){
+  // 搜索中切换到新版本时，等首屏就绪再补页。失败后由用户手动重试。
+  watch([query,()=>active.value?.HistoryKey,()=>!!active.value?.Messages?.length],()=>{
+    if(query.value.trim() && active.value?.Messages?.length && offset.value && !fetching.value && !error.value)void earlier()
+  })
+
+  // 翻页过程中也可开始或结束查找，每页完成时按最新查询状态决定是否继续。
+  async function earlier(){
     const s=active.value,key=s?.HistoryKey,ticket=generation
     if(!s||!key||!offset.value)return true
     error.value=''
@@ -101,7 +106,7 @@ export function useHistoryPages(active:Ref<Session|undefined>, api:ReturnType<ty
         const current=active.value
         if(ticket!==generation||current?.ID!==s.ID||current.HistoryKey!==key)return false
         if(offset.value===before)current.Messages=page.Messages.concat(current.Messages||[])
-      }while(all && offset.value)
+      }while(query.value.trim() && offset.value)
       return true
     }catch(e){
       if(ticket===generation)error.value=String(e)

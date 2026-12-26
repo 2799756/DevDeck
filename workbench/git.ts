@@ -1,4 +1,5 @@
 import { confirmAction } from './confirm'
+import { pathSearchTerm } from './format'
 import { standaloneChat } from './types'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { GitHistoryCommit, Change, GitRemoteStatus, GitWorktree, PRCheck, PRInfo, Review } from './types'
@@ -49,6 +50,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   const tabs = [
     ['work', '工作区', '比较暂存区与工作区，查看尚未暂存的修改'],
     ['index', '暂存区', '比较 HEAD 与暂存区，查看将要提交的修改'],
+    ['checkpoint', '检查点', '比较不同轮次的修改前状态，恢复文件或从检查点创建工作树'],
     ['round', '会话快照', '比较当前会话中某轮可写任务开始和结束时的文件内容'],
   ]
   const changeNames: Record<string, string> = { A: '新增', M: '修改', D: '删除', '?': '未跟踪', T: '类型', U: '冲突' }
@@ -59,12 +61,12 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     if (previous && previous.length === files.length && files.every((f, i) => {
       const p = previous[i]
       return f.Path === p.Path && f.Kind === p.Kind && f.Added === p.Added && f.Removed === p.Removed &&
-        f.Counted === p.Counted && f.Binary === p.Binary && f.Undone === p.Undone
+        f.Counted === p.Counted && f.Binary === p.Binary && f.Undone === p.Undone && f.Blocked === p.Blocked
     })) return previous
     return files
   })
   const visibleFiles = computed(() => {
-    const query = findPath.value.toLowerCase()
+    const query = pathSearchTerm(findPath.value)
     return query ? fileList.value.filter(f => f.Path.toLowerCase().includes(query)) : fileList.value
   })
   const groupByDirectory = ref(true)
@@ -257,7 +259,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   })
 
   // 首次打开立即显示读取状态，撤销操作只使用已预览的检查点。
-  async function openChanges(mode: string, path = '', action = 'review', roundID = '', fileOnly = false) {
+  async function openChanges(mode: string, path = '', action = 'review', roundID = '', fileOnly = false, compareID?: string) {
     const s = active.value
     const r = review.value
     if (!s || s.Detached || (waiting.value && action === 'undoFile')) return
@@ -274,7 +276,9 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     }
     const previous = r?.Session === s.ID && r.Project === s.Project ? r.RoundID : ''
     reviewDismissed.value = false
-    const round = mode === 'round' && (action === 'undoFile' ? previous : roundID || previous)
+    const checkpoint = mode === 'checkpoint'
+    const compare = checkpoint ? compareID ?? (r?.Mode === mode ? r.CompareID : '') : ''
+    const round = (checkpoint || mode === 'round') && (action === 'undoFile' ? previous : roundID || previous)
     side.value = 'Patch'
     if ((r ?? recentWork.value)?.Mode !== mode) findPath.value = ''
     confirming.value = ''
@@ -297,8 +301,9 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
         Review: {
           Project: s.Project, Mode: mode, Path: path, Token: action === 'undoFile' ? r!.Token : '',
           ...(round && { RoundID: round }),
+          ...(compare && { CompareID: compare }),
           ...((detail === 'branch' || detail === 'history') && { Detail: detail }),
-          ...(fileOnly && mode !== 'round' && { FileOnly: true }),
+          ...(fileOnly && !checkpoint && mode !== 'round' && { FileOnly: true }),
         },
       })
     } catch (err) {
@@ -826,6 +831,60 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
     else showToast('独立会话入口尚未接入，工作树：' + wt.Path)
   }
 
+  // 同一预览内可切换文件。切换轮次、工作树或磁盘内容后必须重新选择。
+  const checkpointPaths = ref<string[]>([])
+  const restorable = computed(() => fileList.value.filter(f => !f.Blocked).map(f => f.Path))
+  let previewKey = ''
+  watch([review, treeDir], ([r, dir]) => {
+    if (r?.Busy) return
+    const key = r?.Mode === 'checkpoint' && r.Token
+      ? JSON.stringify([r.Project, r.Session, dir, r.RoundID, r.CompareID || '', r.Token]) : ''
+    if (!key || previewKey !== key) checkpointPaths.value = []
+    previewKey = key
+  }, {flush:'sync'})
+
+  function compareCheckpoint(id: string, compare = '') {
+    if (!id || id === compare || !reviewProject() || waiting.value || review.value?.Busy) return
+    return openChanges('checkpoint', '', 'review', id, false, compare)
+  }
+  function checkpointLabel(cp: { At:number }, index: number) {
+    const time = new Date(cp.At).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+    return (index === 0 ? '最近一轮前' : '倒数第' + (index+1) + '轮前') + ' · ' + time
+  }
+
+  async function checkpointAction(op: 'restore' | 'fork') {
+    const r = review.value
+    if (!r || r.Mode !== 'checkpoint' || r.Busy || waiting.value || r.CompareID || !r.Token || !r.RoundID || !reviewProject()) return
+    const fork = op === 'fork'
+    const paths = fork ? fileList.value.map(f => f.Path) : [...checkpointPaths.value]
+    const allowed = new Set(restorable.value)
+    if (!paths.length || (!fork && paths.some(path => !allowed.has(path)))) return
+    const point = r.Checkpoints?.findIndex(cp => cp.ID === r.RoundID) ?? -1
+    if (point < 0) return
+    const target = checkpointLabel(r.Checkpoints![point], point)
+    const message = (fork
+      ? '在新分支的工作树中恢复全部差异文件，包括有外部修改的文件。原目录不变。'
+      : '将所选文件恢复到此轮开始前，之后新增的文件会删除。恢复前会保留检查点。') +
+      '\n' + target + '\n' + (treeDir.value || '项目主目录') + ' · ' + paths.length + ' 个文件\n' + paths.join('\n')
+    const key = previewKey
+    if (!await confirmAction(fork ? '从检查点创建工作树' : '确认恢复文件', message, !fork)) return
+    const live = review.value
+    if (!key || key !== previewKey || !live || !reviewProject() || waiting.value || live.Busy || live.Token !== r.Token) return
+    waiting.value = true
+    try {
+      await window.workbenchCommand({
+        Action:'checkpointAction', ID:r.Session, ...(treeDir.value && {Request:{WorktreeDir:treeDir.value}}),
+        Review:{Project:r.Project, Mode:r.Mode, RoundID:r.RoundID, Token:r.Token, Path:r.Path, Op:op,
+          ...(!fork && {Paths:paths})},
+      })
+    } catch (err) {
+      if (previewKey === key && review.value) {
+        review.value.Message = String(err)
+        waiting.value = false
+      }
+    }
+  }
+
   // 切换到指定检查点并重新选择文件。
   function selectCheckpoint(roundID: string) {
     if (!roundID || waiting.value || !reviewProject()) return
@@ -834,6 +893,7 @@ export function createGit(state: PanelState, api: ReturnType<typeof createApi>, 
   }
 
   return {
+    checkpointAction, checkpointPaths, restorable, compareCheckpoint, checkpointLabel,
     stageFromMenu, openMerge, mergeDraft, mergeBlock, saveMerge,
     gitQuickStatus, gitEntry, gitRemoteBusy, refreshGitQuickStatus, syncGitVisibility, runGitRemoteOp, refreshReviewAndGit,
     aiCommitBusy, generateCommitMessage, prInfo, prLoading, prCreating, prForm, loadGitPR,

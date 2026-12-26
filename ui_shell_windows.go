@@ -36,6 +36,8 @@ const (
 	shellResizeMsg     = 0x8029
 	shellFlashMsg      = 0x802a
 	shellMarkActiveMsg = 0x802c
+	shellAllowFGMsg    = 0x802f
+	shellDialogMsg     = 0x8030
 
 	flashwTray      uint32 = 0x00000002
 	flashwTimerNoFG uint32 = 0x0000000C
@@ -217,7 +219,7 @@ func openShellWindow() error {
 		scanner := bufio.NewScanner(out)
 		scanner.Buffer(make([]byte, 64<<10), 24<<20)
 		for scanner.Scan() {
-			handleBrowserShellLine(scanner.Bytes())
+			handleShellOutboundLine(scanner.Bytes())
 		}
 	}()
 	go func() {
@@ -233,6 +235,7 @@ func openShellWindow() error {
 			}
 		}
 		shellHostMu.Unlock()
+		notifyShellHostClosed()
 		notifyBrowserShellClosed()
 		close(p.done)
 	}()
@@ -326,7 +329,19 @@ type shellHandler struct {
 	shell *uiShell
 }
 
+type shellPendingDialog struct {
+	id      uint64
+	op      string
+	payload json.RawMessage
+}
+
 type uiShell struct {
+	inSizeMove    bool
+	lastMove      time.Time
+	movePending   bool
+	dialogMu      sync.Mutex
+	dialogBusy    bool
+	pendingDialog *shellPendingDialog
 	parent        w.HWND
 	hwnd          w.HWND
 	dark          bool
@@ -983,7 +998,32 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 			}
 		}
 		return 0
+	case w.WM_ENTERSIZEMOVE:
+		if s != nil {
+			s.inSizeMove = true
+			s.lastMove = time.Time{}
+		}
+		return 0
+	case w.WM_EXITSIZEMOVE:
+		if s == nil {
+			return 0
+		}
+		s.inSizeMove = false
+		if !s.movePending {
+			return 0
+		}
+		s.movePending = false
+		fallthrough
 	case w.WM_MOVE:
+		// 拖动时合并同一帧内的 COM 调用，退出移动循环时补发末次位置。
+		if s != nil && s.inSizeMove {
+			now := time.Now()
+			s.movePending = now.Sub(s.lastMove) < 16*time.Millisecond
+			if s.movePending {
+				return 0
+			}
+			s.lastMove = now
+		}
 		if s != nil && s.controller != nil {
 			syscall.SyscallN(s.controller.vtbl[23], uintptr(unsafe.Pointer(s.controller))) // NotifyParentWindowPositionChanged
 		}
@@ -1080,6 +1120,16 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 	case shellFlashMsg:
 		flashShellWindow(h)
 		return 0
+	case shellAllowFGMsg:
+		ok := allowAnyForeground()
+		raw, _ := json.Marshal(map[string]bool{"ok": ok})
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: uint64(a), Result: raw})
+		return 0
+	case shellDialogMsg:
+		if s != nil {
+			s.runPendingDialog(h)
+		}
+		return 0
 	case shellBrowserMsg:
 		if s != nil && s.browser != nil {
 			s.browser.drainQueue()
@@ -1105,6 +1155,79 @@ func shellWndProc(h w.HWND, msg uint32, a uintptr, b unsafe.Pointer) uintptr {
 		return 0
 	}
 	return w.DefWindowProc(h, msg, a, uintptr(b))
+}
+
+// enqueueDialog 串行接收主进程对话框请求，已有模态框打开时立即返回繁忙状态。
+func (s *uiShell) enqueueDialog(id uint64, op string, payload json.RawMessage) {
+	s.dialogMu.Lock()
+	if s.dialogBusy {
+		s.dialogMu.Unlock()
+		msg := "选择器繁忙"
+		if op == "pickFolders" {
+			msg = "目录选择器繁忙"
+		}
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: id, Error: msg})
+		return
+	}
+	s.dialogBusy = true
+	s.pendingDialog = &shellPendingDialog{id: id, op: op, payload: payload}
+	hwnd := s.hwnd
+	s.dialogMu.Unlock()
+	w.PostMessage(hwnd, shellDialogMsg, 0, 0)
+}
+
+// runPendingDialog 在可见宿主窗口的 STA 界面线程执行原生模态对话框，确保居中置前。
+func (s *uiShell) runPendingDialog(owner w.HWND) {
+	s.dialogMu.Lock()
+	req := s.pendingDialog
+	s.pendingDialog = nil
+	s.dialogMu.Unlock()
+	if req == nil {
+		return
+	}
+	defer func() {
+		s.dialogMu.Lock()
+		s.dialogBusy = false
+		s.dialogMu.Unlock()
+	}()
+	if owner != 0 && w.IsIconic(owner) {
+		w.ShowWindow(owner, w.SW_RESTORE)
+	}
+	switch req.op {
+	case "pickFolders":
+		var q shellFolderDialogReq
+		if err := json.Unmarshal(req.payload, &q); err != nil {
+			writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Error: err.Error()})
+			return
+		}
+		dirs := pickFoldersWithOwner(owner, q.Title, q.Multi)
+		raw, _ := json.Marshal(shellFolderDialogResp{Dirs: dirs})
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Result: raw})
+	case "agentDialog":
+		var q shellAgentDialogReq
+		if err := json.Unmarshal(req.payload, &q); err != nil {
+			writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Error: err.Error()})
+			return
+		}
+		path, err := agentDialog(uintptr(owner), q.Kind)
+		if err != nil {
+			writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Error: err.Error()})
+			return
+		}
+		raw, _ := json.Marshal(shellAgentDialogResp{Path: path})
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Result: raw})
+	case "confirmExec":
+		var q shellConfirmExecReq
+		if err := json.Unmarshal(req.payload, &q); err != nil {
+			writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Error: err.Error()})
+			return
+		}
+		approved := confirmRunExecutable(owner, q.Path)
+		raw, _ := json.Marshal(shellConfirmExecResp{Approved: approved})
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Result: raw})
+	default:
+		writeShellOutbound(shellOutbound{Kind: "host-resp", ID: req.id, Error: "不支持的对话框指令"})
+	}
 }
 
 // clearSplash 在界面就绪或窗口关闭时释放启动图和一次性超时保护。
@@ -1262,6 +1385,10 @@ func runUIShell() error {
 				w.PostMessage(hwnd, shellThemeMsg, val, 0)
 			case "flash":
 				w.PostMessage(hwnd, shellFlashMsg, 0, 0)
+			case "allowForeground":
+				w.PostMessage(hwnd, shellAllowFGMsg, uintptr(cmd.ID), 0)
+			case "pickFolders", "agentDialog", "confirmExec":
+				s.enqueueDialog(cmd.ID, cmd.Op, cmd.Payload)
 			case "browser":
 				var req browserShellReq
 				if json.Unmarshal(cmd.Payload, &req) == nil && s.browser != nil {

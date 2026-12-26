@@ -18,8 +18,8 @@
       </div>
     </div>
     <div class="topRightActs">
-      <button v-if="live.length > 0" class="subtleBtn sm stopServices" :disabled="isGlobalPending" @click="runServiceBatch('stopAll')"
-              :title="'停止所有项目中运行的 '+live.length+' 个任务'" aria-label="全部停止">
+      <button v-if="live.length || serviceOverview.restarting" class="subtleBtn sm stopServices" :disabled="pendingService" @click="runServiceBatch('stopAll')"
+              :title="'停止所有项目中运行的 '+live.length+' 个任务，取消 '+serviceOverview.restarting+' 个自动重启'" aria-label="全部停止">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>
         {{ serviceAction?.op === 'stopAll' && !serviceAction.project ? '停止中…' : '全部停止' }}
       </button>
@@ -62,14 +62,20 @@
           </button>
         </template>
       </div>
-      <div v-if="serviceOverview.groupTabs.length" class="serviceGroupPills" role="group" aria-label="按项目分组筛选">
-        <button v-for="tab in serviceOverview.groupTabs" :key="tab.key || '__all'"
+      <select v-if="serviceOverview.groupTabs.length>4" v-model="serviceGroup" class="projSortSelect serviceSortSelect" aria-label="按项目分组筛选">
+        <option v-for="tab in serviceOverview.groupTabs" :key="tab.key" :value="tab.key">{{tab.label}} ({{tab.count}})</option>
+      </select>
+      <div v-else-if="serviceOverview.groupTabs.length" class="serviceGroupPills" role="group" aria-label="按项目分组筛选">
+        <button v-for="tab in serviceOverview.groupTabs" :key="tab.key"
                 :aria-pressed="serviceGroup === tab.key" @click="serviceGroup = tab.key">
-          {{ tab.label }}<span>{{ tab.count }}</span>
+          <span :title="tab.label">{{ tab.label }}</span><span>{{ tab.count }}</span>
         </button>
       </div>
     </div>
     <div class="serviceToolbarRight">
+      <button type="button" class="iconBtn sm" :class="{active:serviceFindOpen}" :aria-expanded="serviceFindOpen" aria-label="查找服务" title="按项目、命令或端口查找 (Ctrl+F)" @click="findService(!serviceFindOpen)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.8 10.8 3 3"/></svg>
+      </button>
       <select v-if="projects.length > 1" class="projSortSelect serviceSortSelect" v-model="projectSort" aria-label="项目排序" title="项目排序方式">
         <option value="manual">手动排序</option>
         <option value="recent">最近使用</option>
@@ -80,6 +86,13 @@
         <button :aria-pressed="overviewMode === 'cards'" title="项目卡片视图" @click="overviewMode = 'cards'">卡片</button>
         <button :aria-pressed="overviewMode === 'table'" title="紧凑表格视图" @click="overviewMode = 'table'">表格</button>
       </div>
+    </div>
+    <div v-if="serviceFindOpen" class="serviceFind">
+      <input ref="serviceSearch" v-model="serviceQuery" type="search" placeholder="项目、分组、命令或端口" aria-label="查找服务和脚本" autocomplete="off">
+      <span role="status">{{serviceOverview.cards.length}} 个项目 · {{serviceOverview.flatRows.length}} 条命令</span>
+      <button class="iconBtn xs" aria-label="关闭服务查找" title="关闭查找 (Esc)" @click="findService(false)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+      </button>
     </div>
   </div>
 
@@ -97,18 +110,18 @@
     </div>
 
     <!-- 视图 A：按分组聚合的项目卡片视图 -->
-    <div v-else-if="overviewMode === 'cards'" class="serviceGroupsWrap">
+    <div v-else-if="overviewMode === 'cards' || !serviceOverview.flatRows.length" class="serviceGroupsWrap">
       <section v-for="grp in serviceOverview.groups" :key="grp.key" class="svcGroupSection">
         <header v-if="serviceOverview.showGroupHeaders" class="svcGroupHead">
           <button class="svcGroupToggle" :aria-expanded="!collapsedGroups[grp.key]" @click="toggleGroupCollapse(grp.key)">
             <svg class="sectionChevron" :class="{ open: !collapsedGroups[grp.key] }" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
-            <strong>{{ grp.name }}</strong>
+            <strong :title="grp.name">{{ grp.name }}</strong>
             <small>{{ grp.cards.length }} 项目</small>
             <small v-if="grp.running" class="live">{{ grp.running }} 运行中</small>
             <small v-if="grp.issueCount" class="err">{{ grp.issueCount }} 异常</small>
           </button>
-          <div v-if="grp.key !== '__ungrouped' && grp.running" class="svcGroupTools">
-            <button class="textBtn spcBatch spcStop" :disabled="grp.pending" @click="runGroupBatch('stopGroup', grp.name)">停止本组</button>
+          <div v-if="grp.key && (grp.running || grp.cards.some(c=>c.rows.some(r=>r.restarting)))" class="svcGroupTools">
+            <button class="textBtn spcBatch spcStop" :disabled="grp.pending" @click="runGroupBatch('stopGroup', grp.key)">停止本组</button>
           </div>
         </header>
 
@@ -332,6 +345,7 @@
             </td>
             <td class="svcColActs">
               <div class="spcActions">
+                <button v-if="item.row.restarting" class="textBtn danger" :disabled="item.row.pending" @click.stop="runServiceTask(item.project.ID, item.row.task.ID, 'stop')">取消重启</button>
                 <button v-if="item.row.running" class="textBtn" :disabled="item.row.pending" :aria-label="'重启 · '+item.row.task.Name" @click.stop="runServiceTask(item.project.ID, item.row.task.ID, 'restart')">重启</button>
                 <button class="tinyBtn spcRun" :class="item.row.running ? 'stop' : 'play'" :disabled="item.row.pending"
                         :aria-label="(item.row.running ? '停止' : '启动')+' · '+item.row.task.Name"

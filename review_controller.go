@@ -106,6 +106,10 @@ func (c *reviewController) handle(p *workspacePacket, s *chatStore, cmd chatComm
 			return
 		}
 	}
+	if cmd.Action == "checkpointAction" || cmd.Action == "review" && req.Mode == "checkpoint" {
+		c.checkpoint(p, s, cmd, dir, dispatch)
+		return
+	}
 	round := s.findRoundByID(cmd.ID, req.Project, dir, req.RoundID)
 	message := ""
 	if cmd.Action == "gitAction" {

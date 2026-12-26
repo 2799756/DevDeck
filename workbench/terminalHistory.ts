@@ -4,9 +4,13 @@ import type { GlobalSettings } from './types'
 const historyStorage = 'orvix.shellHistory'
 const sensitiveInput = /(?:password|passwd|secret|api[_-]?key|token|authorization|cookie|credential)["']?\s*(?:[=:]|\s+\S)|\bbearer\s+\S|(?:sk-|gh[pousr]_|github_pat_)[\w-]{8,}|:\/\/[^/\s]+@|private key/i
 
+const passwordAssignment = /(?:^|[\s_:."'-])(?:pass|pwd)["']?\s*[=:]/i
+const httpCredentials = /(?:^|\s)(?:-u\s*|--(?:proxy-)?user[=\s]+)["']?[^\s:]+:\S/
+
 // 过滤不适合写入历史或收藏的输入，包括旧版本已保存的敏感命令。
 export function canKeepCommand(line: string) {
-  return !!line.trim() && !/[\0\r\n]/.test(line) && !sensitiveInput.test(line)
+  return !!line.trim() && !/[\0\r\n]/.test(line) && !sensitiveInput.test(line) &&
+    !passwordAssignment.test(line) && !httpCredentials.test(line)
 }
 
 // 隔离每个项目、工作树和标签页的历史位置，搜索结果只回填命令行。

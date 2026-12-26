@@ -63,7 +63,11 @@ func managedAgentTransport(ctx context.Context, args []string, dir string, serve
 			if pair.codex == "" {
 				return "", fmt.Errorf("未启用 Codex 实例")
 			}
-			if shared := codexResourceHome(pair.codex); shared != pair.codex {
+			shared, err := codexSharedHome(pair.codex)
+			if err != nil {
+				return "", err
+			}
+			if shared != pair.codex {
 				if err := prepareCodexLoginHome(pair.codex, shared); err != nil {
 					return "", fmt.Errorf("准备 Codex 公共资源失败：%w", err)
 				}

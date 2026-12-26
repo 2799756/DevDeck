@@ -50,14 +50,13 @@
       </div>
       <small v-if="mark.error" class="deskError" role="alert">{{mark.error}}</small>
       <small v-else-if="mark.notice" class="deskNotice" role="status">{{mark.notice}}</small>
-      <small v-else class="artHint">{{!mark.ready?'正在加载图片…':mark.tool==='查看'?'滚轮缩放'+(mark.sources.length>1?' · ← → 切换图片':''):mark.tool==='批注'?'点击图片添加编号批注':mark.tool==='文字'?'点击图片放置文字':'在图片上拖动绘制'+mark.tool}}</small>
+      <small v-else class="artHint">{{!mark.ready?'正在加载图片…':mark.tool==='查看'?(mark.sources.length>1?'← → 切换图片':''):mark.tool==='批注'?'点击图片添加编号批注':mark.tool==='文字'?'点击图片放置文字':'在图片上拖动绘制'+mark.tool}}</small>
       <button class="deskPrimary" :disabled="!mark.ready||!mark.dirty||mark.saving" @click="mark.apply()">{{mark.saving?'正在保存…':mark.page?'放入草稿':'保存修改'}}</button>
     </footer>
   </template>
   <template v-else-if="desk.mode==='stash'">
-    <small class="deskSub">当前项目 · 恢复为副本，原稿保留至手动删除</small>
     <div class="deskList">
-      <p v-if="!desk.entries.length" class="deskEmpty">暂无暂存，输入内容后按 Ctrl+S 保存。</p>
+      <p v-if="!desk.entries.length" class="deskEmpty">暂无暂存</p>
       <div class="deskLine" v-for="row in desk.entries" :key="row.ID">
         <button class="deskRow" :disabled="desk.saving" @click="desk.stash('read',row.ID)"><span>{{row.Text || '仅附件'}}<small>{{new Date(row.At).toLocaleString()}} · {{row.Count}} 个附件</small></span></button>
         <button class="deskDangerBtn" :disabled="desk.saving" @click="desk.stash('delete',row.ID)">删除</button>

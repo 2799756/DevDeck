@@ -1,14 +1,18 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { readFileSync } = require('node:fs')
-const { runInNewContext } = require('node:vm')
+const { Script } = require('node:vm')
 const { transformSync } = require('esbuild')
 
 // 加载纯前端 format.ts 模块用于独立单元测试。
+let formatScript
 function loadFormat() {
+  if (!formatScript) {
+    const source = readFileSync(require.resolve('./format.ts'), 'utf8')
+    formatScript = new Script(transformSync(source, { loader: 'ts', format: 'cjs' }).code, { filename: 'format.ts' })
+  }
   const mod = { exports: {} }
-  const code = transformSync(readFileSync(require.resolve('./format.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code
-  runInNewContext(code, { exports: mod.exports, module: mod })
+  formatScript.runInNewContext({ exports: mod.exports, module: mod })
   return mod.exports
 }
 
@@ -23,6 +27,52 @@ test('流式 Markdown 跨分片与完整渲染一致，切换会话和改写正�
   for (const [body,id] of [['改写\n\n下一段',1],[text,2],['',2],[text,1]]) {
     assert.equal(stream(body,id).join(''),renderMarkdown(body,id))
   }
+})
+
+test('回复排版保留深层标题、下划线强调和表格对齐，不改写代码与标识符', () => {
+  const { renderMarkdown, createMarkdownStream } = loadFormat()
+  const text = '说明\n##### 补充说明\n###### 备注\n__关键值__ foo__bar__baz `__原样__`\n\n项目 | 数量 | 结果\n:--- | ---: | :---:\n正文 | **14px** | 通过'
+  const html = renderMarkdown(text,1)
+  assert.match(html, /<h5 class="mdH5">补充说明<\/h5><h6 class="mdH6">备注<\/h6>/)
+  assert.match(html, /<strong>关键值<\/strong><span class="mdGap"> <\/span>foo__bar__baz <code class="inlineCode">__原样__<\/code>/)
+  assert.match(html, /<th class="mdRight">数量<\/th><th class="mdCenter">结果/)
+  assert.match(html, /<td class="mdRight"><strong>14px<\/strong><\/td><td class="mdCenter">.*通过/)
+  assert.match(renderMarkdown('99. 甲\n100. 乙'), /start="99" style="--marker-width:4.5ch"/)
+  const stream=createMarkdownStream()
+  for(let i=1;i<=text.length;i++)assert.equal(stream(text.slice(0,i),1).join(''),renderMarkdown(text.slice(0,i),1))
+})
+
+test('回复只按 Markdown 标记渲染标题、加粗和代码，普通文字不自动强调',()=>{
+  const {renderMarkdown,createMarkdownStream}=loadFormat()
+  const source='这是 NodeSeek 上的转让帖，总价 166 元。\n\n产品与价格\n\n- 商家：示例，到期日 2027-11-27。\n\n风险与口碑\n\n- 请先核实配置，再确认续费价格。'
+  assert.doesNotMatch(renderMarkdown(source),/<strong>|<h[1-6]|<code|data-section/)
+  const rich='### 产品与价格\n\n- **商家**：示例\n- 价格：**166 元**'
+  assert.match(renderMarkdown(rich),/<h3 class="mdH3">产品与价格<\/h3>.*<strong>商家<\/strong>：示例.*价格：<strong>166<span class="mdGap"> <\/span>元<\/strong>/)
+  for(const text of [source,rich]){
+    const stream=createMarkdownStream()
+    for(let i=1;i<=text.length;i++)assert.equal(stream(text.slice(0,i),1).join(''),renderMarkdown(text.slice(0,i),1))
+  }
+})
+
+test('回复统一中英文与数字的间距，保留原文空格和技术内容',()=>{
+  const {renderMarkdown,createMarkdownStream}=loadFormat()
+  const source='送出 **100 个**，送出**100个**，支持HK7线路，是 **国际线路**。'
+  const html=renderMarkdown(source)
+  const gap='<span class="mdGap"></span>'
+  const space='<span class="mdGap"> </span>'
+  assert.ok(html.includes(`出${space}<strong>100${space}个</strong>，送出${gap}<strong>100${gap}个</strong>，支持${gap}HK7${gap}线路`))
+  assert.ok(html.includes('是<span class="mdJoin"> </span><strong>国际线路</strong>'))
+  assert.equal(html.replace(/<[^>]*>/g,''),source.replaceAll('**',''))
+  assert.doesNotMatch(renderMarkdown('Hello world，中文 词组，`文件1.txt` [文档2](https://example.org/a1)\n\n~~~\n输出100个\n~~~'),/mdGap|mdJoin/)
+  const stream=createMarkdownStream()
+  for(let i=1;i<=source.length;i++)assert.equal(stream(source.slice(0,i),1).join(''),renderMarkdown(source.slice(0,i)))
+})
+
+test('回复合并普通软换行，保留显式换行和代码原文',()=>{
+  const {renderMarkdown}=loadFormat()
+  assert.match(renderMarkdown('first\nsecond  \nthird\\\nlast'),/first second<br>third<br>last/)
+  assert.match(renderMarkdown('> first\n> second'),/first second/)
+  assert.match(renderMarkdown('~~~\nfirst\nsecond\n~~~'),/first\nsecond/)
 })
 
 test('有序列表保留分段编号，缩进说明与代码留在所属步骤，流式和完整渲染一致', () => {
@@ -176,6 +226,16 @@ test('聊天文件名和绝对路径显示链接，命令、网址和代码块�
   assert.match(html, /data-local-file="D:\/Orvix\/build\/run\/Orvix.exe"[^>]*>Orvix.exe<\/button>/)
   assert.match(renderMarkdown('`D:\\My App\\新 (1).exe`'), />新 \(1\).exe<\/button>/)
   assert.doesNotMatch(renderMarkdown('https://example.com/a.md `go run main.go` ../secret.md\n```\nmain.go\n```'), /projectLink/)
+})
+
+test('Markdown 文件定位行与路径分开，支持 Windows、行区间和自定义链接名',()=>{
+  const {renderMarkdown}=loadFormat()
+  for(const source of ['src/中文.ts:42:3','[查看](src/中文.ts#L42-L54)','[定位](file:///D:/src/中文.ts#L42C3)','D:\\src\\中文.ts:42-54']){
+    const html=renderMarkdown(source)
+    assert.match(html,/data-file-line="42"/)
+    assert.match(html,/data-(?:local|project)-file="(?:D:\/)?src\/中文\.ts"/)
+  }
+  assert.doesNotMatch(renderMarkdown('src/中文.ts'),/data-file-line/)
 })
 
 test('聊天正文和行内代码识别行列号，打开与复制只使用文件路径',()=>{

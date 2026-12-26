@@ -97,6 +97,36 @@ func TestNodeRuntimePriority(t *testing.T) {
 	}
 }
 
+func TestChildEnvironmentLineEndings(t *testing.T) {
+	p := Project{Env: "PORT=3000\rJAVA_HOME=D:\\jdk17\rAPP=demo"}
+	if err := validateEnvText(p.Env); err != nil {
+		t.Fatal(err)
+	}
+	env, err := buildChildEnvironment([]string{"Path=old"}, p, runtimePlan{javaSource: "未匹配"}, "Port=4000\rMODE=dev\r\nFLAG=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Port=4000", "MODE=dev", "FLAG=1", "APP=demo", "JAVA_HOME=D:\\jdk17", "PATH=D:\\jdk17\\bin;old"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("缺少 %q", want)
+		}
+	}
+}
+
+func TestRuntimeVersionFileFormat(t *testing.T) {
+	dir := t.TempDir()
+	writeMavenFile(t, dir, "package.json", "\ufeff"+`{"engines":{"node":"20.x"},"packageManager":"pnpm@9"}`)
+	node := installation{filepath.Join(dir, "node20"), "20.19.0"}
+	c := runtimeCatalog{node: []installation{node}}
+	if plan := projectRuntime(Project{Dir: dir}, c); plan.node != node || plan.packageManager != "pnpm@9" {
+		t.Fatal("未识别带 UTF-8 BOM 的 package.json", plan)
+	}
+	writeMavenFile(t, dir, ".nvmrc", "\ufeff# 项目版本\r\nv20 # LTS\r\n")
+	if plan := projectRuntime(Project{Dir: dir}, c); plan.node != node || plan.nodeSpec != "v20" {
+		t.Fatal("未识别带注释的 .nvmrc", plan)
+	}
+}
+
 // TestVersionRanges 检查常用范围边界及 Java 主版本匹配。
 func TestVersionRanges(t *testing.T) {
 	for _, v := range []struct {

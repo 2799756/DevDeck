@@ -70,7 +70,7 @@
                   <span v-else class="followIndex">{{ index + 1 }}</span>
                   <details class="followText">
                     <summary title="展开或收起消息">
-                      <span>{{ permissionOptions.find(p=>p.id===item.Mode)?.label || (item.Full ? '完全访问' : '只读') }} · {{item.Helper ? [item.Helper,item.Second].filter(Boolean).join('、')+' 协作 · ' : ''}}{{item.FastTier ? 'Fast · ' : ''}}{{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ (item.AttachedFiles?.length || 0) + (item.UploadedFiles?.length || 0) ? '含文件 · ' : '' }}{{ item.Prompt }}</span>
+                      <span>{{ permissionModes.find(p=>p.id===item.Mode)?.label || (item.Full ? '完全访问' : '只读') }} · {{item.Helper ? [item.Helper,item.Second].filter(Boolean).join('、')+' 协作 · ' : ''}}{{item.FastTier ? 'Fast · ' : ''}}{{ item.ImageIDs?.length ? item.ImageIDs.length + ' 张图片 · ' : '' }}{{ (item.AttachedFiles?.length || 0) + (item.UploadedFiles?.length || 0) ? '含文件 · ' : '' }}{{ item.Prompt }}</span>
                     </summary>
                   </details>
                   <button class="iconBtn xs" :disabled="!!draft.text || !!draft.image || !!draft.files.length || draft.loading"
@@ -106,7 +106,7 @@
 
               <Transition name="popUp">
               <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" :style="pickerStyle"
-                       role="dialog" aria-label="选择账号、模型和推理强度" @click.stop @keydown.stop="modelKeysDown">
+                       role="dialog" aria-label="选择账号、模型、推理强度和访问权限" @click.stop @keydown.stop="modelKeysDown">
                 <aside class="pickerAccountRail" aria-label="切换收藏或对话账户">
                   <div class="accountSwitchList">
                     <div class="accountSwitchGroup pickerFavGroup">
@@ -215,11 +215,17 @@
                     </div>
                     <div v-else class="effortEmptyBar" title="当前模型使用固定推理强度">当前模型固定推理强度</div>
                   </div>
+                  <button v-if="canPickPermission" type="button" class="permissionTrigger"
+                          aria-haspopup="dialog" :title="selectedPermission.hint" @click.stop="togglePermissionPopover">
+                    <span>访问权限</span>
+                    <span :class="{ full: selectedPermission.id==='full' }">{{ selectedPermission.label }}</span>
+                    <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
+                  </button>
                 </div>
               </section>
               </Transition>
               <Transition name="popUp">
-              <section v-if="permissionPopoverOpen && activeLead!=='API' && !draft.plan" ref="permissionPopoverRoot" class="permissionPopover" :style="permissionPopoverStyle"
+              <section v-if="permissionPopoverOpen && canPickPermission" ref="permissionPopoverRoot" class="permissionPopover" :style="permissionPopoverStyle"
                        role="dialog" :aria-label="activeLead + ' 权限'" @click.stop @keydown.stop="permissionKeysDown">
                 <div class="permissionOptionList">
                   <button v-for="item in permissionOptions" :key="item.id" type="button"
@@ -295,25 +301,24 @@
                           <g v-else><circle cx="5" cy="18" r="3"/><circle cx="18" cy="5" r="3"/><path d="M5 15V2m0 13c0-6 13 0 13-7"/></g>
                         </svg>
                         <span aria-hidden="true">{{ developmentLabel }}</span>
-                        <select aria-label="本次会话开发模式" :value="developmentChoice" :title="active.WorktreeDir || '选择开发模式'" @change="chooseDevelopment(active,$event)">
+                        <select aria-label="本次会话开发模式" :value="developmentChoice" :title="active.WorktreeDir || developmentLabel" @change="chooseDevelopment(active,$event)">
                           <option v-for="mode in developmentModes" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
                           <option value="existing">{{ active.WorktreeDir ? '工作树 · '+worktreeLabel(active.WorktreeDir) : '已有工作树…' }}</option>
                           <option v-if="active.WorktreeDir" value="other">切换工作树…</option>
                         </select>
-                        <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                       </span>
                     </template>
                     <button
-                      ref="pickerTrigger" type="button" class="chipBtn modelTrigger"
-                      :class="{ open: agentPopover, busy: currentAccount.busy }"
-                      :aria-expanded="agentPopover" aria-haspopup="dialog"
-                      :aria-label="'当前账号与模型：' + currentAccount.name + ' · ' + (activeLead==='API' ? (currentAccount.modelHint || '固定模型') : (effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型'))"
+                      ref="pickerTrigger" type="button" class="chipBtn modelTrigger" :title="accountIssue && !currentAccount.id ? undefined : currentAccount.name + permissionSummary"
+                      :class="{ open: agentPopover || permissionPopoverOpen, busy: currentAccount.busy }"
+                      :aria-expanded="agentPopover || permissionPopoverOpen" aria-haspopup="dialog"
+                      :aria-label="'当前账号与模型：' + currentAccount.name + ' · ' + (activeLead==='API' ? (currentAccount.modelHint || '固定模型') : (effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型')) + permissionSummary"
                       @click.stop="toggleAgentPopover"
                     >
                       <span v-if="currentAccount.provider==='API'" class="agentIcon sm apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
                       <span v-else class="agentIcon sm" :data-agent="currentAccount.provider" v-html="agentIconSvg(currentAccount.provider)"></span>
                       <span v-if="currentAccount.color" class="accountSwitchDot" :style="{ background: currentAccount.color }" aria-hidden="true"></span>
-                      <span class="accountSwitchLabel">{{ currentAccount.name }}</span>
+                      <span v-if="activeLead==='API' || currentAccount.busy" class="accountSwitchLabel">{{ currentAccount.name }}</span>
                       <template v-if="activeLead==='API'">
                         <template v-if="currentAccount.modelHint">
                           <span class="modelTriggerSep" aria-hidden="true">·</span>
@@ -321,11 +326,10 @@
                         </template>
                       </template>
                       <template v-else>
-                        <span class="modelTriggerSep" aria-hidden="true">·</span>
+                        <span v-if="currentAccount.busy" class="modelTriggerSep" aria-hidden="true">·</span>
                         <span class="modelTriggerName">{{ effectiveModel(activeLead) ? formatModelName(effectiveModel(activeLead), activeLead) : '默认模型' }}</span>
                         <span v-if="effectiveEffort(activeLead)" class="effortBadge">{{ formatEffortShort(effectiveEffort(activeLead)) }}</span>
                       </template>
-                      <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
                     </button>
                     <button v-if="fastTier" type="button" class="chipBtn speedPick"
                             :disabled="busy(active)" :aria-pressed="effectiveFast" aria-label="Fast 快速模式"
@@ -340,22 +344,7 @@
                       <span>只读计划</span>
                       <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
                     </button>
-                    <button
-                      v-else-if="activeLead!=='API'" ref="permissionTrigger" type="button" class="chipBtn permissionTrigger"
-                      :class="{ open: permissionPopoverOpen, full: selectedPermission.id === 'full' }"
-                      :aria-expanded="permissionPopoverOpen" aria-haspopup="dialog"
-                      :aria-label="'当前权限：' + selectedPermission.label + '，点击切换权限'"
-                      :title="selectedPermission.hint + (busy(active) ? (canSteer ? ' · 仅影响后续新任务，立即补充沿用当前权限' : ' · 仅影响后续新任务') : '')"
-                      @click.stop="togglePermissionPopover"
-                    >
-                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M8 1.5 14 4c0 5-2.3 8.5-6 10.5C4.3 12.5 2 9 2 4Z"/>
-                        <path v-if="selectedPermission.id==='full'" d="M8 5v3m0 2.4v.1"/>
-                      </svg>
-                      <span>{{ selectedPermission.label }}</span>
-                      <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-                    </button>
-                    <span v-else class="chipBtn">仅聊天</span>
+                    <span v-else-if="activeLead==='API'" class="chipBtn">仅聊天</span>
 
                   </div>
                   <div class="composerRight">

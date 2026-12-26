@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { confirmAction } from './confirm'
 import type {
   DesktopExtra, DesktopProjectMeta, DesktopSnapshot, GitRemoteStatus,
@@ -12,6 +12,8 @@ const filters = [
 ] as const
 type ServiceFilter = typeof filters[number]['key']
 type OverviewMode = 'cards' | 'table'
+// 筛选器中空串表示全部，单个空格永远不会与去除首尾空白后的真实组名相同。
+const ungroupedFilter = ' '
 
 const progress: Record<string, string> = {
   start: '启动中', stop: '停止中', restart: '重启中', health: '检查中',
@@ -90,6 +92,16 @@ export type ServiceFlatRow = {
   row: ServiceRowModel
 }
 
+export function hasServiceIssue(task: ServiceTask) {
+  const info = task.Info
+  return !!task.HasError || (task.ErrorCount || 0) > 0 || info.status === 'failed' ||
+    info.phase === 'failed' || !!info.portConflict || !!info.error || (info.pid > 0 && info.healthStatus === 'unhealthy')
+}
+
+function waitingRestart(task: ServiceTask) {
+  return !task.Info.pid && (task.Info.phase === 'restarting' || (task.Info.restartAt || 0) > Date.now())
+}
+
 // 日志报错不等于进程退出，结合精细阶段、健康态和任务级挂起态生成单行模型。
 function serviceRow(
   projectID: string,
@@ -104,7 +116,7 @@ function serviceRow(
   const restartSeconds = info.restartAt && info.restartAt > Date.now()
     ? Math.max(1, Math.ceil((info.restartAt - Date.now()) / 1000))
     : 0
-  const restarting = !running && (phase === 'restarting' || restartSeconds > 0)
+  const restarting = waitingRestart(task)
   const starting = running && phase === 'starting'
   const hasFailure = info.status === 'failed' || phase === 'failed' || !!info.portConflict || !!info.error
   const failed = !running && !restarting && hasFailure
@@ -151,7 +163,7 @@ function serviceRow(
     restarting,
     failed,
     favorite: isFavoriteService(task),
-    issue: hasFailure || !!task.HasError || errorCount > 0 || (running && health === 'unhealthy'),
+    issue: hasServiceIssue(task),
     pending,
     health,
     healthDetail,
@@ -176,7 +188,16 @@ export function createServiceOverview(
   extras?: ServiceOverviewExtras,
 ) {
   const serviceSearch = ref<HTMLInputElement>()
+  const serviceFindOpen = ref(false)
   const serviceQuery = ref('')
+  function findService(open = true) {
+    serviceFindOpen.value = open
+    if (!open) serviceQuery.value = ''
+    else nextTick(() => {
+      serviceSearch.value?.focus()
+      serviceSearch.value?.select()
+    })
+  }
   const serviceFilter = ref<ServiceFilter>('all')
   const serviceGroup = ref('')
   const overviewMode = ref<OverviewMode>('cards')
@@ -188,8 +209,17 @@ export function createServiceOverview(
     try { localStorage.setItem('orvix.overviewMode', mode) } catch {}
   })
 
-  const collapsedGroups = ref<Record<string, boolean>>({})
-  const collapsedCards = ref<Record<string, boolean>>({})
+  const savedGroups = ref<Record<string, boolean>>(Object.create(null))
+  const savedCards = ref<Record<string, boolean>>(Object.create(null))
+  // 检索期间展开匹配项，退出后恢复原有折叠位置。
+  const searchGroups = ref<Record<string, boolean>>(Object.create(null))
+  const searchCards = ref<Record<string, boolean>>(Object.create(null))
+  const collapsedGroups = computed(() => serviceQuery.value.trim() ? searchGroups.value : savedGroups.value)
+  const collapsedCards = computed(() => serviceQuery.value.trim() ? searchCards.value : savedCards.value)
+  watch(serviceQuery, () => {
+    searchGroups.value = Object.create(null)
+    searchCards.value = Object.create(null)
+  }, {flush:'sync'})
   const draggingProjectID = ref('')
   const dragOverProjectID = ref('')
 
@@ -205,7 +235,7 @@ export function createServiceOverview(
     const p = projects.value.find(item => item.ID === projectID)
     if (!p) return ''
     const metaMap = extras?.projectMeta.value || {}
-    return (metaMap[projectID]?.Group ?? p.Group ?? '').trim() || '__ungrouped'
+    return (metaMap[projectID]?.Group ?? p.Group ?? '').trim()
   }
 
   const serviceOverview = computed(() => {
@@ -249,6 +279,7 @@ export function createServiceOverview(
     let scriptCount = 0
     let startable = 0
     let restartable = 0
+    let restarting = 0
     let firstIssue: { projectID: string; taskID: string; projectName: string; taskName: string } | null = null
     const cards: ServiceCardModel[] = []
     const flatRows: ServiceFlatRow[] = []
@@ -276,6 +307,7 @@ export function createServiceOverview(
           extras,
         )
         allRows.push(row)
+        if (row.restarting) restarting++
         if (row.running) {
           projRunning++
           restartable++
@@ -294,7 +326,7 @@ export function createServiceOverview(
       }
       startable += projReadyToStart
 
-      if (groupFilter && (group || '__ungrouped') !== groupFilter) continue
+      if (groupFilter && (group || ungroupedFilter) !== groupFilter) continue
 
       const nameLower = project.Name.toLowerCase()
       const projectSearchBase = [
@@ -368,7 +400,7 @@ export function createServiceOverview(
     // 按分组聚合可见项目卡片，保留无分组项目的自然呈现。
     const groupMap = new Map<string, ServiceGroupModel>()
     for (const card of cards) {
-      const key = card.group || '__ungrouped'
+      const key = card.group
       let g = groupMap.get(key)
       if (!g) {
         g = {
@@ -388,10 +420,11 @@ export function createServiceOverview(
       g.issueCount += card.issueCount
     }
     const groups = Array.from(groupMap.values())
+    const ungroupedLabel = groupProjectCount.has('未分组') ? '未设置分组' : '未分组'
     const showGroupHeaders = groups.length > 1 || (groups.length === 1 && !!groups[0].name)
     if (showGroupHeaders) {
       for (const g of groups) {
-        if (!g.name) g.name = '未分组'
+        if (!g.name) g.name = ungroupedLabel
       }
     }
 
@@ -402,7 +435,7 @@ export function createServiceOverview(
         if (g) groupTabs.push({ key: g, label: g, count })
       }
       const ungrouped = groupProjectCount.get('') || 0
-      if (ungrouped > 0) groupTabs.push({ key: '__ungrouped', label: '未分组', count: ungrouped })
+      if (ungrouped > 0) groupTabs.push({ key: ungroupedFilter, label: ungroupedLabel, count: ungrouped })
     }
 
     const empty = terms.length || groupFilter
@@ -424,6 +457,7 @@ export function createServiceOverview(
       groupTabs,
       startable,
       restartable,
+      restarting,
       firstIssue,
       empty,
       filters: filters.map(f => ({
@@ -435,6 +469,17 @@ export function createServiceOverview(
       })),
     }
   })
+
+  watch(() => serviceGroup.value ? serviceOverview.value.groupTabs : [], tabs => {
+    if (serviceGroup.value && !tabs.some(tab => tab.key === serviceGroup.value)) serviceGroup.value = ''
+  })
+
+  function revealProject(id: string) {
+    if (!serviceOverview.value.cards.some(c => c.project.ID === id)) resetServiceFilters()
+    if (overviewMode.value === 'table' && !taskMap.value[id]?.length) overviewMode.value = 'cards'
+    delete collapsedGroups.value[projectGroupKey(id)]
+    delete collapsedCards.value[id]
+  }
 
   // 仅在多任务运行、卡片折叠或筛选隐藏时在卡片头显示运行汇总与停止项目入口。
   function showCardRunningHeader(card: ServiceCardModel): boolean {
@@ -453,7 +498,7 @@ export function createServiceOverview(
 
   // 清除总览条件，不影响左侧会话搜索。
   function resetServiceFilters() {
-    serviceQuery.value = ''
+    findService(false)
     serviceFilter.value = 'all'
     serviceGroup.value = ''
   }
@@ -467,7 +512,7 @@ export function createServiceOverview(
     const scope = project ? projects.value.filter(p => p.ID === project.ID) : projects.value
     const starting = op === 'startAll'
     const targets = scope.flatMap(p => taskMap.value[p.ID] || []).filter(t =>
-      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0)
+      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0 || waitingRestart(t))
     if (!targets.length) return
     const subject = project ? '项目「' + project.Name + '」' : '所有项目'
     if (starting) {
@@ -475,7 +520,7 @@ export function createServiceOverview(
       if (targets.some(t => !visible.has(t)) && !await confirmAction('启动常用服务',
         '将启动' + subject + '中尚未运行的 ' + targets.length + ' 个常用服务，包含当前筛选隐藏的服务。')) return
     } else if (!await confirmAction(project ? '停止项目任务' : '全部停止',
-      '将停止' + subject + '中正在运行的 ' + targets.length + ' 个任务，包括正在执行的脚本。此操作不受筛选条件影响。', true)) return
+      '将停止' + subject + '中的 ' + targets.length + ' 个任务，包括正在执行的脚本和等待重启的服务。此操作不受筛选条件影响。', true)) return
     const stillBlocked = project
       ? (extras ? extras.isProjectPending(project.ID) : !!action.value)
       : (extras ? extras.isGlobalPending.value || !!action.value : !!action.value)
@@ -484,21 +529,22 @@ export function createServiceOverview(
 
   // 按分组批量启动常用服务或停止运行中任务。
   async function runGroupBatch(op: 'startGroup' | 'stopGroup', groupName: string) {
-    const normalized = groupName === '未分组' ? '' : groupName
+    const normalized = groupName.trim()
     if (!normalized) return
     if (extras ? extras.isGroupPending(normalized) : !!action.value) return
     const metaMap = extras?.projectMeta.value || {}
     const scope = projects.value.filter(p => ((metaMap[p.ID]?.Group ?? p.Group ?? '').trim()) === normalized)
     const starting = op === 'startGroup'
     const targets = scope.flatMap(p => taskMap.value[p.ID] || []).filter(t =>
-      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0)
+      starting ? isFavoriteService(t) && !t.Info.pid : t.Info.pid > 0 || waitingRestart(t))
     if (!targets.length) return
     if (starting) {
       const visible = new Set(serviceOverview.value.cards.flatMap(c => c.rows.map(r => r.task)))
       if (targets.some(t => !visible.has(t)) && !await confirmAction('启动分组常用服务',
         `将启动分组「${normalized}」中尚未运行的 ${targets.length} 个常用服务，包含当前筛选隐藏的服务。`)) return
     } else if (!await confirmAction('停止分组任务',
-      `将停止分组「${normalized}」中正在运行的 ${targets.length} 个任务。`, true)) return
+      `将停止分组「${normalized}」中的 ${targets.length} 个任务，包括等待重启的服务。`, true)) return
+    if (extras?.isGroupPending(normalized)) return
     desktop(op, '', '', '', { Group: normalized })
   }
 
@@ -565,6 +611,9 @@ export function createServiceOverview(
 
   return {
     serviceSearch,
+    serviceFindOpen,
+    findService,
+    revealProject,
     serviceQuery,
     serviceFilter,
     serviceGroup,

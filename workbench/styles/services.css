@@ -17,6 +17,7 @@
 .serviceResource b { margin-left: 3px; color: var(--ink-2); font-weight: var(--fw-medium); }
 .serviceLiveCount { display: inline-flex; align-items: center; gap: 6px; }
 .serviceLiveCount.active { color: var(--green); }
+.liveTask .connDot[data-health="unhealthy"] { background:var(--red); box-shadow:0 0 0 2px var(--red-soft) }
 .serviceLiveCount::before, .spcErrorDot {
   content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
 }
@@ -55,6 +56,7 @@
   gap: 16px; max-width: var(--service-max); margin: 0 auto;
 }
 .serviceCardsGrid:has(> :only-child) { max-width: 840px; }
+.svcGroupSection:has(.svcGroupHead) .serviceCardsGrid { max-width:100%; }
 .serviceProjectCard {
   container: service / inline-size; overflow: hidden;
   background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
@@ -563,6 +565,29 @@
 /* ============ 服务总览 P0/P1 增强：分组、双视图、阶段状态、拖拽排序与表格 ============ */
 .serviceToolbarLeft, .serviceToolbarRight { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .serviceToolbarRight { margin-left: auto; }
+.serviceToolbarRight .iconBtn.active { background: var(--selected); color: var(--blue); }
+.serviceFind {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px 6px 3px 11px;
+  background: var(--input-bg); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+}
+.serviceFind:focus-within { border-color: var(--blue); box-shadow: var(--focus-ring); }
+.serviceFind input {
+  flex: 1; min-width: 0; height: 26px; font-size: var(--fs-control);
+  color: var(--ink); background: transparent; border: 0; outline: none;
+}
+.serviceFind span { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.serviceGroupPills button span:first-child, .svcGroupToggle strong {
+  min-width: 0; max-width: 10em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.serviceToolbar .serviceSortSelect { min-width: 0; max-width: min(100%, 13em); }
+.svcGroupToggle { min-width: 0; }
+.svcGroupToggle :is(small,svg), .svcGroupTools { flex: none; white-space: nowrap; }
+@container workspaceStage (max-width: 525px) {
+  .serviceToolbarRight .viewModeSwitch { margin-left: auto; }
+  .serviceGroupPills { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+  .serviceGroupPills button { flex: none; }
+  .svcGroupToggle small:not(.live,.err) { display: none; }
+}
 .serviceGroupPills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .serviceGroupPills button {
   display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px;

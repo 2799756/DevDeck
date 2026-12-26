@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -111,5 +112,83 @@ func TestCodexShareBoundaries(t *testing.T) {
 	}
 	if fi, err := os.Lstat(dst); err != nil || !fi.IsDir() {
 		t.Fatal("原目录未保留")
+	}
+}
+
+func TestCodexSharedAPIHome(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("APPDATA", base)
+	t.Setenv("USERPROFILE", base)
+	shared := filepath.Join(base, ".codex")
+	home := filepath.Join(base, "Orvix", "agent-homes", "codex-123")
+	write := func(dir, name, data string) {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) string {
+		b, e := os.ReadFile(filepath.Join(home, name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	cfg := "model='own'\n[model_providers.custom]\nbase_url='local'\n"
+	write(home, "config.toml", cfg)
+	write(home, "auth.json", "private")
+	write(home, "skills/old", "old")
+	write(shared, "auth.json", "main")
+	write(shared, "config.toml", "model='main'\n[model_providers.main]\nbase_url='main'\n[mcp_servers.demo]\ncommand='demo'\n[plugins.'test@local']\nenabled=true\n")
+	write(shared, "AGENTS.md", "guide")
+	write(shared, "skills/example", "skill")
+	write(shared, "plugins/example", "plugin")
+	if got, e := codexSharedHome(home); e != nil || got != shared || codexResourceHome(home) != home {
+		t.Fatal("wrong home")
+	}
+	for range 2 {
+		if err := prepareCodexLoginHome(home, shared); err != nil {
+			t.Fatal(err)
+		}
+		got := read("config.toml")
+		if !strings.HasPrefix(got, cfg) || strings.Contains(got, "main") || !strings.Contains(got, "demo") || !strings.Contains(got, "test@local") || read("auth.json") != "private" || read("AGENTS.md") != "guide" || read("skills/example") != "skill" || read("plugins/example") != "plugin" || read("skills.orvix-backup/old") != "old" {
+			t.Fatal("resource isolation failed")
+		}
+	}
+	write(shared, "config.toml", "")
+	if err := prepareCodexLoginHome(home, shared); err != nil || read("config.toml") != cfg {
+		t.Fatal("stale shared config", err)
+	}
+}
+
+func TestCodexAPIResourceChoice(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("APPDATA", base)
+	dir := filepath.Join(base, "Orvix")
+	s := chatStore{file: filepath.Join(dir, "history.json"), jobs: agentSessions{}}
+	custom := t.TempDir()
+	for _, independent := range []bool{false, true} {
+		p, err := s.addCodexProvider(codexProviderInput{Key: "sk-test", Independent: independent, ResourceHome: custom})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := codexSharedHome(p.Home)
+		if err != nil || p.Home == custom || independent && got != p.Home || !independent && got != custom {
+			t.Fatal(got, err)
+		}
+		if !independent {
+			if err := os.Remove(custom); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := codexSharedHome(p.Home); err == nil {
+				t.Fatal("missing resource directory accepted")
+			}
+		}
+	}
+	if _, err := s.addCodexProvider(codexProviderInput{Key: "sk-test", ResourceHome: "relative"}); err == nil {
+		t.Fatal("relative path accepted")
 	}
 }

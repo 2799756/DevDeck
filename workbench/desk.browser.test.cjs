@@ -6,7 +6,7 @@ const os=require('node:os')
 const {spawn}=require('node:child_process')
 
 // 使用独立浏览器配置和模拟工作台，不连接真实账号、项目或模型。
-test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',async()=>{
+test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   const exe=[process.env.PROGRAMFILES,process.env['PROGRAMFILES(X86)']].filter(Boolean)
     .flatMap(root=>['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(p=>path.join(root,p))).find(p=>fs.existsSync(p))
   assert.ok(exe,'未找到 Chrome 或 Edge')
@@ -17,14 +17,18 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   fs.writeFileSync(path.join(dir,'defaults.js'),defaults)
   fs.writeFileSync(html,`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="app"></div>
   <script src="defaults.js"></script><script>
-  let sends=[]
+  let sends=[],commands=[]
   if(location.hash==='#paneSend')window.previewSettings.agent.permissions={Antigravity:'review'}
   const logo='data:image/png;base64,${fs.readFileSync(path.join(__dirname,'assets/mascot.png')).toString('base64')}'
   window.__orvixShell=true
   window.chrome=window.chrome||{}
   window.chrome.webview={postMessage(){}}
   window.EventSource=class {constructor(){setTimeout(()=>this.onopen?.(),1)} addEventListener(){} close(){}}
-  let item
+  let item,automations=[
+    {ID:1,Project:'p',Name:'每日代码巡检',Prompt:'检查改动',Lead:'Codex',Frequency:'weekdays',Clock:'09:00',Next:Date.now()+3600000,Last:Date.now()-86000000,Session:1,Write:false,Paused:false},
+    {ID:2,Project:'p',Name:'汇总测试报告',Prompt:'汇总测试结果',Lead:'Claude Code',Frequency:'weekly',Weekday:5,Clock:'18:00',Paused:true,Write:true},
+    {ID:3,Project:'q',Name:'检查依赖版本',Prompt:'检查依赖',Lead:'Codex',Frequency:'daily',Clock:'11:00',Next:Date.now()+7200000,Error:'项目已移除或目录不可用',Write:false,Paused:false}
+  ]
   const sample=document.createElement('canvas')
   sample.width=840;sample.height=390
   const ctx=sample.getContext('2d')
@@ -32,9 +36,25 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   ctx.fillStyle='#263957';ctx.font='bold 24px sans-serif';ctx.fillText('服务概览',40,60)
   for(let i=0;i<3;i++){ctx.fillStyle='white';ctx.fillRect(40+i*260,100,240,226);ctx.fillStyle='#243652';ctx.fillText(['前端工作台','业务接口','消息服务'][i],64+i*260,152);ctx.fillStyle='#2073db';ctx.fillRect(64+i*260,239,120,46);ctx.fillStyle='white';ctx.fillText('启动',98+i*260,270)}
   window.fetch=async(url,opt={})=>{
+    if(url==='/api/automations'){
+      if(opt.body){
+        const {Op,Task}=JSON.parse(opt.body)
+        if(Op!=='save')throw Error('意外操作')
+        automations=automations.map(t=>t.ID===Task.ID?Task:t)
+      }
+      return new Response(JSON.stringify(automations))
+    }
+    if(url.startsWith('/api/chat/history?')){
+      const before=Number(new URLSearchParams(url.split('?')[1]).get('before'))
+      const Start=Math.max(0,before-60)
+      const Messages=Array.from({length:before-Start},(_,i)=>({Label:'Codex',Body:Start+i===1?'早期记录':'第 '+(Start+i+1)+' 条消息'}))
+      return new Response(JSON.stringify({Start,Total:125,Key:'sample',Messages}))
+    }
+    if(url.startsWith('/api/files/read?'))return new Response(JSON.stringify({Path:'main.go',Size:1500,Lines:90,Content:Array.from({length:90},(_,i)=>'// line '+(i+1)).join('\\n')}))
     if(url==='/api/settings')return new Response(JSON.stringify({settings:window.previewSettings}))
     if(url.startsWith('/api/files/list?'))return new Response(JSON.stringify([{Name:'main.go',Path:'main.go'}]))
     let v={}
+    if(url==='/api/command')commands.push(JSON.parse(opt.body))
     if(url==='/api/command' && JSON.parse(opt.body).Action==='send')sends.push(opt.body)
     if(url.startsWith('/api/prompts')){
       if(opt.body)item={...JSON.parse(opt.body),ID:'x',Count:0,At:Date.now()}
@@ -55,16 +75,171 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   const input=(el,v)=>{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}
   async function check(){
     const Chats=['登录页交互','检查服务启动','校验权限','整理接口文档'].map((Title,i)=>({Title,Partial:'',ID:i+1,SendID:10+i,Project:'p',Lead:'Codex',Status:['已完成','进行中','待确认','失败'][i],Model:'gpt-5',Messages:[{User:true,Body:Title},{Label:'Codex',Body:['已调整登录页表单，等待验收。','正在检查前端启动命令和后端健康检查。','需要你确认操作。','服务启动失败。'][i]}]}))
+    if(location.hash==='#fileLine')Chats[0].Messages[1].Body='请检查 [启动入口](main.go:42:3)。'
+    if(location.hash==='#searchReply'){
+      Chats[0].Lead='Antigravity'
+      Chats[0].Messages[1]={Label:'Antigravity',Millis:118000,At:Date.now(),
+        Activities:['"fxtransit" us nova','fxtransit nova 测评 线路','"3折云" site:nodeseek.com'].map((q,i)=>({
+          ID:'search'+i,Kind:'search',Title:JSON.stringify(q)+' on Web',Status:'done',Millis:4500})),
+        Body:'这是 NodeSeek 社区上的二手 VPS 转让帖。\\n\\n产品与价格\\n\\n- 商家：FxTransit\\n- 套餐：US NOVA\\n\\n### 风险与口碑\\n\\n- 核实 **流量周期** 和 **续费金额**。'}
+    }
+    if(location.hash==='#sentImages')Chats[0].Messages=[
+      {User:true,Body:'这是纯文字消息',ImageIDs:[]},
+      {User:true,Body:'',ImageIDs:['a','b','c','d','e']},
+      {User:true,Body:'搜一下这个',ImageIDs:['f']}
+    ]
+    if(location.hash.startsWith('#historyFind'))Object.assign(Chats[0],{Messages:[],HistoryKey:'sample',HistoryCount:125})
+    if(location.hash==='#typography'){
+      const Activities=[{ID:'note',Kind:'commentary',Status:'done',Detail:'正在核对配置和启动日志。'}]
+      Chats[0].Messages=[
+        {User:true,Body:'检查一下工作台的启动情况。'},
+        {Label:'Codex',Body:'已检查 **工作台** 和本地服务。\\n\\n- 正文字号 **14px**\\n- 行高 **1.625 倍**\\n- **\`正文\`** 和 **\`14px\`**\\n\\n| 项目 | 状态 |\\n| --- | --- |\\n| 工作台 | 正常 |\\n| 本地服务 | 正常 |',Activities},
+        {Role:'subtask-sync',Label:'子线程同步',Body:'已验证窄窗口下的消息换行。',Subtasks:[5]},
+      ]
+      Chats.push({ID:5,ParentID:1,Project:'p',Lead:'Codex',SubTask:'检查窄窗口',Title:'检查窄窗口',Status:'进行中',
+        Messages:[{Label:'Codex',Body:'已检查侧栏和正文区域。',Activities}],Partial:'正在检查长代码的横向滚动。'})
+    }
     if(['#permission','#models','#paneSend'].includes(location.hash)){
       Object.assign(Chats[1],{Lead:'Antigravity',AgyModel:'gemini-helium',Status:location.hash==='#paneSend'?'失败':'进行中'})
       Chats[1].Messages[1].Label='Antigravity'
     }
-    window.receiveWorkspace({Chats,AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
-    await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo);await click('Agent 收件箱')
-    if($('.deskInbox .deskRow')===null)throw Error('收件箱为空')
-    if(location.hash==='#inbox')return
-    await click('已完成')
-    $('.deskInbox .deskRow').click();await wait()
+    window.receiveWorkspace({Chats,InstanceReady:location.hash.startsWith('#hub'),AgyCatalog:{Models:['gemini-helium','gemini-4-hydrogen'],DefaultModel:'gemini-helium'},State:{Projects:[{ID:'p',Name:'Orvix'}]},Models:[{Model:'gpt-5',InputModalities:['text','image']}],Selected:1})
+    await wait();document.querySelectorAll('.brandLogo img').forEach(i=>i.src=logo)
+    if(document.querySelector('[aria-label="Agent 收件箱"]'))throw Error('仍有收件箱入口')
+    if(location.hash==='#sentImages'){
+      const [text,images,mixed]=document.querySelectorAll('.msgItem.isUser')
+      if(!text.querySelector('.userBubble')||text.querySelector('.sentImages')||images.querySelector('.userBubble'))throw Error('Unexpected bubble')
+      const strip=mixed.querySelector(':scope > .sentImages').getBoundingClientRect()
+      const bubble=mixed.querySelector(':scope > .userBubble').getBoundingClientRect()
+      if(strip.bottom>=bubble.top||Math.abs(strip.right-bubble.right)>1||images.querySelectorAll('.attachThumb').length!==5)throw Error('Image layout')
+      await Promise.all([...document.querySelectorAll('.sentImages img')].map((img,i)=>{img.src=i%2?logo:sample.toDataURL();return img.decode()}))
+      return
+    }
+    if(location.hash==='#typography'){
+      $('.chatCanvas .replyToggle[aria-expanded="false"]')?.click()
+      $('.subtaskSyncJump').click();await wait()
+      const selectors=['.chatCanvas .workNote p','.chatCanvas .mdTable th','.chatCanvas .mdTable td','.subtaskSyncBody p','.subtaskWork .workNote p','.subtaskMdBody p']
+      if(document.querySelectorAll('.subtaskMdBody p').length!==2)throw Error('子线程历史或实时回复缺失')
+      for(const size of ['sm','lg','md']){
+        document.documentElement.dataset.fontSize=size
+        const body=getComputedStyle($('.chatCanvas .isAgent > .mdBody p'))
+        const emphasis=document.querySelectorAll('.chatCanvas .isAgent > .mdBody .mdList strong')
+        if(body.fontWeight!=='400'||emphasis.length!==4||[...emphasis].some(el=>getComputedStyle(el.firstElementChild||el).fontWeight!=='700'))throw Error('正文与强调文字的字重异常')
+        const px={sm:13,md:14,lg:15}[size]
+        if(parseFloat(body.fontSize)!==px || Math.abs(parseFloat(body.lineHeight)-px*1.625)>.01)throw Error('回复字号或行高异常 '+size+' '+body.fontSize+' / '+body.lineHeight)
+        const matches=el=>['fontSize','lineHeight','fontFamily','letterSpacing'].every(key=>getComputedStyle(el)[key]===body[key])
+        const bad=selectors.filter(s=>!$(s)||![...document.querySelectorAll(s)].every(matches))
+        if(bad.length)throw Error(size+' 回复排版不一致 '+bad.join(', '))
+      }
+      return
+    }
+    if(location.hash==='#searchReply'){
+      $('.chatCanvas .replyToggle').click();await wait()
+      $('.workSteps summary').click();await wait()
+      const reply=$('.chatCanvas .isAgent')
+      const rows=reply.querySelectorAll('.workStep')
+      const body=reply.querySelector(':scope > .mdBody').getBoundingClientRect()
+      if(body.width!==728 || Math.abs(body.left-reply.getBoundingClientRect().left-4)>0.5)throw Error('正文未按 46rem 内容栏对齐')
+      if(reply.querySelector('.replyTime').textContent!=='工作了 1 分 58 秒'||!reply.querySelector('.workHeading').textContent.includes('已搜索 3 次'))throw Error('搜索耗时或完成状态丢失')
+      if(rows.length!==3||rows[0].querySelector('span').textContent!=='"fxtransit" us nova'||!rows[0].querySelector('.workIcon'))throw Error('网页搜索明细格式不正确')
+      if(reply.querySelectorAll('h3').length!==1||reply.querySelectorAll('.mdList strong').length!==2)throw Error('普通文本被自动加粗或 Markdown 标记丢失')
+      await document.fonts.ready
+      if(![...document.fonts].some(f=>f.family.includes('Orvix Inter')&&f.status==='loaded'))throw Error('对话字体未加载')
+      if(reply.scrollWidth>reply.clientWidth+1)throw Error('执行过程横向溢出')
+      return
+    }
+    if(location.hash==='#chat')return
+    if(location.hash.startsWith('#settings')){
+      await click('设置')
+      await find()
+      const search=reachable('.settingsSearch input')
+      if(document.activeElement!==search)throw Error('未聚焦设置查找')
+      input(search,'不存在的选项');await wait()
+      await click('清除筛选')
+      input(search,'启动时显示');await wait()
+      $('.settingsBody .segTabs button:last-child').click();await wait()
+      if(!$('.settingsPending'))throw Error('未显示未保存设置')
+      await click('撤销本页修改')
+      if($('.settingsPending'))throw Error('撤销设置失败')
+      input(search,'');await wait()
+      reachable('[aria-label="关闭设置"]')
+      const nav=$('.globalSettingsLayout .settingsNav')
+      if(nav.scrollWidth>nav.clientWidth+1)throw Error('设置分类被截断')
+      if($('.globalSettingsLayout').scrollWidth>$('.globalSettingsLayout').clientWidth+1)throw Error('设置横向溢出')
+      return
+    }
+    if(location.hash.startsWith('#hub')){
+      await click('Agent 管理')
+      const add=reachable('.railAddSelect')
+      add.value='Codex';add.dispatchEvent(new Event('change',{bubbles:true}));await wait()
+      reachable('[aria-label="关闭 Agent 管理"]')
+      if(!$('.hubDetailBody').textContent.includes('登录官方账号')||sends.length)throw Error('未打开账号添加方式')
+      for(const sel of ['.hubLayout','.hubDetailBody'])if($(sel).scrollWidth>$(sel).clientWidth+1)throw Error(sel+' 横向溢出')
+      return
+    }
+    if(location.hash.startsWith('#automation')){
+      await click('自动化任务')
+      if(!$('.autoRow:last-child .planSecondary').disabled)throw Error('已移除项目仍允许执行')
+      await click('编辑')
+      input($('.automationBoard textarea'),'检'.repeat(5400));await wait()
+      if(!$('.autoLimit') || !$('.planEditor .planPrimary').disabled)throw Error('未提示超长输入')
+      input($('.automationBoard textarea'),'检查服务启动和日志');await wait()
+      await click('返回对话');await click('自动化任务')
+      if($('.automationBoard textarea').value!=='检查服务启动和日志')throw Error('切换后丢失草稿')
+      if($('.planBody').scrollWidth>$('.planBody').clientWidth+1)throw Error('表单溢出')
+      if(location.hash==='#automationSmall')return
+      await click('保存修改')
+      await find()
+      input($('.planTools input'),'Orvix 启动');await wait()
+      if(document.querySelectorAll('.autoRow').length!==1 || sends.length)throw Error('自动化检索或提交异常')
+      input($('.planTools input'),'');await wait()
+      return
+    }
+    async function find(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true}));await wait()}
+    if(location.hash==='#fileLine'){
+      $('.chatCanvas [data-file-line="42"]').click();await wait();await wait()
+      reachable('.filePreviewModal .targetLine[data-line="42"]')
+      return
+    }
+    if(location.hash.startsWith('#historyFind')){
+      await find()
+      input($('.chatSearchBar input'),'早期记录');await wait();await wait()
+      if($('.chatSearchCount')?.textContent.trim()!=='1 / 1')throw Error('长对话搜索遗漏首屏以外的消息')
+      reachable('.chatCanvas .highlightJump')
+      reachable('[aria-label="关闭查找"]')
+      const jump=$('.chatSearchBar').querySelectorAll('button.textBtn')
+      if(Math.abs(jump[0].offsetTop-jump[1].offsetTop)>2)throw Error('查找跳转按钮换行分离')
+      return
+    }
+    if(location.hash.startsWith('#services')){
+      const Projects=[{ID:'p',Name:'Orvix',Group:'工作台'},{ID:'q',Name:'订单中心',Group:'业务服务'}]
+      window.receiveWorkspace({Chats,State:{Projects},Selected:1})
+      const live={pid:2,cpu:1.3,memory:96,seconds:154,healthStatus:'healthy'}
+      const Tasks={p:[
+        {ID:'ui',Name:'前端开发',Service:true,Command:'npm run dev',Info:{...live,ports:[5173]}},
+        {ID:'test',Name:'单元测试',Command:'npm test',Info:{status:'stopped'}}],
+        q:[{ID:'api',Name:'订单接口',Service:true,Command:'go run .',Info:{...live,ports:[8080],healthStatus:'unhealthy',healthDetail:'HTTP 503 异常'}},
+        {ID:'job',Name:'事件队列',Service:true,Info:{pid:0,status:'failed',phase:'restarting',restartAt:Date.now()+7000}}]}
+      window.receiveDesktop({Tasks})
+      await wait()
+      $('.sideQuickNav .navItem:last-child').click();await wait()
+      reachable('[aria-label="查找服务"]')
+      await find()
+      if(document.activeElement!==$('.serviceFind input'))throw Error('快捷键未聚焦服务搜索')
+      input(document.activeElement,'Orvix npm 5173');await wait()
+      if(!$('.spcCmdLine') || document.querySelectorAll('.spcRow').length!==1)throw Error('服务检索错误')
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await wait()
+      if($('.serviceFind')||!$('.servicesPage'))throw Error('退出查找关闭了服务总览')
+      await click('表格')
+      if(!$('.svcTable')?.textContent.includes('取消重启'))throw Error('表格缺少取消重启')
+      if(!$('.liveTask [data-health="unhealthy"]'))throw Error('侧栏未反映健康检查异常')
+      if(location.hash!=='#servicesTable')await click('卡片')
+      if(location.hash==='#servicesFind'){await find();input(document.activeElement,'订单');await wait()}
+      for(const sel of ['.servicesPage','.serviceToolbar','.servicesBody']){
+        if($(sel).scrollWidth>$(sel).clientWidth+1)throw Error(sel+' 横向溢出')
+      }
+      return
+    }
     const box=$('.composerInput')
     // 校验实际命中元素，避免脚本 click 穿透窗口按钮或停靠面板。
     function reachable(selector){
@@ -74,20 +249,46 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
       if(!el.contains(hit))throw Error(selector+' 被遮挡 '+(hit?.closest('button')?.getAttribute('aria-label')||hit?.className))
       return el
     }
+    if(location.hash.startsWith('#fullAccess')){
+      const model=reachable('.modelTrigger')
+      const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+      model.click();await wait()
+      reachable('.permissionTrigger').click();await wait()
+      if(!document.activeElement.matches('.permissionOptionRow.active'))throw Error('未聚焦当前权限')
+      key('Escape');await wait()
+      if(document.activeElement!==model)throw Error('权限菜单关闭后焦点未回到模型按钮')
+      model.click();await wait()
+      reachable('.permissionTrigger').click();await wait()
+      if(!document.activeElement.matches('.permissionOptionRow.active'))throw Error('重新打开未恢复权限焦点')
+      key('ArrowUp')
+      if(document.activeElement!==$('.permissionOptionRow'))throw Error('未从审核移到只读')
+      key('ArrowUp')
+      if(!document.activeElement.matches('.permissionOptionRow.full'))throw Error('方向键未循环到完全访问')
+      document.activeElement.click();await wait()
+      if(model.querySelector('.fullAccessShield, .chevIcon')||model.textContent.includes('完全访问')||!model.title.includes('完全访问'))throw Error('完全访问标识错误')
+      if(location.hash==='#fullAccessMenu'){
+        model.click();await wait()
+        const row=reachable('.permissionTrigger')
+        if(!row.textContent.includes('完全访问')||row.offsetHeight>48)throw Error('菜单权限行显示异常')
+      }
+      return
+    }
     if(location.hash.startsWith('#splitPicker')){
       await dragSession(1)
       reachable('.deskSplit>.chatMain .modelTrigger').click();await wait()
       if($('.modelPicker').getBoundingClientRect().top<$('.windowButtons').getBoundingClientRect().bottom)throw Error('模型菜单侵入窗口按钮区域')
       reachable('.pickerRefreshBtn')
       reachable('.modelOption')
+      reachable('.permissionTrigger')
       return
     }
     if(location.hash==='#shortTerminal'){
-      await click('项目终端')
+      await click('切换输出面板')
+      await click('终端')
       input(box,'第一行\\n第二行\\n第三行\\n第四行');await wait()
       await Promise.all(box.getAnimations().map(a=>a.finished))
       if($('.composerCard').getBoundingClientRect().bottom>$('.dockPanel').getBoundingClientRect().top)throw Error('终端遮挡输入栏')
-      for(const selector of ['.sendBtn','.modelTrigger','.permissionTrigger','[aria-label="添加附件"]','.shellBar input'])reachable(selector)
+      for(const selector of ['.sendBtn','.modelTrigger','[aria-label="添加附件"]','.shellBar input'])reachable(selector)
       return
     }
     if(location.hash.startsWith('#fileDrawer')){
@@ -109,7 +310,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
     if(location.hash==='#snip'||location.hash==='#snipNew'){
       const png=sample.toDataURL().split(',')[1]
       input(box,'保留原草稿')
-      await click('Agent 收件箱')
+      await click('需求管理')
       await window.receiveScreenshot(png,false)
       await window.receiveScreenshot(png,false)
       await wait()
@@ -265,7 +466,7 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
     await dragSession(1)
     if(!$('.deskSides .chatScroll')?.textContent.includes('启动命令'))throw Error('分屏失败')
     if($('.deskSides>section>footer,.sessionSplitAction'))throw Error('仍有分屏操作栏')
-    for(const selector of ['.modelTrigger','.permissionTrigger','[aria-label="添加附件"]','.chatCanvas']){
+    for(const selector of ['.modelTrigger','[aria-label="添加附件"]','.chatCanvas']){
       if(!$('.deskSides '+selector))throw Error('副屏缺少主对话控件 '+selector)
     }
     input($('.deskSides .composerInput'),'副屏独立草稿');await wait()
@@ -286,8 +487,8 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
     if(location.hash==='#split'||location.hash==='#narrow')return
     if(location.hash==='#paneSend'){
       const pane=$('.deskBody'),field=pane.querySelector('.composerInput')
-      if(!pane.querySelector('.permissionTrigger').textContent.includes('审核'))throw Error('既有会话未恢复权限')
       pane.querySelector('.modelTrigger').click();await wait()
+      if(!pane.querySelector('.permissionTrigger').textContent.includes('审核'))throw Error('既有会话未恢复权限')
       const hydrogen=[...pane.querySelectorAll('.modelOption')].find(el=>el.textContent.includes('Hydrogen'))
       hydrogen.click();await wait()
       const dataTransfer=new DataTransfer()
@@ -307,13 +508,16 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
       return
     }
     if(location.hash==='#permission'){
+      const model=$('.deskSides .modelTrigger')
+      model.click();await wait()
       const trigger=$('.deskSides .permissionTrigger')
       if(!trigger.textContent.includes('只读'))throw Error('未保存权限时应保持只读')
       trigger.click();await wait()
       const review=[...document.querySelectorAll('.deskSides .permissionOptionRow')].find(row=>row.textContent.includes('审核'))
       review.click();await wait()
-      if(!trigger.textContent.includes('审核'))throw Error('副屏权限未应用')
-      trigger.click();await wait()
+      if(!model.title.includes('审核'))throw Error('副屏权限未应用')
+      model.click();await wait()
+      $('.deskSides .permissionTrigger').click();await wait()
       if(!$('.deskSides .permissionPopover'))throw Error('副屏权限菜单不可用')
       return
     }
@@ -377,11 +581,18 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
   check().then(()=>{if(!document.title.startsWith('ERROR'))document.title='CHECK_OK'}).catch(e=>document.title='ERROR '+e.message)
   </script>`)
   for(const [name,size] of [
+    ['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
+    ['automation','1110,740'],['automationSmall','540,650'],
+    ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
+    ['sentImages','710,710'],
+    ['typography','1360,840'],['searchReply','1200,920'],
+    ['fullAccess','900,690'],['fullAccessMenu','570,620'],
     ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],
-    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['inbox','1000,720'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
+    ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
+    if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')
     // 私有管道等待真实图片解码与编码，不依赖浏览器虚拟时钟。
-    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(name==='markup'?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
+    const child=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--remote-debugging-pipe',...(['markup','servicesFind','automationSmall','hubSmall','settingsSmall'].includes(name)?['--force-dark-mode']:[]),'--user-data-dir='+path.join(dir,'profile-'+name),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']})
     let seq=0,buffer='',sessionId
     const calls=new Map()
     child.stdio[4].setEncoding('utf8').on('data',data=>{
@@ -408,7 +619,36 @@ test('工作台分屏、收件箱、引用、暂存和批注浏览器走查',asy
         status=(await request('Runtime.evaluate',{expression:'document.title'})).result.value
       }
       if(status==='CHECK_OK')await request('Runtime.evaluate',{expression:`new Promise(r=>{if(!document.querySelector('.toast,.chatToast'))return r();setTimeout(r,2900)})`,awaitPromise:true})
+      if(name==='split'&&status==='CHECK_OK'){
+        // 从分隔条边缘按下，验证首帧跟手、连续移动和松手后的定位。
+        const grip=async()=> (await request('Runtime.evaluate',{expression:"document.querySelector('.deskGrip').getBoundingClientRect().left"})).result.value
+        const start=await grip()
+        const mouse=(type,dx)=>request('Input.dispatchMouseEvent',{type,x:start+1+dx,y:300,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1})
+        await mouse('mousePressed',0)
+        for(const dx of [2,36,-42,0]){
+          await mouse('mouseMoved',dx)
+          await request('Runtime.evaluate',{expression:'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(0))))',awaitPromise:true})
+          const moved=(await grip())-start
+          console.log({dx,moved})
+          assert.ok(Math.abs(moved-dx)<1.1,`鼠标移动 ${dx}px，分隔条移动 ${moved}px`)
+        }
+        await mouse('mouseReleased',0)
+        await mouse('mouseMoved',30)
+        assert.ok(Math.abs(await grip()-start)<1.1)
+      }
       fs.writeFileSync(shot,Buffer.from((await request('Page.captureScreenshot')).data,'base64'))
+      if(name==='chat'&&status==='CHECK_OK'){
+        const evaluate=async expression=>(await request('Runtime.evaluate',{expression,returnByValue:true})).result.value
+        const [x,y]=await evaluate("(()=>{const r=document.querySelector('.sessionItem.active .sessionRow').getBoundingClientRect();return [r.x+12,r.y+r.height/2]})()")
+        for(const type of ['mouseMoved','mousePressed','mouseReleased']){
+          await request('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1})
+        }
+        await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:400,y:300})
+        const visible="document.querySelector('.sessionItem.active .sessionActions').checkVisibility({opacityProperty:true})"
+        assert.equal(await evaluate(visible),false,'鼠标移开后操作按钮仍挤占会话标题')
+        for(const type of ['keyDown','keyUp'])await request('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
+        assert.equal(await evaluate(visible+" && document.activeElement.matches('.sessionActions button')"),true,'Tab 未显示并聚焦会话操作')
+      }
       console.log(shot)
       assert.equal(status,'CHECK_OK')
     }finally{sessionId=undefined;await request('Browser.close').catch(()=>child.kill())}

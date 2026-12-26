@@ -193,12 +193,13 @@ export type Stat = {
 }
 export type Quota = { Agent: string; Name: string; Remaining: number; Reset: number; WindowMins?: number }
 export type QuotaProviderStatus = { Checking?: boolean; UpdatedAt?: number; Error?: string }
-export type Change = { Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
+export type Change = { Blocked?: string; Path: string; Kind: string; Added: number; Removed: number; Counted: boolean; Binary: boolean; Undone: boolean }
 export type GitHistoryCommit = {
   ID:string; Short:string; Parents:string[]|null; Refs:string; Author:string; Date:string; Subject:string
 }
 
 export type Review = ReviewRound & {
+  ForkPath?: string; ForkBranch?: string
   Git?: {Branch:string; Clean:boolean; Branches:string[]; Recent:GitHistoryCommit[]|null; Stamp:string; Version?:string; CanCommit:boolean}
   Skipped?: number
   Before?: string | null
@@ -221,6 +222,7 @@ export type Session = {
   RelayID?:string
   AwaitingInput?:boolean
   Interaction?: {Agent?:string; TurnPermission:boolean; FileChange?:{Files:ActivityFile[]|null; Total:number}; Questions: {ID:string; Header:string; Question:string; IsOther:boolean; Multi?:boolean; Options:{Label:string; Description:string}[]|null}[]|null}
+  CallMillis?: number
   InstanceTokens?: Record<string,number>; Profile?:string; ClaudeProfile?:string; Started?:number; Diagnosis?:string; FailedAgent?:string
   Pinned?: boolean; LastMessageAt?: number
   TreeIssue?: string; TreeWaiting?: boolean; TreeApplied?: boolean
@@ -360,6 +362,8 @@ export type Health = {
 }
 // Codex API Key / 第三方 Responses 中转站提交参数（仅临时进内存，绝不落盘到快照）。
 export type CodexProviderInput = {
+  Independent?: boolean
+  ResourceHome?: string
   Profile?: string
   Label?: string
   Color?: string
@@ -539,7 +543,7 @@ export type WorkbenchCmd = {
   Resolution?: {Stamp:string; Results:Record<string,string[]>}
   SendID?: number
   IDs?: number[]
-  Review?: ReviewRound & { Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
+  Review?: ReviewRound & { Paths?: string[]; Project: string; Mode: string; Path: string; Token: string; Op?:string; Stamp?:string; Subject?:string; FileOnly?:boolean; Detail?:string }
 }
 
 export type BrowserTab = {
@@ -597,6 +601,12 @@ export type BrowserState = {
   networkErrors: number
 }
 
+export type HostNotice = {
+  title?: string
+  message: string
+  action?: string
+}
+
 declare global {
   interface Window {
     pauseDesktop(): void
@@ -604,6 +614,7 @@ declare global {
     receiveDesktop(s: DesktopSnapshot, fromSSE?: boolean, gen?: number): void
     receiveBrowserState?: (s: BrowserState) => void
     receiveBrowserPicked?: (el: BrowserPickedElement) => void
+    receiveHostNotice?: (notice: HostNotice) => void
     receiveScreenshot?: (png:string, fresh:boolean) => Promise<void>
     receiveWindowState?: (maximized: boolean) => void
     receiveWindowActive?: (active: boolean) => void
@@ -646,6 +657,7 @@ export interface ChatActions {
   forkAt(index: number): Promise<void>
   togglePalette(): void
   openGit(): void
+  openCheckpoint(s: Session): void
   openSecrets(): void
   findMessages(): void
   rememberPreference?(project:string,text:string): void
@@ -653,7 +665,7 @@ export interface ChatActions {
   relink(id: string): void
 }
 
-type ReviewRound = { RoundID?: string; Checkpoints?: { ID: string; At: number; Files: number; Undone: number }[] }
+type ReviewRound = { CompareID?: string; RoundID?: string; Checkpoints?: { ID: string; At: number; Files: number; Undone: number }[] }
 export type CustomPrompt = { id: string; name: string; content: string }
 export type FavCommand = { id: string; label: string; command: string; project: string }
 export type ProjectRuleFile = { name: string; path: string; size: number; nativeCLI: string[] }

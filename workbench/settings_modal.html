@@ -25,7 +25,6 @@
             <span v-if="changedTabs.has(cat.key)" class="settingsChanged" role="img" aria-label="未保存"></span>
           </button>
         </nav>
-        <button class="ghostBtn sm" type="button" :disabled="globalSaving" @click="resetGlobalSettingsToDefault()">全部恢复默认</button>
       </aside>
 
       <header class="modalPageHead">
@@ -37,7 +36,7 @@
             <input type="search" v-model="settingsQuery" placeholder="搜索设置" aria-label="搜索设置" aria-keyshortcuts="Control+F">
             <span class="kbd" aria-hidden="true">Ctrl+F</span>
           </label>
-          <button class="ghostBtn sm settingsFilter" :aria-pressed="modifiedOnly" @click="modifiedOnly = !modifiedOnly" title="只显示非默认项">仅看非默认</button>
+          <button v-if="modifiedOnly" class="ghostBtn sm settingsFilter" :aria-pressed="modifiedOnly" @click="modifiedOnly = false">显示全部</button>
         </div>
         <button class="iconBtn sm" type="button" aria-label="关闭设置" title="关闭 (Esc)" @click="requestCloseSettings()">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
@@ -52,7 +51,6 @@
         <!-- 1. 通用与外观 -->
         <div class="formStack" v-if="globalTab === 'general'">
           <section v-if="hasVisibleSettings('autostart','startView','defaultOpener','rememberLayout')" class="settingGroupCard">
-            <h5 class="settingCardTitle">启动与布局</h5>
             <div v-if="visibleSettings.has('autostart')" class="settingRow">
               <div class="settingLabel">
                 <strong id="setting-general-autostart">开机自启</strong>
@@ -89,7 +87,6 @@
           </section>
 
           <section v-if="hasVisibleSettings('theme','fontSize','density','fontSans','fontMono')" class="settingGroupCard">
-            <h5 class="settingCardTitle">外观</h5>
             <div v-if="visibleSettings.has('theme')" class="settingRow">
               <div class="settingLabel"><strong>主题</strong></div>
               <div class="segTabs">
@@ -141,7 +138,6 @@
         <!-- 2. Agent -->
         <div class="formStack" v-if="globalTab === 'agent'">
           <section v-if="hasVisibleSettings('sendKey','steerByDefault','promptSuggestions','parallelLimit')" class="settingGroupCard">
-            <h5 class="settingCardTitle">对话与并发 <button type="button" class="textBtn" @click="openAgentHubFromSettings()">打开 Agent 管理</button></h5>
             <div v-if="visibleSettings.has('sendKey')" class="settingRow">
               <div class="settingLabel">
                 <strong>发送快捷键</strong>
@@ -204,7 +200,6 @@
         <!-- 3. Git 与终端 -->
         <div class="formStack" v-if="globalTab === 'git'">
           <section v-if="hasVisibleSettings('developmentMode','branchPrefix','worktreeDir')" class="settingGroupCard">
-            <h5 class="settingCardTitle">Git</h5>
             <div v-if="visibleSettings.has('developmentMode')" class="settingRow">
               <div class="settingLabel">
                 <strong>默认开发模式</strong>
@@ -230,7 +225,6 @@
           </section>
 
           <section v-if="hasVisibleSettings('defaultShell','termFontSize')" class="settingGroupCard">
-            <h5 class="settingCardTitle">终端</h5>
             <div v-if="visibleSettings.has('defaultShell')" class="settingRow">
               <div class="settingLabel"><strong>默认 Shell</strong></div>
               <select class="selectCtrl" aria-label="默认 Shell" v-model="globalDraft.terminal.defaultShell">
@@ -269,7 +263,6 @@
         <!-- 4. 通知与用量 -->
         <div class="formStack" v-if="globalTab === 'notifications'">
           <section v-if="hasVisibleSettings('flashTaskbar','soundEnabled','onApproval','onComplete','onFailure')" class="settingGroupCard">
-            <h5 class="settingCardTitle">任务提醒</h5>
             <div v-if="visibleSettings.has('flashTaskbar')" class="settingRow">
               <div class="settingLabel">
                 <strong id="setting-notifications-flashTaskbar">后台任务栏闪烁</strong>
@@ -304,7 +297,6 @@
           </section>
 
           <section v-if="hasVisibleSettings('dailyTokenWarn','monthlyUSDWarn','quotaLowPercent')" class="settingGroupCard">
-            <h5 class="settingCardTitle">用量预警</h5>
             <div v-if="visibleSettings.has('dailyTokenWarn')" class="settingRow">
               <div class="settingLabel"><strong>每日 Token 预警</strong></div>
               <div class="settingNumWrap">
@@ -357,7 +349,6 @@
         <!-- 6. 数据与系统 -->
         <div class="formStack" v-if="globalTab === 'system'">
           <section v-if="hasVisibleSettings('maxSessions','pollIntervalMs')" class="settingGroupCard">
-            <h5 class="settingCardTitle">会话与性能</h5>
             <div v-if="visibleSettings.has('maxSessions')" class="settingRow">
               <div class="settingLabel">
                 <strong>活跃会话上限</strong>
@@ -380,7 +371,6 @@
           </section>
 
           <section v-if="hasVisibleSettings('openDataDir','report','cleanup')" class="settingGroupCard">
-            <h5 class="settingCardTitle">数据与维护</h5>
             <div v-if="visibleSettings.has('openDataDir')" class="settingRow">
               <div class="settingLabel"><strong>配置数据目录</strong></div>
               <button class="ghostBtn sm" type="button" @click="openDataDir()">打开目录</button>
@@ -411,7 +401,6 @@
           <button v-if="settingsIssue" class="settingsIssue" role="alert" @click="locateSettingsIssue()">{{ settingsIssue.message }}</button>
           <span v-else-if="settingsDirty" class="settingsPending" role="status">{{ changedTabs.size }} 个分类有改动</span>
           <button v-if="settingsPage && changedTabs.has(globalTab)" class="ghostBtn sm" type="button" :disabled="globalSaving" @click="restoreSettings(false, true)">撤销本页修改</button>
-          <button v-if="settingsPage" class="ghostBtn sm" type="button" :disabled="globalSaving" @click="restoreSettings(false)" title="恢复当前分类的全部默认设置">本页恢复默认</button>
         </div>
         <button class="ghostBtn sm" type="button" @click="closeGlobalSettings()">取消</button>
         <button class="primaryBtn sm" type="button" title="保存设置 (Ctrl+S)" :disabled="globalSaving || !settingsDirty" @click="saveGlobalSettings()">

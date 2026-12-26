@@ -330,3 +330,14 @@ func TestRedactExcerptAuthorizationAndFormats(t *testing.T) {
 		t.Fatalf("脱敏标记存在多余右括号:\n%s", got)
 	}
 }
+
+func TestRedactSingleLineCommands(t *testing.T) {
+	for _, line := range []string{"run --token abc12345678", "Bearer abc12345678", "run sk-abc12345678", "run ghp_abc12345678"} {
+		if strings.Contains(redactExcerpt(line), "abc12345678") {
+			t.Fatal("无冒号和等号的凭据未脱敏")
+		}
+	}
+	if got := redactExcerpt("  npm run dev -- --port 3000  "); got != "npm run dev -- --port 3000" {
+		t.Fatal(got)
+	}
+}

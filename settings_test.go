@@ -160,6 +160,43 @@ func TestSettingsStorage(t *testing.T) {
 	}
 }
 
+func TestSettingsRecovery(t *testing.T) {
+	legacy := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(legacy, []byte("\uFEFF"+`{"appearance":{"theme":"dark"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadGlobalSettings(legacy); err != nil || got.Appearance.Theme != "dark" {
+		t.Fatal("未识别带 UTF-8 BOM 的旧设置", err)
+	}
+	for _, raw := range []string{"{", "null", `{"agent":{"parallelLimit":99}}`, `{"agent":{"cliPaths":{"Codex":"invalid.cmd"}}}`} {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		fallback, err := loadGlobalSettings(path)
+		if err == nil || !reflect.DeepEqual(fallback, defaultGlobalSettings()) {
+			t.Error("损坏设置不应生效")
+		}
+		s := defaultGlobalSettings()
+		for _, theme := range []string{"dark", "light"} {
+			s.Appearance.Theme = theme
+			if _, err := saveGlobalSettings(path, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		files, err := filepath.Glob(path + ".invalid-*.bak")
+		if err != nil || len(files) != 1 {
+			t.Fatal("首次恢复应保留一份损坏设置", files, err)
+		}
+		if data, err := os.ReadFile(files[0]); err != nil || string(data) != raw {
+			t.Fatal("原设置未完整保留", err)
+		}
+		if got, err := loadGlobalSettings(path); err != nil || !reflect.DeepEqual(got, s) {
+			t.Fatal("恢复后应能继续修改设置", err)
+		}
+	}
+}
+
 // TestRuleFiles 检查固定路径、文件大小和原生归属。
 func TestRuleFiles(t *testing.T) {
 	dir := t.TempDir()

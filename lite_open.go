@@ -1,9 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
-	w "github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"os"
 	"os/exec"
@@ -96,8 +96,9 @@ func defaultOpener(p Project) string {
 	return "folder"
 }
 
-// startExternal 启动独立桌面程序，退出 Orvix 时保留编辑器。
+// startExternal 启动独立桌面程序，先移交前台焦点并在退出 Orvix 时保留外部应用。
 func startExternal(path string, args ...string) error {
+	allowShellForeground()
 	c := exec.Command(path, args...)
 	if err := c.Start(); err != nil {
 		return err
@@ -176,24 +177,20 @@ func chatLocalPath(name string) (string, error) {
 	return filepath.FromSlash(path), nil
 }
 
-// openChatLocalFile 直接打开图片和文档，运行程序前由系统对话框展示真实路径。
-func openChatLocalFile(name string) error {
+// openChatLocalFile 直接打开图片和文档，运行程序前由现代系统对话框展示真实路径。
+func openChatLocalFile(ctx context.Context, name string) error {
 	path, err := chatLocalPath(name)
 	if err != nil {
 		return err
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".exe":
-		if w.MessageBox(0, u("确定运行此程序吗？请确认文件来源可信。\n\n"+path), u("Orvix · 打开程序"), w.MB_YESNO|w.MB_ICONWARNING|w.MB_DEFBUTTON2) != w.IDYES {
+		if !requestConfirmExec(ctx, path) {
 			return nil
 		}
 		fallthrough
 	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".txt", ".md", ".log":
-		file, err := windows.UTF16PtrFromString(path)
-		if err != nil {
-			return err
-		}
-		return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"), file, nil, nil, windows.SW_SHOWNORMAL)
+		return shellExecuteOpen(path)
 	}
 	return revealLocalFile(path)
 }
@@ -224,27 +221,18 @@ func revealProjectFile(p Project, rel string) error {
 	return revealLocalFile(path)
 }
 
-// revealLocalFile 在资源管理器中选中已校验的文件。
+// revealLocalFile 在资源管理器中置前并选中已校验的文件。
 func revealLocalFile(path string) error {
-	return openExplorer("/select,", path)
+	return revealPathInExplorer(path)
 }
 
-var (
-	procGetShellWindow           = user32.NewProc("GetShellWindow")
-	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
-)
+var procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
 
-// openExplorer 允许接收打开请求的桌面 Shell 激活窗口，授权失败时仍正常打开。
+// openExplorer 通过独立启动路径调用资源管理器（startExternal 内部负责先移交前台焦点）。
 func openExplorer(args ...string) error {
 	dir, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return fmt.Errorf("获取 Windows 目录失败：%w", err)
-	}
-	if shell, _, _ := procGetShellWindow.Call(); shell != 0 {
-		var pid uint32
-		if _, err := windows.GetWindowThreadProcessId(windows.HWND(shell), &pid); err == nil && pid != 0 {
-			procAllowSetForegroundWindow.Call(uintptr(pid))
-		}
 	}
 	return startExternal(filepath.Join(dir, "explorer.exe"), args...)
 }
