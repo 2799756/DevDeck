@@ -52,6 +52,8 @@ type serverConfig struct {
 	CodexBin          string
 	CodexSandbox      string
 	CodexModel        string
+	CodexModels       string
+	cachedModels      []cachedModel
 	CodexEffort       string
 	TurnTimeout       time.Duration
 	ShutdownTimeout   time.Duration
@@ -459,6 +461,17 @@ func (c *serverConfig) normalize() (verifiedProject, error) {
 		sandbox = "read-only"
 	}
 	c.CodexSandbox = sandbox
+	if c.CodexModels != "" {
+		if c.CodexModel != "" || len(c.CodexModels) > 8192 {
+			return verifiedProject{}, errors.New("请只配置固定模型或模型列表之一，列表最长 8192 字节")
+		}
+		for _, name := range strings.Split(c.CodexModels, ",") {
+			name = strings.TrimSpace(name)
+			if name == "" || validateModelName(name) != nil {
+				return verifiedProject{}, errors.New("Codex 模型列表无效")
+			}
+		}
+	}
 	if err := validateModelName(c.CodexModel); err != nil {
 		return verifiedProject{}, err
 	}

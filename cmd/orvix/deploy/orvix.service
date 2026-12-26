@@ -6,7 +6,8 @@
 #   3. cp assets/* ~/.local/share/orvix/assets/
 #   4. 复制 orvix.env.example 到 ~/.config/orvix/orvix.env，设置 chmod 0600 并填入真实参数
 #   5. 注册单一授权项目：~/.local/bin/orvix project set --dir /home/<user>/your-project
-#   6. 运行启动前诊断：~/.local/bin/orvix doctor
+#   6. 用服务的环境文件运行启动前诊断：
+#        systemd-run --user --wait --pipe --collect -p "EnvironmentFile=$HOME/.config/orvix/orvix.env" "$HOME/.local/bin/orvix" doctor
 #   7. 复制本文件到 ~/.config/systemd/user/orvix.service
 #   8. 启用并启动服务：
 #        systemctl --user daemon-reload

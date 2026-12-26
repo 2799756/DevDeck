@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"orvix/internal/mobilemodel"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,27 +29,32 @@ type remoteMessage struct {
 }
 
 type remoteSession struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	Project    string          `json:"project"`
-	Status     string          `json:"status"`
-	Summary    string          `json:"summary"`
-	Time       string          `json:"time"`
-	Version    string          `json:"version"`
-	Messages   []remoteMessage `json:"messages"`
-	Before     int             `json:"before"`
-	HistoryKey string          `json:"historyKey"`
+	Selection  *mobilemodel.Selection `json:"selection,omitempty"`
+	Writes     bool                   `json:"writes,omitempty"`
+	ID         string                 `json:"id"`
+	Title      string                 `json:"title"`
+	Project    string                 `json:"project"`
+	Status     string                 `json:"status"`
+	Summary    string                 `json:"summary"`
+	Time       string                 `json:"time"`
+	Version    string                 `json:"version"`
+	Messages   []remoteMessage        `json:"messages"`
+	Before     int                    `json:"before"`
+	HistoryKey string                 `json:"historyKey"`
 }
 
 type commandRequest struct {
-	RequestID string `json:"requestId"`
-	Action    string `json:"action"`
-	ID        string `json:"id"`
-	Version   string `json:"version"`
-	Text      string `json:"text"`
+	Selection *mobilemodel.Selection `json:"selection,omitempty"`
+	RequestID string                 `json:"requestId"`
+	Action    string                 `json:"action"`
+	ID        string                 `json:"id"`
+	Version   string                 `json:"version"`
+	Text      string                 `json:"text"`
 }
 
 type activeRun struct {
+	selection  mobilemodel.Selection
+	model      string
 	runID      uint64
 	sessionID  string
 	version    int64
@@ -191,6 +198,12 @@ func (e *workspaceEngine) SessionViews(selected string) []remoteSession {
 		}
 
 		if v.ID == selected {
+			v.Selection = s.Selection
+			if v.Selection == nil {
+				pick := e.cfg.defaultSelection()
+				v.Selection = &pick
+			}
+			v.Writes = v.Selection.Write
 			partial := ""
 			if run := e.runs[s.ID]; run != nil {
 				partial = run.partial
@@ -327,7 +340,14 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		return "", http.StatusTooManyRequests, "请求过于频繁，请稍后重试"
 	}
 
-	digest := commandDigest(req.Action, req.ID, req.Version, req.Text)
+	payload := req.Text
+	if req.Selection != nil {
+		if req.Action == "stop" {
+			return "", 400, "停止不能指定模型"
+		}
+		payload += fmt.Sprintf("\x00%s:%s:%t", req.Selection.ID, req.Selection.Effort, req.Selection.Write)
+	}
+	digest := commandDigest(req.Action, req.ID, req.Version, payload)
 	key := opKey(dev.ID, req.RequestID)
 
 	e.mu.Lock()
@@ -356,6 +376,28 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		delete(e.store.ops, key)
 	}
 
+	var model string
+	if req.Action != "stop" {
+		pick := e.cfg.defaultSelection()
+		prior := e.store.sessions[req.ID]
+		if prior != nil && prior.Selection != nil {
+			pick = *prior.Selection
+		}
+		if req.Selection != nil {
+			if prior != nil && pick.Write != req.Selection.Write {
+				e.mu.Unlock()
+				return "", 403, "不能更改已有会话的写入权限"
+			}
+			pick = *req.Selection
+		}
+		var err error
+		model, err = e.cfg.modelFor(pick)
+		if err != nil {
+			e.mu.Unlock()
+			return "", 400, err.Error()
+		}
+		req.Selection = &pick
+	}
 	switch req.Action {
 	case "new":
 		if len(e.runs) >= e.cfg.MaxConcurrentRuns {
@@ -365,6 +407,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		sid := e.store.nextSessionID()
 		nowMs := now.UnixMilli()
 		rec := &sessionRecord{
+			Selection: req.Selection,
 			ID:        sid,
 			ProjectID: e.project.ID, ProjectDir: e.project.Dir,
 			Title:     sessionTitleFromPrompt(req.Text),
@@ -400,7 +443,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			e.mu.Unlock()
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
-		run := e.startRunLocked(rec, key, req.Text, "")
+		run := e.startRunLocked(rec, key, req.Text, "", model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "new", sid, "accepted", req.RequestID)
@@ -427,6 +470,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 		}
 
 		prev := *rec
+		rec.Selection = req.Selection
 		prevMsgs := append([]storedMessage(nil), rec.Messages...)
 		nowMs := now.UnixMilli()
 		rec.Version++
@@ -463,7 +507,7 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 			return "", http.StatusInternalServerError, "记录操作失败"
 		}
 		threadID := rec.CodexThread
-		e.startRunLocked(rec, key, req.Text, threadID)
+		e.startRunLocked(rec, key, req.Text, threadID, model)
 		e.notifyLocked()
 		e.mu.Unlock()
 		e.audit.Log(dev.ID, e.project.Name, "send", rec.ID, "accepted", req.RequestID)
@@ -518,10 +562,11 @@ func (e *workspaceEngine) ExecuteCommand(dev authenticatedDevice, req commandReq
 	return "", http.StatusBadRequest, "不支持的操作类型"
 }
 
-func (e *workspaceEngine) startRunLocked(rec *sessionRecord, opKey, prompt, threadID string) *activeRun {
+func (e *workspaceEngine) startRunLocked(rec *sessionRecord, opKey, prompt, threadID, model string) *activeRun {
 	e.nextRunID++
 	runCtx, cancel := context.WithTimeout(context.Background(), e.cfg.TurnTimeout)
 	run := &activeRun{
+		selection: *rec.Selection, model: model,
 		runID:     e.nextRunID,
 		sessionID: rec.ID,
 		version:   rec.Version,
@@ -540,13 +585,17 @@ func (e *workspaceEngine) runTurn(ctx context.Context, run *activeRun, prompt, t
 		close(run.done)
 	}()
 
+	sandbox := "read-only"
+	if run.selection.Write {
+		sandbox = "workspace-write"
+	}
 	res, err := e.runner.RunTurn(ctx, codexTurnRequest{
 		Project: e.project,
 		Prompt:  prompt,
 		Thread:  threadID,
-		Sandbox: e.cfg.CodexSandbox,
-		Model:   e.cfg.CodexModel,
-		Effort:  e.cfg.CodexEffort,
+		Sandbox: sandbox,
+		Model:   run.model,
+		Effort:  run.selection.Effort,
 		OnThread: func(tid string) {
 			if tid == "" {
 				return

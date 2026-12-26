@@ -180,7 +180,12 @@ func (s *remoteHTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		var catalog any
+		if dev.CanWrite {
+			catalog = s.cfg.modelCatalog()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
+			"catalog":    catalog,
 			"host":       s.cfg.Host,
 			"project":    truncateRunes(remoteText(s.cfg.ProjectName), 64),
 			"csrf":       dev.CSRF,
