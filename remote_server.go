@@ -240,7 +240,7 @@ func (s *remoteServer) listenLocked(d *dashboard, q remoteSetup, pair remoteTLS)
 			return err
 		}
 	}
-	e.server = &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	e.server = &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	s.current = e
 	go func() {
 		if err := e.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -381,7 +381,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 	origins := r.Header.Values("Origin")
 	proto := r.Header.Values("X-Forwarded-Proto")
 	if len(proto) > 1 || len(proto) == 1 && !strings.EqualFold(proto[0], "https") || r.Host != e.host || len(origins) > 1 || len(origins) == 1 && origins[0] != e.origin || r.Method == http.MethodPost && len(origins) != 1 {
@@ -462,7 +462,7 @@ func (e *remoteEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data := object{
 			"projects": e.scopes(), "projectId": scope.ID, "project": scope.Name,
-			"approve": grants.Approve, "canWrite": grants.Execute, "allowWrite": grants.Write,
+			"approve": grants.Approve, "canWrite": grants.Execute, "images": grants.Execute, "allowWrite": grants.Write,
 			"respond": grants.Respond, "changes": grants.Changes, "services": len(grants.Services) > 0,
 			"logs": grants.Logs && len(grants.Services) > 0, "pushKey": key, "subscribed": e.pushEnabled,
 			"host": e.host, "csrf": e.csrf,

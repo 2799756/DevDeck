@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
+const remoteImageLimit = 6
+const remoteImagePayload = 16 << 20 // 12 MiB 原始图片的 Base64 编码
+
 type remoteCommandRequest struct {
+	Images                                []string               `json:"images,omitempty"`
 	Selection                             *mobilemodel.Selection `json:"selection,omitempty"`
 	RequestID                             string                 `json:"requestId"`
 	Action, ID, Version, Text, ApprovalID string
@@ -154,6 +158,12 @@ func (c *remoteCommand) execute(store *chatStore, p *workspacePacket, writable b
 		}
 		if err := p.applyRemotePick(store, &req, s, q); err != nil {
 			return "", err
+		}
+		if len(q.Images) > 0 {
+			if req.Lead != "Codex" && req.Lead != "Antigravity" {
+				return "", errors.New("图片仅支持 Codex 和 Antigravity")
+			}
+			req.ImageURLs = q.Images
 		}
 		cmd.Request = req
 	case "stop":

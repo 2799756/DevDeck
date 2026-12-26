@@ -50,7 +50,8 @@ func TestRemoteOperations(t *testing.T) {
 	}
 	cookie := pair()
 	const key = "m2-request-0123456789"
-	const body = `{"requestId":"` + key + `","action":"new","text":"check project"}`
+	const pic = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII="
+	const body = `{"requestId":"` + key + `","action":"new","text":"check project","images":["` + pic + `"]}`
 	post := func(raw string) int { return remoteCallTest(e, "POST", "commands", raw, cookie, e.csrf).Code }
 	if post(body) != 403 || remoteCallTest(e, "POST", "commands", body, cookie, "wrong").Code != 403 {
 		t.Fatal("只读设备或跨站请求被放行")
@@ -61,6 +62,14 @@ func TestRemoteOperations(t *testing.T) {
 	e.grants.Execute = true
 	if post(strings.Replace(body, `"text"`, `"allowWrite":true,"text"`, 1)) != 400 {
 		t.Fatal("客户端伪造文件写入权限")
+	}
+	for _, bad := range []string{"https://example.com/a.jpg", "file:///a.png", "data:image/png;base64,AA=="} {
+		if post(strings.Replace(body, pic, bad, 1)) != 400 {
+			t.Fatal("接受了无效图片")
+		}
+	}
+	if post(strings.Replace(body, pic, strings.Repeat(pic+`","`, 6)+pic, 1)) != 400 {
+		t.Fatal("未限制图片数量")
 	}
 	result := make(chan int, 1)
 	go func() { result <- post(body) }()
@@ -78,6 +87,9 @@ func TestRemoteOperations(t *testing.T) {
 	}
 	if post(strings.Replace(body, "check project", "changed", 1)) != 409 {
 		t.Fatal("冲突请求未拒绝")
+	}
+	if len(store.queue[0].images()) != 1 || store.queue[0].images()[0] != pic {
+		t.Fatal("手机图片未交付模型")
 	}
 	get := func() int {
 		r := remoteCallTest(e, "GET", "operations/"+key, "", cookie, "")
@@ -107,6 +119,9 @@ func TestRemoteMobileAssets(t *testing.T) {
 		e.ServeHTTP(w, req)
 		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("资源 %s 不可用", path)
+		}
+		if path == "/" && !strings.Contains(w.Header().Get("Content-Security-Policy"), "img-src 'self' data: blob:") {
+			t.Fatal("本地图片预览被安全策略阻止")
 		}
 		if path == "/manifest.webmanifest" && !json.Valid(w.Body.Bytes()) {
 			t.Fatal("安装清单不是标准 JSON")

@@ -234,7 +234,11 @@ func remoteMessages(s chatSession, end int) ([]remoteMessage, int) {
 		if m.User {
 			role = "user"
 		}
-		if !appendText(role, m.Body, m.At) {
+		body := m.Body
+		if m.User && len(m.ImageIDs) > 0 {
+			body = "〔附图 " + strconv.Itoa(len(m.ImageIDs)) + " 张〕\n" + body
+		}
+		if !appendText(role, body, m.At) {
 			break
 		}
 		end--

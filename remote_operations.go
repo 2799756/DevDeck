@@ -34,7 +34,11 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 	switch r.URL.Path {
 	case "/remote/v1/commands":
 		var q remoteCommandRequest
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		limit := int64(64 << 10)
+		if grants.Execute {
+			limit += remoteImagePayload
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || !remoteRequestID.MatchString(q.RequestID) {
 			remoteFailure(w, 400, "请求格式无效")
@@ -57,6 +61,24 @@ func (e *remoteEndpoint) handleRemote(w http.ResponseWriter, r *http.Request, ct
 		if !allowed {
 			remoteFailure(w, 403, "该操作未获主机授权")
 			return
+		}
+		if len(q.Images) > 0 {
+			if q.Action != "new" && q.Action != "send" || len(q.Images) > remoteImageLimit {
+				remoteFailure(w, 400, "新建任务和追问一次最多可附 6 张图片")
+				return
+			}
+			size := 0
+			for _, src := range q.Images {
+				size += len(src)
+				if size > remoteImagePayload+remoteImageLimit*32 {
+					remoteFailure(w, 413, "图片总大小不能超过 12 MiB")
+					return
+				}
+				if err := checkAttachment(src); err != nil {
+					remoteFailure(w, 400, err.Error())
+					return
+				}
+			}
 		}
 		q.AllowWrite = grants.Write
 		e.operation(w, ctx, device, q.RequestID, &q, service, scope, grants)
