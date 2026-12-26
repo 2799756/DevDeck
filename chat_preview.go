@@ -26,11 +26,12 @@ func projectLinkPath(dir, name string) string {
 	return filepath.ToSlash(name)
 }
 
-// serveChatPreview 只在当前会话的项目和系统临时目录内读取受限图片。
+// 图片与单文件演示共用目录、文件类型及大小校验。演示只在隔离的子框架里运行。
 func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) bool {
+	demo := r.URL.Path == "/api/chat-demo"
 	q := r.URL.Query()
 	id, err := strconv.Atoi(q.Get("session"))
-	if err != nil {
+	if err != nil || id <= 0 || demo && r.Header.Get("Sec-Fetch-Dest") != "iframe" {
 		return false
 	}
 	d.mu.Lock()
@@ -38,14 +39,14 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	var session *chatSession
 	for i := range d.latest.Chats {
 		s := &d.latest.Chats[i]
-		if s.ID == id && id == d.latest.Selected {
+		if s.ID == id && (id == d.latest.Selected || demo && (s.deskObserved || s.ParentID > 0 && s.ParentID == d.latest.Selected)) {
 			copy := *s
 			session = &copy
 			break
 		}
 	}
 	d.mu.Unlock()
-	if session == nil {
+	if session == nil || demo && session.Detached {
 		return false
 	}
 	name := q.Get("path")
@@ -74,6 +75,13 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	ext := strings.ToLower(filepath.Ext(rel))
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		if demo {
+			return false
+		}
+	case ".html", ".htm":
+		if !demo && q.Get("resolve") != "1" {
+			return false
+		}
 	default:
 		return false
 	}
@@ -87,7 +95,7 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return false
 	}
-	if q.Get("resolve") == "1" {
+	if !demo && q.Get("resolve") == "1" {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(object{"Path": filepath.Join(dir, rel)}) == nil
 	}
@@ -99,6 +107,11 @@ func (d *dashboard) serveChatPreview(w http.ResponseWriter, r *http.Request) boo
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(data) > limit {
 		return false
+	}
+	if demo {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(data)
+		return true
 	}
 	if ext == ".svg" {
 		if !validChatSVG(data) {

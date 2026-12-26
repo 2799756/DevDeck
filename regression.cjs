@@ -6,6 +6,7 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^chat_preview(_test)?\.go$|^workbench\/(browser\.ts|browser_pane\.html|styles\/browser\.css)$/,['ChatDemo','ChatPreview','ChatSVGPreview','SplitObserve'],'聊天 HTML|聊天文件|右侧内置浏览器'],
   [/^remote_.*\.go$|^workbench\/(remoteSettings\.ts|remote_settings\.html|mobile\/)/,['Remote.*','SplitObserve'],''],
   [/^(project|scripts|process)\.go$/,['RestartConfigChange','Lifecycle','ScriptSyncRelease','ConfigAndScriptSync'],''],
   [/^history_(db|page)\.go$|^workbench\/(historyPages\.ts|styles\/chat-tools\.css)$/,['HistoryPage.*'],'历史分页|长对话|搜索循环跳转'],

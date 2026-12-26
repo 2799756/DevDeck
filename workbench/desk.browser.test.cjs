@@ -119,6 +119,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         {Label:'Antigravity',Body:'**Gemini Hydrogen (High)**（[\x60'+worker+'\x60](conversation://'+worker+')）已完成巡检。\\n\\n**工作区根目录**：\x60C:/Users/Test/AppData/Roaming/Orvix/chat-workspaces/123456789\x60 为空。'}
       ]})
     }
+    if(location.hash.startsWith('#htmlDemo'))Chats[0].Messages[1].Body='已完成交互原型。 **[打开完整交互演示](D:/repo/build/demo.html)**'
     if(location.hash==='#fileLine')Chats[0].Messages[1].Body='请检查 [启动入口](main.go:42:3)。'
     if(location.hash==='#searchReply'){
       Chats[0].Lead='Antigravity'
@@ -308,6 +309,24 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       return
     }
     async function find(){document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true}));await wait()}
+    if(location.hash.startsWith('#htmlDemo')){
+      await click('打开完整交互演示')
+      const frame=reachable('.demoPane iframe')
+      const url=new URL(frame.src)
+      if(url.searchParams.get('session')!=='1'||url.searchParams.get('path')!=='D:/repo/build/demo.html'||frame.getAttribute('sandbox')!=='allow-scripts')throw Error('演示路径或隔离异常')
+      await click('重新加载演示')
+      if(frame.isConnected)throw Error('重新加载没有重建预览')
+      await click('关闭交互预览')
+      if($('.demoPane'))throw Error('演示未关闭')
+      await click('打开完整交互演示')
+      const preview=reachable('.demoPane iframe')
+      preview.srcdoc='<meta charset="utf-8"><style>body{font:15px system-ui;padding:24px;color:#242635}button{border:none;border-radius:8px;background:#2463eb;color:white;padding:10px 18px}</style><h2>交互原型</h2><button>试一试</button><script>document.querySelector("button").onclick=e=>e.target.textContent="已完成";document.querySelector("button").click();parent.postMessage("demo-ok","*")<'+'/script>'
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('演示脚本未运行')),2000)
+        window.addEventListener('message',e=>{if(e.source===preview.contentWindow&&e.origin==='null'&&e.data==='demo-ok'){clearTimeout(timer);resolve()}})
+      })
+      return
+    }
     if(location.hash==='#fileLine'){
       $('.chatCanvas [data-file-line="42"]').click();await wait();await wait()
       reachable('.filePreviewModal .targetLine[data-line="42"]')
@@ -711,6 +730,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   for(const [name,size] of [
     ['remoteSettingsQR','560,610'],['remoteSettings','900,720'],['remoteSettingsSmall','560,610'],['settingsSmall','560,610'],['settings','1120,795'],['hubSmall','560,610'],['hub','1120,795'],['historyFindSmall','540,600'],
     ['automation','1110,740'],['automationSmall','540,650'],
+    ['htmlDemo','1280,760'],['htmlDemoSmall','540,640'],
     ['services','1210,790'],['servicesFind','590,690'],['servicesTable','1120,720'],['fileLine','1050,730'],['historyFind','1120,720'],
     ['sentImages','710,710'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],

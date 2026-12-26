@@ -4088,9 +4088,28 @@ test('聊天文件悬停仅显示项目或工作树完整路径',()=>{
   assert.equal(link.title,'D:\\tree\\src\\app.ts')
 })
 
+test('聊天 HTML 默认隔离预览，右键查看源码，指定行号直接定位源码',async()=>{
+  const {vm}=panel(async()=>waveResponse({Path:'demo.html',Content:'<p>演示</p>',Lines:1,Size:13}))
+  vm.create('p')
+  const event=dataset=>({clientX:2,clientY:3,target:{closest:s=>s.includes('data-local-file')?{dataset}:null}})
+  const link=event({projectFile:'演示/demo.html'})
+  await vm.onHistoryClick(link)
+  assert.equal(vm.htmlDemo.name,'demo.html')
+  assert.equal(vm.htmlDemo.url,'/api/chat-demo?session='+vm.active.ID+'&path='+encodeURIComponent('演示/demo.html'))
+  assert.equal(vm.filePreviewOpen,false)
+  vm.openMessageContextMenu(link)
+  await vm.ctxMenu.items.find(i=>i.label==='查看源码').run()
+  assert.equal(vm.filePreviewData.Content,'<p>演示</p>')
+  vm.htmlDemo=undefined
+  await vm.onHistoryClick(event({localFile:'D:/repo/demo.htm',fileLine:'1'}))
+  assert.equal(vm.htmlDemo,undefined)
+  assert.equal(vm.filePreviewTargetLine,1)
+})
+
 test('聊天文件点击预览，右键复制完整路径，程序只在打开时交给宿主',async()=>{
   const calls=[]
   const {vm,sandbox}=panel(async(url,options)=>{
+    if(url.startsWith('/api/prompts?'))return waveResponse([])
     calls.push([url,options.body])
     return waveResponse({Path:'D:\\repo\\AGENTS.md',Content:'第一行\n正文',Lines:2,Size:16})
   })

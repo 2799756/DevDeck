@@ -1,5 +1,18 @@
 <!-- ========== 右侧内置交互式浏览器面板 ========== -->
-<aside v-if="browserOpen" class="browserPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="内置浏览器">
+<aside v-if="htmlDemo" class="browserPane demoPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="交互预览">
+  <div class="browserResize" @pointerdown.prevent="resizeBrowserPane" title="拖动调整预览宽度"></div>
+  <header class="browserTabBar">
+    <strong :title="htmlDemo.path">{{htmlDemo.name}}</strong>
+    <button type="button" class="iconBtn sm" title="重新加载" aria-label="重新加载演示" @click="htmlDemo.version++">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
+    </button>
+    <button type="button" class="iconBtn sm" title="关闭预览" aria-label="关闭交互预览" @click="htmlDemo = undefined">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+    </button>
+  </header>
+  <iframe :key="htmlDemo.url + ':' + htmlDemo.version" :title="htmlDemo.name" sandbox="allow-scripts" referrerpolicy="no-referrer" :src="htmlDemo.url"></iframe>
+</aside>
+<aside v-else-if="browserOpen" class="browserPane" :style="{ '--browser-w': browserWidth + 'px' }" aria-label="内置浏览器">
   <div class="browserResize" @pointerdown.prevent="resizeBrowserPane" title="拖动调整浏览器宽度"></div>
 
   <!-- 顶部标签栏（46px，与主顶栏水平对齐，无边框模式自动避让右上角窗口三键） -->

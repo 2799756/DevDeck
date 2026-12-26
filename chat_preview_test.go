@@ -29,6 +29,54 @@ func TestChatLocalPath(t *testing.T) {
 	}
 }
 
+func TestChatDemo(t *testing.T) {
+	dir := t.TempDir()
+	name := "交互 演示.HTML"
+	body := "<!doctype html><button onclick='this.textContent=1'>运行</button>"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := chatDir(dir, 3)
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "index.htm"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := dashboard{app: &App{projects: []Project{{ID: "p", Dir: dir}}}, port: "8080", sessionToken: "test",
+		latest: workspacePacket{Selected: 1, State: workspaceState{dirs: map[string]string{standaloneChat: dir}}, Chats: []chatSession{
+			{ID: 1, Project: "p"}, {ID: 2, Project: "p"},
+			{ID: 3, Project: standaloneChat, deskObserved: true}, {ID: 4, Project: "p", ParentID: 1, WorktreeDir: root},
+			{ID: 5, Project: "p", Detached: true, deskObserved: true},
+		}}}
+	for _, tc := range []struct {
+		id, path, dest string
+		code           int
+	}{
+		{"1", name, "iframe", 200}, {"1", filepath.ToSlash(filepath.Join(dir, name)), "iframe", 200},
+		{"3", "index.htm", "iframe", 200}, {"4", "index.htm", "iframe", 200},
+		{"5", name, "iframe", 404}, {"1", "index.htm", "iframe", 404},
+		{"2", name, "iframe", 404}, {"1", name, "script", 404}, {"1", "../demo.htm", "iframe", 404}, {"1", "missing.html", "iframe", 404},
+	} {
+		req := httptest.NewRequest("GET", "http://127.0.0.1:8080/api/chat-demo?session="+tc.id+"&path="+url.QueryEscape(tc.path), nil)
+		req.Header.Set("X-Orvix-Token", "test")
+		req.Header.Set("Sec-Fetch-Dest", tc.dest)
+		out := httptest.NewRecorder()
+		d.ServeHTTP(out, req)
+		if out.Code != tc.code {
+			t.Errorf("%s %s: %d", tc.path, tc.dest, out.Code)
+			continue
+		}
+		if tc.code != 200 {
+			continue
+		}
+		csp := out.Header().Get("Content-Security-Policy")
+		if out.Body.String() != body || !strings.HasPrefix(out.Header().Get("Content-Type"), "text/html") || !strings.Contains(csp, "sandbox allow-scripts;") || !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "allow-same-origin") {
+			t.Fatal("预览内容或脚本隔离异常", out.Header())
+		}
+	}
+}
+
 // TestChatPreview 验证项目图片、临时截图、会话隔离和无效文件处理。
 func TestChatPreview(t *testing.T) {
 	dir := t.TempDir()

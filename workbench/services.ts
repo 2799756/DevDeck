@@ -1589,7 +1589,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     // 复制相对路径前由宿主解析并校验项目文件。
     async function absolutePath() {
       if (data?.localFile) return data.localFile.replace(/\//g, '\\')
-      if (session?.Project === standaloneChat && /\.(svg|png|jpe?g|gif|webp)$/i.test(path!)) {
+      if (session?.Project === standaloneChat && /\.(svg|png|jpe?g|gif|webp|html?)$/i.test(path!)) {
         const query = new URLSearchParams({session:String(session.ID), path:path!, resolve:'1'})
         return (await apiRequest<{Path:string}>('/api/chat-preview?' + query)).Path
       }
@@ -1597,9 +1597,13 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
       const query = new URLSearchParams({project:id, path:path!, worktreeDir:tree})
       return (await apiRequest<{Path:string}>('/api/files/path?' + query)).Path
     }
+    const demo = session && !session.Detached && !data?.fileLine && /\.html?$/i.test(path)
+    const source = () => openFilePreview(path, Number(data?.fileLine) || 0, id, tree)
     return {
+      source: demo && id ? source : undefined,
       open: async () => {
-        if (id && previewableChatFile(path)) return openFilePreview(path, Number(data?.fileLine) || 0, id, tree)
+        if (demo && session && demoOpener) return demoOpener(session.ID, path)
+        if (id && previewableChatFile(path)) return source()
         try { await apiRequest('/api/chat/open-local', 'POST', {path:await absolutePath()}) }
         catch (err) { showToast(fileActionError(err)) }
       },
@@ -1620,6 +1624,7 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     if (file) {
       showContextMenu(e.clientX, e.clientY, [
         {label:'打开', run:file.open},
+        ...(file.source ? [{label:'查看源码',run:file.source}] : []),
         {label:'在文件资源管理器中打开', run:file.reveal},
         {label:'复制路径', run:file.copy},
       ])
@@ -2312,9 +2317,11 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
   }
 
   let browserOpener: ((url: string) => void) | null = null
+  let demoOpener: ((session: number, path: string) => void) | undefined
   // 注册桌面壳内置浏览器打开回调，点击本地服务端口时直接分屏预览。
-  function setBrowserOpener(fn: ((url: string) => void) | null) {
+  function setBrowserOpener(fn: ((url: string) => void) | null, preview?: typeof demoOpener) {
     browserOpener = fn
+    demoOpener = preview
   }
 
   async function openLocalPort(port: number) {

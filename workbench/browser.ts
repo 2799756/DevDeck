@@ -26,6 +26,13 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   const { framed, frameAction, obscured, taskMap, projects } = deps
 
   const browserOpen = ref(false)
+  const htmlDemo = ref<{path:string; name:string; url:string; version:number}>()
+  function openDemo(session:number, path:string) {
+    const url = '/api/chat-demo?session=' + session + '&path=' + encodeURIComponent(path)
+    if (htmlDemo.value?.url === url) return
+    htmlDemo.value = {path, name:path.split(/[\\/]/).pop() || path, url, version:0}
+  }
+  watch(state.current, () => { htmlDemo.value = undefined }, {flush:'sync'})
   const browserWidth = ref(540)
   const browserResizing = ref(false)
   const browserViewportEl = ref<HTMLElement>()
@@ -267,6 +274,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   async function openBrowser(url?: string, newTab = false) {
+    htmlDemo.value = undefined
     browserOpen.value = true
     browserError.value = ''
     await nextTick()
@@ -299,6 +307,11 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   function toggleBrowser() {
+    if (htmlDemo.value) {
+      htmlDemo.value = undefined
+      if (!browserOpen.value) void openBrowser()
+      return
+    }
     if (browserOpen.value) {
       void closeBrowser()
     } else {
@@ -495,6 +508,7 @@ export function createBrowser(state: PanelState, api: ReturnType<typeof createAp
   }
 
   return {
+    htmlDemo, openDemo,
     browserOpen,
     browserWidth,
     browserResizing,

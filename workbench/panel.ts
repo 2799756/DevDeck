@@ -576,7 +576,7 @@ function setup() {
     taskMap: services.taskMap,
     projects: state.projects,
   })
-  services.setBrowserOpener(url => { void browser.openBrowser(url) })
+  services.setBrowserOpener(url => { void browser.openBrowser(url) }, browser.openDemo)
   if (typeof window !== 'undefined') {
     window.receiveBrowserState = browser.receiveBrowserState
     window.receiveBrowserPicked = browser.receiveBrowserPicked

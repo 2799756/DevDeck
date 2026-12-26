@@ -39,6 +39,17 @@
     max-width: 48vw;
   }
 }
+.demoPane .browserTabBar strong {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-control); font-weight: 500;
+}
+.demoPane iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
+@media (max-width: 820px) {
+  .layoutSplit:has(.demoPane) .browserPane.demoPane {
+    position: absolute; inset: 0; width: 100%; max-width: 100%; z-index: 10;
+  }
+  .demoPane .browserResize { display: none; }
+}
 .browserResize {
   position: absolute;
   top: 0;

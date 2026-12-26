@@ -581,6 +581,16 @@ func (d *dashboard) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(out).Encode(children)
 		return
 	}
+	if path == "/api/chat-demo" && r.Method == "GET" {
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		h.Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+		if !d.serveChatPreview(out, r) {
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+			out.WriteHeader(http.StatusNotFound)
+			io.WriteString(out, "无法预览，请检查文件是否存在、位于当前会话目录或临时目录内，且不超过 12 MiB。")
+		}
+		return
+	}
 	if path == "/api/chat-preview" && r.Method == "GET" {
 		if !d.serveChatPreview(out, r) {
 			fail(404, "图片已失效或不可访问")
