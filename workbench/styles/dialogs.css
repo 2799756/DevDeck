@@ -33,16 +33,15 @@ dialog.modalCard {
 }
 
 /* 双栏弹窗切换内容时保持尺寸稳定。 */
-.modalCard.agentPage { max-width: 860px; --dialog-height: 400px; }
 .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 16px; }
 .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
   width: min(1160px, calc(100vw - 32px));
-  height: min(var(--dialog-height, 840px), calc(100vh - 32px));
+  height: min(840px, calc(100vh - 32px));
   max-height: calc(100vh - 32px);
 }
 .framed .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 48px 16px 16px; }
 .framed .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
-  height: min(var(--dialog-height, 840px), calc(100vh - 64px));
+  height: min(840px, calc(100vh - 64px));
   max-height: calc(100vh - 64px);
 }
 
@@ -722,18 +721,17 @@ dialog.mergeEditor { width: min(96vw, 1540px); height: 82vh; color: var(--ink); 
 .mergeColumns button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 720px) {
-  .modalCard.agentPage { --dialog-height: 620px; }
   .modalVeil,
   .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 10px; }
   .framed .modalVeil,
   .framed .modalVeil:has(:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal)) { padding: 48px 10px 10px; }
   .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
     width: min(1160px, calc(100vw - 20px));
-    height: min(var(--dialog-height, 840px), calc(100vh - 20px));
+    height: min(840px, calc(100vh - 20px));
     max-height: calc(100vh - 20px);
   }
   .framed .modalCard:is(.agentPage, .globalSettingsModal, .settingsModal, .usageModal) {
-    height: min(var(--dialog-height, 840px), calc(100vh - 58px));
+    height: min(840px, calc(100vh - 58px));
     max-height: calc(100vh - 58px);
   }
   .modalFoot, .modalFoot > .rowGap, .mergeEditor .modalHead { flex-wrap: wrap; }

@@ -38,16 +38,11 @@
                     :aria-pressed="isRailItemActive(item)"
                     :aria-current="isRailItemActive(item) ? 'page' : undefined"
                     :disabled="hubBusy"
-                    :title="item.title"
+                    :title="item.title + (item.current ? ' · 当前对话正在使用' : '')"
+                    :aria-description="item.title"
                     @click="selectRailItem(item)">
-              <span class="railAccountDotWrap">
-                <i class="badgeDot" :class="item.statusClass" aria-hidden="true"></i>
-              </span>
-              <span class="railAccountText">
-                <span class="railAccountName">{{ item.name }}</span>
-                <small v-if="item.sub" class="railAccountSub" :class="item.subClass">{{ item.sub }}</small>
-              </span>
-              <span v-if="item.current" class="railCurrentMark" title="当前对话正在使用">使用中</span>
+              <span class="railAccountName">{{ item.name }}</span>
+              <small v-if="item.hint || item.current" class="railAccountSub" :class="item.statusClass">{{ item.hint || '使用中' }}</small>
             </button>
           </div>
         </section>

@@ -1,6 +1,6 @@
 import type { createSettings } from './settings'
 import type { createApi } from './api'
-import { formatModelName } from './format'
+import { formatModelName } from './modelNames'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type {
   AgyAccount,

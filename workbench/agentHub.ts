@@ -1,7 +1,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { formatCompactTokens, type createApi } from './api'
 import { confirmAction } from './confirm'
-import { formatModelName } from './format'
+import { formatModelName, saveModelName } from './modelNames'
 import type { createChat } from './chat'
 import type { PanelState } from './panel'
 import type { createSettings } from './settings'
@@ -49,7 +49,7 @@ type RailItem = {
   id: string
   name: string
   sub: string
-  subClass: '' | 'warn' | 'err'
+  hint: string
   statusClass: 'ok' | 'warn' | 'err' | 'idle' | 'saved'
   disabled: boolean
   current: boolean
@@ -221,6 +221,19 @@ export function createAgentHub(
 
   // 底部「可用模型与收藏」筛选状态。
   const modelsQuery = ref('')
+  const modelRename = ref<{ agent: string; id: string; label: string }>()
+  function finishModelRename(id: string) {
+    const draft = modelRename.value
+    if (!draft || draft.id !== id) return
+    modelRename.value = undefined
+    if (draft.label.trim() === formatModelName(id, draft.agent)) return
+    try {
+      saveModelName(draft.agent, id, draft.label)
+      api?.showToast(draft.label.trim() ? '已修改模型名称' : '已恢复默认名称')
+    } catch {
+      api?.showToast('模型名称保存失败，请检查本地存储')
+    }
+  }
   const modelsFavOnly = ref(false)
 
   // 判断当前托管 Codex 接口配置或新建 Codex 接口表单是否有未保存改动。
@@ -494,7 +507,7 @@ export function createAgentHub(
   function buildLocalRailItem(a: Account): RailItem {
     let statusClass: 'ok' | 'warn' | 'err' | 'idle' = 'idle'
     let sub = ''
-    let subClass: '' | 'warn' | 'err' = ''
+    let hint = ''
     if (a.disabled) {
       statusClass = 'idle'
       sub = '已禁用'
@@ -503,21 +516,23 @@ export function createAgentHub(
     } else if (a.authenticating) {
       statusClass = 'warn'
       sub = '登录中…'
-      subClass = 'warn'
+      hint = sub
     } else if (a.checking) {
       statusClass = 'idle'
       sub = '检测中…'
+      hint = sub
     } else if (a.needsLogin) {
       statusClass = 'warn'
       sub = '需登录'
-      subClass = 'warn'
+      hint = sub
     } else if (a.problem) {
       statusClass = 'err'
       sub = compactStatusError(a.info)
-      subClass = 'err'
+      hint = sub || '异常'
     } else if (a.loggedIn) {
       const lowQuota = a.windows.some(w => w.low)
       statusClass = lowQuota ? 'warn' : 'ok'
+      if (lowQuota) hint = '额度低'
       const parts: string[] = []
       if (a.preferred) parts.push('默认')
       if (a.provider === 'Codex') {
@@ -544,7 +559,7 @@ export function createAgentHub(
       id: a.id,
       name: a.name,
       sub,
-      subClass,
+      hint,
       statusClass,
       disabled: a.disabled,
       current: a.current,
@@ -590,6 +605,12 @@ export function createAgentHub(
     const boundAgy = chat.pendingSwitch.value?.agyProfile || state.active.value?.AgyProfile || curAgy
     const savedAgy = chat.agyAccounts.value
     const curInSaved = !!curAgy && savedAgy.some(a => a.ID === curAgy)
+    function agyCurrentHint(status: RailItem['statusClass']) {
+      if (chat.agyChecking.value) return '检测中…'
+      if (status === 'err') return '异常'
+      if (status === 'warn') return '额度低'
+      return ''
+    }
     const rawAgyItems: { item: RailItem; extra: string }[] = []
 
     if (!agyUninstalled) {
@@ -611,11 +632,11 @@ export function createAgentHub(
             id: agyCurrentSlot,
             name: chat.agyName.value || chat.agyDefaultLabel(curAgy),
             sub,
-            subClass: statusClass === 'err' ? 'err' : (statusClass === 'warn' ? 'warn' : ''),
+            hint: agyCurrentHint(statusClass),
             statusClass,
             disabled: false,
             current: chat.activeLead.value === 'Antigravity' && boundAgy === curAgy,
-            title: 'Antigravity · ' + src.label,
+            title: ['Antigravity', sub, src.label].join(' · '),
           },
           extra: [src.label, '当前登录', ''].join(' '),
         })
@@ -651,7 +672,7 @@ export function createAgentHub(
             id: acc.ID,
             name: acc.Label || chat.agyDefaultLabel(acc.ID),
             sub,
-            subClass: statusClass === 'err' ? 'err' : (statusClass === 'warn' ? 'warn' : ''),
+            hint: isCurrent ? agyCurrentHint(statusClass) : isSwitchingThis || !acc.SignedIn ? sub : '',
             statusClass,
             disabled: false,
             current: chat.activeLead.value === 'Antigravity' && boundAgy === acc.ID,
@@ -683,7 +704,7 @@ export function createAgentHub(
             id: r.ID,
             name: r.Name,
             sub,
-            subClass: statusClass === 'err' ? 'err' : statusClass === 'warn' ? 'warn' : '',
+            hint: statusClass === 'err' ? '异常' : statusClass === 'warn' ? '需检查' : '',
             statusClass,
             disabled: false,
             current: state.active.value?.Lead === 'API' && state.active.value.RelayID === r.ID,
@@ -740,8 +761,9 @@ export function createAgentHub(
   const railGroups = computed(() => {
     const groups = providerGroups.value
     const terms = railSearchTerms.value
-    if (!terms.length) return groups
-    return groups.filter(g => g.items.length > 0 || g.label.toLowerCase().includes(terms.join(' ')))
+    if (terms.length) return groups.filter(g => g.items.length)
+    if (!groups.some(g => g.items.length)) return groups
+    return groups.filter(g => g.items.length || g.uninstalled || g.hasError)
   })
 
   const railFilteredCount = computed(() => railGroups.value.reduce((n, g) => n + g.items.length, 0))
@@ -982,6 +1004,7 @@ export function createAgentHub(
     instances.clearCodexProviderState()
     modelsQuery.value = ''
     modelsFavOnly.value = false
+    modelRename.value = undefined
     rename.value = undefined
     pendingCloseMount = false
     pendingCloseCodexProvider = ''
@@ -1992,7 +2015,8 @@ export function createAgentHub(
       return
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      const search = hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search]')
+      const search = hubRoot.value?.querySelector<HTMLInputElement>('.modelCatalogSearch')
+        || hubRoot.value?.querySelector<HTMLInputElement>('.railSearch input[type=search]')
       if (search) {
         e.preventDefault()
         search.focus()
@@ -2095,7 +2119,7 @@ export function createAgentHub(
     triggerAddAgyAccount, switchToAgyAccount, removeSavedAgyAccount,
 
     // 模型列表与收藏（极简核心）
-    modelsQuery, modelsFavOnly, activeAccountModels, activeAccountTotalModels, activeAccountStarCount, activeAccountModelError,
+    modelsQuery, modelsFavOnly, modelRename, finishModelRename, activeAccountModels, activeAccountTotalModels, activeAccountStarCount, activeAccountModelError,
     toggleModelFavorite, refreshActiveAccountModels,
 
     // 外部快捷入口

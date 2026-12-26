@@ -7,6 +7,8 @@
     </div>
 
     <div class="modelCatalogTools">
+      <input v-if="activeAccountTotalModels > 8 || modelsQuery" v-model="modelsQuery" type="search"
+             class="modelCatalogSearch" aria-label="搜索模型" placeholder="搜索模型名称或 ID">
       <button type="button" class="modelFavFilterBtn"
               :aria-pressed="modelsFavOnly"
               :aria-label="modelsFavOnly ? '显示全部可用模型' : ('仅看已收藏（' + activeAccountStarCount + '）')"
@@ -40,13 +42,36 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
       </button>
 
-      <strong class="modelCatalogName">{{ m.label }}</strong>
+      <div class="modelCatalogName">
+        <input v-if="modelRename?.id === m.id" v-model="modelRename.label" type="text" maxlength="64"
+               autocomplete="off" spellcheck="false" aria-label="模型显示名称" placeholder="留空恢复默认名称"
+               @vue:mounted="$event.el.focus(); $event.el.select()" @click.stop
+               @blur="finishModelRename(m.id)"
+               @keydown.enter="if (!$event.isComposing) { $event.preventDefault(); $event.target.blur() }"
+               @keydown.esc.stop="!$event.isComposing && (modelRename = undefined)">
+        <strong v-else>{{ m.label }}</strong>
+        <code>{{ m.id }}</code>
+      </div>
+      <span v-if="m.image || m.fast" class="modelFeatures">{{ [m.image && '图片输入', m.fast && 'Fast'].filter(Boolean).join(' · ') }}</span>
       <span v-if="m.context" class="modelCatalogCtx">{{ m.context }}</span>
+      <button type="button" class="iconBtn xs" :aria-label="'重命名 ' + m.label"
+              title="修改模型名称，留空恢复默认名称"
+              @click.stop="modelRename = { agent: hubViewProvider, id: m.id, label: m.label }">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 4-1 10-10-3-3L4 13Z M12 5l3 3"/></svg>
+      </button>
+      <button type="button" class="iconBtn xs modelCopy" :title="'复制模型 ID · ' + m.id"
+              :aria-label="'复制模型 ID ' + m.id" @click.stop="copyPlainText(m.id, '已复制模型 ID')">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg>
+      </button>
     </div>
   </div>
 
   <div v-else class="modelCatalogEmpty" role="status">
-    <template v-if="modelsFavOnly && !activeAccountStarCount">
+    <template v-if="modelsQuery.trim()">
+      <span>没有匹配的模型</span>
+      <button type="button" class="textBtn" @click="modelsQuery = ''">清空搜索</button>
+    </template>
+    <template v-else-if="modelsFavOnly && !activeAccountStarCount">
       <span>暂无收藏模型</span>
       <button type="button" class="textBtn" @click="modelsFavOnly = false">查看全部模型</button>
     </template>

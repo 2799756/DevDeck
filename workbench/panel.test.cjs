@@ -614,11 +614,10 @@ test('用量中心与设置弹框统一采用双栏大窗布局，切换用量�
   const dialogsCSS = readFileSync(require.resolve('./styles/dialogs.css'), 'utf8')
   const settingsCSS = readFileSync(require.resolve('./styles/settings.css'), 'utf8')
   const accountsCSS = readFileSync(require.resolve('./styles/accounts.css'), 'utf8')
-  assert.match(dialogsCSS, /\.modalCard:is\(\.agentPage,\s*\.globalSettingsModal,\s*\.settingsModal,\s*\.usageModal\)\s*\{[\s\S]*?width:\s*min\(1160px,[\s\S]*?height:\s*min\(var\(--dialog-height, 840px\),/)
+  assert.match(dialogsCSS, /\.modalCard:is\(\.agentPage,\s*\.globalSettingsModal,\s*\.settingsModal,\s*\.usageModal\)\s*\{[\s\S]*?width:\s*min\(1160px,[\s\S]*?height:\s*min\(840px,/)
   assert.match(dialogsCSS, /\.settingsLayout,\s*\.globalSettingsLayout,\s*\.hubLayout,\s*\.usageLayout\s*\{/)
   assert.doesNotMatch(dialogsCSS, /\.usageTabs\b|\.settingsModal\s*\{[^}]*840px/)
   assert.doesNotMatch(settingsCSS, /\.globalSettingsModal\s*\{/)
-  assert.match(dialogsCSS, /\.modalCard\.agentPage\s*\{ max-width: 860px; --dialog-height: 400px;/)
   assert.doesNotMatch(accountsCSS, /\.modalCard\.agentPage\s*\{/)
 })
 
@@ -5340,7 +5339,8 @@ test('Agent 管理分组仅展示，统一添加会先安装缺失组件再继�
     window.receiveWorkspace({...packet,MissingCLI:[provider]})
     vm.openAgentHub()
     const heads=(await renderPanel(vm)).match(/<div class="railGroupHead">[^]*?<\/div>/g)
-    assert.equal(heads.length,4)
+    assert.equal(heads.length,provider === 'Codex' ? 1 : 2)
+    assert.equal(vm.addGroups.length,4)
     for (const head of heads) assert.doesNotMatch(head,/<button| title=| tabindex=|aria-pressed/)
     window.confirm=()=>false
     await vm.onRailAddClick({value:provider})
@@ -5395,7 +5395,8 @@ test('Agent 管理按提供商展示账号，不展示任务操作',async()=>{
     {ID:8,Project:'p',Title:'接口任务',Status:'失败',Lead:'API',RelayID:'api',Messages:[]}]
   window.receiveWorkspace({State:{Projects:[{ID:'p'}]},InstanceReady:true,Chats,Configs,Relays})
   vm.openAgentHub()
-  assert.deepEqual(Array.from(vm.railGroups,g=>g.id),['Codex','Claude Code','Antigravity','API'])
+  assert.deepEqual(Array.from(vm.railGroups,g=>g.id),['Codex','Claude Code','API'])
+  assert.ok(vm.addGroups.some(g=>g.id==='Antigravity'))
   for(const name of ['Codex','Claude Code','API']){
     vm.chooseProvider(name)
     assert.equal(vm.hubProvider,name)
@@ -6916,7 +6917,36 @@ test('Antigravity 整页详情展示来源胶囊、官方额度、模型列表�
   assert.doesNotMatch(geminiHtml, /使用 agy-swap 切号|保存此账号|刷新快照/)
 })
 
-test('Agent 管理彻底移除全局与项目默认模型，仅保留平铺模型列表与一键星标收藏', async () => {
+test('Agent 管理模型改名按提供商保存，保留原始 ID 并可恢复默认名', async () => {
+  const data = new Map()
+  const localStorage = { getItem:k=>data.get(k), setItem:(k,v)=>data.set(k,v), removeItem:k=>data.delete(k) }
+  const id = 'gpt-5.4'
+  function open() {
+    const {vm,window} = panel(undefined, {localStorage})
+    window.receiveWorkspace({InstanceReady:true, Configs:[{Name:'One'}], Chats:[],
+      Catalogs:{One:{Models:[{Model:id}]}}, State:{Projects:[{ID:'p',Name:'项目'}]}})
+    vm.create('p')
+    vm.openAgentHub()
+    return vm
+  }
+  let vm = open()
+  const original = vm.formatModelName(id, 'Codex')
+  const other = vm.formatModelName(id, 'Claude Code')
+  vm.modelRename = {agent:'Codex',id,label:'  主力模型  '}
+  vm.finishModelRename(id)
+  assert.equal(vm.activeAccountModels[0].label, '主力模型')
+  assert.equal(vm.activeAccountModels[0].id, id)
+  assert.equal(vm.formatModelName(id, 'Claude Code'), other)
+  vm = open()
+  assert.equal(vm.formatModelName(id, 'Codex'), '主力模型')
+  vm.modelsQuery = '主力'
+  assert.equal(vm.activeAccountModels[0].id, id)
+  vm.modelRename = {agent:'Codex',id,label:' '}
+  vm.finishModelRename(id)
+  assert.equal(open().formatModelName(id, 'Codex'), original)
+})
+
+test('Agent 管理保留模型收藏、搜索与复制，不展示全局与项目默认模型设置', async () => {
   const {vm,window,actions} = panel(async () => ({ok:true, status:200, text:async()=>JSON.stringify({ok:true})}))
   window.receiveWorkspace({
     InstanceReady:true, Configs:[{Name:'One'},{Name:'Two'}], Chats:[],
@@ -6933,8 +6963,10 @@ test('Agent 管理彻底移除全局与项目默认模型，仅保留平铺模�
   vm.create('p')
   vm.openAgentHub()
 
-  // 直接展示精简单行模型列表、星标置顶与上下文长度，不堆砌重复的「图片 / Fast」彩色徽标或全局/项目默认模型 UI。
+  // 展示可复制的模型 ID 与能力，少量模型不显示搜索框。
   const html = await renderPanel(vm)
+  assert.match(html, /图片输入 · Fast[\s\S]*复制模型 ID gpt-5\.4"/)
+  assert.doesNotMatch(html, /最近会话/)
   assert.match(html, /class="modelCatalogCard"[\s\S]*可用模型[\s\S]*class="modelFavFilterBtn"[^>]*仅看已收藏（1）[\s\S]*modelCatalogCtx">200K/)
   assert.doesNotMatch(html, /<span>仅看已收藏|modelCatalogSearch|筛选模型/)
   assert.doesNotMatch(html, /class="modelCatalogCaps"|class="capBadge img"|class="capBadge fast"|class="modelCatalogId"/)
@@ -6944,6 +6976,8 @@ test('Agent 管理彻底移除全局与项目默认模型，仅保留平铺模�
   assert.equal(vm.activeAccountModels[0].starred, true)
   vm.modelsQuery = '5.4-mini'
   assert.deepEqual(Array.from(vm.activeAccountModels, m => m.id), ['gpt-5.4-mini'])
+  vm.modelsQuery = 'no-match'
+  assert.match(await renderPanel(vm), /没有匹配的模型[\s\S]*清空搜索/)
   vm.modelsQuery = ''
   vm.modelsFavOnly = true
   assert.deepEqual(Array.from(vm.activeAccountModels, m => m.id), ['gpt-5.4-mini'])
@@ -8177,7 +8211,7 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   vm.openAgentHub()
   await vm.chooseProvider('Antigravity')
 
-  // 1. 左侧 Antigravity 分组展示未保存当前登录（置顶）+ 已保存快照（蓝点）+ 无快照（灰点）。
+  // 1. 左侧 Antigravity 分组展示未保存当前登录（置顶）+ 已保存快照 + 无快照。
   const agyGroup = () => vm.railGroups.find(g => g.id === 'Antigravity')
   assert.equal(agyGroup().canAdd, true)
   assert.equal(agyGroup().addDisabled, false)
@@ -8188,7 +8222,10 @@ test('Antigravity 原生多账号管理：左侧账号树、统一添加、非�
   ])
   const activeHtml = await renderPanel(vm)
   assert.doesNotMatch(activeHtml, /railAccountTag|hubPageSubBadge/)
-  assert.match(activeHtml, /当前登录[\s\S]*badgeDot saved[\s\S]*modelCatalogCard/)
+  const rail = activeHtml.split('class="providerRail"')[1].split('</nav>')[0]
+  assert.doesNotMatch(rail, /badgeDot|railCurrentMark|>已登录<|>当前登录</)
+  assert.match(rail, /副号 B[\s\S]*旧号 C[\s\S]*>未登录</)
+  assert.match(activeHtml, /modelCatalogCard/)
 
   assert.doesNotMatch(activeHtml, /保存此账号|刷新快照|凭据快照/)
   const accA = { ID: curId, Label: '主力 Google', Model: '', Effort: '', SignedIn: true }
