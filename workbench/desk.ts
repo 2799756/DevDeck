@@ -4,9 +4,20 @@ import type {createApi} from './api'
 import type {createChat} from './chat'
 import type {createServices} from './services'
 import type {Draft,Session,Message,ContextMenuItem} from './types'
+import {standaloneChat} from './types'
 import {createMarkup} from './markup'
 
 type Stash={ID:string;At:number;Text:string;Count:number;Files:Draft['files'];Images:string[]}
+type StashStore={lists:Map<string,Stash[]>;versions:Map<string,number>;loaded:Set<string>;inflight:Map<string,Promise<void>>}
+const stashStores=new WeakMap<object,StashStore>()
+function getStashStore(owner:object):StashStore{
+  let store=stashStores.get(owner)
+  if(!store){
+    store={lists:reactive(new Map()),versions:new Map(),loaded:new Set(),inflight:new Map()}
+    stashStores.set(owner,store)
+  }
+  return store
+}
 type Page={Key:string;Messages:Message[];Start:number;Total:number}
 export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,chat:ReturnType<typeof createChat>,services:ReturnType<typeof createServices>){
  const {active,current,draft,saved,editor}=state
@@ -185,15 +196,42 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
    return [{label:panes.value.includes(s.ID)?'移出分屏':'加入分屏',run:()=>pin(s)},
      {label:'引用到当前对话',run:()=>open('quote',s)},{divider:true}]
  }
- const entries=ref<Stash[]>([]),saving=ref(false),error=ref('')
+ const stashStore=getStashStore(services)
+ const stashProject=computed(()=>{
+   const s=active.value
+   if(!s||s.Detached||!s.Project)return ''
+   return s.Project===standaloneChat||state.projects.value.some(p=>p.ID===s.Project)?s.Project:''
+ })
+ const entries=computed<Stash[]>(()=>stashProject.value?stashStore.lists.get(stashProject.value)||[]:[])
+ const saving=ref(false),error=ref('')
+ function setStashRows(project:string,rows:Stash[]){
+   stashStore.versions.set(project,(stashStore.versions.get(project)||0)+1)
+   stashStore.lists.set(project,Array.isArray(rows)?rows:[])
+   stashStore.loaded.add(project)
+ }
+ function loadStash(project:string){
+   if(!project||stashStore.loaded.has(project)||stashStore.inflight.has(project))return
+   const version=stashStore.versions.get(project)||0
+   const task=apiRequest<Stash[]>('/api/prompts?project='+encodeURIComponent(project))
+     .then(rows=>{
+       if((stashStore.versions.get(project)||0)!==version)return
+       stashStore.lists.set(project,Array.isArray(rows)?rows:[])
+       stashStore.loaded.add(project)
+     })
+     .catch(()=>{})
+     .finally(()=>{stashStore.inflight.delete(project)})
+   stashStore.inflight.set(project,task)
+ }
+ watch(stashProject,project=>{if(project)loadStash(project)},{immediate:true})
  // 恢复为副本，保留原条目直到用户明确移除；输入非空时绝不覆盖。
  async function stash(op:'save'|'list'|'read'|'delete'='save',id=''){
    const d=draft.value,s=active.value
-   if(!d||!s||d.loading||saving.value||s.Detached)return
+   if(!d||!s||d.loading||saving.value||s.Detached||!s.Project)return
+   const project=s.Project
    const filled=()=>!!(d.text||d.images.length||d.files.length)
    if(op==='save'&&!filled())op='list'
    if(op==='read'&&filled()){error.value='请先暂存或清空当前输入';return}
-   const url='/api/prompts?project='+encodeURIComponent(s.Project)+(id?'&id='+encodeURIComponent(id):'')
+   const url='/api/prompts?project='+encodeURIComponent(project)+(id?'&id='+encodeURIComponent(id):'')
    saving.value=true;error.value=''
    try{
      if(op==='read'){
@@ -204,8 +242,8 @@ export function createDesk(state:PanelState,api:ReturnType<typeof createApi>,cha
      }else{
        const snap={Text:d.text,Images:[...d.images],Files:[...d.files]}
        const rows=await apiRequest<Stash[]>(url,op==='list'?'GET':'POST',op==='save'?snap:undefined)
+       setStashRows(project,rows)
        if(d!==draft.value)return
-       entries.value=rows
        if(op==='save'){
          if(!d.loading&&d.text===snap.Text&&d.images.length===snap.Images.length&&d.images.every((v,i)=>v===snap.Images[i])&&d.files.length===snap.Files.length&&d.files.every((v,i)=>v===snap.Files[i])){
            d.text='';d.images=[];d.files=[]

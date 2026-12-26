@@ -24,11 +24,12 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   window.chrome=window.chrome||{}
   window.chrome.webview={postMessage(){}}
   window.EventSource=class {constructor(){setTimeout(()=>this.onopen?.(),1)} addEventListener(){} close(){}}
-  let item,automations=[
+  let automations=[
     {ID:1,Project:'p',Name:'每日代码巡检',Prompt:'检查改动',Lead:'Codex',Frequency:'weekdays',Clock:'09:00',Next:Date.now()+3600000,Last:Date.now()-86000000,Session:1,Write:false,Paused:false},
     {ID:2,Project:'p',Name:'汇总测试报告',Prompt:'汇总测试结果',Lead:'Claude Code',Frequency:'weekly',Weekday:5,Clock:'18:00',Paused:true,Write:true},
     {ID:3,Project:'q',Name:'检查依赖版本',Prompt:'检查依赖',Lead:'Codex',Frequency:'daily',Clock:'11:00',Next:Date.now()+7200000,Error:'项目已移除或目录不可用',Write:false,Paused:false}
   ]
+  const stashes=new Map(),promptReads=[]
   const sample=document.createElement('canvas')
   sample.width=840;sample.height=390
   const ctx=sample.getContext('2d')
@@ -57,8 +58,16 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     if(url==='/api/command')commands.push(JSON.parse(opt.body))
     if(url==='/api/command' && JSON.parse(opt.body).Action==='send')sends.push(opt.body)
     if(url.startsWith('/api/prompts')){
-      if(opt.body)item={...JSON.parse(opt.body),ID:'x',Count:0,At:Date.now()}
-      v=url.includes('&id=')?item:[item]
+      const q=new URLSearchParams(url.split('?')[1])
+      const p=q.get('project'),id=q.get('id'),list=stashes.get(p)||[]
+      if(opt.method==='POST'){
+        if(id)stashes.set(p,list.filter(x=>x.ID!==id))
+        else stashes.set(p,[{...JSON.parse(opt.body),ID:'x',Count:0,At:Date.now()},...list])
+        v=stashes.get(p)
+      }else{
+        if(!id)promptReads.push(p)
+        v=id?list.find(x=>x.ID===id):list
+      }
     }
     if(url==='/api/browser/action')v={dataUrl:sample.toDataURL(),url:'http://localhost:5173'}
     return new Response(JSON.stringify(v))
@@ -418,13 +427,21 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!$('.toastBubble')?.textContent.includes('没有可粘贴'))throw Error('空剪贴板缺少提示')
       return
     }
+    if(!promptReads.includes('p'))throw Error('初始化未查询项目暂存')
+    if($('button[aria-label="暂存草稿"]'))throw Error('无暂存时仍显示按钮')
     input(box,'保留这段需求');await wait()
     box.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true}));await wait()
     if(box.value)throw Error('未暂存')
+    if(!$('button[aria-label="暂存草稿"]'))throw Error('有暂存时未显示按钮')
     await click('暂存草稿')
     if(location.hash==='#stash')return
     $('.deskList .deskRow').click();await wait()
     if(box.value!=='保留这段需求')throw Error('恢复失败')
+    $('button[aria-label="暂存草稿"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));await wait()
+    $('.deskDangerBtn').click();await wait()
+    if($('button[aria-label="暂存草稿"]'))throw Error('删除最后一条暂存后未隐藏按钮')
+    await click('关闭面板')
+    if(box.value!=='保留这段需求')throw Error('删除暂存影响了当前草稿')
     if(location.hash==='#quote'){
       const dataTransfer=new DataTransfer()
       document.querySelectorAll('.sessionRow')[1].dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer}))

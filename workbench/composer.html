@@ -348,7 +348,7 @@
 
                   </div>
                   <div class="composerRight">
-                    <button type="button" class="iconBtn xs" title="暂存草稿 / 恢复（Ctrl+S）" aria-label="暂存草稿" :disabled="draft.loading || desk.saving" @click="desk.stash()" @contextmenu.stop.prevent="desk.stash('list')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 3h9l3 3v8H2zM5 3v4h5V3M5 14v-4h6v4"/></svg></button>
+                    <button v-if="desk.entries.length" type="button" class="iconBtn xs" title="暂存草稿 / 恢复（Ctrl+S）" aria-label="暂存草稿" :disabled="draft.loading || desk.saving" @click="desk.stash()" @contextmenu.stop.prevent="desk.stash('list')"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 3h9l3 3v8H2zM5 3v4h5V3M5 14v-4h6v4"/></svg></button>
                     <button v-if="!draft.text && ['失败', '超时', '已停止'].includes(active.Status) && active.Messages?.filter(m=>m.User).slice(-1).some(m=>!m.Maintenance)" :disabled="busy(active)||!!draft.image||draft.loading||!!draft.files.length" class="subtleBtn xs" @click="retryPrompt(active)">回填问题</button>
                     <div v-if="activeLead!=='API'" class="popAnchor attachmentMenu" @click.stop>
                       <input hidden type="file" multiple ref="attachment" @change="readSelection($event)">
