@@ -782,60 +782,10 @@ export function createUsage(state: PanelState, api: ReturnType<typeof createApi>
       }],
     })
 
-    // 顶部简洁汇总条：只提炼最紧张窗口或整体健康状态 + 最近更新时间，不重复念所有数字。
-    const allLive: Array<{ accountLabel: string; w: QuotaWindowView }> = []
-    let liveAccountCount = 0
-    let expiredCount = 0
-    let latestUpdated = 0
-    let anyChecking = false
-    for (const card of cards) {
-      for (const acc of card.accounts) {
-        if (acc.checking) anyChecking = true
-        if (acc.updatedAt > latestUpdated) latestUpdated = acc.updatedAt
-        const activeWins = acc.windows.filter(w => !w.expired)
-        const expWins = acc.windows.filter(w => w.expired)
-        expiredCount += expWins.length
-        if (activeWins.length) {
-          liveAccountCount++
-          const accLabel = card.accounts.length > 1 ? `${card.agent}（${acc.label}）` : card.agent
-          for (const w of activeWins) allLive.push({ accountLabel: accLabel, w })
-        }
-      }
-    }
-    allLive.sort((a, b) => a.w.remaining - b.w.remaining)
-    const tightest = allLive[0]
-    let summaryTone: 'danger' | 'warn' | 'ok' | 'idle' = 'idle'
-    let summaryText = '显示官方接口最近一次返回的订阅额度'
-    if (tightest && tightest.w.critical) {
-      summaryTone = 'danger'
-      summaryText = `最紧张：${tightest.accountLabel} · ${tightest.w.name} 余 ${tightest.w.remainingText}%` +
-        (tightest.w.countdown ? `（${tightest.w.countdown}重置）` : '')
-    } else if (tightest && tightest.w.low) {
-      summaryTone = 'warn'
-      summaryText = `低余量提醒：${tightest.accountLabel} · ${tightest.w.name} 余 ${tightest.w.remainingText}%` +
-        (tightest.w.countdown ? `（${tightest.w.countdown}重置）` : '')
-    } else if (allLive.some(item => item.w.pace?.tone === 'warn')) {
-      // 消耗节奏只在账号卡片展示，避免顶部重复提醒。
-      summaryText = ''
-    } else if (allLive.length) {
-      summaryTone = 'ok'
-      summaryText = `已监测 ${liveAccountCount} 个订阅账号、${allLive.length} 个有效窗口，整体余量充足` +
-        (expiredCount > 0 ? ` · ${expiredCount} 个已到重置时间待刷新` : '')
-    } else if (expiredCount > 0) {
-      summaryTone = 'warn'
-      summaryText = `${expiredCount} 个额度窗口已到重置时间`
-    } else if (anyChecking) {
-      summaryTone = 'idle'
-      summaryText = '正在读取各平台官方订阅额度…'
-    }
+    const anyChecking = cards.some(card => card.accounts.some(acc => acc.checking))
 
     return {
-      summary: {
-        tone: summaryTone,
-        text: summaryText,
-        updatedText: formatUpdatedClock(latestUpdated, now),
-        anyChecking,
-      },
+      summary: { anyChecking },
       cards,
     }
   }

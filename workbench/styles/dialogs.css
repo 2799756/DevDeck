@@ -242,21 +242,6 @@ textarea.textField { line-height: 1.58; resize: vertical; }
 .usageScroll .spendWarnBanner, .usageScroll .filterBar { margin-bottom: 16px; }
 .usageOverview, .usageHistory { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .usageAccounts { display: flex; flex-direction: column; gap: 12px; }
-.quotaSummaryStrip {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 10px 14px; border-radius: var(--radius-md);
-  background: var(--bg-subtle); border: 1px solid var(--line);
-  font-size: var(--fs-sm); color: var(--ink-2);
-}
-.quotaSummaryStrip.ok { background: color-mix(in srgb, var(--green-soft) 55%, var(--bg-subtle)); border-color: color-mix(in srgb, var(--green) 20%, var(--line)); }
-.quotaSummaryStrip.warn { background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 26%, var(--line)); color: var(--amber); }
-.quotaSummaryStrip.danger { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 28%, var(--line)); color: var(--red); }
-.quotaSummaryMain { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
-.quotaSummaryDot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
-.quotaSummaryStrip.ok .quotaSummaryDot { background: var(--green); }
-.quotaSummaryStrip.warn .quotaSummaryDot { background: var(--amber); }
-.quotaSummaryStrip.danger .quotaSummaryDot { background: var(--red); }
-.quotaSummaryTime { flex: none; color: var(--muted); white-space: nowrap; }
 .quotaCardHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .quotaCardTitleRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .quotaCardTools { display: flex; align-items: center; gap: 8px; flex: none; }

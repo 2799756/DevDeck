@@ -8982,10 +8982,10 @@ test('账号额度页支持人性化倒计时、多账号展示、消耗节奏�
   await vue.nextTick()
   const html = await renderPanel(vm)
 
-  // 3. 顶部摘要提示最紧张的危急窗口，侧栏徽标带 critical 类，不出现纯分钟数。
+  // 3. 侧栏徽标带 critical 类，不出现纯分钟数，顶部不再显示汇总状态条。
   assert.doesNotMatch(html, /9832\s*分钟/)
   assert.match(html, /class="settingsCount low critical"[^>]*>余 4%<\/span>/)
-  assert.match(html, /class="quotaSummaryStrip danger"[\s\S]*?最紧张：Antigravity · Gemini Pro 5h 余 4%/)
+  assert.doesNotMatch(html, /quotaSummaryStrip|整体余量充足|最紧张：|低余量提醒：|上次更新/)
 
   // 4. Codex 多账号卡片展示主力 Plus、备用 Pro、API 密钥三块，包含节奏充裕/消耗偏快/已到期状态与参考线。
   assert.match(html, /3 个账号/)

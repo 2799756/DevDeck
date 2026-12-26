@@ -1218,14 +1218,6 @@
             </div>
           </div>
           <div v-else-if="usageTab === '账号额度'" class="usageAccounts">
-            <div v-if="quotaOverview.summary.text" class="quotaSummaryStrip" :class="quotaOverview.summary.tone">
-              <div class="quotaSummaryMain">
-                <span class="quotaSummaryDot" aria-hidden="true"></span>
-                <span>{{ quotaOverview.summary.text }}</span>
-              </div>
-              <small v-if="quotaOverview.summary.anyChecking" class="quotaSummaryTime">正在刷新…</small>
-              <small v-else-if="quotaOverview.summary.updatedText" class="quotaSummaryTime">上次更新 {{ quotaOverview.summary.updatedText }}</small>
-            </div>
             <div v-for="card in quotaOverview.cards" :key="card.agent" class="usageAccount">
               <div class="quotaCardHead">
                 <div class="rowGap">
