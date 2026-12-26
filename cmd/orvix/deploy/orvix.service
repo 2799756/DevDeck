@@ -1,0 +1,55 @@
+# Orvix Linux 无界面服务（普通用户 systemd --user 示例，适用于 Ubuntu 24.04 LTS amd64）
+#
+# 安装步骤（以普通用户执行，不需要 root）：
+#   1. 解压后进入发行包目录，执行 mkdir -m 0700 -p ~/.local/bin ~/.config/orvix ~/.local/share/orvix/assets ~/.config/systemd/user
+#   2. install -m 0755 orvix ~/.local/bin/orvix
+#   3. cp assets/* ~/.local/share/orvix/assets/
+#   4. 复制 orvix.env.example 到 ~/.config/orvix/orvix.env，设置 chmod 0600 并填入真实参数
+#   5. 注册单一授权项目：~/.local/bin/orvix project set --dir /home/<user>/your-project
+#   6. 运行启动前诊断：~/.local/bin/orvix doctor
+#   7. 复制本文件到 ~/.config/systemd/user/orvix.service
+#   8. 启用并启动服务：
+#        systemctl --user daemon-reload
+#        systemctl --user enable --now orvix.service
+#      如需无图形登录时开机自启，另由管理员执行一次：
+#        loginctl enable-linger "$USER"
+#   9. 配置 Tailscale Serve（仅转发私网 HTTPS 到固定回环端口，严禁开启公网 Funnel）：
+#        tailscale serve --bg --https=443 http://127.0.0.1:17836
+#  10. 终端本地配对确认：
+#        ~/.local/bin/orvix device pair
+#      查看状态与撤销：
+#        ~/.local/bin/orvix status
+#        ~/.local/bin/orvix device list
+#        ~/.local/bin/orvix device revoke --all
+
+[Unit]
+Description=Orvix Headless Remote Service (M4)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+EnvironmentFile=%h/.config/orvix/orvix.env
+ExecStart=%h/.local/bin/orvix serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=20s
+TimeoutStopSec=25s
+KillSignal=SIGTERM
+# 确保服务退出或异常重启时，通过所属 cgroup 回收全部派生子进程，不按名称或端口误杀其他进程。
+KillMode=control-group
+
+# 文件权限与基础进程加固（兼容普通用户 systemd --user）
+UMask=0077
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+# 日志接入 journald（由 journald 统一轮转与容量控制；审计日志另由程序 2 MiB 自动轮转）
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=orvix
+
+[Install]
+WantedBy=default.target
