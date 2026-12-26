@@ -386,13 +386,16 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     items: AccountSwitchItem[]
   }
   const permissionPopoverRoot = ref<HTMLElement>()
-  const permissionPopoverStyle = ref<Record<string, string>>({})
+  const permissionStandalone = ref(false)
+  const pickerRefreshing = ref(false)
+  let pickerRefreshTimer = 0
 
   // 统一收起工作台浮层与输入栏账号/模型、权限切换选单。
   function closePopovers() {
     closeServicePopovers()
     agentPopover.value = false
     permissionPopoverOpen.value = false
+    permissionStandalone.value = false
   }
 
   const detached = computed(() => visible(''))
@@ -1304,53 +1307,55 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       nextTick(() => editor.value?.focus())
     }
   }
-  // 按可用视口空间定位权限选择弹层，并自动聚焦当前权限项。
-  function focusPermissionPopover() {
-    nextTick(async () => {
-      if (!permissionPopoverOpen.value) return
-      const rect = pickerTrigger.value?.getBoundingClientRect?.()
-      if (rect && permissionPopoverRoot.value) {
-        const above = rect.top > window.innerHeight - rect.bottom
-        const space = above ? rect.top : window.innerHeight - rect.bottom
-        permissionPopoverStyle.value = {
-          top: above ? 'auto' : rect.bottom + 6 + 'px',
-          bottom: above ? window.innerHeight - rect.top + 6 + 'px' : 'auto',
-          left: Math.max(8, Math.min(rect.left, window.innerWidth - permissionPopoverRoot.value.offsetWidth - 8)) + 'px',
-          maxHeight: Math.max(140, space - 14) + 'px',
-        }
-        await nextTick()
-        if (!permissionPopoverOpen.value) return
-      }
-      const activeRow = permissionPopoverRoot.value?.querySelector?.<HTMLButtonElement>('.permissionOptionRow.active:enabled')
-      const firstRow = permissionPopoverRoot.value?.querySelector?.<HTMLButtonElement>('.permissionOptionRow:enabled')
-      ;(activeRow || firstRow)?.focus?.()
-    })
-  }
-  // 切换独立权限选择弹层的展开态，打开时与其他输入栏及工作台浮层互斥。
-  function togglePermissionPopover() {
+  // 在统一浮层内切入或退出权限子视图；通过 /permissions 独立唤起时支持选择后自动收起。
+  function togglePermissionPopover(standalone = false) {
     const s = active.value
     if (!s || activeLead.value === 'API' || draft.value?.plan) {
       permissionPopoverOpen.value = false
+      permissionStandalone.value = false
       return
     }
-    const opening = !permissionPopoverOpen.value
-    if (opening) {
-      agentPopover.value = false
-      filePicker.value = false
-      if (ctxMenu.value.open) ctxMenu.value.open = false
-      filterMenuOpen.value = false
-      svcPickerOpen.value = false
+    if (agentPopover.value && permissionPopoverOpen.value) {
+      const wasStandalone = permissionStandalone.value
+      permissionPopoverOpen.value = false
+      permissionStandalone.value = false
+      if (wasStandalone) {
+        agentPopover.value = false
+        pickerTrigger.value?.focus?.()
+      } else {
+        focusPicker('permissionTrigger')
+      }
+      return
     }
-    permissionPopoverOpen.value = opening
-    if (opening) focusPermissionPopover()
+    permissionStandalone.value = standalone && !agentPopover.value
+    filePicker.value = false
+    if (ctxMenu.value.open) ctxMenu.value.open = false
+    filterMenuOpen.value = false
+    svcPickerOpen.value = false
+    agentPopover.value = true
+    permissionPopoverOpen.value = true
+    focusPicker()
   }
-  // 支持权限选择弹层的上下方向键循环浏览与 Esc 收起还原焦点。
+  // 从卡内权限子视图返回模型列表，保持浮层展开并还原焦点到权限入口行。
+  function closePermissionView() {
+    permissionPopoverOpen.value = false
+    permissionStandalone.value = false
+    if (agentPopover.value) focusPicker('permissionTrigger')
+  }
+  // 支持卡内权限子视图的方向键循环浏览、左键/退格返回主视图及 Esc 收起还原焦点。
   function permissionKeysDown(event: KeyboardEvent) {
     if (event.isComposing) return
     if (event.key === 'Escape') {
       event.preventDefault()
       permissionPopoverOpen.value = false
-      pickerTrigger.value?.focus()
+      permissionStandalone.value = false
+      agentPopover.value = false
+      pickerTrigger.value?.focus?.()
+      return
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'Backspace') {
+      event.preventDefault()
+      closePermissionView()
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -1364,8 +1369,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       : items[(i <= 0 ? items.length : i) - 1]
     next?.focus()
   }
-  // 在独立权限弹层中选择权限后收起弹层并将焦点返回输入框。
-  function pickPermission(mode: string) {
+  // 应用并持久化权限：卡内点选后平滑返回主视图（双击或 /permissions 独立唤起时直接收起并返回输入框）。
+  function pickPermission(mode: string, closeAll = false) {
     const lead = activeLead.value
     if (chooseMode(mode)) {
       const pref = globalSettings.value.agent
@@ -1373,34 +1378,39 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       permissions[lead] = mode
       void settings.persistSettings()
     }
+    const shouldClose = closeAll || permissionStandalone.value
     permissionPopoverOpen.value = false
-    nextTick(() => editor.value?.focus())
+    permissionStandalone.value = false
+    if (shouldClose) {
+      agentPopover.value = false
+      nextTick(() => editor.value?.focus())
+    } else if (agentPopover.value) {
+      focusPicker('permissionTrigger')
+    }
   }
-  // 切换会话、打开弹窗或其他菜单时自动收起输入栏账号/模型与权限切换弹层。
+  // 切换会话、打开弹窗或其他菜单时自动收起输入栏统一浮层与卡内权限子视图。
   watch(
     [current, agentPopover, () => usage.agentHubOpen.value, () => ctxMenu.value.open, filterMenuOpen, svcPickerOpen, () => services.historyOpen.value, servicesOpen],
     ([nextCur, pop, hubOpen, ctxOpen, fOpen, sOpen, hOpen, srvOpen], [prevCur]) => {
       const external = nextCur !== prevCur || hubOpen || ctxOpen || fOpen || sOpen || hOpen || srvOpen
-      if (external || pop) {
-        permissionPopoverOpen.value = false
-      }
       if (external) {
         agentPopover.value = false
+        permissionPopoverOpen.value = false
+        permissionStandalone.value = false
+      } else if (!pop) {
+        permissionPopoverOpen.value = false
+        permissionStandalone.value = false
       }
     },
     { flush: 'sync' },
   )
-  // 切换至 API 或进入只读计划时收起权限弹层，展开权限弹层时收起统一账号/模型浮层。
+  // 切换至 API 或进入只读计划时自动退出权限子视图。
   watch(
-    [permissionPopoverOpen, activeLead, () => draft.value?.plan],
-    ([permOpen, lead, plan], [prevPermOpen]) => {
-      if (lead === 'API') {
+    [activeLead, () => draft.value?.plan],
+    ([lead, plan]) => {
+      if (lead === 'API' || plan) {
         permissionPopoverOpen.value = false
-        return
-      }
-      if (plan) permissionPopoverOpen.value = false
-      if (permOpen && !prevPermOpen) {
-        agentPopover.value = false
+        permissionStandalone.value = false
       }
     },
     { flush: 'sync' },
@@ -1505,7 +1515,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   // 统一弹层定位样式，固定朝触发按钮上方展开。
   const pickerStyle = ref<Record<string,string>>({})
   // 方向锁定向上展开并按实际宽度留出边距，布局更新后聚焦当前项并将高亮项滚入视野。
-  function focusPicker() {
+  function focusPicker(targetFocus?: 'permissionTrigger') {
     nextTick(async () => {
       if (!agentPopover.value) return
       const rect = pickerTrigger.value?.getBoundingClientRect?.()
@@ -1517,24 +1527,34 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         const inset = buttons && left + width > buttons.left ? buttons.bottom : 0
         const above = Math.max(0, rect.top - 14 - inset)
         const below = window.innerHeight - rect.bottom - 14
-        const openBelow = above < 224 && below > above
+        const openBelow = above < 200 && below > above
         const room = openBelow ? below : above
         pickerStyle.value = {
           top: openBelow ? rect.bottom + 6 + 'px' : 'auto',
           bottom: openBelow ? 'auto' : window.innerHeight - rect.top + 6 + 'px',
           left: left + 'px',
-          minHeight: Math.min(224, room) + 'px',
-          maxHeight: room + 'px',
+          maxHeight: Math.max(140, room) + 'px',
         }
         await nextTick()
         if (!agentPopover.value) return
+      }
+      if (permissionPopoverOpen.value && canPickPermission.value) {
+        const permRoot = permissionPopoverRoot.value || pickerRoot.value
+        const activeRow = permRoot?.querySelector?.<HTMLButtonElement>('.permissionOptionRow.active:enabled')
+        const firstRow = permRoot?.querySelector?.<HTMLButtonElement>('.permissionOptionRow:enabled')
+        ;(activeRow || firstRow)?.focus?.()
+        return
+      }
+      if (targetFocus === 'permissionTrigger') {
+        pickerRoot.value?.querySelector?.<HTMLButtonElement>('.permissionTrigger:enabled')?.focus?.()
+        return
       }
       if (activeLead.value === 'API' && !pickerFavoritesOnly.value) {
         pickerRoot.value?.querySelector?.<HTMLButtonElement>('.accountSwitchRow.active:enabled, .accountSwitchRow:enabled')?.focus?.()
       } else {
         pickerRoot.value?.querySelector?.<HTMLButtonElement>('.modelOption.active:enabled, .modelOption:enabled')?.focus?.()
       }
-      pickerRoot.value?.querySelector?.<HTMLElement>('.accountSwitchRow.active')?.scrollIntoView?.({ block: 'nearest' })
+      pickerRoot.value?.querySelector?.<HTMLElement>('.accountSwitchRow.active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       pickerRoot.value?.querySelector?.<HTMLElement>('.modelOption.active')?.scrollIntoView?.({ block: 'nearest' })
       pickerRoot.value?.querySelector?.<HTMLElement>('.pickerEffort [aria-pressed=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     })
@@ -1842,8 +1862,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if ((favorites || activeLead.value === 'Antigravity') && !missing.value.includes('Antigravity')) {
       void command('agyModels', 0, undefined, undefined, undefined, { Force: true })
     }
+    if (typeof document !== 'undefined' && typeof window.setTimeout === 'function') {
+      pickerRefreshing.value = true
+      if (pickerRefreshTimer) window.clearTimeout(pickerRefreshTimer)
+      pickerRefreshTimer = window.setTimeout(() => { pickerRefreshing.value = false; pickerRefreshTimer = 0 }, 520)
+    }
   }
-  // 支持统一浮层左栏图标循环浏览、右栏模型列表上下导航、滑块回车确认及 Esc 收起还原焦点。
+  // 支持统一浮层顶部胶囊横向循环、模型列表上下导航、滑块左右调节/回车确认及 Esc 收起还原焦点。
   function modelKeysDown(event:KeyboardEvent) {
     if (event.isComposing) return
     if (event.key === 'Escape') {
@@ -1872,16 +1897,26 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         return
       }
     }
-    if (target.closest?.('.pickerAccountRail')) {
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-      const items = Array.from(box.querySelectorAll<HTMLButtonElement>('.accountSwitchRow:enabled, .accountSwitchManageBtn:enabled'))
-      if (!items.length) return
-      event.preventDefault()
-      const i = items.indexOf(target as HTMLButtonElement)
-      const next = event.key === 'ArrowDown'
-        ? items[(i + 1) % items.length]
-        : items[(i <= 0 ? items.length : i) - 1]
-      next?.focus()
+    if (target.closest?.('.pickerTopBar')) {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        const items = Array.from(box.querySelectorAll<HTMLButtonElement>('.pickerTopBar button:enabled'))
+        if (!items.length) return
+        event.preventDefault()
+        const i = items.indexOf(target as HTMLButtonElement)
+        const next = event.key === 'ArrowRight'
+          ? items[(i + 1) % items.length]
+          : items[(i <= 0 ? items.length : i) - 1]
+        next?.focus()
+        return
+      }
+      if (event.key === 'ArrowDown') {
+        const firstOpt = box.querySelector<HTMLButtonElement>('.modelOption.active:enabled, .modelOption:enabled, .permissionTrigger:enabled')
+        if (firstOpt) {
+          event.preventDefault()
+          firstOpt.focus()
+        }
+        return
+      }
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -3310,8 +3345,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const target=event.target as Element
     if(findOpen.value && !target?.closest('.chatSearchBar')) toggleFind(false)
     if(filePicker.value && !target?.closest('.attachmentMenu')) filePicker.value=false
-    if(agentPopover.value && !target?.closest('.modelPicker, .modelTrigger')) agentPopover.value=false
-    if(permissionPopoverOpen.value && !target?.closest('.permissionPopover, .modelTrigger')) permissionPopoverOpen.value=false
+    if((agentPopover.value || permissionPopoverOpen.value) && !target?.closest('.modelPicker, .modelTrigger')) {
+      agentPopover.value=false
+      permissionPopoverOpen.value=false
+      permissionStandalone.value=false
+    }
   }
   // 仅接受当前项目返回的文件。
   function attachFile(path:string){
@@ -3598,6 +3636,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     '/models': '刷新可用模型列表',
     '/permissions': '查看和调整当前权限',
     '/agents': '打开 Agent 与模型管理中心',
+    '/queue': '运行中排队追加，本轮完成后发送',
+    '/steer': '运行中立即补充，引导当前任务',
     '/stop': '停止当前运行中任务',
     '/review': '填入只读代码审查提示词',
     '/test': '填入回归测试方案提示词',
@@ -3608,6 +3648,25 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     '/help': '列出可用命令，输入关键词筛选',
   }
   const commands = Object.keys(commandHints)
+  const commandAliases: Record<string, string> = {
+    '/queue': 'append',
+    '/steer': 'append 追加',
+  }
+  type AppendCommand = { kind: 'queue' | 'steer' | 'append'; steer?: boolean; text: string }
+  // 解析运行中显式追加命令（/queue、/steer、/append 及对应中文别名），正文剥离前缀后提交。
+  function parseAppendCommand(raw = ''): AppendCommand | null {
+    const match = raw.match(/^\s*\/(queue|steer|append|排队|补充|引导|追加)[\t \r\n]+([\s\S]*)$/i)
+    if (!match) return null
+    const name = match[1].toLowerCase()
+    const text = match[2].trim().replace(/^\/\//, '/')
+    if (name === 'queue' || name === '排队') return { kind: 'queue', steer: false, text }
+    if (name === 'steer' || name === '补充' || name === '引导') return { kind: 'steer', steer: true, text }
+    return { kind: 'append', text }
+  }
+  function appendPromptText(raw = '') {
+    const parsed = parseAppendCommand(raw)
+    return parsed ? parsed.text : raw.trim().replace(/^\/\//, '/')
+  }
   // 冒号不能用于 Windows 文件名，避免与同名文件冲突。
   const quoteOption = ':引用其他对话'
   const suffix = computed(() => {
@@ -3633,13 +3692,17 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if(!/^\/[^/\s]*$/.test(t)) return []
     const needle=t.slice(1).toLowerCase()
     const shortcuts=promptOptions.value.map((_,i)=>'/提示'+(i+1))
+    const isBusy = !!active.value && busy(active.value)
+    const busyRank = (c: string) => (!isBusy || needle) ? 0 : c === '/queue' ? 3 : c === '/steer' ? 2 : c === '/stop' ? 1 : 0
     return [...commands,...shortcuts].filter((c,i)=>{
       if(active.value?.Project === standaloneChat && projectCommands.has(c)) return false
+      if(isBusy && c === '/steer' && !canSteer.value) return false
       const index=i-commands.length
       const named=globalSettings.value.agent.customPrompts[index-customPrompts.value.length]
       const hint=commandHints[c] || [named?.name,promptOptions.value[index]].join(' ')
-      return fuzzy(c+' '+hint,needle)
-    }).sort((a,b) => Number(b.startsWith('/'+needle)) - Number(a.startsWith('/'+needle)))
+      const alias=commandAliases[c] || ''
+      return fuzzy(c+' '+hint+(alias ? ' '+alias : ''),needle)
+    }).sort((a,b) => (busyRank(b) - busyRank(a)) || (Number(b.startsWith('/'+needle)) - Number(a.startsWith('/'+needle))))
   })
 
   let mentionTimer=0
@@ -3718,11 +3781,12 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       }
       case '/model':
         if (!agentPopover.value) toggleAgentPopover()
+        else if (permissionPopoverOpen.value) closePermissionView()
         break
       case '/permissions':
         if (activeLead.value === 'API') notice.value = 'API 账号固定使用账号配置中的模型，可在 Agent 管理中调整；API 对话不支持工具权限'
         else if (d.plan) notice.value = '当前处于只读计划模式，退出后可调整工具权限'
-        else if (!permissionPopoverOpen.value) togglePermissionPopover()
+        else if (!permissionPopoverOpen.value) togglePermissionPopover(true)
         break
       case '/agents':
         usage.openAgentHub()
@@ -3757,6 +3821,21 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         break
       case '/models':
         void command('models')
+        break
+      case '/queue':
+        if (!busy(s)) notice.value = '当前没有运行中的任务，直接发送即可'
+        else {
+          d.text = '/queue '
+          editor.value?.focus()
+        }
+        break
+      case '/steer':
+        if (!busy(s)) notice.value = '当前没有运行中的任务，直接发送即可'
+        else if (!canSteer.value) notice.value = sendWithCtrl.value ? '当前任务暂不支持立即补充，可使用 /queue 或按 Ctrl + Enter 排队发送' : '当前任务暂不支持立即补充，可使用 /queue 或按 Enter 排队发送'
+        else {
+          d.text = '/steer '
+          editor.value?.focus()
+        }
         break
       case '/stop':
         if (busy(s)) void command('stop')
@@ -3803,7 +3882,13 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     const d = draft.value
     if (d.text.length>4000){showToast('消息不能超过 4000 字符');return}
     if (s.ID !== current.value || d.loading) return
-    if (d.text.trimStart().startsWith('/') && !d.text.trimStart().startsWith('//')) {
+    const appendCmd = parseAppendCommand(d.text)
+    if (appendCmd && !appendCmd.text) {
+      d.text = ''
+      notice.value = '当前没有运行中的任务，直接发送即可'
+      return
+    }
+    if (!appendCmd && d.text.trimStart().startsWith('/') && !d.text.trimStart().startsWith('//')) {
       acceptSuggestion(options.value[cursor.value] || options.value[0] || d.text.trim())
       return
     }
@@ -3834,9 +3919,9 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (s.Status !== '已归档') filter.value = '全部'
     const seq = ++serial
     treeFailures.value.delete(s.ID)
-    promptHistory.value=[...promptHistory.value,d.text].slice(-50)
+    const prompt = appendCmd ? appendCmd.text : d.text.trim().replace(/^\/\//, '/')
+    promptHistory.value=[...promptHistory.value,appendCmd ? prompt : d.text].slice(-50)
     historyIndex=-1
-    const prompt = d.text.trim().replace(/^\/\//, '/')
     // 协作者由本轮文本计算，清空草稿前固定本次分工。
     const [, helper = '', second = ''] = team.value
     const profile = sw?.lead === 'Codex' && sw.profile ? sw.profile : s.Profile
@@ -3936,9 +4021,10 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
       e.preventDefault()
       if (e.repeat || active.value.TreeApplying) return
       if (busy(active.value)) {
-        if (e.ctrlKey && !e.altKey && tryQueuedShortcut(active.value)) return
-        const steer = ctrlSend ? (e.altKey ? !defaultSteer.value : defaultSteer.value) : (e.ctrlKey || (!!e.altKey && !defaultSteer.value))
-        appendDuringTurn(active.value, steer)
+        const appendCmd = parseAppendCommand(draft.value?.text || '')
+        if (!appendCmd && e.ctrlKey && !e.altKey && tryQueuedShortcut(active.value)) return
+        const steer = appendCmd?.steer ?? (ctrlSend ? (e.altKey ? !defaultSteer.value : defaultSteer.value) : (e.ctrlKey || (!!e.altKey && !defaultSteer.value)))
+        appendDuringTurn(active.value, steer, appendCmd)
       }
       else send(active.value)
     }
@@ -4570,7 +4656,8 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     if (d.text.length > 4000) return '消息最多 4000 字'
     if (d.loading) return '正在加载附件'
     if (d.image && !canImage.value) return '请选择支持图片的独立 Codex 或 Antigravity 会话'
-    if (d.text.trimStart().startsWith('/') || suffix.value) return '请先完成命令或引用'
+    const appendCmd = parseAppendCommand(d.text)
+    if ((!appendCmd && d.text.trimStart().startsWith('/') && !d.text.trimStart().startsWith('//')) || suffix.value) return '请先完成命令或引用'
     return ''
   })
   const followBlock = computed(() => {
@@ -4596,31 +4683,35 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   const followKeys = computed(() => {
     if (sendWithCtrl.value) {
       if (!canSteer.value) return 'Ctrl + Enter 排队 · Enter 换行'
-      return defaultSteer.value ? 'Ctrl + Enter 立即补充 · Alt + 点击排队' : 'Ctrl + Enter 排队 · Alt + 点击补充'
+      return defaultSteer.value ? 'Ctrl + Enter 立即补充 · Ctrl + Alt + Enter 排队' : 'Ctrl + Enter 排队 · Ctrl + Alt + Enter 立即补充'
     }
     return canSteer.value ? 'Enter 排队 · Ctrl + Enter 立即补充' : 'Enter 排队 · Shift + Enter 换行'
   })
-  // 输入时仅提示发送进度或阻塞原因，快捷键保留在空输入框和发送按钮上。
+  // 输入时仅提示发送进度或阻塞原因，快捷键保留在空输入框中。
   const followHint = computed(() => {
     const s = active.value
     if (!s || !busy(s) || s.Detached || s.Progress === '正在停止') return ''
     const request = submitting.get(s.ID)
     if (request) return request.steer ? '正在发送给当前任务…' : '正在加入队列…'
-    if (!draft.value?.text.trim()) return ''
+    if (!appendPromptText(draft.value?.text || '')) return ''
     return followBlock.value
   })
-  // 键盘和鼠标共用发送规则，显式引导不可用时保留草稿。
-  function appendDuringTurn(s: Session, steer: boolean) {
+  // 键盘快捷键与追加命令共用发送规则，显式引导不可用时保留草稿。
+  function appendDuringTurn(s: Session, steer: boolean, appendCmd?: AppendCommand | null) {
+    if (appendCmd && !appendCmd.text) {
+      notice.value = steer ? '请输入要补充的内容' : '请输入要追加的内容'
+      return
+    }
     if (steer && !canSteer.value) {
-      notice.value = sendWithCtrl.value ? '当前任务暂不支持立即补充，按 Ctrl + Enter 可排队发送' : '当前任务暂不支持立即补充，按 Enter 可排队发送'
+      notice.value = sendWithCtrl.value ? '当前任务暂不支持立即补充，可使用 /queue 或按 Ctrl + Enter 排队发送' : '当前任务暂不支持立即补充，可使用 /queue 或按 Enter 排队发送'
       return
     }
     const block = steer ? steerBlock.value : followBlock.value
     if (block) notice.value = block
-    else void enqueueFollow(s, steer)
+    else void enqueueFollow(s, steer, appendCmd?.text)
   }
 
-  // 根据当前轮次和草稿切换输入框右下角的主操作。
+  // 空闲时为发送按钮，运行中统一切换为停止按钮并保留草稿。
   const composerAction = computed(() => {
     const s = active.value, d = draft.value
     if (!s || !d) return { kind: 'send', title: '发送', disabled: true }
@@ -4632,19 +4723,19 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     }
     if (pending.value.has(s.ID)) return { kind: 'stop', title: '正在发送', disabled: true }
     if (s.Progress === '正在停止') return { kind: 'stop', title: '正在停止', disabled: true }
-    if (!d.text.trim() || s.Detached) return { kind: 'stop', title: s.Status + ' · 点击停止', disabled: false }
-    const hint = `点击${defaultSteer.value ? '立即补充' : queueMode.value + '排队'} · ${followKeys.value}`
-    const block = defaultSteer.value ? steerBlock.value : followBlock.value
-    return { kind: 'append', title: (block || hint) + ' · Shift + 点击停止', disabled: false }
+    return {
+      kind: 'stop',
+      title: d.text.trim() && !s.Detached ? `${s.Status} · 点击停止，保留草稿` : `${s.Status} · 点击停止`,
+      disabled: false,
+    }
   })
 
-  // 保留草稿时允许直接停止，追加受限时提示原因，避免误停。
+  // 空闲时发送，运行中直接停止当前任务并保留草稿；双击不误停。
   function runComposerAction(event: MouseEvent) {
     const s = active.value, action = composerAction.value
     if (!s || action.disabled || event.detail > 1) return
     if (action.kind === 'send') return send(s)
-    if (action.kind === 'stop' || event.shiftKey) return command('stop', s.ID, undefined, undefined, s.SendID)
-    appendDuringTurn(s, event.altKey ? !defaultSteer.value : defaultSteer.value)
+    return command('stop', s.ID, undefined, undefined, s.SendID)
   }
 
   // 空稿取最新排队项，连续按键时等原消息入队再追加。
@@ -4683,10 +4774,11 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
   }
 
   // 等待后台确认入队后再清空对应草稿，切换会话不改变执行状态。
-  async function enqueueFollow(s: Session, steer = false) {
+  async function enqueueFollow(s: Session, steer = false, promptOverride?: string) {
     const d = draft.value
+    const prompt = promptOverride !== undefined ? promptOverride.trim() : appendPromptText(d?.text || '')
     if (s.ID !== current.value || s.Detached || !busy(s) || submitting.has(s.ID) ||
-        s.Progress === '正在停止' || !d.text.trim() || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
+        s.Progress === '正在停止' || !prompt || (steer ? !canSteer.value || steerBlock.value : followBlock.value)) return
     const FollowID = ++serial
     const files = [...d.files]
     const attachments = {
@@ -4698,7 +4790,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     try {
       if (steer) {
         await window.workbenchCommand({Action:'steer',ID:s.ID,FollowID,SendID:s.SendID,
-          Request:{Project:s.Project,Prompt:d.text.trim(),...attachments}})
+          Request:{Project:s.Project,Prompt:prompt,...attachments}})
         return
       }
       const useFast = effectiveFast.value
@@ -4707,7 +4799,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         Action: 'enqueueFollow', ID: s.ID, FollowID, SendID: s.SendID, NextPermission:permission.value,
         ...(team.value.includes('Antigravity') ? { AgyAccount: { ID: s.AgyProfile || agyCurrent.value } } : {}),
         Request: {
-          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: d.text.trim(), ...attachments, Plan: !!d.plan,
+          Project: s.Project, Profile:s.Profile,ClaudeProfile:s.ClaudeProfile, Prompt: prompt, ...attachments, Plan: !!d.plan,
           Lead:s.Lead, Helper:team.value[1]||'', Second:team.value[2]||'', FastTier:useFast ? fastTier.value : '',
           ...requestPermission(),
           WorktreeDir: s.WorktreeDir || '',
@@ -4977,6 +5069,7 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
         document.removeEventListener('visibilitychange',visibility)
         window.removeEventListener('resize',closePopovers)
         window.clearTimeout(mentionTimer)
+        if (pickerRefreshTimer) window.clearTimeout(pickerRefreshTimer)
         paged.cancelHover()
       })
     }
@@ -5023,14 +5116,14 @@ export function createChat(state: PanelState, api: ReturnType<typeof createApi>,
     secretNames,secretName,secretFilter,secretBusy,secretError,secretOpen,openSecrets,closeSecrets,changeSecret,
     secretRequests,secretHosts,secretBind,secretEligible,
     secretRequest,secretReview,secretChoice,secretInput,secretSave,secretResponse,secretHost,secretMatches,secretSending,resolveSecret,
-    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
+    controls: {...controls, turnAnchors, turnRail, currentTurn, jumpTurn, archiveCount, toggleArchive, sessionTime, sessionModelIcon, pickerFavoritesOnly, openPickerFavorites, pickerRoot, pickerTrigger, pickerStyle, pickerRows, pickModel, effectiveModel, effectiveEffort, effectiveFast, toggleFast, effortDragging, effortTrackEl, pickerEffortLevels, pickerEffortIndex, pickerEffortTier, pickerRefreshing, modelDrag, startModelDrag, hoverModelDrag, finishModelDrag, moveModel, isDefaultModel, setEffort, onEffortPointerDown, onEffortPointerMove, onEffortPointerUp, pickEffort, refreshPickerModels, modelKeysDown},
     treeStage, treeFailure, treeFailures, cancelTreeSetup, mainWriting, pendingView, maxAttachments, detached, running, queued, worktreeLabel, worktreeHint, liveTaskCards, sharedFileNotice, dismissSharedFile,
     instances, agentDisplayName, filteredProjects, relink, agents, team, switchableAgents, collaboratorSwitchableAgents, cliSeq, cancelAgyLogin, agyLoginCanceling,
     closePopovers, currentAccount, accountSwitchGroups, selectComposerAccount,
     activeLead, pendingSwitch, pendingSwitchSummary, cancelPendingSwitch, adoptCurrentAgyAccount,
     subtaskMessages, childRows, openChildRow, childPopover, childID, childError, childRetry, showChild,
     dismissCollaborator, childrenByParent, subtaskById, activeSubtasks, openSubtaskId, activeSubtask, syncingSubtaskId, subtaskCardsFor, subtaskPermissionOptions, openSubtask, closeSubtaskDrawer, canSyncSubtask, syncSubtask,
-    permissionPopoverRoot, canPickPermission, permissionSummary, permissionPopoverStyle, togglePermissionPopover, permissionKeysDown, pickPermission,
+    permissionPopoverRoot, canPickPermission, permissionSummary, togglePermissionPopover, closePermissionView, permissionKeysDown, pickPermission,
     agyAccount,agyCurrent,agyAccounts,agyChecking,agyNeedsLogin,agyProfileError,agyBusy,agyOperating,agyCanSwitch,agySwitchingId,agySaving,agyFeedback,agyName,agyDefaultLabel,isAgyGoogleAccount,saveAgyAccount,addAgyAccount,switchAgyAccount,removeAgyAccount,setAgentHubCloser,
     toggleAgentPopover, moveSession, visible, projectExpanded, testsFailed, hasDraftContent, refreshDueQuota,
     messageQuery, loadingHistory, historyDelayed, historyHTML, partialHTML, expandedReplies, toggleReplyDetails, historyRows, historyOffset, loadOlder, newerCount, loadNewer,

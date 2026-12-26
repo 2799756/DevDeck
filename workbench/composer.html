@@ -105,11 +105,38 @@
               </Transition>
 
               <Transition name="popUp">
-              <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker" :style="pickerStyle"
-                       role="dialog" aria-label="选择账号、模型、推理强度和访问权限" @click.stop @keydown.stop="modelKeysDown">
-                <aside class="pickerAccountRail" aria-label="切换收藏或对话账户">
-                  <div class="accountSwitchList">
-                    <div class="accountSwitchGroup pickerFavGroup">
+              <section v-if="agentPopover" ref="pickerRoot" class="agentPopover modelPicker"
+                       :class="{ permissionView: permissionPopoverOpen && canPickPermission }"
+                       :style="pickerStyle"
+                       role="dialog"
+                       :aria-label="permissionPopoverOpen && canPickPermission ? activeLead + ' 权限' : '选择账号、模型、推理强度和访问权限'"
+                       @click.stop @keydown.stop="permissionPopoverOpen && canPickPermission ? permissionKeysDown($event) : modelKeysDown($event)">
+                <div v-if="permissionPopoverOpen && canPickPermission" ref="permissionPopoverRoot" class="pickerPermView">
+                  <div class="pickerSubHead">
+                    <button type="button" class="pickerBackBtn" aria-label="返回模型选择" @click="closePermissionView()">
+                      <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 3-3 3 3 3"/></svg>
+                      <span>返回</span>
+                    </button>
+                    <span class="pickerSubTitle">访问权限</span>
+                  </div>
+                  <div class="permissionOptionList">
+                    <button v-for="item in permissionOptions" :key="item.id" type="button"
+                            class="permissionOptionRow" :class="{ active: item.id === selectedPermission.id, full: item.id === 'full' }"
+                            :disabled="item.disabled" :aria-current="item.id === selectedPermission.id ? 'true' : undefined"
+                            :title="item.hint"
+                            @click="pickPermission(item.id)"
+                            @dblclick="pickPermission(item.id, true)">
+                      <span class="permissionOptionInfo">
+                        <span class="permissionOptionLabel">{{ item.label }}</span>
+                        <small class="permissionOptionHint">{{ item.hint }}</small>
+                      </span>
+                      <svg v-if="item.id === selectedPermission.id" class="permissionOptionCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div v-else class="pickerMainView">
+                  <div class="pickerTopBar">
+                    <nav class="pickerAccountTabs" aria-label="切换收藏或对话账户">
                       <button type="button" class="accountSwitchRow pickerFavTile"
                               :class="{ active: pickerFavoritesOnly }"
                               :aria-pressed="pickerFavoritesOnly"
@@ -117,129 +144,113 @@
                               title="收藏模型（Agent 管理中收藏的全部模型）"
                               @click="openPickerFavorites()">
                         <svg class="pickerFavIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
+                        <span v-if="pickerFavoritesOnly" class="pickerTabLabel">收藏</span>
+                      </button>
+                      <span v-if="accountSwitchGroups.length" class="pickerTabSep" aria-hidden="true"></span>
+                      <template v-if="accountSwitchGroups.length">
+                        <div v-for="group in accountSwitchGroups" :key="group.provider" class="accountSwitchGroup" :data-provider="group.provider">
+                          <button v-for="item in group.items" :key="item.key" type="button"
+                                  class="accountSwitchRow"
+                                  :class="{ active: !pickerFavoritesOnly && item.current, needsAction: item.action==='hub', snapshot: !!item.isSnapshot, switching: !!item.switching }"
+                                  :style="item.accent ? { '--tile-accent': item.accent } : undefined"
+                                  :disabled="item.disabled" :aria-current="!pickerFavoritesOnly && item.current ? 'true' : undefined"
+                                  :aria-label="item.title" :title="item.title"
+                                  @click="item.action==='hub' ? (agentPopover=false, openHubAccount(item.provider, item.id)) : selectComposerAccount(item.provider, item.id)"
+                                  @dblclick="item.action!=='hub' && (agentPopover=false, editor?.focus())">
+                            <span v-if="item.provider==='API'" class="agentIcon pickerTabIcon apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
+                            <span v-else class="agentIcon pickerTabIcon" :data-agent="item.provider" v-html="agentIconSvg(item.provider)"></span>
+                            <span v-if="!pickerFavoritesOnly && item.current && item.accent" class="pickerTabDot" :style="{ background: item.accent }" aria-hidden="true"></span>
+                            <span v-if="!pickerFavoritesOnly && item.current" class="pickerTabLabel">{{ item.name }}</span>
+                            <span v-if="(pickerFavoritesOnly || !item.current) && item.badge" class="accountTileBadge" aria-hidden="true">{{ item.badge }}</span>
+                            <span v-else-if="(pickerFavoritesOnly || !item.current) && item.accent" class="accountTileDot" aria-hidden="true"></span>
+                            <span v-if="item.statusTone==='warn' || item.statusTone==='err' || item.statusTone==='busy'"
+                                  class="accountTileStatus" :class="item.statusTone" aria-hidden="true"></span>
+                          </button>
+                        </div>
+                      </template>
+                      <span v-else class="accountSwitchEmpty" title="暂无可用账户">·</span>
+                    </nav>
+                    <div class="pickerTopTools">
+                      <button v-if="pickerFavoritesOnly || activeLead!=='API'" type="button" class="pickerToolBtn pickerRefreshBtn"
+                              :class="{ spinning: pickerRefreshing }" title="刷新模型" aria-label="刷新模型"
+                              @click="refreshPickerModels()">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.75M13.5 2.5v3h-3"/></svg>
+                      </button>
+                      <button type="button" class="pickerToolBtn accountSwitchManageBtn" title="管理账号与模型…" aria-label="管理账号与模型…" @click="openAgentHubFromPicker()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+                          <circle cx="12" cy="12" r="3"/>
+                        </svg>
                       </button>
                     </div>
-                    <template v-if="accountSwitchGroups.length">
-                      <div v-for="group in accountSwitchGroups" :key="group.provider" class="accountSwitchGroup" :data-provider="group.provider">
-                        <button v-for="item in group.items" :key="item.key" type="button"
-                                class="accountSwitchRow"
-                                :class="{ active: !pickerFavoritesOnly && item.current, needsAction: item.action==='hub', snapshot: !!item.isSnapshot, switching: !!item.switching }"
-                                :style="item.accent ? { '--tile-accent': item.accent } : undefined"
-                                :disabled="item.disabled" :aria-current="!pickerFavoritesOnly && item.current ? 'true' : undefined"
-                                :aria-label="item.title" :title="item.title"
-                                @click="item.action==='hub' ? (agentPopover=false, openHubAccount(item.provider, item.id)) : selectComposerAccount(item.provider, item.id)"
-                                @dblclick="item.action!=='hub' && (agentPopover=false, editor?.focus())">
-                          <span v-if="item.provider==='API'" class="agentIcon md apiIcon" data-agent="API"><!-- include:api_icon.html --></span>
-                          <span v-else class="agentIcon md" :data-agent="item.provider" v-html="agentIconSvg(item.provider)"></span>
-                          <span v-if="item.badge" class="accountTileBadge" aria-hidden="true">{{ item.badge }}</span>
-                          <span v-else-if="item.accent" class="accountTileDot" aria-hidden="true"></span>
-                          <span v-if="item.statusTone==='warn' || item.statusTone==='err' || item.statusTone==='busy'"
-                                class="accountTileStatus" :class="item.statusTone" aria-hidden="true"></span>
+                  </div>
+                  <div v-if="activeLead==='API' && !pickerFavoritesOnly" class="pickerBody pickerApiPane">
+                    <div class="pickerApiTitle">{{ currentAccount.name }}</div>
+                    <div class="pickerApiModel">{{ currentAccount.modelHint || '未指定默认模型' }}</div>
+                    <button type="button" class="subtleBtn sm" @click="agentPopover=false; openHubAccount('API', currentAccount.id)">在 Agent 管理中修改…</button>
+                  </div>
+                  <div v-else class="pickerBody">
+                    <div class="pickerList" :class="{ favMode: pickerFavoritesOnly }" @dragover="hoverModelDrag" @drop.prevent="finishModelDrag">
+                      <div class="pickerRow" v-for="(m,i) in pickerRows" :key="m.agent+'|'+m.id"
+                           :class="{dragSource:modelDrag?.from===i, insertBefore:modelDrag?.slot===i, insertAfter:modelDrag?.slot===pickerRows.length && i===pickerRows.length-1}">
+                        <button type="button" class="modelOption" draggable="true" @dragstart="startModelDrag($event,i)" @dragend="modelDrag=undefined"
+                                :class="{active: activeLead===m.agent && effectiveModel(m.agent)===m.id}"
+                                :title="['拖动排序，首项作为新会话默认模型',m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
+                                @click="pickModel(m.agent,m.id)"
+                                @dblclick="pickModel(m.agent,m.id); agentPopover=false; editor?.focus()">
+                          <span v-if="pickerFavoritesOnly" class="agentIcon xs pickerRowAgent" :data-agent="m.agent" v-html="agentIconSvg(m.agent)"></span>
+                          <span class="modelOptionName">{{ m.label }}</span>
+                          <small v-if="isDefaultModel(m)" class="modelDefault">默认</small>
+                          <small v-if="m.context" class="modelCtx">{{ m.context }}</small>
+                          <svg v-if="activeLead===m.agent && effectiveModel(m.agent)===m.id" class="pickerCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
+                        </button>
+                        <button v-if="m.id" type="button" class="starBtn" :class="{starred:favorite(m.agent,m.id)}" :aria-pressed="favorite(m.agent,m.id)"
+                                :aria-label="'收藏 '+m.label" @click="command('favorite',0,{Lead:m.agent,Model:m.id})">
+                          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
                         </button>
                       </div>
-                    </template>
-                    <span v-else class="accountSwitchEmpty" title="暂无可用账户">·</span>
-                  </div>
-                  <button type="button" class="accountSwitchManageBtn" title="管理账号与模型…" aria-label="管理账号与模型…" @click="openAgentHubFromPicker()">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="8" cy="8" r="2.2"/>
-                      <path d="M8 1.8v1.4m0 9.6v1.4M1.8 8h1.4m9.6 0h1.4M3.6 3.6l1 1m6.8 6.8 1 1m0-8.8-1 1m-6.8 6.8-1 1"/>
-                    </svg>
-                  </button>
-                </aside>
-                <div v-if="activeLead==='API' && !pickerFavoritesOnly" class="pickerBody pickerApiPane">
-                  <div class="pickerApiTitle">{{ currentAccount.name }}</div>
-                  <div class="pickerApiModel">{{ currentAccount.modelHint || '未指定默认模型' }}</div>
-                  <button type="button" class="subtleBtn sm" @click="agentPopover=false; openHubAccount('API', currentAccount.id)">在 Agent 管理中修改…</button>
-                </div>
-                <div v-else class="pickerBody">
-                  <div class="pickerActiveMeta">
-                    <template v-if="pickerFavoritesOnly">
-                      <svg class="pickerActiveStar" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
-                      <span class="pickerActiveName">收藏模型</span>
-                    </template>
-                    <template v-else>
-                      <span v-if="currentAccount.color" class="accountSwitchDot" :style="{ background: currentAccount.color }" aria-hidden="true"></span>
-                      <span class="pickerActiveName">{{ currentAccount.name }}</span>
-                      <small v-if="currentAccount.summary" class="pickerActiveSub">{{ currentAccount.summary }}</small>
-                    </template>
-                    <button type="button" class="pickerToolBtn pickerRefreshBtn" title="刷新模型" aria-label="刷新模型"
-                            @click="refreshPickerModels()">
-                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.75M13.5 2.5v3h-3"/></svg>
-                    </button>
-                  </div>
-                  <div class="pickerList" @dragover="hoverModelDrag" @drop.prevent="finishModelDrag">
-                    <div class="pickerRow" v-for="(m,i) in pickerRows" :key="m.agent+'|'+m.id"
-                         :class="{dragSource:modelDrag?.from===i, insertBefore:modelDrag?.slot===i, insertAfter:modelDrag?.slot===pickerRows.length && i===pickerRows.length-1}">
-                      <button type="button" class="modelOption" draggable="true" @dragstart="startModelDrag($event,i)" @dragend="modelDrag=undefined"
-                              :class="{active: activeLead===m.agent && effectiveModel(m.agent)===m.id}"
-                              :title="['拖动排序，首项作为新会话默认模型',m.agent,m.id,m.image?'支持图片':'',m.fast?'Fast':'',m.context].filter(Boolean).join(' · ')"
-                              @click="pickModel(m.agent,m.id)"
-                              @dblclick="pickModel(m.agent,m.id); agentPopover=false; editor?.focus()">
-                        <span v-if="pickerFavoritesOnly" class="agentIcon xs pickerRowAgent" :data-agent="m.agent" v-html="agentIconSvg(m.agent)"></span>
-                        <span class="modelOptionName">{{ m.label }}</span>
-                        <small v-if="isDefaultModel(m)" class="modelDefault">默认</small>
-                        <small v-if="m.context">{{ m.context }}</small>
-                        <svg v-if="activeLead===m.agent && effectiveModel(m.agent)===m.id" class="pickerCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
-                      </button>
-                      <button v-if="m.id" type="button" class="starBtn" :class="{starred:favorite(m.agent,m.id)}" :aria-pressed="favorite(m.agent,m.id)"
-                              :aria-label="'收藏 '+m.label" @click="command('favorite',0,{Lead:m.agent,Model:m.id})">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.45 4.29 13.4 5 9.27 2 6.35l4.15-.6L8 2Z"/></svg>
+                      <div v-if="!pickerRows.length" class="pickerEmptyState">
+                        <p>{{ pickerFavoritesOnly ? '暂无收藏模型' : (activeLead==='Antigravity' && agyChecking ? '正在读取 Antigravity 模型…' : '暂无可用模型') }}</p>
+                        <button v-if="pickerFavoritesOnly" type="button" class="subtleBtn xs" @click="openAgentHubFromPicker()">前往 Agent 管理收藏…</button>
+                      </div>
+                    </div>
+                    <div v-if="activeLead!=='API'" class="pickerDeck">
+                      <div class="pickerEffort"
+                           :class="{ empty: !pickerEffortLevels.length, dense: pickerEffortLevels.length >= 6, dragging: effortDragging }"
+                           :data-tier="pickerEffortTier"
+                           role="radiogroup" aria-label="推理强度">
+                        <span class="pickerDeckLabel">推理强度</span>
+                        <div v-if="pickerEffortLevels.length" ref="effortTrackEl" class="effortSegmented"
+                             :style="{ '--effort-count': pickerEffortLevels.length, '--effort-idx': pickerEffortIndex }"
+                             @pointerdown="onEffortPointerDown($event)"
+                             @pointermove="onEffortPointerMove($event)"
+                             @pointerup="onEffortPointerUp($event)"
+                             @pointercancel="onEffortPointerUp($event)">
+                          <span class="effortSegmentThumb" aria-hidden="true"></span>
+                          <button v-for="(level, idx) in pickerEffortLevels" :key="level"
+                                  type="button" role="radio" class="effortSegmentBtn"
+                                  :aria-checked="idx === pickerEffortIndex"
+                                  :aria-pressed="idx === pickerEffortIndex"
+                                  :title="'推理强度：' + formatEffortLabel(level, true)"
+                                  @click="setEffort(level)"
+                                  @dblclick="pickEffort(level)">
+                            <span>{{ formatEffortShort(level) }}</span>
+                          </button>
+                        </div>
+                        <div v-else class="effortEmptyBar" title="当前模型使用固定推理强度">当前模型固定推理强度</div>
+                      </div>
+                      <button v-if="canPickPermission" type="button" class="permissionTrigger"
+                              aria-haspopup="true" :title="selectedPermission.hint" @click.stop="togglePermissionPopover()">
+                        <span class="pickerDeckLabel">访问权限</span>
+                        <span class="permissionPill" :class="{ full: selectedPermission.id==='full' }">
+                          <svg class="permissionShield" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.8v3.9c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.8L8 1.8Z"/></svg>
+                          <span>{{ selectedPermission.label }}</span>
+                        </span>
+                        <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
                       </button>
                     </div>
-                    <div v-if="!pickerRows.length" class="pickerEmptyState">
-                      <p>{{ pickerFavoritesOnly ? '暂无收藏模型' : (activeLead==='Antigravity' && agyChecking ? '正在读取 Antigravity 模型…' : '暂无可用模型') }}</p>
-                      <button v-if="pickerFavoritesOnly" type="button" class="subtleBtn xs" @click="openAgentHubFromPicker()">前往 Agent 管理收藏…</button>
-                    </div>
                   </div>
-                  <div v-if="activeLead!=='API'" class="pickerEffort"
-                       :class="{ empty: !pickerEffortLevels.length, dense: pickerEffortLevels.length >= 6, dragging: effortDragging }"
-                       :data-tier="pickerEffortTier"
-                       role="radiogroup" aria-label="推理强度">
-                    <div v-if="pickerEffortLevels.length" ref="effortTrackEl" class="effortSegmented"
-                         :style="{ '--effort-count': pickerEffortLevels.length, '--effort-idx': pickerEffortIndex }"
-                         @pointerdown="onEffortPointerDown($event)"
-                         @pointermove="onEffortPointerMove($event)"
-                         @pointerup="onEffortPointerUp($event)"
-                         @pointercancel="onEffortPointerUp($event)">
-                      <span class="effortSegmentThumb" aria-hidden="true"></span>
-                      <button v-for="(level, idx) in pickerEffortLevels" :key="level"
-                              type="button" role="radio" class="effortSegmentBtn"
-                              :aria-checked="idx === pickerEffortIndex"
-                              :aria-pressed="idx === pickerEffortIndex"
-                              :title="'推理强度：' + formatEffortLabel(level, true)"
-                              @click="setEffort(level)"
-                              @dblclick="pickEffort(level)">
-                        <span>{{ formatEffortShort(level) }}</span>
-                      </button>
-                    </div>
-                    <div v-else class="effortEmptyBar" title="当前模型使用固定推理强度">当前模型固定推理强度</div>
-                  </div>
-                  <button v-if="canPickPermission" type="button" class="permissionTrigger"
-                          aria-haspopup="dialog" :title="selectedPermission.hint" @click.stop="togglePermissionPopover">
-                    <span>访问权限</span>
-                    <span :class="{ full: selectedPermission.id==='full' }">{{ selectedPermission.label }}</span>
-                    <svg class="chevIcon" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3"/></svg>
-                  </button>
                 </div>
-              </section>
-              </Transition>
-              <Transition name="popUp">
-              <section v-if="permissionPopoverOpen && canPickPermission" ref="permissionPopoverRoot" class="permissionPopover" :style="permissionPopoverStyle"
-                       role="dialog" :aria-label="activeLead + ' 权限'" @click.stop @keydown.stop="permissionKeysDown">
-                <div class="permissionOptionList">
-                  <button v-for="item in permissionOptions" :key="item.id" type="button"
-                          class="permissionOptionRow" :class="{ active: item.id === selectedPermission.id, full: item.id === 'full' }"
-                          :disabled="item.disabled" :aria-current="item.id === selectedPermission.id ? 'true' : undefined"
-                          :title="item.hint" @click="pickPermission(item.id)">
-                    <span class="permissionOptionInfo">
-                      <span class="permissionOptionLabel">{{ item.label }}</span>
-                      <small class="permissionOptionHint">{{ item.hint }}</small>
-                    </span>
-                    <svg v-if="item.id === selectedPermission.id" class="permissionOptionCheck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>
-                  </button>
-                </div>
-                <p v-if="busy(active)" class="permissionBusyHint">{{ canSteer ? '仅影响后续新任务，立即补充沿用当前权限' : '仅影响后续新任务' }}</p>
               </section>
               </Transition>
               <div v-if="team.length>1" class="composerNote info collaboratorNote">
@@ -363,15 +374,10 @@
                       </div>
                       </Transition>
                     </div>
-                    <button v-if="composerAction.kind==='append'" type="button" class="iconBtn sm" title="停止当前任务，保留草稿"
-                      aria-label="停止当前任务" @click="command('stop', active.ID, undefined, undefined, active.SendID)">
-                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg>
-                    </button>
                     <button class="sendBtn" :disabled="composerAction.disabled" :title="composerAction.title"
                       :aria-label="composerAction.title" @click="runComposerAction($event)">
                       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect v-if="composerAction.kind==='stop'" x="3" y="3" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>
-                        <path v-else-if="composerAction.kind==='append'" d="M2 4h8m-8 4h5m-5 4h4m5-5v7m-3.5-3.5h7"/>
                         <path v-else d="M8 12.8V3.5M4.2 7.2 8 3.4l3.8 3.8"/>
                       </svg>
                     </button>

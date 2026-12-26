@@ -397,10 +397,11 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       if(!document.activeElement.matches('.permissionOptionRow.full'))throw Error('方向键未循环到完全访问')
       document.activeElement.click();await wait()
       if(model.querySelector('.fullAccessShield, .chevIcon')||model.textContent.includes('完全访问')||!model.title.includes('完全访问'))throw Error('完全访问标识错误')
-      if(location.hash==='#fullAccessMenu'){
-        model.click();await wait()
-        const row=reachable('.permissionTrigger')
-        if(!row.textContent.includes('完全访问')||row.offsetHeight>48)throw Error('菜单权限行显示异常')
+      const row=reachable('.permissionTrigger')
+      if(!row.textContent.includes('完全访问')||row.offsetHeight>48)throw Error('菜单权限行显示异常')
+      if(location.hash!=='#fullAccessMenu'){
+        key('Escape');await wait()
+        if(document.activeElement!==model)throw Error('模型菜单关闭后焦点未回到模型按钮')
       }
       return
     }
@@ -663,9 +664,9 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
       const review=[...document.querySelectorAll('.deskSides .permissionOptionRow')].find(row=>row.textContent.includes('审核'))
       review.click();await wait()
       if(!model.title.includes('审核'))throw Error('副屏权限未应用')
-      model.click();await wait()
+      if(!$('.deskSides .permissionTrigger').textContent.includes('审核'))throw Error('副屏权限未返回主菜单')
       $('.deskSides .permissionTrigger').click();await wait()
-      if(!$('.deskSides .permissionPopover'))throw Error('副屏权限菜单不可用')
+      if(!$('.deskSides .pickerPermView'))throw Error('副屏权限菜单不可用')
       return
     }
     if(['#four','#fourNarrow'].includes(location.hash)){

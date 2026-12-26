@@ -66,7 +66,7 @@
 .modalCard:is(.reviewModal, .filePreviewModal, .mergeEditor, .treeResolve) { background: var(--bg); }
 
 /* 选择器与所有浮层菜单共用 Liquid Glass 镜面描边、顶高光和弥散投影。 */
-.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory {
+.menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory {
   --red: var(--popover-danger);
   background: var(--popover-bg);
   background-image: var(--sheen);
@@ -80,7 +80,7 @@
     .composerCard:not(.fullscreen)::before {
       backdrop-filter: blur(22px) saturate(175%);
     }
-    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .permissionPopover, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
+    .menuPopover, .contextMenu, .suggestMenu, .agentPopover, .gitMenuList, .shellHistory, .toastBubble, .chatSearchBar, .scrollBottomBtn {
       background: var(--popover-glass);
       background-image: var(--sheen);
       backdrop-filter: blur(24px) saturate(185%);

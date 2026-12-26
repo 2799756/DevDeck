@@ -208,7 +208,7 @@
 }
 .modelTrigger .agentIcon.sm svg { width: 15px; height: 15px; }
 .modelTrigger .agentIcon.apiIcon,
-.pickerAccountRail .agentIcon.apiIcon { color: var(--blue); }
+.pickerAccountTabs .agentIcon.apiIcon { color: var(--blue); }
 .accountSwitchDot {
   width: 6px; height: 6px; border-radius: 50%; flex: none;
   box-shadow: 0 0 0 1px var(--swatch-ring); opacity: .9;
@@ -235,13 +235,6 @@
   font-variant-numeric: tabular-nums;
 }
 .effortBadge { flex: none; margin-inline: 1px; color: var(--on-composer); font-size: var(--fs-sm); font-weight: var(--fw-normal); }
-.permissionTrigger {
-  display: flex; align-items: center; gap: 5px; flex: none; padding: 8px 12px;
-  border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-label);
-}
-.permissionTrigger:hover { background: var(--surface-hover); }
-.permissionTrigger span:first-child { margin-right: auto; color: var(--ink); }
-.permissionTrigger .full { color: var(--red); }
 .vendorSub { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
 
 /* 主发送按钮采用 Apple 立体蓝光球，禁用态保持克制柔和。 */
@@ -284,144 +277,167 @@
 .suggestDesc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
 .suggestEmpty { padding: 10px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
 
-/* 统一账号与模型双栏选择器：贴合内容的苹果玻璃弹层，去除 Discord 侧边条与高饱和彩虹撞色。 */
+/* 统一账号与模型单栏纯净浮层：顶部横向胶囊切换 + 列表 + 底部统一操控区 + 卡内权限子视图。 */
 .agentPopover {
   --popover-bg: var(--modal-bg);
-  position: fixed; width: min(408px, calc(100vw - 16px));
-  height: auto; max-height: min(372px, 64vh);
-  display: flex; overflow: hidden; z-index: 60; color: var(--ink); font-size: var(--fs-label);
+  position: fixed; width: min(396px, calc(100vw - 16px));
+  height: min(368px, 72vh); max-height: min(368px, 72vh);
+  display: flex; flex-direction: column; overflow: hidden; z-index: 60;
+  color: var(--ink); font-size: var(--fs-base);
   transform-origin: bottom left;
 }
-.pickerAccountRail {
-  width: 54px; flex: none; display: flex; flex-direction: column; align-items: center; min-height: 0;
-  border-right: 1px solid var(--line);
-  background: light-dark(rgb(0 0 0 / 2.2%), rgb(255 255 255 / 2.5%));
+.pickerMainView, .pickerPermView {
+  min-width: 0; min-height: 0; flex: 1;
+  display: flex; flex-direction: column; overflow: hidden;
 }
-.pickerBody { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-.pickerActiveMeta {
-  flex: none; display: flex; align-items: center; gap: 6px;
-  padding: 9px 10px 8px 14px; min-width: 0;
-  border-bottom: 1px solid var(--line);
+/* 顶部一行融合收藏/账号切换胶囊与刷新、管理按钮，省去左侧竖轨与冗余标题条。 */
+.pickerTopBar {
+  flex: none; display: flex; align-items: center; gap: 5px;
+  padding: 10px 12px 8px;
 }
-.pickerActiveStar { width: 13.5px; height: 13.5px; flex: none; color: var(--star); opacity: .9; }
-.pickerActiveName {
-  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink); letter-spacing: -.01em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+.pickerAccountTabs {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px;
+  padding: 3px; margin: -3px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
 }
-.pickerActiveSub {
-  margin-left: auto; font-size: var(--fs-xs); font-weight: 400; color: var(--muted);
-  font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 54%;
+.pickerAccountTabs::-webkit-scrollbar { display: none; }
+.pickerTabSep {
+  width: 1px; height: 16px; flex: none; margin: 0 2px;
+  background: var(--line-strong);
 }
-.pickerApiPane {
-  padding: 20px 22px; justify-content: center; align-items: flex-start; gap: 8px;
+.accountSwitchGroup {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
 }
-.pickerApiTitle { font-size: var(--fs-title); font-weight: 600; color: var(--ink); line-height: 1.3; }
-.pickerApiModel {
-  display: inline-flex; align-items: center; max-width: 100%; padding: 3px 9px;
-  border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line);
-  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.accountSwitchGroup + .accountSwitchGroup {
+  position: relative; padding-left: 6px; margin-left: 2px;
 }
-.pickerApiHint {
-  margin: 2px 0 8px; font-size: var(--fs-sm); line-height: 1.55; color: var(--muted);
+.accountSwitchGroup + .accountSwitchGroup::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 1px; height: 14px; background: var(--line);
+}
+.accountSwitchRow {
+  position: relative; height: 32px; min-width: 32px; padding: 0 7px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: var(--radius-sm); color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  transition: background-color .15s var(--ease-apple), color .15s ease, box-shadow .16s ease, opacity .15s ease;
+}
+.accountSwitchRow:hover:enabled {
+  background: var(--surface-hover); color: var(--ink);
+}
+.accountSwitchRow.active {
+  padding: 0 11px; color: var(--ink);
+  background: light-dark(rgb(0 0 0 / 7.2%), rgb(255 255 255 / 12%));
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 85%), rgb(255 255 255 / 12%));
+}
+.accountSwitchRow.snapshot { opacity: .76; }
+.accountSwitchRow.snapshot:hover:enabled { opacity: 1; }
+.accountSwitchRow.needsAction { opacity: .72; }
+.accountSwitchRow.needsAction:hover:enabled { opacity: 1; }
+.accountSwitchRow.switching { opacity: 1; background: var(--blue-soft); }
+.accountSwitchRow.switching:disabled { cursor: progress; }
+.pickerFavTile { --tile-accent: var(--star); color: var(--muted); }
+.pickerFavTile:hover:enabled { color: var(--star); }
+.pickerFavTile.active {
+  color: var(--star);
+  background: var(--amber-soft);
+  box-shadow: none;
+}
+.pickerFavTile.active .pickerFavIcon { fill: currentColor; }
+.pickerFavTile.active .pickerTabLabel { color: var(--ink); }
+.pickerFavIcon { width: 16px; height: 16px; flex: none; transition: transform .16s var(--ease-apple), fill .14s ease; }
+.pickerFavTile:hover:enabled .pickerFavIcon { transform: scale(1.06); }
+.pickerTabLabel {
+  max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.25;
+}
+.pickerTabDot {
+  width: 6.5px; height: 6.5px; border-radius: 50%; flex: none;
+  box-shadow: 0 0 0 1px var(--swatch-ring);
+}
+/* 覆盖 conversation.css 中的 .agentIcon[data-agent] 圆底规则，确保列表与顶部品牌图标风格统一。 */
+.modelPicker .agentIcon.pickerTabIcon,
+.modelPicker .agentIcon.pickerRowAgent {
+  width: 18px; height: 18px; flex: none;
+  background: transparent; box-shadow: none;
+}
+.modelPicker .agentIcon.pickerTabIcon[data-agent="Codex"],
+.modelPicker .agentIcon.pickerRowAgent[data-agent="Codex"] {
+  color: var(--ink);
+}
+.modelPicker .agentIcon.pickerTabIcon svg { width: 17px; height: 17px; }
+.modelPicker .agentIcon.pickerRowAgent svg { width: 16px; height: 16px; }
+.pickerTopTools {
+  flex: none; display: inline-flex; align-items: center; gap: 2px;
+  padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line);
 }
 .pickerToolBtn {
-  flex: none; width: 26px; height: 26px;
+  flex: none; width: 30px; height: 30px;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-xs); border: 1px solid transparent;
+  border-radius: var(--radius-row); border: 1px solid transparent;
   color: var(--muted); background: transparent;
+  transition: background-color .14s ease, color .14s ease;
 }
-.pickerActiveMeta .pickerRefreshBtn { margin-left: 2px; }
-.pickerActiveMeta .pickerActiveName + .pickerRefreshBtn { margin-left: auto; }
-.pickerToolBtn svg { width: 14px; height: 14px; }
+.pickerToolBtn svg { width: 15.5px; height: 15.5px; transition: transform .22s var(--ease-apple); }
 .pickerToolBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
-.pickerList { flex: 1; min-height: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
+.accountSwitchManageBtn:hover:enabled svg { transform: rotate(24deg); }
+@keyframes pickerSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.pickerRefreshBtn.spinning svg { animation: pickerSpin .5s var(--ease-apple); }
+
+.pickerBody { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.pickerApiPane {
+  padding: 18px 18px 20px; justify-content: flex-start; align-items: flex-start; gap: 10px;
+}
+.pickerApiTitle { font-size: var(--fs-title); font-weight: var(--fw-semibold); color: var(--ink); line-height: 1.3; }
+.pickerApiModel {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 4px 10px;
+  border-radius: var(--radius-xs); background: var(--surface-2); border: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pickerList {
+  flex: 1; min-height: 0; padding: 3px 10px 10px; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 3px;
+}
 .pickerEmptyState {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-  padding: 18px 12px; text-align: center;
+  padding: 22px 14px; text-align: center;
 }
-.pickerEmptyState p { color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; margin: 0; }
-.pickerRow { position: relative; flex: none; display: flex; align-items: center; border-radius: 10px; padding-right: 4px; transition: background-color .14s ease; }
+.pickerEmptyState p { color: var(--muted); font-size: var(--fs-control); line-height: 1.5; margin: 0; }
+.pickerRow {
+  position: relative; flex: none; display: flex; align-items: center;
+  border-radius: 10px; padding-right: 5px;
+  transition: background-color .13s ease, box-shadow .13s ease;
+}
 .pickerRow.dragSource { opacity: .55; }
+.pickerRow.dragSource .modelOption { cursor: grabbing; }
 .pickerRow:is(.insertBefore,.insertAfter)::after {
   content: ""; position: absolute; inset-inline: 2px; height: 2px; border-radius: 2px;
   background: var(--focus-outline); pointer-events: none;
 }
 .pickerRow.insertBefore::after { top: -2px; }
 .pickerRow.insertAfter::after { bottom: -2px; }
-.pickerRow .modelDefault { flex: none; font-family: inherit; }
-.pickerRow .modelOption { cursor: grab; min-width: 0; flex: 1; min-height: 34px; font-size: var(--fs-control); background: transparent; gap: 7px; }
-.pickerRowAgent {
-  background: transparent; box-shadow: none; width: 15px; height: 15px; flex: none;
+.pickerRow .modelOption {
+  cursor: pointer; min-width: 0; flex: 1; min-height: 38px; padding: 6px 6px 6px 10px;
+  font-size: var(--fs-label); background: transparent; gap: 9px; color: var(--ink-2);
 }
-.pickerRowAgent svg { width: 14px; height: 14px; }
 .pickerRow .modelOptionName { flex: 1; }
-.pickerRow small { color: var(--muted); font-weight: 400; font-family: var(--font-mono); font-size: var(--fs-xs); }
-.pickerRow:not(:hover, :focus-within) .starBtn:not(.starred) { opacity: 0; }
-/* 底部苹果原生分段控件（NSSegmentedControl 风格）：内凹中性胶囊轨道 + 立体磨砂滑块，克制无霓虹撞色。 */
-.pickerEffort {
-  flex: none; padding: 8px 10px; border-top: 1px solid var(--line);
-  background: light-dark(rgb(0 0 0 / 1.8%), rgb(0 0 0 / 12%));
+.pickerRow .modelDefault {
+  flex: none; font-family: inherit;
+  font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.45;
+  padding: 1.5px 7px; border-radius: 6px;
+  background: light-dark(rgb(0 0 0 / 5.5%), rgb(255 255 255 / 9%));
+  color: var(--muted);
 }
-.effortSegmented {
-  position: relative;
-  display: grid; grid-template-columns: repeat(var(--effort-count), minmax(0, 1fr));
-  align-items: center; height: 30px; padding: 2.5px;
-  border-radius: var(--radius-pill);
-  background: light-dark(rgb(118 118 128 / 12%), rgb(0 0 0 / 28%));
-  box-shadow: inset 0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 34%));
-  border: none;
-  user-select: none; touch-action: none; cursor: grab;
-}
-.pickerEffort.dragging .effortSegmented { cursor: grabbing; }
-.effortSegmentThumb {
-  position: absolute; top: 2.5px; bottom: 2.5px; left: 2.5px; z-index: 1;
-  width: calc((100% - 5px) / var(--effort-count));
-  border-radius: var(--radius-pill); pointer-events: none;
-  background: light-dark(#ffffff, #45454d);
-  box-shadow:
-    0 1px 4px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 38%)),
-    0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%)),
-    inset 0 1px 0 light-dark(#ffffff, rgb(255 255 255 / 16%));
-  transform: translateX(calc(var(--effort-idx) * 100%));
-  transition: transform .26s var(--ease-apple), background .18s ease, box-shadow .18s ease;
-}
-.pickerEffort.dragging .effortSegmentThumb {
-  transform: translateX(calc(var(--effort-idx) * 100%)) scaleY(1.03);
-  transition: transform .09s cubic-bezier(.2, 0, 0, 1), background .18s ease, box-shadow .18s ease;
-}
-.effortSegmentBtn {
-  position: relative; z-index: 2;
-  width: 100%; height: 100%; min-width: 0; padding: 0 2px;
-  border-radius: var(--radius-pill); background: transparent;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
-  transition: color .16s ease;
-}
-.pickerEffort.dense .effortSegmentBtn { font-size: var(--fs-2xs); letter-spacing: -.015em; padding: 0 1px; }
-.effortSegmentBtn:hover:not([aria-pressed=true]) { color: var(--ink); }
-.effortSegmentBtn[aria-pressed=true] {
-  color: var(--ink); font-weight: var(--fw-medium);
-}
-.effortSegmentBtn:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
-.effortEmptyBar {
-  height: 30px; border-radius: var(--radius-pill);
-  display: flex; align-items: center; justify-content: center;
-  font-size: var(--fs-xs); color: var(--muted);
-  background: light-dark(rgb(118 118 128 / 9%), rgb(255 255 255 / 4%));
-}
-@media (prefers-reduced-motion: reduce) {
-  .effortSegmentThumb, .effortSegmentBtn { transition: none; }
-}
+.pickerRow .modelCtx { color: var(--muted-soft); font-weight: 400; font-family: var(--font-mono); font-size: var(--fs-xs); }
 .pickerRow:hover { background: var(--surface-hover); color: var(--ink); }
-/* 选中模型采用柔和苹果磨砂底 + 蓝色对勾，保留模型品牌图标原色与文字高对比度。 */
+.pickerRow:hover .modelOption { color: var(--ink); }
+/* 选中模型采用柔和苹果磨砂底 + 细内描边 + 蓝色对勾。 */
 .modelPicker .pickerRow:has(.active) {
-  background: light-dark(rgb(0 122 255 / 9.5%), rgb(255 255 255 / 11%));
-  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 65%), rgb(255 255 255 / 8%));
+  background: light-dark(rgb(0 122 255 / 9.5%), rgb(120 182 255 / 16%));
+  box-shadow: inset 0 0 0 1px light-dark(rgb(0 122 255 / 15%), rgb(120 182 255 / 22%));
   color: var(--ink); font-weight: var(--fw-medium);
 }
-.modelPicker .pickerRow:has(.active) small { color: var(--muted); font-weight: 500; }
+.modelPicker .pickerRow:has(.active) .modelOption { color: var(--ink); }
 .modelPicker .pickerRow:has(.active) .pickerCheck { color: var(--action-fill); }
 .modelPicker .pickerRow:has(.active) .starBtn:not(.starred) { color: var(--muted); }
 .modelPicker .pickerRow:has(.modelOption:focus-visible) {
@@ -431,134 +447,177 @@
   .modelPicker .pickerRow .modelOption:focus-visible { outline: none; }
 }
 .modelPicker .pickerRow .modelOption:is(.active, :hover:enabled) { background: transparent; color: inherit; font-weight: inherit; }
-.pickerCheck { width: 14px; height: 14px; flex: none; color: var(--action-fill); }
-@media (max-width: 420px) {
-  .pickerAccountRail { width: 50px; }
+.pickerCheck { width: 15px; height: 15px; flex: none; color: var(--action-fill); }
+/* 收藏视图静止时折叠冗余黄星使对勾贴齐右缘，悬停或聚焦星标时平滑展开；账号视图保留已收藏星标，未收藏仅悬停展开。 */
+.pickerList.favMode .starBtn,
+.pickerList:not(.favMode) .starBtn:not(.starred) {
+  width: 0; margin-left: 0; opacity: 0; overflow: hidden; pointer-events: none;
+  transition: opacity .13s ease, width .15s var(--ease-apple), margin .15s var(--ease-apple), background-color .13s ease, color .13s ease;
 }
-/* 独立权限选择浮层：复用 glass.css 玻璃底，纵向列出可用权限与说明。 */
-.permissionPopover {
-  position: fixed;
-  width: min(296px, calc(100vw - 16px));
-  display: flex; flex-direction: column; overflow: hidden; z-index: 62;
-  color: var(--ink); font-size: var(--fs-control);
-  transform-origin: bottom left;
+.pickerList.favMode .pickerRow:hover .starBtn,
+.pickerList.favMode .starBtn:focus-visible,
+.pickerList:not(.favMode) .pickerRow:hover .starBtn:not(.starred),
+.pickerList:not(.favMode) .starBtn:not(.starred):focus-visible {
+  width: 28px; margin-left: 2px; opacity: 1; pointer-events: auto;
 }
-.permissionPopover :focus-visible { outline: 1.5px solid color-mix(in srgb, var(--action-fill) 52%, transparent); outline-offset: -1.5px; }
+@media (hover: none) {
+  .pickerList.favMode .starBtn,
+  .pickerList:not(.favMode) .starBtn:not(.starred) { width: 28px; margin-left: 2px; opacity: .72; pointer-events: auto; }
+}
+
+/* 底部统一控制区：推理强度 + 访问权限共享柔底与同一左右光学基线。 */
+.pickerDeck {
+  flex: none; padding: 10px 12px; border-top: 1px solid var(--line);
+  background: light-dark(rgb(0 0 0 / 2.2%), rgb(0 0 0 / 16%));
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pickerDeckLabel {
+  flex: none; min-width: 56px; font-size: var(--fs-control); font-weight: var(--fw-medium);
+  color: var(--muted); white-space: nowrap;
+}
+.pickerEffort {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+}
+.effortSegmented {
+  position: relative; flex: 1; min-width: 0;
+  display: grid; grid-template-columns: repeat(var(--effort-count), minmax(0, 1fr));
+  align-items: center; height: 32px; padding: 3px;
+  border-radius: var(--radius-sm);
+  background: light-dark(rgb(118 118 128 / 12%), rgb(0 0 0 / 28%));
+  box-shadow: inset 0 1px 2px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 32%));
+  border: none;
+  user-select: none; touch-action: none; cursor: grab;
+}
+.pickerEffort.dragging .effortSegmented { cursor: grabbing; }
+.effortSegmentThumb {
+  position: absolute; top: 3px; bottom: 3px; left: 3px; z-index: 1;
+  width: calc((100% - 6px) / var(--effort-count));
+  border-radius: 6.5px; pointer-events: none;
+  background: light-dark(#ffffff, #45454f);
+  box-shadow:
+    0 1px 3px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 40%)),
+    0 0 0 0.5px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%)),
+    inset 0 1px 0 light-dark(#ffffff, rgb(255 255 255 / 14%));
+  transform: translateX(calc(var(--effort-idx) * 100%));
+  transition: transform .24s var(--ease-apple), background .16s ease, box-shadow .16s ease;
+}
+.pickerEffort.dragging .effortSegmentThumb {
+  transform: translateX(calc(var(--effort-idx) * 100%)) scaleY(1.03);
+  transition: transform .09s cubic-bezier(.2, 0, 0, 1), background .16s ease, box-shadow .16s ease;
+}
+.effortSegmentBtn {
+  position: relative; z-index: 2;
+  width: 100%; height: 100%; min-width: 0; padding: 0 3px;
+  border-radius: 6.5px; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  transition: color .14s ease;
+}
+.pickerEffort.dense .pickerDeckLabel { min-width: auto; }
+.pickerEffort.dense .effortSegmentBtn { font-size: var(--fs-xs); letter-spacing: -.015em; padding: 0 1px; }
+.effortSegmentBtn:hover:not([aria-pressed=true]) { color: var(--ink); }
+.effortSegmentBtn[aria-pressed=true] { color: var(--ink); font-weight: var(--fw-medium); }
+.effortSegmentBtn:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
+.effortEmptyBar {
+  flex: 1; height: 32px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; justify-content: center;
+  font-size: var(--fs-sm); color: var(--muted);
+  background: light-dark(rgb(118 118 128 / 9%), rgb(255 255 255 / 5%));
+}
+.permissionTrigger {
+  width: calc(100% + 12px); margin: 0 -6px; height: 34px; padding: 0 6px;
+  border-radius: var(--radius-row); flex: none;
+  display: flex; align-items: center; gap: 7px;
+  color: var(--muted); font-size: var(--fs-control);
+  transition: background-color .13s ease, color .13s ease;
+}
+.permissionTrigger:hover { background: var(--surface-hover); color: var(--ink); }
+.permissionTrigger .pickerDeckLabel { margin-right: auto; }
+.permissionPill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 7px;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); line-height: 1.35;
+  color: var(--ink); background: light-dark(rgb(0 0 0 / 5.5%), rgb(255 255 255 / 9%));
+}
+.permissionPill.full {
+  color: var(--red); background: var(--red-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 24%, transparent);
+}
+.permissionShield { width: 13.5px; height: 13.5px; flex: none; }
+.permissionTrigger .chevIcon { width: 13px; height: 13px; flex: none; opacity: .72; }
+
+/* 卡内权限子视图：复用同一浮层容器，避免跳窗与割裂。 */
+.pickerSubHead {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px 9px; border-bottom: 1px solid var(--line);
+}
+.pickerBackBtn {
+  height: 28px; padding: 0 9px 0 6px; border-radius: var(--radius-xs);
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font-size: var(--fs-control); font-weight: var(--fw-medium); color: var(--muted);
+  transition: background-color .13s ease, color .13s ease;
+}
+.pickerBackBtn:hover { background: var(--surface-hover); color: var(--ink); }
+.pickerBackBtn svg { width: 13px; height: 13px; }
+.pickerSubTitle { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--ink); }
 .permissionOptionList {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px;
 }
 .permissionOptionRow {
-  width: 100%; display: flex; align-items: center; gap: 8px;
-  padding: 7px 10px; border-radius: 10px;
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px; border-radius: 10px;
   color: var(--ink); text-align: left;
+  transition: background-color .13s ease;
 }
 .permissionOptionRow:hover:enabled { background: var(--surface-hover); color: var(--ink); }
 .permissionOptionRow.active {
-  background: light-dark(rgb(0 122 255 / 9.5%), rgb(255 255 255 / 11%));
+  background: light-dark(rgb(0 122 255 / 9.5%), rgb(120 182 255 / 16%));
   color: var(--ink);
 }
 .permissionOptionRow.active .permissionOptionLabel { font-weight: var(--fw-medium); }
 .permissionOptionRow.full .permissionOptionLabel { color: var(--red); }
 .permissionOptionRow.full:hover:enabled { background: var(--red-soft); }
-.permissionOptionRow.full.active {
-  background: var(--red-soft);
-}
+.permissionOptionRow.full.active { background: var(--red-soft); }
 .permissionOptionRow:disabled { opacity: .48; cursor: not-allowed; }
 .permissionOptionInfo {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
 }
-.permissionOptionLabel {
-  font-size: var(--fs-control); font-weight: 500; line-height: 1.3;
-}
+.permissionOptionLabel { font-size: var(--fs-label); font-weight: 500; line-height: 1.32; }
 .permissionOptionHint {
-  font-size: var(--fs-xs); font-weight: 400; line-height: 1.4; color: var(--muted);
+  font-size: var(--fs-sm); font-weight: 400; line-height: 1.42; color: var(--muted);
   white-space: normal; overflow-wrap: anywhere;
 }
-.permissionOptionCheck { width: 14px; height: 14px; flex: none; color: var(--blue); }
+.permissionOptionCheck { width: 15px; height: 15px; flex: none; color: var(--blue); }
 .permissionOptionRow.full .permissionOptionCheck { color: var(--red); }
-.permissionBusyHint {
-  margin: 0; padding: 7px 11px; flex: none;
-  border-top: 1px solid var(--line);
-  font-size: var(--fs-xs); line-height: 1.4; color: var(--muted);
-}
 @container workspace (max-width: 560px) {
   .accountSwitchLabel { max-width: 96px; }
   .accountSwitchModel { max-width: 96px; }
   .modelTriggerName { max-width: 120px; }
 }
-/* 统一选择器左栏纯图标账号轨道：按提供方分隔，多账号通过色彩环与角标区分。 */
-.accountSwitchList {
-  flex: 1; min-height: 0; width: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
-  padding: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 6px;
-}
-.accountSwitchGroup {
-  position: relative; width: 100%;
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-}
-.accountSwitchGroup + .accountSwitchGroup { padding-top: 7px; }
-.accountSwitchGroup + .accountSwitchGroup::before {
-  content: ''; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
-  width: 22px; height: 1px; background: var(--line);
-}
-/* 左栏纯图标账号轨道：克制的圆角磨砂激活块，去除侧边竖条与彩色重边框。 */
-.accountSwitchRow {
-  position: relative; width: 36px; height: 36px; flex: none;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 10px; color: var(--ink);
-  transition: background-color .16s var(--ease-apple), box-shadow .18s var(--ease-apple), transform .14s var(--ease-apple), opacity .16s ease;
-}
-.accountSwitchRow .agentIcon.md {
-  background: transparent; box-shadow: none; width: 21px; height: 21px;
-}
-.accountSwitchRow .agentIcon.md svg { width: 19px; height: 19px; }
-.accountSwitchRow:hover:enabled {
-  background: var(--surface-hover);
-}
-.accountSwitchRow.active {
-  background: light-dark(rgb(0 0 0 / 7.5%), rgb(255 255 255 / 12%));
-  box-shadow:
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 85%), rgb(255 255 255 / 14%)),
-    0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%));
-}
-.accountSwitchRow.snapshot { opacity: .76; }
-.accountSwitchRow.snapshot:hover:enabled { opacity: 1; }
-.accountSwitchRow.needsAction { opacity: .72; }
-.accountSwitchRow.needsAction:hover:enabled { opacity: 1; }
-.accountSwitchRow.switching {
-  opacity: 1;
-  background: var(--blue-soft);
-}
-.accountSwitchRow.switching:disabled { cursor: progress; }
-/* 左栏顶部独立收藏星标入口 */
-.pickerFavTile { --tile-accent: var(--star); color: var(--muted); }
-.pickerFavTile:hover:enabled { color: var(--star); }
-.pickerFavTile.active { color: var(--star); }
-.pickerFavTile.active .pickerFavIcon { fill: currentColor; }
-.pickerFavIcon { width: 18px; height: 18px; transition: transform .18s cubic-bezier(.22, 1, .36, 1), fill .16s ease; }
-.pickerFavTile:hover:enabled .pickerFavIcon { transform: scale(1.08); }
-/* 同提供方多账号短角标与单账号标识色点 */
+/* 同提供方多账号短角标与单账号标识色点（锚定在紧凑胶囊内缘，不触发横向滚动裁切） */
 .accountTileBadge {
-  position: absolute; right: -2px; bottom: -2px;
-  min-width: 15px; height: 15px; padding: 0 3px; border-radius: var(--radius-pill);
+  position: absolute; right: -1px; bottom: -1px;
+  min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--radius-pill);
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--tile-accent, var(--blue)); color: var(--action-fg);
-  font-size: calc(var(--fs-2xs) - 1px); font-weight: var(--fw-bold); line-height: 1; letter-spacing: -.02em;
+  font-size: 9px; font-weight: var(--fw-bold); line-height: 1; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
   border: 1.5px solid var(--popover-bg);
-  box-shadow: 0 1px 3px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 45%));
+  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 22%), rgb(0 0 0 / 42%));
   pointer-events: none;
 }
 .accountTileDot {
-  position: absolute; right: 2px; bottom: 2px;
+  position: absolute; right: 1px; bottom: 1px;
   width: 7px; height: 7px; border-radius: 50%;
   background: var(--tile-accent);
   border: 1.5px solid var(--popover-bg);
-  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 20%), rgb(0 0 0 / 40%));
+  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 38%));
   pointer-events: none;
 }
 .accountTileStatus {
-  position: absolute; right: 2px; top: 2px;
+  position: absolute; right: 1px; top: 1px;
   width: 7px; height: 7px; border-radius: 50%;
   border: 1.5px solid var(--popover-bg);
   pointer-events: none;
@@ -574,28 +633,20 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .accountSwitchRow, .accountSwitchRow::before { transition: none; }
+  .effortSegmentThumb, .effortSegmentBtn, .accountSwitchRow, .pickerRefreshBtn svg,
+  .pickerList.favMode .starBtn, .pickerList:not(.favMode) .starBtn:not(.starred) { transition: none; animation: none; }
 }
 .accountSwitchEmpty {
-  padding: 12px 0; text-align: center; font-size: var(--fs-sm); color: var(--muted);
+  padding: 0 6px; font-size: var(--fs-sm); color: var(--muted);
 }
-.accountSwitchManageBtn {
-  width: 38px; height: 34px; margin: 6px 0 7px; flex: none;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-row); background: transparent; color: var(--muted);
-  transition: background-color .15s ease, color .15s ease, transform .18s ease;
-}
-.accountSwitchManageBtn:hover:enabled { background: var(--surface-hover); color: var(--ink); }
-.accountSwitchManageBtn:hover:enabled svg { transform: rotate(24deg); }
-.accountSwitchManageBtn svg { width: 16px; height: 16px; transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
 .checkChip { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-control); color: var(--ink); cursor: pointer; }
 .checkChip input { margin: 0; }
 .starBtn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border-radius: var(--radius-pill);
+  width: 28px; height: 28px; border-radius: 7px; flex: none;
   color: var(--muted); line-height: 1;
 }
-.starBtn svg { width: 14px; height: 14px; }
+.starBtn svg { width: 15px; height: 15px; }
 .starBtn:hover { background: var(--amber-soft); color: var(--star); }
 .starBtn.starred { color: var(--star); }
 .starBtn.starred svg { fill: currentColor; }

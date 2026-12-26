@@ -1025,11 +1025,11 @@ test('图片与 Fast 请求仅用于支持的本轮模型，回执清空附件',
  assert.equal(vm.draft.image,'')
 })
 
-test('输入框主按钮按轮次切换，停止保留草稿且双击不误停', () => {
+test('输入框主按钮按轮次切换，运行中有草稿也只显示停止按钮并保留草稿', async () => {
   const {vm, push, actions} = panel()
   assert.equal(vm.composerAction.kind, 'send')
   assert.equal(vm.composerAction.disabled, true)
-  const a = {...vm.active, Status:'进行中', SendID:8}
+  const a = {...vm.active, Status:'进行中', SendID:8, CanSteer:true}
   push([a])
   assert.equal(vm.composerAction.kind, 'stop')
   const count = actions.length
@@ -1038,14 +1038,104 @@ test('输入框主按钮按轮次切换，停止保留草稿且双击不误停',
   vm.runComposerAction({})
   assert.equal(actions.at(-1).Action, 'stop')
   vm.draft.text = '保留草稿'
-  assert.equal(vm.composerAction.kind, 'append')
-  vm.runComposerAction({shiftKey:true})
+  assert.equal(vm.composerAction.kind, 'stop')
+  assert.match(vm.composerAction.title, /保留草稿/)
+  const html = await renderPanel(vm)
+  assert.equal((html.match(/class="sendBtn"/g) || []).length, 1)
+  assert.doesNotMatch(html, /aria-label="停止当前任务"/)
+  assert.doesNotMatch(html, /M2 4h8m-8 4h5m-5 4h4/)
+  vm.runComposerAction({})
+  assert.equal(actions.at(-1).Action, 'stop')
   assert.equal(actions.at(-1).SendID, 8)
   assert.equal(vm.draft.text, '保留草稿')
-  vm.runComposerAction({})
-  assert.equal(actions.at(-1).Action, 'enqueueFollow')
   push([{...a,Progress:'正在停止'}])
+  assert.equal(vm.composerAction.kind, 'stop')
   assert.equal(vm.composerAction.disabled, true)
+})
+
+test('运行中可通过 /queue、/steer、/append 命令追加消息，任务结束后发送自动剥离前缀', async () => {
+  const {vm, push, actions} = panel()
+  const running = {...vm.active, Status:'进行中', SendID:8, CanSteer:true}
+  push([running])
+
+  // 运行中键入 / 时，/queue、/steer、/stop 排在最前；支持 /append 与 /追加 模糊匹配。
+  vm.draft.text = '/'
+  assert.deepEqual(Array.from(vm.options.slice(0, 3)), ['/queue', '/steer', '/stop'])
+  vm.draft.text = '/append'
+  assert.deepEqual(Array.from(vm.options), ['/queue', '/steer'])
+  vm.draft.text = '/追加'
+  assert.deepEqual(Array.from(vm.options), ['/queue', '/steer'])
+
+  // 选中 /queue 自动补入前缀空格，空正文提交给出提示。
+  vm.choose('/queue')
+  assert.equal(vm.draft.text, '/queue ')
+  assert.equal(vm.followHint, '')
+  const enter = (opts = {}) => vm.keydown({key:'Enter', preventDefault(){}, ...opts})
+  enter()
+  assert.match(vm.notice, /请输入要追加的内容/)
+  assert.equal(actions.filter(a => a.Action === 'enqueueFollow').length, 0)
+
+  // /queue + 正文按排队提交且剥离前缀，回执确认后清空草稿。
+  vm.draft.text = '/queue 顺便补上回归测试'
+  enter({ctrlKey:true})
+  const queued = actions.at(-1)
+  assert.equal(queued.Action, 'enqueueFollow')
+  assert.equal(queued.Request.Prompt, '顺便补上回归测试')
+  assert.equal(vm.draft.text, '/queue 顺便补上回归测试')
+  push([{...running, Follows:[{ID:queued.FollowID, Prompt:'顺便补上回归测试'}]}])
+  assert.equal(vm.draft.text, '')
+
+  // /steer + 正文即使按普通 Enter 也直接立即补充且剥离前缀。
+  vm.choose('/steer')
+  assert.equal(vm.draft.text, '/steer ')
+  vm.draft.text = '/steer 先别改样式，只改逻辑'
+  enter()
+  const steered = actions.at(-1)
+  assert.equal(steered.Action, 'steer')
+  assert.equal(steered.Request.Prompt, '先别改样式，只改逻辑')
+  push([{...running, SteerID:steered.FollowID}])
+  assert.equal(vm.draft.text, '')
+
+  // /append 别名可按快捷键决定排队或补充。
+  vm.draft.text = '/append 补充一条检查'
+  enter()
+  const appended = actions.at(-1)
+  assert.equal(appended.Action, 'enqueueFollow')
+  assert.equal(appended.Request.Prompt, '补充一条检查')
+  push([{...running, Follows:[{ID:appended.FollowID, Prompt:'补充一条检查'}]}])
+
+  // 不支持立即补充时，/ 列表自动隐藏 /steer，直接输入 /steer 提示改用排队。
+  push([{...running, CanSteer:false}])
+  vm.draft.text = '/'
+  assert.deepEqual(Array.from(vm.options.slice(0, 2)), ['/queue', '/stop'])
+  assert.equal(vm.options.includes('/steer'), false)
+  vm.draft.text = '/steer 强行补充'
+  enter()
+  assert.match(vm.notice, /暂不支持立即补充/)
+  assert.equal(actions.filter(a => a.Action === 'steer').length, 1)
+
+  // Ctrl+Enter 发送模式下，占位提示显示键盘切换而非已移除的 Alt+点击。
+  push([running])
+  vm.globalSettings.agent.sendKey = 'ctrl+enter'
+  assert.equal(vm.followKeys, 'Ctrl + Enter 立即补充 · Ctrl + Alt + Enter 排队')
+  vm.globalSettings.agent.steerByDefault = false
+  assert.equal(vm.followKeys, 'Ctrl + Enter 排队 · Ctrl + Alt + Enter 立即补充')
+  vm.globalSettings.agent.sendKey = 'enter'
+  vm.globalSettings.agent.steerByDefault = true
+
+  // 任务在输入 /queue 正文期间意外结束时，直接发送自动剥离命令前缀，不报未知命令。
+  push([{...running, Status:'已完成'}])
+  vm.draft.text = '/queue 继续下一步'
+  vm.send(vm.active)
+  const sent = actions.at(-1)
+  assert.equal(sent.Action, 'send')
+  assert.equal(sent.Request.Prompt, '继续下一步')
+  assert.equal(vm.draft.text, '')
+
+  // 空闲时执行无正文 /queue 或 /steer 给出明确提示。
+  push([{...running, Status:'已完成', SendID:sent.SendID}], sent.SendID)
+  vm.choose('/queue')
+  assert.match(vm.notice, /没有运行中的任务/)
 })
 
 test('排队后 Ctrl + Enter 只追加最新消息，支持连续按键',()=>{
@@ -1075,7 +1165,8 @@ test('运行中 Enter 排队、Ctrl + Enter 立即补充，不受点击偏好影
     vm.pickModel('Codex','next-model')
     vm.pickEffort('high')
     assert.equal(vm.followHint,'')
-    assert.match(vm.composerAction.title,/Enter 排队 · Ctrl \+ Enter 立即补充/)
+    assert.equal(vm.composerAction.kind,'stop')
+    assert.match(vm.followKeys,/Enter 排队 · Ctrl \+ Enter 立即补充/)
     vm.keydown({key:'Enter',ctrlKey,preventDefault(){}})
     const cmd=actions.at(-1)
     assert.equal(cmd.Action,ctrlKey?'steer':'enqueueFollow')
@@ -1140,7 +1231,7 @@ test('排队按新消息点名协作者，审批时忽略过期的立即补充�
     const agent=Lead==='Codex'?'Antigravity':'Codex'
     vm.draft.text='@'+agent+' 和 @Claude Code 请协助'
     assert.equal(vm.defaultSteer,false)
-    vm.runComposerAction({})
+    vm.keydown({key:'Enter',preventDefault(){}})
     assert.equal(actions.at(-1).Action,'enqueueFollow')
     assert.equal(actions.at(-1).Request.Helper,agent)
     assert.equal(actions.at(-1).Request.Second,'Claude Code')
@@ -1168,15 +1259,15 @@ test('多次引导按段计时，审批不重置耗时，完成后保留各段�
   }
 })
 
-test('点击立即引导，确认前保留草稿，失败后可改为排队', async () => {
+test('立即引导确认前保留草稿，失败后可改为排队', async () => {
   const {vm, push, actions} = panel()
   const a = {...vm.active, Status:'进行中', SendID:8, CanSteer:true}
   push([a])
-  // 等待切换会话触发的额度刷新，避免把它当成点击后的引导命令。
+  // 等待切换会话触发的额度刷新，避免把它当成提交后的引导命令。
   await vue.nextTick()
   vm.chooseMode('auto')
   vm.draft.text='调整方向'
-  await vm.runComposerAction({})
+  vm.keydown({key:'Enter',ctrlKey:true,preventDefault(){}})
   assert.match(vm.followHint,/正在发送给当前任务/)
   const cmd = actions.at(-1)
   assert.equal(cmd.Action,'steer')
@@ -1184,7 +1275,7 @@ test('点击立即引导，确认前保留草稿，失败后可改为排队', as
   assert.equal(vm.draft.text,'调整方向')
   push([{...a,SteerID:cmd.FollowID,SteerError:'未确认'}])
   assert.equal(vm.draft.text,'调整方向')
-  await vm.runComposerAction({altKey:true})
+  vm.keydown({key:'Enter',preventDefault(){}})
   assert.match(vm.followHint,/正在加入队列/)
   assert.equal(actions.at(-1).Action,'enqueueFollow')
   assert.equal(actions.at(-1).NextPermission,'auto')
@@ -1500,10 +1591,10 @@ test('运行中修改权限按新排队消息生效',async()=>{
       assert.match(await renderPanel(vm),/class="agentPopover modelPicker"[^]*?class="permissionTrigger"[^]*?访问权限[^]*?完全访问/)
       vm.togglePermissionPopover()
       const html=await renderPanel(vm)
-      const pop=html.match(/class="permissionPopover"[^]*?<\/section>/)?.[0] || ''
-      assert.match(pop,/permissionOptionRow active full[\s\S]*完全访问[\s\S]*permissionBusyHint[\s\S]*仅影响后续新任务/)
-      assert.doesNotMatch(pop,/disabled/)
-      assert.doesNotMatch(html,/class="pickerPermissions"|class="permissionBadge/)
+      const pop=html.match(/class="pickerPermView"[^]*?<\/section>/)?.[0] || ''
+      assert.match(pop,/pickerBackBtn[\s\S]*permissionOptionRow active full[\s\S]*完全访问/)
+      assert.doesNotMatch(pop,/disabled|permissionBusyHint|仅影响后续新任务/)
+      assert.doesNotMatch(html,/class="pickerPermissions"|class="permissionBadge|class="permissionPopover"/)
       vm.closePopovers()
     }
     vm.draft.text='下一轮'
@@ -1526,7 +1617,7 @@ test('排队消息继承完全访问并显示权限', async () => {
   push([{...vm.active, Status:'进行中', SendID}], SendID)
   await vue.nextTick()
   vm.draft.text = '编译'
-  assert.match(vm.composerAction.title, /完全访问/)
+  assert.equal(vm.queueMode, '完全访问')
   await vm.enqueueFollow(vm.active)
   assert.equal(actions.at(-1).Action, 'enqueueFollow')
   assert.equal(actions.at(-1).Request.Write, true)
@@ -2418,13 +2509,13 @@ test('运行中附件引导失败后可排队并恢复编辑',async()=>{
   vm.draft.text='检查'
   await vm.attachFiles([new File(['正文'],'a.txt')])
   vm.draft.files.push('b.go')
-  await vm.runComposerAction({})
+  vm.keydown({key:'Enter',ctrlKey:true,preventDefault(){}})
   const cmd=actions.at(-1)
   assert.equal(cmd.Action,'steer')
   assert.equal(cmd.Request.UploadedFiles[0].Text,'正文')
   push([{...a,SteerID:cmd.FollowID,SteerError:'失败'}])
   assert.equal(vm.draft.files.length,2)
-  await vm.runComposerAction({altKey:true})
+  vm.keydown({key:'Enter',preventDefault(){}})
   const queued=actions.at(-1)
   assert.equal(queued.Action,'enqueueFollow')
   push([{...a,Follows:[{...queued.Request,ID:queued.FollowID}]}])
@@ -2512,8 +2603,8 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   assert.equal(vm.active.Lead,'Codex')
   assert.equal(vm.draft.claude,'')
   const html=await renderPanel(vm)
-  assert.match(html,/class="pickerAccountRail"[\s\S]*pickerFavTile[\s\S]*class="accountSwitchManageBtn"[\s\S]*class="pickerActiveMeta"[\s\S]*pickerRefreshBtn[\s\S]*pickerEffort/)
-  assert.doesNotMatch(html,/class="pickerRail"|class="pickerPermissions"|class="pickerAccounts"|class="pickerManageBtn"|class="pickerSearch"|搜索模型|自动（Codex 默认）/)
+  assert.match(html,/class="pickerTopBar"[\s\S]*pickerFavTile[\s\S]*pickerRefreshBtn[\s\S]*accountSwitchManageBtn[\s\S]*pickerEffort/)
+  assert.doesNotMatch(html,/class="pickerAccountRail"|class="pickerActiveMeta"|class="pickerRail"|class="pickerPermissions"|class="pickerAccounts"|class="pickerManageBtn"|class="pickerSearch"|搜索模型|自动（Codex 默认）/)
 
   // 左侧顶部独立收藏视图汇总 Agent 管理中全部提供商已收藏的模型；空收藏提供直达 Agent 管理引导。
   vm.openPickerFavorites()
@@ -2536,7 +2627,7 @@ test('模型菜单仅展示当前主 Agent 模型，左栏顶部独立收藏汇�
   })
   assert.deepEqual(Array.from(vm.pickerRows,r=>r.agent+'|'+r.id),['Codex|gpt-5','Claude Code|sonnet','Antigravity|gemini-pro'])
   const favHtml=await renderPanel(vm)
-  assert.match(favHtml,/收藏模型[\s\S]*pickerRowAgent[\s\S]*GPT-5[\s\S]*Claude Sonnet[\s\S]*Gemini Pro/)
+  assert.match(favHtml,/pickerFavTile active[\s\S]*收藏[\s\S]*pickerList favMode[\s\S]*pickerRowAgent[\s\S]*GPT-5[\s\S]*Claude Sonnet[\s\S]*Gemini Pro/)
   assert.doesNotMatch(favHtml,/个已收藏/)
 
   // 收藏视图中点击其他 Agent 的已收藏模型会自动切至该 Agent 并应用模型，保留面板以便调节滑块。
@@ -6734,7 +6825,7 @@ test('Agent 管理壳层分组导航状态圆点、全局提示上提、交叉�
   assert.doesNotMatch(settingsHTML, /打开 Agent 管理/)
   await vm.requestCloseSettings()
   vm.toggleAgentPopover()
-  assert.match(await renderPanel(vm), /class="accountSwitchManageBtn"[\s\S]*管理账号与模型…/)
+  assert.match(await renderPanel(vm), /pickerToolBtn accountSwitchManageBtn"[\s\S]*管理账号与模型…/)
   vm.openAgentHubFromPicker()
   assert.equal(vm.agentPopover, false)
   assert.equal(vm.permissionPopoverOpen, false)
@@ -8025,8 +8116,8 @@ test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登
   assert.equal(codexItems[1].action, 'hub')
 
   const popHtml = await renderPanel(vm)
-  assert.match(popHtml, /class="agentPopover modelPicker"[\s\S]*class="pickerAccountRail"[\s\S]*accountTileBadge[^>]*>工<[\s\S]*accountTileBadge[^>]*>未<[\s\S]*accountTileStatus warn[\s\S]*title="管理账号与模型…"[\s\S]*class="pickerActiveMeta"[\s\S]*工作 Codex[\s\S]*class="chipBtn modelTrigger[\s\S]*工作 Codex/)
-  assert.doesNotMatch(popHtml, /class="relayChoice"|class="accountSwitchPopover"|class="chipBtn accountSwitchBtn|class="accountSwitchGroupHead"/)
+  assert.match(popHtml, /class="agentPopover modelPicker"[\s\S]*class="pickerTopBar"[\s\S]*工作 Codex[\s\S]*accountTileBadge[^>]*>未<[\s\S]*accountTileStatus warn[\s\S]*title="管理账号与模型…"[\s\S]*class="chipBtn modelTrigger[\s\S]*工作 Codex/)
+  assert.doesNotMatch(popHtml, /class="pickerAccountRail"|class="relayChoice"|class="accountSwitchPopover"|class="chipBtn accountSwitchBtn|class="accountSwitchGroupHead"/)
 
   // 3. 点击未登录项通过 openHubAccount 精准打开 Agent 管理并定位至 Codex2。
   vm.openHubAccount('Codex', 'Codex2')
@@ -8088,15 +8179,18 @@ test('主对话栏外置账户切换胶囊：4 组平铺、状态提示、未登
   assert.equal(vm.saved[0].Lead, 'API')
   assert.equal(vm.saved[0].RelayID, 'r1')
 
-  // 7. 左栏上下方向键循环移动焦点，Esc 收起弹层并还原焦点；未安装提供商通过 openHubAccount 落入 setup 引导页。
+  // 7. 顶部栏左右方向键循环移动焦点，下方向键落入模型列表，Esc 收起弹层并还原焦点；未安装提供商通过 openHubAccount 落入 setup 引导页。
   let focused = null
-  const railRowA = { focus() { focused = railRowA }, closest: sel => sel === '.pickerAccountRail' ? {} : null }
-  const railRowB = { focus() { focused = railRowB }, closest: sel => sel === '.pickerAccountRail' ? {} : null }
-  const railBox = { querySelectorAll: () => [railRowA, railRowB] }
-  vm.modelKeysDown({ key: 'ArrowDown', currentTarget: railBox, target: railRowA, preventDefault() {} })
-  assert.equal(focused, railRowB)
-  vm.modelKeysDown({ key: 'ArrowUp', currentTarget: railBox, target: railRowA, preventDefault() {} })
-  assert.equal(focused, railRowB)
+  const topTabA = { focus() { focused = topTabA }, closest: sel => sel === '.pickerTopBar' ? {} : null }
+  const topTabB = { focus() { focused = topTabB }, closest: sel => sel === '.pickerTopBar' ? {} : null }
+  const firstOpt = { focus() { focused = firstOpt } }
+  const topBox = { querySelectorAll: () => [topTabA, topTabB], querySelector: () => firstOpt }
+  vm.modelKeysDown({ key: 'ArrowRight', currentTarget: topBox, target: topTabA, preventDefault() {} })
+  assert.equal(focused, topTabB)
+  vm.modelKeysDown({ key: 'ArrowLeft', currentTarget: topBox, target: topTabA, preventDefault() {} })
+  assert.equal(focused, topTabB)
+  vm.modelKeysDown({ key: 'ArrowDown', currentTarget: topBox, target: topTabA, preventDefault() {} })
+  assert.equal(focused, firstOpt)
   vm.modelKeysDown({ key: 'Escape', preventDefault() {} })
   assert.equal(vm.agentPopover, false)
   window.receiveWorkspace({ ...packet, MissingCLI: ['Codex'] })
@@ -8505,81 +8599,97 @@ test('下拉框在插入 DOM 前挂载 selectedcontent 按钮且幂等，避免 
   assert.equal(children[0].children[0].tagName, 'SELECTEDCONTENT')
 })
 
-test('模型菜单内的权限选择器支持定位、键盘导航、互斥收起与 /permissions、/model 命令分流', async () => {
+test('模型菜单内的权限子视图支持卡内切换、定位、键盘导航、互斥收起与 /permissions、/model 命令分流', async () => {
   const { vm, window } = panel()
   window.innerWidth = 800
   window.innerHeight = 600
   let focused = null
   const triggerEl = { getBoundingClientRect: () => ({ left: 620, top: 500, bottom: 528 }), focus() { focused = triggerEl } }
+  const permTriggerEl = { focus() { focused = permTriggerEl } }
   const rowA = { focus() { focused = rowA } }
   const rowB = { focus() { focused = rowB } }
   const popEl = {
-    offsetWidth: 296,
-    querySelector: sel => sel.includes('.active') ? rowA : rowA,
+    offsetWidth: 352,
+    querySelector: sel => sel.includes('.permissionTrigger') ? permTriggerEl : rowA,
     querySelectorAll: () => [rowA, rowB],
   }
   vm.pickerTrigger = triggerEl
+  vm.pickerRoot = popEl
   vm.permissionPopoverRoot = popEl
 
-  // 1. 打开权限弹层智能定位并与其他浮层互斥，方向键循环、Esc 还原焦点，选择后立即生效并收起。
+  // 1. 从主浮层切入卡内权限子视图时不关闭主浮层；支持上下循环、左键返回主视图、Esc 收起并还原焦点，卡内点选后返回主视图。
   vm.toggleAgentPopover()
   assert.equal(vm.agentPopover, true)
   vm.togglePermissionPopover()
+  assert.equal(vm.agentPopover, true)
   assert.equal(vm.permissionPopoverOpen, true)
-  assert.equal(vm.agentPopover, false)
   await new Promise(r => setImmediate(r))
-  assert.equal(vm.permissionPopoverStyle.left, '496px')
-  assert.equal(vm.permissionPopoverStyle.bottom, '106px')
+  assert.equal(vm.pickerStyle.left, '440px')
+  assert.equal(vm.pickerStyle.bottom, '106px')
   assert.equal(focused, rowA)
 
   vm.permissionKeysDown({ key: 'ArrowDown', currentTarget: popEl, target: rowA, preventDefault() {} })
   assert.equal(focused, rowB)
   vm.permissionKeysDown({ key: 'ArrowUp', currentTarget: popEl, target: rowB, preventDefault() {} })
   assert.equal(focused, rowA)
+  vm.permissionKeysDown({ key: 'ArrowLeft', currentTarget: popEl, target: rowA, preventDefault() {} })
+  assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, true)
+  await new Promise(r => setImmediate(r))
+  assert.equal(focused, permTriggerEl)
+
+  vm.togglePermissionPopover()
   vm.permissionKeysDown({ key: 'Escape', currentTarget: popEl, target: rowA, preventDefault() {} })
   assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, false)
   assert.equal(focused, triggerEl)
 
+  vm.toggleAgentPopover()
   vm.togglePermissionPopover()
   vm.pickPermission('full')
   assert.equal(vm.selectedPermission.id, 'full')
   assert.equal(vm.permissionPopoverOpen, false)
-
-  // 2. 与统一账号/模型选择器、外部点击、全局 Esc 及 closePopovers 保持互斥与自动收起。
-  vm.togglePermissionPopover()
-  vm.toggleAgentPopover()
   assert.equal(vm.agentPopover, true)
-  assert.equal(vm.permissionPopoverOpen, false)
 
+  // 2. 外部点击、全局 Esc、打开 Agent 管理均同时收起主浮层与权限子视图。
   vm.togglePermissionPopover()
+  assert.equal(vm.agentPopover, true)
   assert.equal(vm.permissionPopoverOpen, true)
-  assert.equal(vm.agentPopover, false)
   const press = cls => vm.dismissComposerMenus({ target: { closest: sel => sel.split(', ').includes(cls) ? {} : null } })
-  press('.permissionPopover')
+  press('.modelPicker')
   assert.equal(vm.permissionPopoverOpen, true)
   press('.modelTrigger')
   assert.equal(vm.permissionPopoverOpen, true)
   press('.composerInput')
   assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, false)
 
-  vm.togglePermissionPopover()
+  vm.togglePermissionPopover(true)
   vm.paletteKey({ key: 'Escape' })
   assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, false)
 
-  vm.togglePermissionPopover()
+  vm.togglePermissionPopover(true)
   vm.openAgentHubFromPicker()
   assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, false)
   assert.equal(vm.agentHubOpen, true)
   vm.agentHubOpen = false
 
-  // 3. /permissions 直达独立权限弹层；只读计划模式隐藏权限胶囊并给出清晰提示；API 会话保留统一账号/模型按钮，/model 打开统一浮层，/permissions 提示不支持工具权限。
+  // 3. /permissions 直达权限子视图且点选后自动收起；/model 从权限子视图切回模型视图；只读计划和 API 会话隐藏权限入口并给出清晰提示。
   vm.choose('/permissions')
+  assert.equal(vm.agentPopover, true)
   assert.equal(vm.permissionPopoverOpen, true)
-  assert.equal(vm.agentPopover, false)
   vm.choose('/model')
   assert.equal(vm.agentPopover, true)
   assert.equal(vm.permissionPopoverOpen, false)
   vm.closePopovers()
+
+  vm.choose('/permissions')
+  vm.pickPermission('review')
+  assert.equal(vm.selectedPermission.id, 'review')
+  assert.equal(vm.permissionPopoverOpen, false)
+  assert.equal(vm.agentPopover, false)
 
   vm.draft.plan = true
   const planHtml = await renderPanel(vm)
