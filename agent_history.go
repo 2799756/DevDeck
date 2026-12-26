@@ -84,6 +84,9 @@ type turnFinish struct {
 type chatSession struct {
 	AgyChild                                      string `json:",omitempty"`
 	agySession                                    string // 原生子代理日志关联，仅用于运行中和工作台快照。
+	remoteRoundID                                 string
+	remoteWrite                                   bool // 只信任本进程中明确经远程沙箱发起的写入轮次。
+	remoteMixedHistory                            bool // 工作区快照会清空停泊线程和待汇总记录。
 	suggestion                                    string
 	Suggestion                                    string `json:",omitempty"` // 仅在界面快照填充，不写入历史。
 	ParentID                                      int    `json:",omitempty"`
@@ -167,6 +170,9 @@ type chatSession struct {
 const maxChatPromptBytes = 16000
 
 type chatCommand struct {
+	remoteCommand                               *remoteCommand
+	remoteRound                                 *remoteRoundRequest
+	remoteWatch                                 *remoteWatch
 	automation                                  *automationCommand
 	treeProgress                                func(string)
 	KeepSelection                               bool `json:",omitempty"`
@@ -200,6 +206,7 @@ type chatCommand struct {
 }
 
 type chatStore struct {
+	remoteObserved     map[int]int
 	observed           []int // 分屏和引用按 ID 订阅额外会话，不改变编辑焦点。
 	db                 *sql.DB
 	agyLabels          map[string]string
@@ -360,7 +367,7 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		if !s.belongsTo(dirs) {
 			continue
 		}
-		visible := s.ID == selected || (selected > 0 && s.ParentID == selected) || slices.Contains(store.observed, s.ID)
+		visible := s.ID == selected || (selected > 0 && s.ParentID == selected) || slices.Contains(store.observed, s.ID) || store.remoteObserved[s.ID] > 0
 		separate := paged && s.canPageHistory() && s.ParentID == 0
 		if visible && !separate {
 			if store.ensureBody(s) != nil {
@@ -406,11 +413,13 @@ func (store *chatStore) sessionSummaries(dirs map[string]string, selected int, p
 		if visible {
 			item.Steps = slices.Clone(s.Steps)
 		}
+		item.remoteMixedHistory = s.PendingSummary != "" || len(s.Parked) > 0
 		item.PendingSummary = ""
 		item.Parked, item.NativeProgress = nil, nil
 		item.Baseline = nil
 		item.ClaudeCost = nil
 		if r := store.findRound(s.ID, s.Project, s.Dir); r != nil {
+			item.remoteRoundID = r.id
 			item.HasReview = true
 			item.ReviewCount = len(r.files)
 		}
@@ -1383,6 +1392,7 @@ func (store *chatStore) handle(cmd chatCommand, dirs map[string]string) (handleE
 	}
 	s.planning = q.Plan
 	s.fullAccess = q.Write && q.Permission == "full"
+	s.remoteWrite = q.remote && q.Write
 	s.suggestion = ""
 	s.SendID = cmd.SendID
 	s.SharedFile = ""

@@ -6,6 +6,7 @@ const root=__dirname
 // 真机 CLI 测试单独按需运行，不能因修改同名源码而启动。
 const integration=new Set(['AgentCLIHelp','LocalCodexHandshake','CodexLocalThread'])
 const groups=[
+  [/^remote_.*\.go$|^workbench\/(remoteSettings\.ts|remote_settings\.html|mobile\/)/,['Remote.*','SplitObserve'],''],
   [/^(project|scripts|process)\.go$/,['RestartConfigChange','Lifecycle','ScriptSyncRelease','ConfigAndScriptSync'],''],
   [/^history_(db|page)\.go$|^workbench\/(historyPages\.ts|styles\/chat-tools\.css)$/,['HistoryPage.*'],'历史分页|长对话|搜索循环跳转'],
   [/^workbench\/composer\.html$/,[],'供应商首次使用'],
@@ -60,7 +61,7 @@ function run(bin,args){
   const result=spawnSync(bin,args,{cwd:root,encoding:'utf8',windowsHide:true,maxBuffer:16<<20})
   if(result.error)throw result.error
   const output=result.stdout+result.stderr
-  const emptyNode=bin===process.execPath && !/^# Subtest: (?!.*\.test\.cjs\s*$)/m.test(output)
+  const emptyNode=bin===process.execPath && args.includes('--test') && !/^# Subtest: (?!.*\.test\.cjs\s*$)/m.test(output)
   if(result.status!==0 || emptyNode || /\[no tests to run\]|^# pass 0$|^ℹ pass 0$/m.test(output)){
     console.error(output)
     process.exitCode=1
@@ -73,6 +74,11 @@ function main(files){
   if(sources.length!==paths.length){
     run(process.execPath,['--test','--test-reporter=tap','regression.test.cjs'])
     if(!sources.length)return
+  }
+  const mobile=sources.some(file=>path.relative(root,path.resolve(root,file)).replaceAll('\\','/').startsWith('workbench/mobile/'))
+  if(mobile){
+    run(process.execPath,['workbench/mobile/build.cjs'])
+    run(process.execPath,['--test','--test-reporter=tap','workbench/mobile/mobile.browser.test.cjs'])
   }
   const {go,node,missing}=select(sources)
   if(missing.length)console.warn('未映射，需另选相关测试：'+missing.join('、'))

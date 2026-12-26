@@ -1075,6 +1075,10 @@ func (a *App) logSnapshot(k string, prev uint64, limit int) (uint64, *string, bo
 	if r == nil {
 		return 0, new(string), false
 	}
+	return r.logTailSnapshot(prev, limit)
+}
+
+func (r *run) logTailSnapshot(prev uint64, limit int) (uint64, *string, bool) {
 	r.mu.Lock()
 	seq, truncated := r.seq, r.logDropped
 	if prev != 0 && prev == seq {

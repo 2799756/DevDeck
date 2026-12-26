@@ -56,6 +56,7 @@ func (q agentRequest) images() []string {
 
 type agentRequest struct {
 	requireOriginal bool
+	remote          bool // 远程请求禁止挂载桌面浏览器或密钥工具。
 	secretAPI       bool // 仅当前 API 消息显式请求时声明代调工具。
 	// 分派使用本地历史，只有最终汇总可续接主线程。
 	summaryThread, summaryPrompt  string

@@ -466,7 +466,7 @@ func (sessions agentSessions) start(q agentRequest, dir string, dispatch func(fu
 				if !turn.Write {
 					turn.Permission = ""
 				}
-				if (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
+				if !q.remote && (stage == "汇总" || q.Helper == "") && !q.Compact && !q.Plan && name == q.Lead {
 					turn.browserMCP = currentBrowserMCP(q.Project)
 					if turn.browserMCP != nil {
 						if !childMode {

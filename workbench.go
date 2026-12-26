@@ -1044,7 +1044,7 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				return
 			}
 			store.update(e)
-			if win != nil && (e.ID == packet.Selected || slices.Contains(store.observed, e.ID) || (packet.Selected > 0 && s.ParentID == packet.Selected)) && s.belongsTo(packet.State.dirs) {
+			if win != nil && (e.ID == packet.Selected || slices.Contains(store.observed, e.ID) || store.remoteObserved[e.ID] > 0 || (packet.Selected > 0 && s.ParentID == packet.Selected)) && s.belongsTo(packet.State.dirs) {
 				win.enqueue(workspacePacket{Selected: e.ID, Delta: e.Delta})
 			}
 			return
@@ -1255,6 +1255,23 @@ func runWorkspaceLoop(store *chatStore, err error, updates <-chan workspaceState
 				continue
 			}
 		case cmd := <-commands:
+			if req := cmd.remoteRound; req != nil {
+				req.read(store, packet.State.dirs)
+				continue
+			}
+			if c := cmd.remoteCommand; c != nil {
+				id, err := c.execute(store, &packet, writable)
+				c.reply <- remoteCommandResult{id, err}
+				if err != nil {
+					continue
+				}
+				saveAfterSchedule = true
+				break
+			}
+			if watch := cmd.remoteWatch; watch != nil {
+				store.watchRemote(watch, packet.State.dirs)
+				break
+			}
 			if c := cmd.automation; c != nil {
 				e := book.change(c, time.Now(), packet.State.dirs, runAutomation)
 				c.reply <- automationResult{book.Tasks, e}

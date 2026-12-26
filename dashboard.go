@@ -28,6 +28,8 @@ import (
 
 type object = map[string]any
 type dashboard struct {
+	remote             remoteServer
+	remoteChanges      map[chan struct{}]bool
 	port, sessionToken string
 	app                *App
 	window             *workbenchWindow
@@ -99,6 +101,7 @@ func startDashboard() (func(), error) {
 		}
 	}()
 	return func() {
+		d.remote.close()
 		registerHostNoticeSink(nil)
 		unregisterBrowserRuntime(d.browser)
 		srv.Close()
@@ -205,6 +208,12 @@ func (d *dashboard) publishDeltaLocked(id int, delta string) {
 // publish 合并增量供重连读取，在线客户端仅接收本次变化。
 func (d *dashboard) publish(p workspacePacket) {
 	d.mu.Lock()
+	for ch := range d.remoteChanges {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 	defer d.mu.Unlock()
 	if p.Delta != "" {
 		d.publishDeltaLocked(p.Selected, p.Delta)
@@ -726,6 +735,9 @@ func (d *dashboard) handleDesktop(r *http.Request) (any, error) {
 
 // api 将会话命令、细粒度桌面操作与配置写操作分离，避免全局锁互相阻塞。
 func (d *dashboard) api(r *http.Request) (any, error) {
+	if r.URL.Path == "/api/remote" {
+		return d.remote.manage(d, r)
+	}
 	if r.URL.Path == "/api/automations" && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
 		return d.automations(r)
 	}
