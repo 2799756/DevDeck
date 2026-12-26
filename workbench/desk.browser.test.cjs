@@ -17,7 +17,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
   fs.writeFileSync(path.join(dir,'defaults.js'),defaults)
   fs.writeFileSync(html,`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="app"></div>
   <script src="defaults.js"></script><script>
-  let sends=[],commands=[]
+  let sends=[],commands=[],fileLists=0
   if(location.hash==='#paneSend')window.previewSettings.agent.permissions={Antigravity:'review'}
   const logo='data:image/png;base64,${fs.readFileSync(path.join(__dirname,'assets/mascot.png')).toString('base64')}'
   window.__orvixShell=true
@@ -71,7 +71,10 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     }
     if(url.startsWith('/api/files/read?'))return new Response(JSON.stringify({Path:'main.go',Size:1500,Lines:90,Content:Array.from({length:90},(_,i)=>'// line '+(i+1)).join('\\n')}))
     if(url==='/api/settings')return new Response(JSON.stringify({settings:window.previewSettings}))
-    if(url.startsWith('/api/files/list?'))return new Response(JSON.stringify([{Name:'main.go',Path:'main.go'}]))
+    if(url.startsWith('/api/files/list?')){
+      fileLists++
+      return new Response(JSON.stringify([{Name:'main.go',Path:'main.go'}]))
+    }
     let v={}
     if(url==='/api/command')commands.push(JSON.parse(opt.body))
     if(url==='/api/command' && JSON.parse(opt.body).Action==='openAgyChild')window.openWorker(JSON.parse(opt.body))
@@ -411,7 +414,15 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
         observer.observe(drawer,{attributes:true,attributeFilter:['class']})
       })
       if(drawer.getBoundingClientRect().right>innerWidth+.5)throw Error('文件栏超出窗口')
-      for(const name of ['收起文件栏','刷新目录','筛选文件名'])reachable('[aria-label="'+name+'"]')
+      for(const name of ['收起文件栏','项目文件，刷新目录','筛选文件名'])reachable('[aria-label="'+name+'"]')
+      const before=fileLists
+      await click('项目文件，刷新目录')
+      if(fileLists!==before+1||drawer.querySelectorAll('.fileDrawerActions > button').length!==2)throw Error('文件栏标题刷新异常')
+      if(location.hash==='#fileDrawerTall'){
+        await click('收起文件栏')
+        if(fileLists!==before+1||(!drawer.classList.contains('drawerRight-leave-active')&&drawer.isConnected))throw Error('关闭文件栏异常')
+        return
+      }
       reachable('.fileTreeRow')
       reachable('.sendBtn')
       return
@@ -704,7 +715,7 @@ test('工作台分屏、引用、暂存和批注浏览器走查',async()=>{
     ['sentImages','710,710'],
     ['childrenSingle','1280,760'],['childrenIdle','1440,820'],['childrenList','1440,820'],['children','1440,820'],['childrenSmall','570,660'],['typography','1360,840'],['searchReply','1200,920'],
     ['fullAccess','900,690'],['fullAccessMenu','570,620'],
-    ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],
+    ['splitPicker','640,540'],['splitPickerWide','720,540'],['shortTerminal','640,480'],['fileDrawer','640,480'],['fileDrawerTall','680,720'],['fileDrawerWide','1320,800'],
     ['snip','1180,800'],['snipNew','760,740'],['replyImage','1280,840'],['replySmall','570,700'],['replyPane','1360,850'],['gallery','1280,840'],['gallerySmall','570,700'],['gallerySave','1060,760'],['paste','1060,760'],['paneSend','1440,900'],['permission','1240,820'],['models','1440,900'],['fourNarrow','720,800'],['four','1440,920'],['drag','1120,760'],['dragNarrow','720,800'],['mention','960,760'],['split','1440,900'],['chat','1150,810'],['markup','1280,840'],['small','610,760'],['narrow','720,800'],['quote','1060,760'],['stash','1060,760']]){
     if(process.env.ORVIX_DESK_CASES&&!process.env.ORVIX_DESK_CASES.split(',').includes(name))continue
     const shot=path.join(dir,name+'.png')

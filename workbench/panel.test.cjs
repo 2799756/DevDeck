@@ -3784,6 +3784,7 @@ test('五个终端隔离输入与 Shell，收藏直接执行，搜索及清屏�
 test('文件树按层展开并复用缓存，定位代码后引用和附加不发送',async()=>{
   const urls=[]
   const {vm,actions}=panel(async url=>{
+    if(!url.startsWith('/api/files/')) return waveResponse([])
     urls.push(url)
     if(url.includes('/read?')) return waveResponse({Path:'src/a.ts',Content:'// note\nconst n = 1 < 2',Lines:2,Size:23})
     return waveResponse(url.endsWith('path=src')?[{Name:'a.ts',Path:'src/a.ts',IsDir:false}]:[{Name:'src',Path:'src',IsDir:true}])

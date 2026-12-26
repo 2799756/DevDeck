@@ -3,14 +3,8 @@
 <aside class="fileDrawer" v-if="fileDrawerOpen && project" :style="{ '--file-width': fileDrawerWidth ? fileDrawerWidth + 'px' : undefined }">
   <div class="fileGrip" title="拖动调整项目文件宽度" @pointerdown.prevent="resizeFileDrawer"></div>
   <div class="fileDrawerHead">
-    <div class="rowGap minW0">
-      <strong class="fileDrawerTitle">项目文件</strong>
-      <span class="mutedText monoText fileDrawerProj">{{ project.Name }}</span>
-    </div>
-    <div class="rowGapSm">
-      <button class="iconBtn xs" type="button" title="刷新目录" aria-label="刷新目录" @click="refreshFileTree()">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.6M13.2 2.6v2.8h-2.8"/></svg>
-      </button>
+    <div class="fileDrawerActions" role="group" aria-label="项目文件操作">
+      <button type="button" :title="'刷新目录 · ' + project.Name" aria-label="项目文件，刷新目录" :disabled="fileTreeLoading" @click="refreshFileTree()">项目文件</button>
       <button class="iconBtn xs" type="button" title="收起文件栏" aria-label="收起文件栏" @click="toggleFileDrawer(false)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
       </button>

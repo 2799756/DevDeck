@@ -70,6 +70,7 @@
 }
 .layoutSplit:has(.fileDrawer):has(.browserPane) .workspace { flex-shrink: 1; }
 .fileDrawer {
+  container: fileDrawer / inline-size;
   position: relative; width: var(--file-width, 284px); flex: 0 1 auto; min-width: 200px;
   border-left: 1px solid var(--line); background: var(--side);
   display: flex; flex-direction: column; min-height: 0;
@@ -81,10 +82,23 @@
 .fileGrip:hover, .fileGrip:active { background: linear-gradient(90deg, transparent 2px, var(--blue) 2px 4px, transparent 4px); }
 .fileDrawerHead {
   height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center;
 }
-.fileDrawerTitle { font-size: var(--fs-label); font-weight: var(--fw-semibold); flex: none; color: var(--ink); }
-.fileDrawerProj { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileDrawerActions {
+  display: inline-flex; align-items: center; height: 28px; padding-right: 2px;
+  background: var(--ctrl-grad); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm); box-shadow: var(--shadow-sm); color: var(--ink-2);
+}
+.fileDrawerActions > button:first-child {
+  height: 100%; padding: 0 6px 0 10px; border-radius: var(--radius-row) 0 0 var(--radius-row);
+  font-size: var(--fs-control); font-weight: var(--fw-medium); white-space: nowrap;
+}
+.fileDrawerActions > button:first-child:enabled:hover { background: var(--surface-hover); color: var(--ink); }
+@container fileDrawer (max-width: 265px) {
+  .framed .layoutSplit:not(:has(.browserPane)) .fileDrawerHead {
+    padding: 45px 10px 0; height: 84px; flex: none;
+  }
+}
 .fileTreeFilterWrap { padding: 8px; border-bottom: 1px solid var(--line); }
 .fileTreeScroll { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--side); }
 .fileTreeState { padding: 12px 8px; font-size: var(--fs-sm); color: var(--muted); }
