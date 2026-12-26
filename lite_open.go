@@ -184,6 +184,13 @@ func openChatLocalFile(ctx context.Context, name string) error {
 		return err
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
+	case ".svg":
+		// 文件名入口查看源码，避免通过浏览器直接执行本地 SVG。
+		system, err := windows.GetSystemDirectory()
+		if err != nil {
+			return err
+		}
+		return startExternal(filepath.Join(system, "notepad.exe"), path)
 	case ".exe":
 		if !requestConfirmExec(ctx, path) {
 			return nil

@@ -201,7 +201,7 @@ test('本地图片支持两种链接、Windows 路径和并排预览', () => {
   const html = renderMarkdown('[浅色](C:/Temp/demo.png) · ![深色](C:\\Temp\\a b (2).PNG)\n![](./图片.jpg)', 7)
   assert.equal((html.match(/class="chatPreview"/g) || []).length, 3)
   assert.match(html, /class="mdP mdGallery"/)
-  assert.doesNotMatch(renderMarkdown('说明 ![图](a.png) ![图](b.png)'), /mdGallery/)
+  assert.match(renderMarkdown('说明 ![图](a.png) ![图](b.png)'), /^<p class="mdP">说明 .*<\/p><p class="mdP mdGallery">/)
   assert.match(html, /session=7&amp;path=C%3A%2FTemp%2Fdemo.png/)
   assert.doesNotMatch(html, /<br>| · /)
   assert.doesNotMatch(renderMarkdown('`![代码](a.png)` [外部](../bad.png) [网址](https://example.org/x.png)'), /<img/)
@@ -475,4 +475,18 @@ test('聊天推送摘要合并同名分支，异名保留方向，仓库明确�
   assert.equal(stream(body, 1).join(''), renderMarkdown(body))
   assert.match(renderMarkdown(body), /href="https:\/\/github.com\/demo\/app\/compare\/ff222d1\.\.82e1818"/)
   assert.doesNotMatch(renderMarkdown('~~~\n' + push + '\n~~~\n`git push origin main`'), /mdPush/)
+})
+test('图片链接保留文件入口，整条回复和流式更新按路径去重', () => {
+  const { renderMarkdown, createMarkdownStream } = loadFormat()
+  const first = '已保存 [drawing.svg](./drawing.svg)（800×600）。\n\n'
+  const source = first + '- 查看 [原图](DRAWING.SVG)\n- ![图](a.png)\n- [另一个](a.png)'
+  const stream = createMarkdownStream()
+  stream(first + '- 查看', 7)
+  const html = renderMarkdown(source, 7)
+  assert.equal(stream(source, 7).join(''), html)
+  assert.equal((html.match(/<img /g) || []).length, 2)
+  assert.match(html, /drawing.svg<\/button>（800×600）。<\/p>.*path=drawing.svg/)
+  assert.match(html, /data-project-file="DRAWING.SVG"[^>]*>原图/)
+  assert.match(renderMarkdown('[图](file:///C:/Temp/test.svg)', 7), /path=C%3A%2FTemp%2Ftest.svg/)
+  assert.doesNotMatch(renderMarkdown('drawing.svg `drawing.svg` [源码](drawing.svg:2) [外部](https://example.com/a.svg)', 7), /<img/)
 })

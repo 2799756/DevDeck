@@ -321,19 +321,16 @@ ol.mdList ol ol { list-style-type: lower-roman; }
   box-shadow: var(--shadow-card);
   transform: translateY(-1.5px);
 }
-.mdBody .chatPreview img { width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--bg-subtle); }
-.mdBody .chatPreview span {
-  padding: 7px 10px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-2);
-  white-space: normal; line-height: 1.45; overflow-wrap: anywhere; border-top: 1px solid var(--line);
-}
-.mdP > .chatPreview { margin-right: 6px; max-width: calc(100% - 6px); }
+.mdBody .chatPreview img { width: 100%; max-height: 360px; object-fit: contain; background: var(--bg-subtle); }
+.chatFigure { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: 4px; }
+.mdBody .chatFigure > .projectLink { font-size: var(--fs-sm); max-width: 100%; overflow-wrap: anywhere; }
+.mdBody .mdP > .chatPreview, .mdBody .chatFigure > .chatPreview { width: min(480px, 100%); margin: 0; }
 .mdGallery {
   display: grid; gap: 10px; max-width: 900px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
 }
-.mdBody .mdGallery > .chatPreview { width: 100%; max-width: none; margin: 0; }
-.mdGallery .chatPreview span { text-wrap: balance; }
-.mdBody .chatPreview:disabled { padding-top: 8px; cursor: default; opacity: .7; }
+.mdBody .mdGallery .chatPreview { width: 100%; }
+.mdBody .chatPreview:disabled { padding: 8px; cursor: default; opacity: .7; }
 .imageRead span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .workSteps .viewedImages { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; padding: 0; }
 .viewedImages .chatPreview { width: fit-content; max-width: 100%; margin: 0; }

@@ -1589,6 +1589,10 @@ export function createServices(state: PanelState, api: ReturnType<typeof createA
     // 复制相对路径前由宿主解析并校验项目文件。
     async function absolutePath() {
       if (data?.localFile) return data.localFile.replace(/\//g, '\\')
+      if (session?.Project === standaloneChat && /\.(svg|png|jpe?g|gif|webp)$/i.test(path!)) {
+        const query = new URLSearchParams({session:String(session.ID), path:path!, resolve:'1'})
+        return (await apiRequest<{Path:string}>('/api/chat-preview?' + query)).Path
+      }
       if (!id) throw new Error('当前会话无法定位项目文件')
       const query = new URLSearchParams({project:id, path:path!, worktreeDir:tree})
       return (await apiRequest<{Path:string}>('/api/files/path?' + query)).Path

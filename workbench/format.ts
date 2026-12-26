@@ -243,21 +243,19 @@ function inlineMarkdown(raw: string, session: number): string {
   text = text.replace(/!?\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g, (original, label: string, value: string) => {
     const { path: target, location } = chatFileTarget(value)
     label = label.replace(/\x00T\d+\x00/g, token => codeLabels.get(token) ?? '')
-    if (/^file:/i.test(target)) {
-      const local = localFilePath(target)
-      if (!local) return original
-      return stash(localFileButton(local, label || local.split('/').pop(), location))
     }
-    const path = target.replace(/\\/g, '/').replace(/^\.\//, '')
+    const uri = /^file:/i.test(target)
+    const path = uri ? localFilePath(target) : target.replace(/\\/g, '/').replace(/^\.\//, '')
     const relative = path.replace(/^[a-z]:\//i, '')
-    if (/[:?#\x00]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..') || !relative.includes('.')) return original
+    if (!path || !uri && (/[:?#\x00]/.test(relative) || relative.split('/').some(part => !part || part === '.' || part === '..') || !relative.includes('.'))) return original
     const caption = label || relative.split('/').pop()
-    if (/\.(png|jpe?g|gif|webp)$/i.test(path)) {
-      const encoded = encodeURIComponent(path.replace(/&#39;/g, "'").replace(/&amp;/g, '&'))
-      return stash(`<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="/api/chat-preview?session=${session}&amp;path=${encoded}" alt="${caption}"><span>${caption}</span></button>`)
+    const link = /^[a-z]:\//i.test(path) ? localFileButton(path, uri ? caption : label, location)
+      : '<button type="button" class="projectLink" data-project-file="' + path + '"' + fileLineAttribute(location) + ' title="' + path + '">' + caption + '</button>'
+    if (!link) return original
+    if (!location && (!uri || session) && /\.(svg|png|jpe?g|gif|webp)$/i.test(path)) {
+      return stash('<chat-image>' + link + '</chat-image>')
     }
-    if (/^[a-z]:\//i.test(path)) return stash(localFileButton(path, label, location) || original)
-    return stash(`<button type="button" class="projectLink" data-project-file="${path}"${fileLineAttribute(location)} title="${path}">${caption}</button>`)
+    return stash(link)
   })
   // 仅允许 http/https 链接，避免 javascript: 等协议注入。
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
@@ -413,9 +411,33 @@ function linkCommits(blocks: string[], source: string): string[] {
     (_, label, hash) => `${label}<a class="mono" href="${repo}/commit/${hash}" target="_blank" rel="noopener noreferrer">${hash}</a>`))
 }
 
+// 在完整回复中按文件去重，流式缓存保留原始链接，避免重绘时丢图。
+function renderChatImages(blocks: string[], session: number): string[] {
+  const seen = new Set<string>()
+  const marker = /<chat-image>(<button [^>]*data-(?:local|project)-file="([^"]+)"[^>]*>([^<]*)<\/button>)<\/chat-image>/g
+  return blocks.map(block => {
+    if (!block.includes('<chat-image>')) return block
+    const onlyImages = /^<p class="mdP">(?:\s|·|<br>)*<\/p>$/.test(block.replace(marker, ''))
+    const previews: string[] = []
+    const body = block.replace(marker, (_, link: string, path: string, caption: string) => {
+      const key = path.toLowerCase()
+      if (seen.has(key)) return link
+      seen.add(key)
+      const encoded = encodeURIComponent(path.replace(/&#39;/g, "'").replace(/&amp;/g, '&'))
+      const src = `/api/chat-preview?session=${session}&amp;path=${encoded}`
+      const image = `<button type="button" class="chatPreview" title="点击放大"><img loading="lazy" decoding="async" src="${src}" alt="${caption}"></button>`
+      previews.push(onlyImages ? `<span class="chatFigure">${image}${link}</span>` : image)
+      return link
+    })
+    if (!previews.length) return body
+    const gallery = previews.length > 1 ? ' mdGallery' : ''
+    return (onlyImages ? '' : body) + `<p class="mdP${gallery}">${previews.join('')}</p>`
+  })
+}
+
 // 轻量安全的 Markdown 渲染器，兼容流式未闭合代码块、语法高亮与长代码块折叠。
 export function renderMarkdown(source: string, session = 0, allowRun = false): string {
-  return linkCommits(markdownBlocks(source, session, undefined, allowRun), source).join('')
+  return renderChatImages(linkCommits(markdownBlocks(source, session, undefined, allowRun), source), session).join('')
 }
 
 // 只允许明确标注终端语言的单行命令，排除提示符、注释和隐藏控制字符。
@@ -451,7 +473,7 @@ export function createMarkdownStream() {
       prefix = text.slice(0, prefix.length + boundary.chars)
       stable = result.slice(0, stable.length + boundary.blocks)
     }
-    return linkCommits(result, text)
+    return renderChatImages(linkCommits(result, text), session)
   }
 }
 
@@ -487,7 +509,7 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     return lines.map((line, index) => {
       const hard = index < lines.length - 1 && (line.endsWith('  ') || /(?:^|[^\\])(?:\\\\)*\\$/.test(line))
       const text = renderInline(hard ? line.replace(/ {2,}$|\\$/, '') : line)
-      const separate = !line || text.includes('class="chatPreview"')
+      const separate = !line || text.includes('<chat-image>')
       const separator = previousBreak || separate ? '<br>' : ' '
       previousBreak = hard || separate
       return index ? separator + text : text
@@ -663,13 +685,8 @@ function markdownBlocks(source: string, session: number, boundary?: {chars:numbe
     }
     // 不完整或不支持的围栏标记按普通文本消费，防止流式解析停在同一行。
     if (!para.length) para.push(lines[i++])
-    // 连续预览并排显示，窄窗口自动换行。
-    const body = renderLines(para).replace(/(<\/button>)(?:\s*·\s*|<br>)(?=<button type="button" class="chatPreview")/g, '$1 ')
-    // 纯图片段落使用等宽网格，混排段落保留正文的行内布局。
-    const gallery = body.startsWith('<button type="button" class="chatPreview"') &&
-      /<\/button>\s*<button/.test(body) &&
-      !body.replace(/<button type="button" class="chatPreview"[^>]*><img[^>]*><span>[^<]*<\/span><\/button>/g, '').trim()
-    out.push(fileDisclosure(body) || `<p class="mdP${gallery ? ' mdGallery' : ''}">${body}</p>`)
+    const body = renderLines(para)
+    out.push(fileDisclosure(body) || '<p class="mdP">' + body + '</p>')
   }
 
   return out
