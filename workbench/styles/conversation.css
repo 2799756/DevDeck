@@ -116,12 +116,14 @@
 .replyHead { display: flex; align-items: center; margin-left: 32px; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; position: relative; }
 .replyHead::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent 95%); }
 button.replyToggle:active:not(:disabled) { transform: none; }
-.replyToggle::before { content: ""; position: absolute; inset: -2px 0; cursor: pointer; border-radius: var(--radius-xs); }
+.replyToggle::before { content: ""; position: absolute; inset: -2px 0; cursor: pointer; }
 .replyStatus ~ .replyToggle { position: relative; }
-.replyToggle:hover::before { background: var(--surface-hover); }
-.replyToggle.iconBtn.xs { margin-left: -4px; color: var(--muted); }
+.replyToggle.iconBtn.xs { margin-left: -4px; color: var(--muted); transition: color .14s ease; }
+.replyToggle.iconBtn.xs:hover:not(:disabled) { background: transparent; color: var(--ink); }
+:is(.agentHead, .replyHead):has(.replyToggle:hover) :is(.replyTime:not(.live), .replyToggle) { color: var(--ink); }
 .replyToggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; transition: transform .18s var(--ease-apple); }
 .replyToggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.replyToggle[aria-expanded="false"]:hover svg { transform: translateX(1.5px); }
 .replyTime { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
 .replyTime::before {
   content: ""; width: 11.5px; height: 11.5px; border: 1.35px solid currentColor; border-radius: 50%; box-sizing: border-box;
@@ -443,6 +445,11 @@ ol.mdList ol ol { list-style-type: lower-roman; }
   border-bottom: 1px solid var(--line);
   font-family: var(--custom-sans, "Orvix Inter", "Segoe UI"), "Microsoft YaHei UI", system-ui, sans-serif;
   color: light-dark(#737580, #a6a8b1);
+  transition: color .14s ease, border-color .14s ease;
+}
+.chatCanvas .isAgent > :is(.agentHead,.replyHead):has(.replyToggle:hover) {
+  color: var(--ink);
+  border-bottom-color: var(--line-strong);
 }
 .chatCanvas .replyHead:has(.replyToggle)::after { display: none; }
 .chatCanvas .agentHead:has(.replyTime + .replyToggle):not(:has(.replyStatus, .accountFallback, .pulsing)) {
